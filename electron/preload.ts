@@ -17,10 +17,14 @@ const api = {
   },
   sessions: {
     list: () => ipcRenderer.invoke("sessions:list"),
+    busy: () => ipcRenderer.invoke("sessions:busy"),
     branchState: (sessionPath: string) => ipcRenderer.invoke("sessions:branch-state", sessionPath),
     delete: (sessionPath: string) => ipcRenderer.invoke("sessions:delete", sessionPath),
     onChanged: (callback: () => void) => {
       ipcRenderer.on("sessions:changed", () => callback());
+    },
+    onBusyChanged: (callback: (paths: string[]) => void) => {
+      ipcRenderer.on("sessions:busy-changed", (_event, paths) => callback(Array.isArray(paths) ? paths : []));
     },
   },
   dialog: {

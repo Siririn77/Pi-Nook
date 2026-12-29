@@ -60,7 +60,7 @@ export function TopBar() {
           <small>{homeShorten(cwd, appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, ""))}</small>
         </span>
         {planState.active && (
-          <span className="topbar-mode" title="Plan mode is active — plan first, tools stay available">
+          <span className="topbar-mode" title="Plan mode is active — plan first, edit/write are off the table">
             <IconMap size={13} />
             <span>Plan mode</span>
           </span>

@@ -292,9 +292,11 @@ declare global {
       };
       sessions: {
         list: () => Promise<SessionInfo[]>;
+        busy: () => Promise<string[]>;
         branchState: (sessionPath: string) => Promise<{ plan: { active: boolean; plan: string; title: string; updatedAt: number | null }; todo: any[] } | null>;
         delete: (sessionPath: string) => Promise<boolean>;
         onChanged: (callback: () => void) => void;
+        onBusyChanged: (callback: (paths: string[]) => void) => void;
       };
       dialog: {
         chooseDirectory: () => Promise<string | null>;

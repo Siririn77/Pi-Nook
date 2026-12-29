@@ -28,8 +28,9 @@ const projectRoot = path.resolve(__dirname, "..");
 let mainWindow: BrowserWindow | null = null;
 let rpc: PiRpc | null = null;
 let activeRpcKey: string | null = null;
-const rpcPool = new Map<string, { rpc: PiRpc; lastUsed: number; busy: boolean }>();
+const rpcPool = new Map<string, { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean }>();
 const MAX_RPC_PROCESSES = 6;
+let lastWorkingSig = "";
 let stopWatching: (() => void) | null = null;
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let quitting = false;
@@ -86,16 +87,36 @@ function rpcKeyFor(sessionPath: string | null, cwd: string): string {
   return sessionPath ? `session:${path.resolve(sessionPath)}` : `new:${path.resolve(cwd)}`;
 }
 
+function workingSessionPaths(): string[] {
+  const paths = new Set<string>();
+  for (const [key, entry] of rpcPool) {
+    if (!entry.busy && !entry.compacting) continue;
+    if (key.startsWith("session:")) paths.add(key.slice("session:".length));
+  }
+  return [...paths].sort();
+}
+
+function notifyWorkingChanged(): void {
+  const paths = workingSessionPaths();
+  const sig = paths.join("\n");
+  if (sig === lastWorkingSig) return;
+  lastWorkingSig = sig;
+  sendToRenderer("sessions:busy-changed", paths);
+}
+
 function evictIdleRpc(): void {
   if (rpcPool.size <= MAX_RPC_PROCESSES) return;
   const candidates = [...rpcPool.entries()]
-    .filter(([, entry]) => entry.rpc !== rpc && !entry.busy)
+    .filter(([, entry]) => entry.rpc !== rpc && !entry.busy && !entry.compacting)
     .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+  let evicted = false;
   for (const [key, entry] of candidates) {
     if (rpcPool.size <= MAX_RPC_PROCESSES) break;
     rpcPool.delete(key);
+    evicted = true;
     void entry.rpc.stop();
   }
+  if (evicted) notifyWorkingChanged();
 }
 
 function createWindow(): void {
@@ -240,17 +261,22 @@ function registerIpc(): void {
     } else {
       if (existing) rpcPool.delete(key);
       const instance = new PiRpc();
-      const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false };
+      const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false };
       rpc = instance;
       activeRpcKey = key;
       rpcPool.set(key, poolEntry);
       instance.on("record", (record: any) => {
+        const wasWorking = poolEntry.busy || poolEntry.compacting;
         if (record?.type === "agent_start") poolEntry.busy = true;
         else if (record?.type === "agent_end" || record?.type === "agent_settled") poolEntry.busy = false;
+        else if (record?.type === "compaction_start") poolEntry.compacting = true;
+        else if (record?.type === "compaction_end") poolEntry.compacting = false;
+        if (wasWorking !== (poolEntry.busy || poolEntry.compacting)) notifyWorkingChanged();
         if (rpc === instance) sendToRenderer("rpc:record", record);
       });
       instance.on("exit", (info: any) => {
         if (rpcPool.get(key)?.rpc === instance) rpcPool.delete(key);
+        notifyWorkingChanged();
         if (rpc === instance) {
           rpc = null;
           activeRpcKey = null;
@@ -266,7 +292,9 @@ function registerIpc(): void {
         cwd,
       });
       evictIdleRpc();
+      notifyWorkingChanged();
     }
+    notifyWorkingChanged();
     if (sessionPath) {
       updatePrefs({ lastSessionPath: sessionPath, lastWorkspace: cwd });
       const current = loadPrefs();
@@ -350,6 +378,7 @@ function registerIpc(): void {
       }
     }
     activeRpcKey = nextKey;
+    notifyWorkingChanged();
     return true;
   });
 
@@ -359,11 +388,13 @@ function registerIpc(): void {
     rpc = null;
     activeRpcKey = null;
     if (key) rpcPool.delete(key);
+    notifyWorkingChanged();
     if (old) await old.stop();
     return true;
   });
 
   ipcMain.handle("sessions:list", () => listSessions(getAgentDir()));
+  ipcMain.handle("sessions:busy", () => workingSessionPaths());
   ipcMain.handle("sessions:branch-state", (_event, sessionPath: string) =>
     getSessionBranchState(getAgentDir(), String(sessionPath || "")),
   );
@@ -373,6 +404,7 @@ function registerIpc(): void {
     const entry = rpcPool.get(key);
     if (entry) {
       rpcPool.delete(key);
+      notifyWorkingChanged();
       if (rpc === entry.rpc) {
         rpc = null;
         activeRpcKey = null;

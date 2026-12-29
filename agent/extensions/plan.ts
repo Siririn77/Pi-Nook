@@ -41,6 +41,7 @@ import {
 
 const STATE_TYPE = "plan-mode";
 const PLAN_TOOL_NAME = "plan";
+const PLAN_BLOCKED_TOOLS = new Set(["edit", "write"]);
 const PLAN_FLAG = Symbol.for("pi.planMode.active");
 
 let planActive = false;
@@ -188,13 +189,13 @@ const NORMAL_MODE_SECTION = [
 ].join("\n");
 
 const PLAN_MODE_SECTION = [
-	"**CURRENT MODE: PLAN MODE — plan first, tools stay available**",
+	"**CURRENT MODE: PLAN MODE — plan first, edit/write are off the table**",
 	"",
-	"**You can:** read, search and inspect files; run shell commands, tests and builds; edit files for small investigative experiments or fixes; ask clarifying questions; use memory and todo; publish the plan with the `plan` tool.",
-	"**You can't / shouldn't:** force-push, hard-reset, mass-delete, escalate privileges or publish packages (a lightweight safety guard blocks these); start a large implementation, commit or push before the user approves the plan.",
+	"**You can:** read, search and inspect files; run shell commands, tests and builds (the safety guard blocks only destructive operations); ask clarifying questions; use memory and todo; publish the plan with the `plan` tool.",
+	"**You can't:** edit or write files — the `edit` and `write` tools are disabled in plan mode; force-push, hard-reset, mass-delete, escalate privileges or publish packages; start a large implementation, commit or push before the user approves the plan.",
 	"",
-	"**Expected flow:** research and verify assumptions first, publish a complete plan with `plan` (goal, assumptions, numbered steps with exact file paths, verification, risks), create a detailed todo with `todo set`, then stop with a short summary and wait for the user's go-ahead.",
-	"If the user explicitly asks you to continue or act immediately, proceed with the available tools. Toggle plan mode with F3 / Ctrl+Alt+O / /plan off; inspect the plan with F4 or /plan view.",
+	"**Expected flow:** research and verify assumptions first, publish a complete plan with `plan` (goal, assumptions, numbered steps with exact file paths, verification, risks), create a detailed todo with `todo set`, then stop with a short summary and wait for the user's go-ahead. Edits stay off the table until the user turns plan mode off (F3 / Ctrl+Alt+O / `/plan off`) or explicitly approves.",
+	"If the user explicitly asks you to continue or act immediately, research and plan with the available tools — do not attempt edit/write until plan mode is off. Toggle plan mode with F3 / Ctrl+Alt+O / /plan off; inspect the plan with F4 or /plan view.",
 ].join("\n");
 
 // ---------------------------------------------------------------------------
@@ -309,6 +310,7 @@ export default function planExtension(pi: ExtensionAPI) {
 	function applyPlanTools(): void {
 		if (!toolsBefore) toolsBefore = pi.getActiveTools().filter((name) => name !== PLAN_TOOL_NAME);
 		const next = new Set([...toolsBefore, PLAN_TOOL_NAME]);
+		for (const blocked of PLAN_BLOCKED_TOOLS) next.delete(blocked);
 		pi.setActiveTools([...next]);
 	}
 
@@ -353,7 +355,7 @@ export default function planExtension(pi: ExtensionAPI) {
 		syncPlanUi(ctx);
 		if (!quiet) {
 			ctx.ui.notify(
-				"plan · plan mode on — plan first, tools stay available. F4 — view plan, F3 / Ctrl+Alt+O — exit.",
+				"plan · plan mode on — plan first, edit/write are off the table. F4 — view plan, F3 / Ctrl+Alt+O — exit.",
 				"info",
 			);
 		}
@@ -436,10 +438,10 @@ export default function planExtension(pi: ExtensionAPI) {
 		name: PLAN_TOOL_NAME,
 		label: "Plan",
 		description:
-			"Publish or update the implementation plan shown in the user's /plan menu. Available in plan mode; tools stay available, use it to present the plan before big changes.",
+			"Publish or update the implementation plan shown in the user's /plan menu. Available in plan mode; edit/write are off the table, use it to present the plan before big changes.",
 		promptSnippet: "Publish the implementation plan in markdown for the user to review",
 		promptGuidelines: [
-			"In plan mode, publish the finished plan by calling the `plan` tool once with the complete markdown plan; do not write plan files to disk.",
+			"In plan mode, publish the finished plan by calling the `plan` tool once with the complete markdown plan; do not write plan files to disk and do not call edit/write (they are disabled until plan mode is off).",
 			"After publishing the plan, call the `todo` tool action set with one detailed item per plan step (title + details: files, approach, verification) before finishing.",
 		],
 		parameters: PlanParams,
@@ -544,6 +546,13 @@ export default function planExtension(pi: ExtensionAPI) {
 			return;
 		}
 
+		if (PLAN_BLOCKED_TOOLS.has(event.toolName)) {
+			return {
+				block: true,
+				reason: `Plan mode: ${event.toolName} is off the table until plan mode is turned off. Research, publish the plan with the plan tool and wait for the user's go-ahead (F3 / /plan off enables edits).`,
+			};
+		}
+
 		if (event.toolName === "bash") {
 			const command =
 				typeof (event.input as any)?.command === "string" ? String((event.input as any).command) : "";
@@ -587,7 +596,7 @@ export default function planExtension(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("plan", {
-		description: "Plan mode: plan first; F3 — toggle; F4 — plan menu; Ctrl+Alt+O — exit",
+		description: "Plan mode: plan first, edit/write disabled; F3 — toggle; F4 — plan menu; Ctrl+Alt+O — exit",
 		getArgumentCompletions: (prefix: string) => {
 			const items = ["view", "on", "off", "status", "clear"]
 				.filter((value) => value.startsWith(prefix.toLowerCase()))

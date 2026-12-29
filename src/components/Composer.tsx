@@ -371,8 +371,8 @@ export function Composer() {
               onClick={() => void togglePlanMode()}
               title={
                 planState.active
-                  ? "Plan mode is on — plan first, tools stay available. Click to turn it off."
-                  : "Turn on plan mode: plan first, publish a plan before big changes."
+                  ? "Plan mode is on — plan first, edit/write are off the table. Click to turn it off."
+                  : "Turn on plan mode: plan first, edit/write off the table until you exit."
               }
               disabled={disabled}
             >
@@ -481,8 +481,8 @@ export function Composer() {
               <IconCommand size={17} />
             </button>
             {planState.active && (
-              <span className="composer-plan-badge" title="Plan mode is active — plan first, tools stay available">
-                Plan mode · plan first
+              <span className="composer-plan-badge" title="Plan mode is active — plan first, edit/write are off the table">
+                Plan mode · edits off
               </span>
             )}
           </div>

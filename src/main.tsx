@@ -12,6 +12,9 @@ window.piDesktop.rpc.onExit((info) => useApp.getState().handleRpcExit(info));
 window.piDesktop.sessions.onChanged(() => {
   void useApp.getState().refreshSessions();
 });
+window.piDesktop.sessions.onBusyChanged((paths) => {
+  useApp.setState({ workingSessions: Array.isArray(paths) ? paths : [] });
+});
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -166,6 +166,7 @@ export interface AppState {
   rpcLog: string[];
   sessions: SessionInfo[];
   sessionsLoaded: boolean;
+  workingSessions: string[];
   activeSessionPath: string | null;
   activeSessionId: string | null;
   activeTitle: string;
@@ -260,6 +261,7 @@ export const useApp = create<AppState>((set, get) => ({
   rpcLog: [],
   sessions: [],
   sessionsLoaded: false,
+  workingSessions: [],
   activeSessionPath: null,
   activeSessionId: null,
   activeTitle: "New chat",
@@ -296,13 +298,14 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().booted) return;
     set({ booted: true, rpcStatus: "starting" });
     try {
-      const [appInfo, sessions, prefs] = await Promise.all([
+      const [appInfo, sessions, prefs, workingSessions] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
+        window.piDesktop.sessions.busy().catch(() => [] as string[]),
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
-      set({ appInfo, sessions, prefs, sessionsLoaded: true });
+      set({ appInfo, sessions, prefs, sessionsLoaded: true, workingSessions });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (target) {
         await get().openSession(target);

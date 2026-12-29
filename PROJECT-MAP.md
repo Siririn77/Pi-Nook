@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-29T23:38:39.751Z.
+> Сгенерировано командой `/init` в 2026-12-29T23:45:55.763Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (52 файлов, 18178 строк), CSS (4 файлов, 7218 строк), Markdown (4 файлов, 1160 строк), HTML (1 файлов, 329 строк), JavaScript (4 файлов, 308 строк), JSON (3 файлов, 68 строк), Shell (1 файлов, 43 строк), Other (2 файлов, 35 строк)
+- Языки: TypeScript (52 файлов, 18237 строк), CSS (4 файлов, 7255 строк), Markdown (4 файлов, 1174 строк), HTML (1 файлов, 329 строк), JavaScript (4 файлов, 308 строк), JSON (3 файлов, 68 строк), Shell (1 файлов, 43 строк), Other (2 файлов, 35 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,9 +19,9 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 52 | 18178 |
-| CSS | 4 | 7218 |
-| Markdown | 4 | 1160 |
+| TypeScript | 52 | 18237 |
+| CSS | 4 | 7255 |
+| Markdown | 4 | 1174 |
 | HTML | 1 | 329 |
 | JavaScript | 4 | 308 |
 | JSON | 3 | 68 |
@@ -91,7 +91,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **78** · прочитано текстовых: **71** · исходных: **57** · строк: **27374** · элементов: **599**.
+Файлов: **78** · прочитано текстовых: **71** · исходных: **57** · строк: **27484** · элементов: **603**.
 
 ```text
 pi-nook/
@@ -110,7 +110,7 @@ pi-nook/
 │       │   └── widgets.ts — TypeScript · 745 LOC
 │       ├── init.ts — TypeScript · 132 LOC
 │       ├── memory.ts — TypeScript · 745 LOC
-│       ├── plan.ts — TypeScript · 659 LOC
+│       ├── plan.ts — TypeScript · 668 LOC
 │       ├── project-context.ts — TypeScript · 136 LOC
 │       └── todo.ts — TypeScript · 1110 LOC
 ├── build/
@@ -124,14 +124,14 @@ pi-nook/
 │   └── logo.svg — SVG · docs
 ├── electron/
 │   ├── git.ts — TypeScript · 505 LOC
-│   ├── main.ts — TypeScript · 519 LOC
+│   ├── main.ts — TypeScript · 551 LOC
 │   ├── memory.ts — TypeScript · 85 LOC
 │   ├── migration.ts — TypeScript · 264 LOC
 │   ├── pi-binary.ts — TypeScript · 64 LOC
 │   ├── pi-rpc.ts — TypeScript · 241 LOC
 │   ├── pi-runtime.ts — TypeScript · 130 LOC
 │   ├── prefs.ts — TypeScript · 79 LOC
-│   ├── preload.ts — TypeScript · 60 LOC
+│   ├── preload.ts — TypeScript · 64 LOC
 │   └── sessions.ts — TypeScript · 395 LOC
 ├── scripts/
 │   ├── build-electron.mjs — JavaScript · 41 LOC
@@ -157,7 +157,7 @@ pi-nook/
 │   │   ├── ModalHost.tsx — TypeScript · 686 LOC
 │   │   ├── MoreMenu.tsx — TypeScript · 233 LOC
 │   │   ├── Panels.tsx — TypeScript · 425 LOC
-│   │   ├── Sidebar.tsx — TypeScript · 409 LOC
+│   │   ├── Sidebar.tsx — TypeScript · 415 LOC
 │   │   ├── TitleBar.tsx — TypeScript · 100 LOC
 │   │   ├── Toasts.tsx — TypeScript · 29 LOC
 │   │   └── TopBar.tsx — TypeScript · 92 LOC
@@ -166,25 +166,25 @@ pi-nook/
 │   │   ├── format.ts — TypeScript · 72 LOC
 │   │   └── messages.ts — TypeScript · 124 LOC
 │   ├── state/
-│   │   └── store.ts — TypeScript · 1347 LOC
+│   │   └── store.ts — TypeScript · 1350 LOC
 │   ├── styles/
 │   │   ├── app.css — CSS · 5177 LOC · style
 │   │   ├── base.css — CSS · 129 LOC · style
-│   │   ├── signature.css — CSS · 1834 LOC · style
+│   │   ├── signature.css — CSS · 1871 LOC · style
 │   │   └── tokens.css — CSS · 78 LOC · style
 │   ├── App.tsx — TypeScript · 151 LOC
-│   ├── main.tsx — TypeScript · 20 LOC
-│   ├── types.ts — TypeScript · 333 LOC
+│   ├── main.tsx — TypeScript · 23 LOC
+│   ├── types.ts — TypeScript · 335 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
 ├── .gitignore — Other · 14 LOC · config
-├── AGENTS.md — Markdown · 110 LOC · docs
+├── AGENTS.md — Markdown · 111 LOC · docs
 ├── electron-builder.yml — YAML · 35 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 48 LOC · config
-├── PROJECT-MAP.md — Markdown · 813 LOC · docs
-├── README.md — Markdown · 187 LOC · docs
+├── PROJECT-MAP.md — Markdown · 824 LOC · docs
+├── README.md — Markdown · 189 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 50 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -214,7 +214,7 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `README.md`
-_Markdown · 187 LOC · docs_
+_Markdown · 189 LOC · docs_
 
 - **Исходящие связи:** → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link), → `LICENSE` (markdown link)
 
@@ -245,9 +245,9 @@ _TypeScript · 745 LOC · source · 37 элементов_
 - **Внешние импорты:** `node:fs`, `node:os`, `node:path`, `@earendil-works/pi-coding-agent`, `typebox`
 
 #### `agent/extensions/plan.ts`
-_TypeScript · 659 LOC · source · 26 элементов_
+_TypeScript · 668 LOC · source · 27 элементов_
 
-- **Элементы:** `function setPlanFlag`, `function plural`, `function formatTime`, `function formatDuration`, `function plainTitle`, `function titleFromMarkdown`, `function stripTitleHeading`, `function countSteps`, `function checkPlanSafety`, `function planLine`, `function planExtension`, `class PlanLine`, `interface PlanStateEntry`, `interface PlanSnapshot`, `interface SafetyRule`, `const STATE_TYPE`, `const PLAN_TOOL_NAME`, `const PLAN_FLAG`, `const planActive`, `const plan`, `const title`, `const updatedAt`, `const toolsBefore`, `const DESTRUCTIVE_RULES`, `const NORMAL_MODE_SECTION`, `const PLAN_MODE_SECTION`
+- **Элементы:** `function setPlanFlag`, `function plural`, `function formatTime`, `function formatDuration`, `function plainTitle`, `function titleFromMarkdown`, `function stripTitleHeading`, `function countSteps`, `function checkPlanSafety`, `function planLine`, `function planExtension`, `class PlanLine`, `interface PlanStateEntry`, `interface PlanSnapshot`, `interface SafetyRule`, `const STATE_TYPE`, `const PLAN_TOOL_NAME`, `const PLAN_BLOCKED_TOOLS`, `const PLAN_FLAG`, `const planActive`, `const plan`, `const title`, `const updatedAt`, `const toolsBefore`, `const DESTRUCTIVE_RULES`, `const NORMAL_MODE_SECTION`, `const PLAN_MODE_SECTION`
 - **Исходящие связи:** → `agent/extensions/ui/kit.ts` (import), → `agent/extensions/ui/bridge.ts` (import)
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`, `typebox`
 
@@ -379,9 +379,9 @@ _TypeScript · 505 LOC · source · 29 элементов_
 - **Входящие ссылки:** ← `electron/main.ts` (import)
 
 #### `electron/main.ts`
-_TypeScript · 519 LOC · source · 19 элементов_
+_TypeScript · 551 LOC · source · 22 элементов_
 
-- **Элементы:** `function getAgentDir`, `function getPiRuntime`, `function sendToRenderer`, `function rpcKeyFor`, `function evictIdleRpc`, `function createWindow`, `function registerIpc`, `const __filename`, `const __dirname`, `const projectRoot`, `const mainWindow`, `const rpc`, `const activeRpcKey`, `const rpcPool`, `const MAX_RPC_PROCESSES`, `const stopWatching`, `const saveBoundsTimer`, `const quitting`, `const gotSingleInstanceLock`
+- **Элементы:** `function getAgentDir`, `function getPiRuntime`, `function sendToRenderer`, `function rpcKeyFor`, `function workingSessionPaths`, `function notifyWorkingChanged`, `function evictIdleRpc`, `function createWindow`, `function registerIpc`, `const __filename`, `const __dirname`, `const projectRoot`, `const mainWindow`, `const rpc`, `const activeRpcKey`, `const rpcPool`, `const MAX_RPC_PROCESSES`, `const lastWorkingSig`, `const stopWatching`, `const saveBoundsTimer`, `const quitting`, `const gotSingleInstanceLock`
 - **Исходящие связи:** → `electron/pi-rpc.ts` (import), → `electron/pi-binary.ts` (import), → `electron/pi-runtime.ts` (import), → `electron/sessions.ts` (import), → `electron/prefs.ts` (import), → `electron/memory.ts` (import), → `electron/migration.ts` (import), → `electron/git.ts` (import)
 - **Внешние импорты:** `node:fs`, `node:os`, `node:path`, `node:url`
 
@@ -430,7 +430,7 @@ _TypeScript · 79 LOC · source · 6 элементов_
 - **Входящие ссылки:** ← `electron/main.ts` (import)
 
 #### `electron/preload.ts`
-_TypeScript · 60 LOC · source · 1 элементов_
+_TypeScript · 64 LOC · source · 1 элементов_
 
 - **Элементы:** `const api`
 - **Внешние импорты:** `electron`
@@ -485,14 +485,14 @@ _TypeScript · 151 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `src/main.tsx` (import)
 
 #### `src/main.tsx`
-_TypeScript · 20 LOC · source_
+_TypeScript · 23 LOC · source_
 
 - **Исходящие связи:** → `src/App.tsx` (import), → `src/state/store.ts` (import), → `src/styles/tokens.css` (side-effect import), → `src/styles/base.css` (side-effect import), → `src/styles/app.css` (side-effect import), → `src/styles/signature.css` (side-effect import)
 - **Внешние импорты:** `react`, `react-dom`
 - **Входящие ссылки:** ← `index.html` (asset/ref)
 
 #### `src/types.ts`
-_TypeScript · 333 LOC · source · 26 элементов_
+_TypeScript · 335 LOC · source · 26 элементов_
 
 - **Элементы:** `interface AppInfo`, `interface MigrationResult`, `interface MigrationInfo`, `interface SessionInfo`, `interface GitFileChange`, `interface GitCommit`, `interface GitRemote`, `interface GitBranch`, `interface GitStash`, `interface GitInfo`, `interface GitFileDiff`, `interface GitCommitDiff`, `interface MemoryFileInfo`, `interface Prefs`, `interface ToolExecution`, `interface UIMessage`, `interface TodoItem`, `interface PlanState`, `interface ExtensionDialog`, `interface ToastItem`, `interface StatusItem`, `interface ModelInfo`, `interface RpcCommandItem`, `interface QueueState`, `interface SessionStats`, `interface RpcRecord`
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/ExtensionDialogHost.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/lib/context.ts` (import), ← `src/lib/messages.ts` (import)
@@ -575,7 +575,7 @@ _TypeScript · 425 LOC · source · 5 элементов_
 - **Входящие ссылки:** ← `src/components/ModalHost.tsx` (import)
 
 #### `src/components/Sidebar.tsx`
-_TypeScript · 409 LOC · source · 3 элементов_
+_TypeScript · 415 LOC · source · 3 элементов_
 
 - **Элементы:** `function loadPinned`, `function Sidebar`, `const PINNED_KEY`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/types.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/components/ConfirmDialog.tsx` (import)
@@ -679,7 +679,7 @@ _TypeScript · 124 LOC · source · 9 элементов_
 ### `src/state/`
 
 #### `src/state/store.ts`
-_TypeScript · 1347 LOC · source · 29 элементов_
+_TypeScript · 1350 LOC · source · 29 элементов_
 
 - **Элементы:** `function loadLocalSettings`, `function saveLocalSettings`, `function rpcCommand`, `function stripAnsi`, `function attachContextFallback`, `function normalizePlanState`, `function normalizeTodoItems`, `function extractToolResultState`, `function compactionErrorText`, `function compactionBlocked`, `function upsertToolResult`, `function hydrateFromRpc`, `function syncSessionAfterAgent`, `function syncSessionAfterBranchCommand`, `function selectStatusItems`, `interface AppSettings`, `interface QueuedPrompt`, `interface AppState`, `type ModalKind`, `const EMPTY_PLAN`, `const SETTINGS_KEY`, `const rpcEpoch`, `const toastCounter`, `const gitEpoch`, `const gitRefreshTimer`, `const statsFetchSeq`, `const compactionRunSeq`, `const useApp`, `const EMPTY_PLAN_STATE`
 - **Исходящие связи:** → `src/lib/context.ts` (import)
@@ -699,7 +699,7 @@ _CSS · 129 LOC · style_
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/signature.css`
-_CSS · 1834 LOC · style_
+_CSS · 1871 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
@@ -762,6 +762,9 @@ _CSS · 78 LOC · style_
 | `rpc:stop` | renderer | `electron/preload.ts` |
 | `sessions:branch-state` | main | `electron/main.ts` |
 | `sessions:branch-state` | renderer | `electron/preload.ts` |
+| `sessions:busy` | main | `electron/main.ts` |
+| `sessions:busy` | renderer | `electron/preload.ts` |
+| `sessions:busy-changed` | renderer | `electron/preload.ts` |
 | `sessions:changed` | renderer | `electron/preload.ts` |
 | `sessions:delete` | main | `electron/main.ts` |
 | `sessions:delete` | renderer | `electron/preload.ts` |
@@ -780,7 +783,7 @@ _CSS · 78 LOC · style_
 - Main process: `electron/main.ts`
 - Preload: `electron/preload.ts`
 - Renderer entry: `index.html`, `src/App.tsx`, `src/main.tsx`
-- IPC-каналов: 57
+- IPC-каналов: 60
 - Упаковка: `electron-builder.yml`
 
 ### Web frontend

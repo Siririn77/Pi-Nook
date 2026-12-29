@@ -50,6 +50,8 @@ export function Sidebar() {
   const exportSessionHtml = useApp((s) => s.exportSessionHtml);
   const setModal = useApp((s) => s.setModal);
   const busy = useApp((s) => s.busy);
+  const compacting = useApp((s) => s.compacting);
+  const workingSessions = useApp((s) => s.workingSessions);
   const appInfo = useApp((s) => s.appInfo);
   const prefs = useApp((s) => s.prefs);
   const rpcStatus = useApp((s) => s.rpcStatus);
@@ -62,6 +64,7 @@ export function Sidebar() {
   const [renaming, setRenaming] = useState<{ session: SessionInfo; value: string } | null>(null);
   const [pinned, setPinned] = useState<string[]>(() => loadPinned());
   const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
+  const workingSet = useMemo(() => new Set(workingSessions), [workingSessions]);
 
   const togglePinned = (path: string) => {
     setPinned((prev) => {
@@ -224,21 +227,24 @@ export function Sidebar() {
             <div className="session-group-label">{group.label}</div>
             {group.items.map((session) => {
               const active = session.path === activeSessionPath;
+              const working = workingSet.has(session.path) || (active && (busy || compacting));
               return (
-                <div key={session.path} className={`session-item-wrap ${active ? "is-active" : ""}`}>
+                <div key={session.path} className={`session-item-wrap ${active ? "is-active" : ""} ${working ? "is-working" : ""}`}>
                   <button
                     className="session-item"
                     onClick={() => {
                       if (!active) void openSession(session);
                     }}
-                    title={`${session.title}\n${session.cwd}`}
+                    title={`${session.title}${working ? " — working" : ""}\n${session.cwd}`}
+                    aria-busy={working || undefined}
                   >
                     <span className="session-item-icon">
-                      {active && busy ? <LogoMark size={17} active /> : <IconMessage2 size={15} />}
+                      {working ? <LogoMark size={17} active /> : <IconMessage2 size={15} />}
                     </span>
                     <span className="session-item-main">
                       <span className="session-item-title-line">
                         <span className="session-item-title">{session.title}</span>
+                        {working && <span className="session-working-tag">Working</span>}
                         {pinnedSet.has(session.path) && <IconPin size={11} className="session-pin-mark" />}
                       </span>
                       <span className="session-item-sub">
