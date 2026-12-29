@@ -26,7 +26,7 @@ electron/           main process (esbuild → dist-electron/main.mjs ESM, preloa
   main.ts           BrowserWindow, IPC, allowlist RPC-команд, security policy, single-instance
   pi-runtime.ts     выбор embedded/external runtime, бандл-расширения и провайдер
   pi-rpc.ts         супервизор JSONL RPC (LF-фрейминг, id/timeout, stop epoch, stderr tail)
-  sessions.ts       индекс JSONL-сессий, watcher, удаление в корзину
+  sessions.ts       инкрементальный индекс JSONL-сессий, локальный branch state (plan/todo), watcher, удаление в корзину
   memory.ts         чтение/запись memory с валидацией (soul.md/AGENTS.md защищены)
   prefs.ts          ~/.config/pi-nook/prefs.json (атомарная запись)
   migration.ts      bootstrap отдельного agent dir Pi Nook + импорт сессий из Pi (~/.pi/agent)
@@ -36,6 +36,7 @@ src/                renderer (React)
   state/store.ts    zustand-стор: RPC-редьюсер, действия, восстановление plan/todo из branch
   components/       TitleBar, Sidebar, TopBar, chat/, Composer, Panels (модалки Plan/Todo/Memory/Context), GitPanel (модалка Git), ModalHost, ExtensionDialogHost…
   lib/messages.ts   нормализация сообщений Pi → UIMessage
+  lib/context.ts    оценка токенов контекста (chars/4) для fallback-метра после компактификации
   styles/           tokens.css (Nocturne), base.css, app.css, signature.css (scene, glass, cubes, polish overrides)
 agent/extensions/   встроенные plan.ts, todo.ts, memory.ts, init.ts, project-context.ts + ui/*, init/* (также работают в Pi TUI)
 scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, install-linux.sh
@@ -57,6 +58,7 @@ scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, i
 - Renderer не имеет Node: только `window.piDesktop` из `electron/preload.ts` (`contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`); строгий CSP в `index.html`, внешние ссылки открываются только через `shell.openExternal` для http/https/mailto.
 - Новая RPC-команда должна быть добавлена в `ALLOWED_COMMANDS` в `electron/main.ts`, иначе `rpc:command` её отклонит.
 - Extension UI: `extension_ui_request` (`select/confirm/input/editor`) → `ExtensionDialogHost` → `rpc:extension-response`.
+- Сессии IPC: `sessions:list`, `sessions:branch-state` (локальный разбор plan/todo из JSONL активной сессии), `sessions:delete`, `sessions:changed`.
 - Git IPC (только чтение, `electron/git.ts`): `git:info` (ветка/HEAD/upstream/ahead/behind, staged/unstaged/untracked/conflicted файлы с +/- numstat, коммиты, remotes, branches, tags, stashes), `git:diff` (unified diff файла: staged/worktree/untracked + rename origPath), `git:commit` (patch коммита). Аргументы валидируются (путь не выходит за repo root, hash — hex), `GIT_TERMINAL_PROMPT=0`, timeout 10s; в preload — `window.piDesktop.git.*`.
 
 ### Пути и конфиг
@@ -69,7 +71,9 @@ scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, i
 
 ### Состояние
 
-- Plan/todo состояние живёт в tool-result `details` и восстанавливается из `sessionManager.getBranch()` (`refreshBranchState` / `parseBranchState` в сторе); не дублировать его в отдельном хранилище.
+- Plan/todo состояние живёт в tool-result `details`; при открытии сессии оно восстанавливается локально в main из JSONL (`getSessionBranchState`, IPC `sessions:branch-state`) и уточняется по `get_messages` (`extractToolResultState`), без тяжёлого `get_entries`; `refreshBranchState` использует тот же IPC. Список сессий `listSessions` парсит файлы инкрементально (append читает только новые байты), чтобы watcher-обновления во время стриминга не перечитывали десятки мегабайт.
+- Контекстное окно: `stats.contextUsage` обновляется после `message_end` (assistant/user/toolResult), `tool_execution_end`, смены модели и компактификации (epoch/seq guard). `attachContextFallback` в сторе подменяет Pi-шные `tokens: null` (сразу после компактификации/до первого ответа) на явно помеченную оценку `≈` из `estimateMessageTokens`; `ContextRing` показывает токены/окно/остаток/источник и amber при ≥85%, `ContextPanel` — note с источником.
+- Загрузочный splash: inline `#boot-splash` в `index.html` (аврора, звёздная пыль, орбиты, 6 кубиков змейкой, shimmer, `prefers-reduced-motion`), виден до полной загрузки и плавно скрывается в `App.tsx` после `appReady` (store выставляет в `boot` finally; минимум 720 мс).
 - Composer содержит встроенный control bar (`.composer-chips`) из 4 смысловых групп: контекст (Workspace, Git, Context, Todo, Memory), режим (Plan mode, View plan), модель (Model, Reasoning), сессия (Compact context, More). Метаданные/селекторы — ghost-чипы без коробок, действия — кнопки; primary `Send/Steer/Queue` — залитая градиентом кнопка с лейблом. Общие `ContextRing.tsx` и `MoreMenu.tsx` используются и в `TopBar`; меню More из композера открывается вверх (`.more-menu-wrap.is-up`). Пока идёт компактификация (`compacting` из `compaction_start`/`compaction_end`), Compact context статично ярко подсвечен (без пульсаций), а отправленные сообщения не блокируются: они копятся в `queuedPrompts` (Queued в queue-bar) и уходят в `flushQueuedPrompts()` по `compaction_end`; тосты компактификации идут только из RPC-событий.
 - Git-состояние в сторе: `gitInfo` / `gitLoading` / `gitError`, `refreshGit(silent?)` с epoch/cwd-guard; обновляется при открытии сессии, `agent_settled`, debounce 700ms после edit/write/bash tool и раз в 5s при открытой модалке Git. `GitPanel.tsx` — вкладки Changes (группы Conflicts/Staged/Changes/Untracked, diff с переключателем Staged/Working tree), Commits (последние 20 + patch) и Repository (root/HEAD/upstream/remotes/branches/tags/stashes); пустое состояние для не-git workspace. Модалка `xlarge` (`.modal-xlarge`), открывается из Git-чипов TopBar/Composer, More-меню, Command Palette и `Ctrl/Cmd+5`.
 - Plan mode и View plan — две независимые кнопки в Composer (разные иконки/лейблы: `Plan mode` с `IconMap` и `View plan` с `IconEye`); в разгруженном TopBar остаётся только тихий статус `Plan mode`, когда режим активен. `togglePlanMode()` только переключает режим и не открывает модалку плана, просмотр — отдельный `setModal({kind:"plan"})`; View plan виден и в активном plan mode.

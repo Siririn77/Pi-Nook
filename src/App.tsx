@@ -19,11 +19,35 @@ export default function App() {
   const rpcStatus = useApp((s) => s.rpcStatus);
   const rpcError = useApp((s) => s.rpcError);
   const activeCwd = useApp((s) => s.cwd);
+  const appReady = useApp((s) => s.appReady);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
 
   useEffect(() => {
     void booted();
   }, [booted]);
+
+  useEffect(() => {
+    if (!appReady) return;
+    const splash = document.getElementById("boot-splash");
+    if (!splash) return;
+    let removeTimer = 0;
+    let frame = 0;
+    // Let the calm splash live for at least a beat so fast loads never flash.
+    const wait = Math.max(0, 720 - performance.now());
+    const timer = window.setTimeout(() => {
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          splash.classList.add("is-done");
+          removeTimer = window.setTimeout(() => splash.remove(), 720);
+        });
+      });
+    }, wait);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(removeTimer);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [appReady]);
 
   useEffect(() => {
     const root = document.documentElement;

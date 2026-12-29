@@ -32,13 +32,14 @@
 ## Highlights
 
 - **Standalone harness** — Pi Agent (`@earendil-works/pi-coding-agent` 1.12.0) is embedded inside the app. Pi Nook starts the official RPC entry through Electron's Node runtime; no `pi` CLI or global Node installation is needed at runtime.
-- **Native desktop shell** — frameless Wayland-friendly window with a custom titlebar, soft glass surfaces, subtle aurora/star dust and the Nocturne palette: deep stage `#08152E`, cobalt `#8FB4FF`, lavender `#C4A7FF`, teal `#6FD3D0`, rose only for errors. Six logo cubes animate in a snake wave while the agent works, alongside a live `Working 0:00` timer.
+- **Native desktop shell** — frameless Wayland-friendly window with a custom titlebar, soft glass surfaces, subtle aurora/star dust and the Nocturne palette: deep stage `#08152E`, cobalt `#8FB4FF`, lavender `#C4A7FF`, teal `#6FD3D0`, rose only for errors. A calm Nocturne splash (drifting aurora, orbital rings, six chasing logo cubes, `Waking the stage…`) covers startup until the session is ready; six logo cubes animate in a snake wave while the agent works, alongside a live `Working 0:00` timer.
 - **Separate storage** — Pi Nook keeps its own agent directory (`$XDG_CONFIG_HOME/pi-nook/agent`, `PI_NOOK_AGENT_DIR` override) with its own sessions, memory, settings and credentials, independent from the Pi CLI (`~/.pi/agent`). On first launch the runtime config is seeded from Pi if present; old Pi sessions are never shared and can be copied with **Settings → Migration from Pi → Import sessions** (or the “Import sessions from Pi” button in an empty sidebar).
 - **Bundled harness features** — `plan`, `todo`, `memory`, `init` and `project-context` extensions plus the `pi-ollama-cloud` provider ship with the app and are enabled automatically when your agent directory doesn't already provide them.
 - **Project context on autopilot** — `/init` deterministically scans the repository and writes a detailed adaptive `PROJECT-MAP.md` (dependencies, modules, elements, cross-links, IPC, routes); the agent itself then writes `AGENTS.md` from the map and real sources when the file is missing (or on `/init force`). Local `AGENTS.md` and `PROJECT-MAP.md` are injected into the system prompt on every run with clear labels; no extra tool call needed.
 - **Conversation-first** — markdown/GFM, syntax highlighting, quiet thinking notes, timeline tool rows, todo progress bars, streaming responses, queued steering/follow-ups, copy actions and a calm observatory-style empty state. The composer is the centre of gravity: grouped ghost metadata, action chips (plan, compact…), a gradient `Send/Steer/Queue` button, keycap hints and a More menu opening upward; the quiet top bar keeps workspace, branch, context and model.
 - **Tools that read well** — streaming bash terminals, edit diffs, write previews, read/grep/find/ls output, image attachments and lightboxes, todo checklists and plan cards.
-- **Plan · Todo · Memory · Context** — focused modals that follow the agent live: saved plans, task progress with completion reports, a validated memory editor (`soul.md` protected), token/cost usage and changed files. Plan mode is planning-first rather than read-only: tools and normal shell chains stay available, a light guard blocks only destructive operations, and the system prompt always carries a bold `CURRENT MODE` block (normal vs plan) with can/can't lists that updates on every toggle. Plan mode and View plan remain separate buttons with separate icons and shortcuts.
+- **Plan · Todo · Memory · Context** — focused modals that follow the agent live: saved plans, task progress with completion reports, a validated memory editor (`soul.md` protected), live context meter and changed files. The context ring updates after each assistant message and tool result with tokens used / context window / tokens left / estimated cost; after compaction (when provider usage is pending) it shows a clearly marked `≈` estimate instead of a dash. Plan mode is planning-first rather than read-only: tools and normal shell chains stay available, a light guard blocks only destructive operations, and the system prompt always carries a bold `CURRENT MODE` block (normal vs plan) with can/can't lists that updates on every toggle. Plan mode and View plan remain separate buttons with separate icons and shortcuts.
+- **Fast session loading** — the JSONL session index is parsed incrementally (append-only reads), and opening a chat hydrates from `get_messages` + local branch state (`sessions:branch-state`) instead of transferring multi-megabyte `get_entries` payloads over RPC.
 - **Git repository inspector** — a full Git modal for the active workspace: branch, HEAD, upstream, ahead/behind, staged / unstaged / untracked / conflicted files with per-file +/- stats, inline unified diff preview (with Staged / Working tree switch), recent commits with full patch view, and a repository tab with root, remotes, branches, tags and stashes. Live refresh while open, branch + dirty count chips in the top bar and composer, plus a graceful “Not a git repository” state. Read-only — Pi Nook never runs mutating git commands.
 - **Keyboard + mouse** — command palette, slash commands, model and reasoning pickers, plan-mode toggle, extension dialogs, native notifications.
 
@@ -135,7 +136,7 @@ electron/
   main.ts          BrowserWindow, IPC, security policy, desktop entry binding
   pi-runtime.ts    embedded vs external Pi runtime resolution + bundled extensions
   pi-rpc.ts        JSONL RPC supervisor (strict LF framing, timeouts, shutdown)
-  sessions.ts      JSONL session index, titles, watcher, trash delete
+  sessions.ts      incremental JSONL session index, local branch state, watcher, trash delete
   memory.ts        validated memory read/write (soul.md protected)
   prefs.ts         ~/.config/pi-nook/prefs.json
   migration.ts     Pi Nook agent bootstrap + Pi → Pi Nook session import
@@ -147,6 +148,7 @@ scripts/
 agent/extensions/  bundled plan, todo, memory, init, project-context + UI modules
 src/
   state/store.ts   session state, RPC reducer, actions
+  lib/context.ts   chars/4 context estimate fallback after compaction
   components/      TitleBar, Sidebar, TopBar, Chat, Composer, Panels (modals), GitPanel, modals
   styles/          Nocturne tokens, core layout and signature scene/polish
 ```

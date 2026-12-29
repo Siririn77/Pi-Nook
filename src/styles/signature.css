@@ -1820,3 +1820,15 @@ kbd,
     display: none;
   }
 }
+
+/* Context meter note + estimated ring */
+.context-usage-note {
+  margin-top: 7px;
+  color: var(--dim);
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
+.context-ring.is-estimated span {
+  color: var(--dim);
+}

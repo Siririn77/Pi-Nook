@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { PiRpc } from "./pi-rpc.ts";
 import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
-import { deleteSession, listSessions, watchSessions } from "./sessions.ts";
+import { deleteSession, getSessionBranchState, listSessions, watchSessions } from "./sessions.ts";
 import { loadPrefs, updatePrefs, type WindowBounds } from "./prefs.ts";
 import { listMemory, readMemory, writeMemory } from "./memory.ts";
 import { ensurePiNookAgentDir, importSessionsFromPi, legacyPiAgentDir, legacyPiSessionRoot, migrationInfo } from "./migration.ts";
@@ -364,6 +364,9 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("sessions:list", () => listSessions(getAgentDir()));
+  ipcMain.handle("sessions:branch-state", (_event, sessionPath: string) =>
+    getSessionBranchState(getAgentDir(), String(sessionPath || "")),
+  );
 
   ipcMain.handle("sessions:delete", async (_event, sessionPath: string) => {
     const key = `session:${path.resolve(sessionPath)}`;

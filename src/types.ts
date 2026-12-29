@@ -269,7 +269,7 @@ export interface SessionStats {
   totalMessages?: number;
   tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
   cost?: number;
-  contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null };
+  contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null; estimated?: boolean };
 }
 
 export interface RpcRecord {
@@ -292,6 +292,7 @@ declare global {
       };
       sessions: {
         list: () => Promise<SessionInfo[]>;
+        branchState: (sessionPath: string) => Promise<{ plan: { active: boolean; plan: string; title: string; updatedAt: number | null }; todo: any[] } | null>;
         delete: (sessionPath: string) => Promise<boolean>;
         onChanged: (callback: () => void) => void;
       };

@@ -297,7 +297,9 @@ export function ContextPanel() {
   }, [messages]);
 
   const usage = stats?.contextUsage;
+  const estimated = Boolean(usage?.estimated);
   const percent = usage?.percent != null ? Math.max(0, Math.min(100, usage.percent)) : 0;
+  const remaining = usage && usage.tokens != null ? Math.max(0, usage.contextWindow - usage.tokens) : null;
   const home = appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
 
   return (
@@ -360,12 +362,18 @@ export function ContextPanel() {
         <div className="context-usage">
           <div className="context-usage-head">
             <span>
-              {usage ? `${formatNumber(usage.tokens ?? 0)} / ${formatNumber(usage.contextWindow)}` : "No usage yet"}
+              {usage
+                ? `${estimated ? "≈ " : ""}${usage.tokens != null ? formatNumber(usage.tokens) : "—"} / ${formatNumber(usage.contextWindow)}`
+                : "No usage yet"}
             </span>
             <span>{usage?.percent != null ? `${usage.percent.toFixed(1)}%` : "—"}</span>
           </div>
           <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${percent}%` }} />
+            <div className="progress-fill" style={{ width: `${percent}%`, opacity: estimated ? 0.78 : 1 }} />
+          </div>
+          <div className="context-usage-note">
+            {estimated ? "Estimated from messages · switches to provider usage after the next response" : "Live provider usage"}
+            {remaining != null ? ` · ${formatNumber(remaining)} tokens left` : ""}
           </div>
         </div>
         <div className="context-stats-grid">

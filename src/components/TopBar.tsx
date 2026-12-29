@@ -24,7 +24,6 @@ export function TopBar() {
   const model = useApp((s) => s.model);
   const setModal = useApp((s) => s.setModal);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
-  const stats = useApp((s) => s.stats);
   const appInfo = useApp((s) => s.appInfo);
   const gitInfo = useApp((s) => s.gitInfo);
 
@@ -78,11 +77,9 @@ export function TopBar() {
           <span className="topbar-git-label">{gitBranch}</span>
           {gitDirty && <span className="topbar-git-count">{gitInfo?.changedCount}</span>}
         </button>
-        {stats?.contextUsage && (
-          <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
-            <ContextRing />
-          </button>
-        )}
+        <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
+          <ContextRing />
+        </button>
         <button className="topbar-quiet topbar-model" onClick={() => setModal({ kind: "model" })} title="Switch model">
           <IconCpu size={14} />
           <span>{model?.id || "No model"}</span>

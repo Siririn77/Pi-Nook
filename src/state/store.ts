@@ -27,6 +27,7 @@ import {
   queueToTexts,
   uiMessageFromRaw,
 } from "../lib/messages";
+import { estimateMessageTokens } from "../lib/context";
 
 type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git";
 
@@ -64,6 +65,7 @@ let rpcEpoch = 0;
 let toastCounter = 1;
 let gitEpoch = 0;
 let gitRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let statsFetchSeq = 0;
 
 async function rpcCommand<T = any>(command: Record<string, unknown>): Promise<T> {
   return await window.piDesktop.rpc.command(command);
@@ -71,6 +73,31 @@ async function rpcCommand<T = any>(command: Record<string, unknown>): Promise<T>
 
 function stripAnsi(value: string): string {
   return value.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+/**
+ * Pi reports `tokens: null` after compaction until the next assistant response,
+ * and a fresh session has no provider usage yet. Attach a clearly marked
+ * chars/4 estimate so the ring and Context panel never sit on a dead dash.
+ */
+function attachContextFallback(stats: SessionStats, messages: UIMessage[], model: ModelInfo | null): SessionStats {
+  const usage = stats.contextUsage;
+  const contextWindow = usage?.contextWindow || model?.contextWindow || 0;
+  if (!contextWindow || contextWindow <= 0) return stats;
+  if (usage && typeof usage.tokens === "number" && Number.isFinite(usage.tokens)) {
+    const percent = typeof usage.percent === "number" ? usage.percent : (usage.tokens / contextWindow) * 100;
+    return { ...stats, contextUsage: { ...usage, contextWindow, percent, estimated: false } };
+  }
+  const tokens = estimateMessageTokens(messages);
+  return {
+    ...stats,
+    contextUsage: {
+      tokens,
+      contextWindow,
+      percent: (tokens / contextWindow) * 100,
+      estimated: true,
+    },
+  };
 }
 
 function normalizePlanState(input: Partial<PlanState> | undefined, previous: PlanState): PlanState {
@@ -123,68 +150,6 @@ function extractToolResultState(messages: UIMessage[], previousPlan: PlanState, 
   return { plan, todo };
 }
 
-function parseBranchState(entries: any[], leafId: string | null | undefined, fallbackPlan: PlanState, fallbackTodo: TodoItem[]) {
-  let plan = fallbackPlan;
-  let todo = fallbackTodo;
-  let name: string | null = null;
-  let model: ModelInfo | null = null;
-  let thinkingLevel: string | null = null;
-
-  const list: any[] = Array.isArray(entries) ? entries : [];
-  const byId = new Map<string, any>();
-  for (const entry of list) if (entry?.id) byId.set(entry.id, entry);
-  let branch: any[] = [];
-  if (leafId && byId.has(leafId)) {
-    let current: any = byId.get(leafId);
-    const guard = new Set<string>();
-    while (current && current.id && !guard.has(current.id)) {
-      guard.add(current.id);
-      branch.push(current);
-      current = current.parentId ? byId.get(current.parentId) : null;
-    }
-    branch.reverse();
-  } else {
-    branch = list;
-  }
-
-  for (const entry of branch) {
-    if (!entry || typeof entry !== "object") continue;
-    if (entry.type === "session_info" && typeof entry.name === "string") {
-      name = entry.name;
-    } else if (entry.type === "custom" && entry.customType === "plan-mode" && entry.data && typeof entry.data === "object") {
-      plan = normalizePlanState(
-        {
-          active: Boolean(entry.data.active),
-          plan: typeof entry.data.plan === "string" ? entry.data.plan : plan.plan,
-          title: typeof entry.data.title === "string" ? entry.data.title : plan.title,
-          updatedAt: typeof entry.data.updatedAt === "number" ? entry.data.updatedAt : plan.updatedAt,
-        },
-        plan,
-      );
-    } else if (entry.type === "message" && entry.message?.role === "toolResult") {
-      const details = entry.message.details;
-      if (entry.message.toolName === "todo" && details?.items && Array.isArray(details.items)) {
-        todo = normalizeTodoItems(details.items);
-      }
-      if (entry.message.toolName === "plan" && typeof details?.plan === "string") {
-        plan = normalizePlanState(
-          {
-            plan: details.plan,
-            title: typeof details.title === "string" ? details.title : plan.title,
-            updatedAt: typeof details.updatedAt === "number" ? details.updatedAt : plan.updatedAt,
-          },
-          plan,
-        );
-      }
-    } else if (entry.type === "model_change") {
-      model = { id: entry.modelId, provider: entry.provider, name: entry.modelId };
-    } else if (entry.type === "thinking_level_change" && typeof entry.thinkingLevel === "string") {
-      thinkingLevel = entry.thinkingLevel;
-    }
-  }
-  return { plan, todo, name, model, thinkingLevel };
-}
-
 export interface QueuedPrompt {
   text: string;
   images?: { type: "image"; data: string; mimeType: string }[];
@@ -192,6 +157,7 @@ export interface QueuedPrompt {
 
 export interface AppState {
   booted: boolean;
+  appReady: boolean;
   appInfo: AppInfo | null;
   prefs: Prefs | null;
   settings: AppSettings;
@@ -285,6 +251,7 @@ let compactionRunSeq = 0;
 
 export const useApp = create<AppState>((set, get) => ({
   booted: false,
+  appReady: false,
   appInfo: null,
   prefs: null,
   settings: loadLocalSettings(),
@@ -346,6 +313,8 @@ export const useApp = create<AppState>((set, get) => ({
       const message = error instanceof Error ? error.message : String(error);
       set({ rpcStatus: "error", rpcError: message });
       get().pushToast(`Startup failed: ${message}`, "error");
+    } finally {
+      set({ appReady: true });
     }
   },
 
@@ -404,7 +373,7 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       await window.piDesktop.rpc.start({ cwd, sessionPath: session.path ?? null });
       if (epoch !== rpcEpoch) return;
-      await hydrateFromRpc(set, get, epoch);
+      await hydrateFromRpc(set, get, epoch, session.path ?? null);
       if (epoch !== rpcEpoch) return;
       set({ rpcStatus: "ready" });
       void get().refreshGit(true);
@@ -497,6 +466,7 @@ export const useApp = create<AppState>((set, get) => ({
         ...(state?.thinkingLevel ? { thinkingLevel: state.thinkingLevel } : {}),
         ...(levels?.levels ? { availableThinking: levels.levels } : {}),
       });
+      void get().refreshStats();
       get().pushToast(`Model: ${model?.provider ? `${model.provider}/` : ""}${model?.id || modelId}`, "info");
     } catch (error) {
       get().pushToast(`Model switch failed: ${error instanceof Error ? error.message : String(error)}`, "error");
@@ -662,9 +632,12 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   refreshStats: async () => {
+    const epoch = rpcEpoch;
+    const seq = ++statsFetchSeq;
     try {
       const stats = await rpcCommand<SessionStats>({ type: "get_session_stats" });
-      set({ stats });
+      if (epoch !== rpcEpoch || seq !== statsFetchSeq) return;
+      set({ stats: attachContextFallback(stats, get().messages, get().model) });
     } catch {
       // stats are optional
     }
@@ -879,6 +852,7 @@ export const useApp = create<AppState>((set, get) => ({
             messages.push(next);
           }
           set({ messages });
+          void get().refreshStats();
           return;
         }
         if (raw.role === "toolResult") {
@@ -900,6 +874,7 @@ export const useApp = create<AppState>((set, get) => ({
             );
           }
           set({ messages: nextMessages, planState: plan, todoItems: todo });
+          void get().refreshStats();
           return;
         }
         if (raw.role === "user") {
@@ -913,11 +888,13 @@ export const useApp = create<AppState>((set, get) => ({
             messages.push(uiMessageFromRaw(raw, "user"));
             set({ messages });
           }
+          void get().refreshStats();
           return;
         }
         const next = uiMessageFromRaw(raw, "msg");
         next.content = raw.content;
         set({ messages: [...messages, next] });
+        void get().refreshStats();
         return;
       }
       case "tool_execution_start": {
@@ -999,6 +976,7 @@ export const useApp = create<AppState>((set, get) => ({
           planState: plan,
           todoItems: todo,
         });
+        void get().refreshStats();
         if (["edit", "write", "bash"].includes(toolName)) {
           if (gitRefreshTimer) clearTimeout(gitRefreshTimer);
           gitRefreshTimer = setTimeout(() => {
@@ -1079,9 +1057,11 @@ export const useApp = create<AppState>((set, get) => ({
         if (record.aborted) get().pushToast("Compaction aborted", "warning");
         else if (record.errorMessage) get().pushToast(compactionErrorText(String(record.errorMessage)), "error");
         else get().pushToast("Context compacted", "info");
-        void get().refreshStats();
-        void get().refreshMessages();
-        void get().flushQueuedPrompts();
+        void (async () => {
+          await get().refreshMessages();
+          await get().refreshStats();
+          await get().flushQueuedPrompts();
+        })();
         return;
       }
       case "auto_retry_start": {
@@ -1176,14 +1156,14 @@ export const useApp = create<AppState>((set, get) => ({
   appendRpcLog: (line) => set((state) => ({ rpcLog: [...state.rpcLog, line].slice(-100) })),
 
   refreshBranchState: async () => {
+    const sessionPath = get().activeSessionPath;
+    if (!sessionPath) return;
     try {
-      const data = await rpcCommand<{ entries: any[]; leafId?: string | null }>({ type: "get_entries" });
-      const prevPlan = get().planState;
-      const prevTodo = get().todoItems;
-      const { plan, todo } = parseBranchState(data?.entries || [], data?.leafId, prevPlan, prevTodo);
+      const data = await window.piDesktop.sessions.branchState(sessionPath);
+      if (!data) return;
       set({
-        planState: plan,
-        todoItems: todo,
+        planState: normalizePlanState(data.plan, get().planState),
+        todoItems: normalizeTodoItems(data.todo),
       });
     } catch {
       // ignore
@@ -1199,7 +1179,9 @@ export const useApp = create<AppState>((set, get) => ({
         return msg;
       });
       const { plan, todo } = extractToolResultState(messages, get().planState, get().todoItems);
-      set({ messages, planState: plan, todoItems: todo });
+      const current = get();
+      const stats = current.stats ? attachContextFallback(current.stats, messages, current.model) : current.stats;
+      set({ messages, planState: plan, todoItems: todo, stats });
     } catch {
       // ignore
     }
@@ -1223,6 +1205,7 @@ async function hydrateFromRpc(
   set: (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
   get: () => AppState,
   epoch: number,
+  sessionPathHint?: string | null,
 ) {
   const safe = async <T>(command: Record<string, unknown>, fallback: T): Promise<T> => {
     try {
@@ -1231,10 +1214,9 @@ async function hydrateFromRpc(
       return fallback;
     }
   };
-  const [stateData, messagesData, entriesData, modelsData, levelsData, commandsData, statsData] = await Promise.all([
+  const [stateData, messagesData, modelsData, levelsData, commandsData, statsData] = await Promise.all([
     safe<any>({ type: "get_state" }, {}),
     safe<{ messages?: any[] }>({ type: "get_messages" }, { messages: [] }),
-    safe<{ entries?: any[]; leafId?: string | null }>({ type: "get_entries" }, { entries: [], leafId: null }),
     safe<{ models?: ModelInfo[] }>({ type: "get_available_models" }, { models: [] }),
     safe<{ levels?: string[] }>({ type: "get_available_thinking_levels" }, { levels: ["off"] }),
     safe<{ commands?: RpcCommandItem[] }>({ type: "get_commands" }, { commands: [] }),
@@ -1248,10 +1230,29 @@ async function hydrateFromRpc(
     return msg;
   });
 
-  const branchState = parseBranchState(entriesData?.entries || [], entriesData?.leafId, EMPTY_PLAN, []);
-  const fromMessages = extractToolResultState(messages, branchState.plan, branchState.todo);
+  const candidatePath =
+    typeof stateData?.sessionFile === "string" && stateData.sessionFile
+      ? stateData.sessionFile
+      : sessionPathHint || null;
+  // Reconstruct plan/todo state locally instead of calling get_entries: on long
+  // sessions that RPC response is tens of megabytes (5+ seconds) and blocks
+  // the RPC pipe, delaying every chat open. Local JSONL parsing is ~100x faster.
+  let branchPlan = EMPTY_PLAN;
+  let branchTodo: TodoItem[] = [];
+  if (candidatePath) {
+    try {
+      const branch = await window.piDesktop.sessions.branchState(candidatePath);
+      if (branch) {
+        branchPlan = normalizePlanState(branch.plan, EMPTY_PLAN);
+        branchTodo = normalizeTodoItems(branch.todo);
+      }
+    } catch {
+      // branch state is best-effort
+    }
+  }
+  if (epoch !== rpcEpoch) return;
+  const fromMessages = extractToolResultState(messages, branchPlan, branchTodo);
 
-  const candidatePath = typeof stateData?.sessionFile === "string" ? stateData.sessionFile : null;
   const activePath =
     candidatePath && (get().sessions.some((s) => s.path === candidatePath) || (messagesData?.messages?.length || 0) > 0)
       ? candidatePath
@@ -1259,13 +1260,13 @@ async function hydrateFromRpc(
   const sessionName =
     typeof stateData?.sessionName === "string" && stateData.sessionName.trim()
       ? stateData.sessionName.trim()
-      : branchState.name || get().sessionName;
+      : get().sessionName;
   const sessionId = typeof stateData?.sessionId === "string" ? stateData.sessionId : get().activeSessionId;
-  const model = stateData?.model || branchState.model || get().model;
+  const model = stateData?.model || get().model;
   const thinkingLevel =
     typeof stateData?.thinkingLevel === "string"
       ? stateData.thinkingLevel
-      : branchState.thinkingLevel || get().thinkingLevel;
+      : get().thinkingLevel;
 
   set({
     activeSessionPath: activePath ?? null,
@@ -1277,7 +1278,7 @@ async function hydrateFromRpc(
     availableModels: modelsData?.models || [],
     availableThinking: levelsData?.levels?.length ? levelsData.levels : ["off"],
     commands: commandsData?.commands || [],
-    stats: statsData || null,
+    stats: statsData ? attachContextFallback(statsData, messages, model ?? null) : null,
     messages,
     planState: fromMessages.plan,
     todoItems: fromMessages.todo,
@@ -1331,7 +1332,7 @@ async function syncSessionAfterBranchCommand(
         return;
       }
     }
-    await hydrateFromRpc(set, get, ++rpcEpoch);
+    await hydrateFromRpc(set, get, ++rpcEpoch, path);
   } catch (error) {
     get().pushToast(`Session sync failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
   }

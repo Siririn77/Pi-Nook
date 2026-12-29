@@ -17,6 +17,7 @@ const api = {
   },
   sessions: {
     list: () => ipcRenderer.invoke("sessions:list"),
+    branchState: (sessionPath: string) => ipcRenderer.invoke("sessions:branch-state", sessionPath),
     delete: (sessionPath: string) => ipcRenderer.invoke("sessions:delete", sessionPath),
     onChanged: (callback: () => void) => {
       ipcRenderer.on("sessions:changed", () => callback());
