@@ -14,7 +14,28 @@ export interface AppInfo {
   piProviderBundled?: boolean;
   agentDir: string;
   sessionRoot: string;
+  homeDir?: string;
+  legacyAgentDir?: string;
+  legacySessionRoot?: string;
   userData: string;
+}
+
+export interface MigrationResult {
+  source: string;
+  destination: string;
+  copied: number;
+  skipped: number;
+  total: number;
+}
+
+export interface MigrationInfo {
+  legacyAgentDir: string;
+  legacySessionRoot: string;
+  nookAgentDir: string;
+  nookSessionRoot: string;
+  legacyAvailable: boolean;
+  legacySessionCount: number;
+  nookSessionCount: number;
 }
 
 export interface SessionInfo {
@@ -177,6 +198,7 @@ declare global {
         start: (options: { cwd: string; sessionPath?: string | null }) => Promise<any>;
         command: (command: Record<string, unknown>) => Promise<any>;
         extensionResponse: (record: Record<string, unknown>) => Promise<void>;
+        rekey: (sessionPath: string) => Promise<boolean>;
         stop: () => Promise<boolean>;
         onRecord: (callback: (record: RpcRecord) => void) => void;
         onExit: (callback: (info: any) => void) => void;
@@ -193,6 +215,13 @@ declare global {
         list: () => Promise<MemoryFileInfo[]>;
         read: (name: string) => Promise<{ name: string; content: string; core: boolean; kind: "memory" | "agents" }>;
         write: (name: string, content: string) => Promise<MemoryFileInfo>;
+      };
+      migration: {
+        info: () => Promise<MigrationInfo>;
+        importSessions: () => Promise<MigrationResult>;
+      };
+      app: {
+        relaunch: () => Promise<boolean>;
       };
       prefs: {
         get: () => Promise<Prefs>;

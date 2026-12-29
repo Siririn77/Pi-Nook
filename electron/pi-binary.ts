@@ -7,12 +7,23 @@ export interface PathPrefs {
   agentDir?: string;
 }
 
+export function piNookConfigDir(): string {
+  const base = process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config");
+  return path.join(base, "pi-nook");
+}
+
+export function defaultPiNookAgentDir(): string {
+  return path.join(piNookConfigDir(), "agent");
+}
+
 export function resolveAgentDir(prefs?: PathPrefs): string {
-  return process.env.PI_CODING_AGENT_DIR || prefs?.agentDir || path.join(homedir(), ".pi", "agent");
+  // Pi Nook keeps its own agent directory; legacy Pi paths (PI_CODING_AGENT_DIR / ~/.pi/agent)
+  // are used only as an explicit migration source.
+  return process.env.PI_NOOK_AGENT_DIR || prefs?.agentDir || defaultPiNookAgentDir();
 }
 
 export function resolveSessionRoot(agentDir: string): string {
-  if (process.env.PI_CODING_AGENT_SESSION_DIR) return process.env.PI_CODING_AGENT_SESSION_DIR;
+  if (process.env.PI_NOOK_SESSION_DIR) return process.env.PI_NOOK_SESSION_DIR;
   const settingsFile = path.join(agentDir, "settings.json");
   try {
     if (existsSync(settingsFile)) {

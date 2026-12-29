@@ -36,11 +36,12 @@ export function Sidebar() {
   const cloneSession = useApp((s) => s.cloneSession);
   const exportSessionHtml = useApp((s) => s.exportSessionHtml);
   const setModal = useApp((s) => s.setModal);
-  const setRightRailTab = useApp((s) => s.setRightRailTab);
   const busy = useApp((s) => s.busy);
   const appInfo = useApp((s) => s.appInfo);
   const prefs = useApp((s) => s.prefs);
   const rpcStatus = useApp((s) => s.rpcStatus);
+  const importPiSessions = useApp((s) => s.importPiSessions);
+  const [importingSessions, setImportingSessions] = useState(false);
 
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [workspaceMenu, setWorkspaceMenu] = useState(false);
@@ -120,7 +121,7 @@ export function Sidebar() {
           </span>
           <span className="workspace-card-text">
             <span className="workspace-card-name">{basenameOf(cwd)}</span>
-            <span className="workspace-card-path">{homeShorten(cwd, appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, ""))}</span>
+            <span className="workspace-card-path">{homeShorten(cwd, appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, ""))}</span>
           </span>
           <IconChevronDown size={14} className={workspaceMenu ? "rotated" : ""} />
         </button>
@@ -165,7 +166,23 @@ export function Sidebar() {
       <div className="sidebar-list">
         {!filtered.length && (
           <div className="sidebar-empty">
-            {search ? "No chats match your search." : "No chats yet. Start a conversation."}
+            {search ? (
+              "No chats match your search."
+            ) : (
+              <>
+                <span>No chats yet. Start a conversation.</span>
+                <button
+                  className="btn btn-ghost btn-small sidebar-import-btn"
+                  disabled={importingSessions}
+                  onClick={() => {
+                    setImportingSessions(true);
+                    void importPiSessions().finally(() => setImportingSessions(false));
+                  }}
+                >
+                  <IconDownload size={14} /> {importingSessions ? "Importing…" : "Import sessions from Pi"}
+                </button>
+              </>
+            )}
           </div>
         )}
         {groups.map((group) => (
@@ -264,7 +281,7 @@ export function Sidebar() {
         <button
           className="sidebar-bottom-btn"
           onClick={() => {
-            setRightRailTab("memory");
+            setModal({ kind: "memory" });
           }}
         >
           <IconBrain size={16} />

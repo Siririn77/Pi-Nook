@@ -6,6 +6,7 @@ const api = {
     start: (options: { cwd: string; sessionPath?: string | null }) => ipcRenderer.invoke("rpc:start", options),
     command: (command: Record<string, unknown>) => ipcRenderer.invoke("rpc:command", command),
     extensionResponse: (record: Record<string, unknown>) => ipcRenderer.invoke("rpc:extension-response", record),
+    rekey: (sessionPath: string) => ipcRenderer.invoke("rpc:rekey", sessionPath),
     stop: () => ipcRenderer.invoke("rpc:stop"),
     onRecord: (callback: (record: any) => void) => {
       ipcRenderer.on("rpc:record", (_event, record) => callback(record));
@@ -28,6 +29,13 @@ const api = {
     list: () => ipcRenderer.invoke("memory:list"),
     read: (name: string) => ipcRenderer.invoke("memory:read", name),
     write: (name: string, content: string) => ipcRenderer.invoke("memory:write", { name, content }),
+  },
+  migration: {
+    info: () => ipcRenderer.invoke("migration:info"),
+    importSessions: () => ipcRenderer.invoke("migration:import-sessions"),
+  },
+  app: {
+    relaunch: () => ipcRenderer.invoke("app:relaunch"),
   },
   prefs: {
     get: () => ipcRenderer.invoke("prefs:get"),

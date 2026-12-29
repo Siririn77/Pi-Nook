@@ -1,5 +1,5 @@
 import React from "react";
-import { IconX, IconMinus, IconArrowsMaximize, IconCircleFilled } from "@tabler/icons-react";
+import { IconX, IconMinus, IconArrowsMaximize, IconCircleFilled, IconRefresh } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
 import { basenameOf } from "../lib/format";
@@ -11,6 +11,7 @@ export function TitleBar() {
   const cwd = useApp((s) => s.cwd);
   const model = useApp((s) => s.model);
   const thinkingLevel = useApp((s) => s.thinkingLevel);
+  const reloadApp = useApp((s) => s.reloadApp);
 
   const statusLabel =
     rpcStatus === "error" || rpcStatus === "exited"
@@ -41,6 +42,9 @@ export function TitleBar() {
         </span>
       </div>
       <div className="window-controls">
+        <button className="window-btn" onClick={() => void reloadApp()} aria-label="Reload app" title="Reload app (F5 / Ctrl+Shift+R)">
+          <IconRefresh size={14} />
+        </button>
         <button className="window-btn" onClick={() => void window.piDesktop.window.minimize()} aria-label="Minimize" title="Minimize">
           <IconMinus size={15} />
         </button>

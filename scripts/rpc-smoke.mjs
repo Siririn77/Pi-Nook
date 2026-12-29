@@ -20,7 +20,7 @@ if (!existsSync(entry)) {
 const args = [entry, "--no-session"];
 const cleanSmoke = process.env.PI_NOOK_SMOKE_CLEAN === "1";
 if (cleanSmoke) {
-  for (const ext of ["plan.ts", "todo.ts", "memory.ts"]) {
+  for (const ext of ["plan.ts", "todo.ts", "memory.ts", "init.ts", "project-context.ts"]) {
     args.push("--extension", path.join(root, "agent", "extensions", ext));
   }
   args.push("--extension", path.join(root, "vendor", "packages", "pi-ollama-cloud"));
@@ -104,7 +104,7 @@ async function main() {
   assert(Array.isArray(levels.levels) && levels.levels.length > 0, `thinking levels: ${levels.levels.join(",")}`);
   const cmds = await command({ type: "get_commands" });
   const names = (cmds.commands || []).map((c) => c.name);
-  assert(names.includes("plan") && names.includes("todo") && names.includes("memory"), "extension commands loaded");
+  assert(names.includes("plan") && names.includes("todo") && names.includes("memory") && names.includes("init"), "extension commands loaded");
   if (cleanSmoke) {
     assert(names.some((n) => n.includes("ollama")), "bundled pi-ollama-cloud provider loaded");
   }

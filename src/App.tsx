@@ -6,15 +6,15 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { MessageList } from "./components/chat/MessageList";
 import { Composer } from "./components/Composer";
-import { RightRail } from "./components/RightRail";
 import { ModalHost } from "./components/ModalHost";
 import { ExtensionDialogHost } from "./components/ExtensionDialogHost";
 import { Toasts } from "./components/Toasts";
 
+const PANEL_KEYS = ["plan", "todo", "memory", "context"] as const;
+
 export default function App() {
   const booted = useApp((s) => s.boot);
   const sidebarOpen = useApp((s) => s.sidebarOpen);
-  const rightRailOpen = useApp((s) => s.rightRailOpen);
   const settings = useApp((s) => s.settings);
   const rpcStatus = useApp((s) => s.rpcStatus);
   const rpcError = useApp((s) => s.rpcError);
@@ -33,21 +33,43 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const mod = event.ctrlKey || event.metaKey;
       const state = useApp.getState();
-      if (!mod) {
-        if (event.key === "Escape" && !state.modal && state.dialogs.length === 0) {
-          const target = event.target as HTMLElement | null;
-          const inField = target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT");
-          if (!inField && state.busy) {
-            event.preventDefault();
-            void state.stopAgent();
-          }
+      const mod = event.ctrlKey || event.metaKey;
+      const target = event.target as HTMLElement | null;
+      const inField = target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable);
+
+      if (event.key === "Escape") {
+        if (!state.modal && state.dialogs.length === 0 && !inField && state.busy) {
+          event.preventDefault();
+          void state.stopAgent();
         }
         return;
       }
+      if (!mod) {
+        if (event.key === "F1") {
+          event.preventDefault();
+          state.setModal({ kind: "command" });
+        } else if (event.key === "F2") {
+          event.preventDefault();
+          state.setModal({ kind: "todo" });
+        } else if (event.key === "F3") {
+          event.preventDefault();
+          if (!event.repeat) void state.togglePlanMode();
+        } else if (event.key === "F4") {
+          event.preventDefault();
+          state.setModal({ kind: "plan" });
+        } else if (event.key === "F5") {
+          event.preventDefault();
+          if (!event.repeat) void state.reloadApp();
+        }
+        return;
+      }
+
       const key = event.key.toLowerCase();
-      if (key === "n") {
+      if (key === "r" && event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) void state.reloadApp();
+      } else if (key === "n") {
         event.preventDefault();
         void state.newChat(state.cwd);
       } else if (key === "b") {
@@ -56,23 +78,17 @@ export default function App() {
       } else if (key === "k") {
         event.preventDefault();
         state.setModal({ kind: "command" });
-      } else if (key === "p" && event.shiftKey) {
-        event.preventDefault();
-        state.setRightRailOpen(!state.rightRailOpen);
       } else if (key === ",") {
         event.preventDefault();
         state.setModal({ kind: "settings" });
       } else if (["1", "2", "3", "4"].includes(key) && !event.shiftKey && !event.altKey) {
-        const tabs = ["plan", "todo", "memory", "context"] as const;
-        const tab = tabs[Number(key) - 1];
-        if (tab) {
-          event.preventDefault();
-          state.setRightRailTab(tab);
-        }
+        event.preventDefault();
+        const tab = PANEL_KEYS[Number(key) - 1];
+        if (tab) state.setModal({ kind: tab });
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
   const hasError = rpcStatus === "error" || rpcStatus === "exited";
@@ -102,7 +118,6 @@ export default function App() {
           <MessageList />
           <Composer />
         </main>
-        {rightRailOpen && <RightRail />}
       </div>
       <ModalHost />
       <ExtensionDialogHost />

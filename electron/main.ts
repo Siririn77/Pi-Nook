@@ -9,6 +9,7 @@ import {
   session,
 } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PiRpc } from "./pi-rpc.ts";
@@ -17,6 +18,7 @@ import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, listSessions, watchSessions } from "./sessions.ts";
 import { loadPrefs, updatePrefs, type WindowBounds } from "./prefs.ts";
 import { listMemory, readMemory, writeMemory } from "./memory.ts";
+import { ensurePiNookAgentDir, importSessionsFromPi, legacyPiAgentDir, legacyPiSessionRoot, migrationInfo } from "./migration.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,6 +26,9 @@ const projectRoot = path.resolve(__dirname, "..");
 
 let mainWindow: BrowserWindow | null = null;
 let rpc: PiRpc | null = null;
+let activeRpcKey: string | null = null;
+const rpcPool = new Map<string, { rpc: PiRpc; lastUsed: number; busy: boolean }>();
+const MAX_RPC_PROCESSES = 6;
 let stopWatching: (() => void) | null = null;
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let quitting = false;
@@ -73,6 +78,22 @@ function getPiRuntime(prefs = loadPrefs(), agentDir = getAgentDir(), cwd = prefs
 function sendToRenderer(channel: string, payload?: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function rpcKeyFor(sessionPath: string | null, cwd: string): string {
+  return sessionPath ? `session:${path.resolve(sessionPath)}` : `new:${path.resolve(cwd)}`;
+}
+
+function evictIdleRpc(): void {
+  if (rpcPool.size <= MAX_RPC_PROCESSES) return;
+  const candidates = [...rpcPool.entries()]
+    .filter(([, entry]) => entry.rpc !== rpc && !entry.busy)
+    .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+  for (const [key, entry] of candidates) {
+    if (rpcPool.size <= MAX_RPC_PROCESSES) break;
+    rpcPool.delete(key);
+    void entry.rpc.stop();
   }
 }
 
@@ -189,6 +210,9 @@ function registerIpc(): void {
       piProviderBundled: Boolean(runtime?.providerBundled),
       agentDir,
       sessionRoot: resolveSessionRoot(agentDir),
+      homeDir: homedir(),
+      legacyAgentDir: legacyPiAgentDir(),
+      legacySessionRoot: legacyPiSessionRoot(),
       userData: app.getPath("userData"),
     };
   });
@@ -203,30 +227,45 @@ function registerIpc(): void {
     if (sessionPath && !existsSync(sessionPath)) sessionPath = null;
 
     const runtime = getPiRuntime(prefs, agentDir, cwd);
+    const key = rpcKeyFor(sessionPath, cwd);
+    let reused = false;
 
-    if (rpc) {
-      const old = rpc;
-      rpc = null;
-      await old.stop();
+    const existing = rpcPool.get(key);
+    if (existing && existing.rpc.isRunning) {
+      reused = true;
+      existing.lastUsed = Date.now();
+      rpc = existing.rpc;
+      activeRpcKey = key;
+    } else {
+      if (existing) rpcPool.delete(key);
+      const instance = new PiRpc();
+      const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false };
+      rpc = instance;
+      activeRpcKey = key;
+      rpcPool.set(key, poolEntry);
+      instance.on("record", (record: any) => {
+        if (record?.type === "agent_start") poolEntry.busy = true;
+        else if (record?.type === "agent_end" || record?.type === "agent_settled") poolEntry.busy = false;
+        if (rpc === instance) sendToRenderer("rpc:record", record);
+      });
+      instance.on("exit", (info: any) => {
+        if (rpcPool.get(key)?.rpc === instance) rpcPool.delete(key);
+        if (rpc === instance) {
+          rpc = null;
+          activeRpcKey = null;
+          sendToRenderer("rpc:exit", info);
+        }
+      });
+      const args = [...runtime.baseArgs];
+      if (sessionPath) args.push("--session", sessionPath);
+      await instance.start({
+        executable: runtime.executable,
+        args,
+        env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir },
+        cwd,
+      });
+      evictIdleRpc();
     }
-
-    const instance = new PiRpc();
-    rpc = instance;
-    instance.on("record", (record: any) => {
-      if (rpc === instance) sendToRenderer("rpc:record", record);
-    });
-    instance.on("exit", (info: any) => {
-      if (rpc === instance) rpc = null;
-      sendToRenderer("rpc:exit", info);
-    });
-    const args = [...runtime.baseArgs];
-    if (sessionPath) args.push("--session", sessionPath);
-    await instance.start({
-      executable: runtime.executable,
-      args,
-      env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir },
-      cwd,
-    });
     if (sessionPath) {
       updatePrefs({ lastSessionPath: sessionPath, lastWorkspace: cwd });
       const current = loadPrefs();
@@ -240,7 +279,7 @@ function registerIpc(): void {
     }
     // Ensure session directory exists so watchers can observe new sessions.
     mkdirSync(resolveSessionRoot(agentDir), { recursive: true });
-    return { cwd, sessionPath, binary: runtime.entry, runtime: runtime.kind, piVersion: runtime.version };
+    return { cwd, sessionPath, binary: runtime.entry, runtime: runtime.kind, piVersion: runtime.version, reused };
   });
 
   const ALLOWED_COMMANDS = new Set([
@@ -293,9 +332,32 @@ function registerIpc(): void {
     rpc.writeRaw(record);
   });
 
+  ipcMain.handle("rpc:rekey", async (_event, sessionPath: string) => {
+    if (!rpc || typeof sessionPath !== "string" || !sessionPath.trim()) return false;
+    const nextKey = `session:${path.resolve(sessionPath)}`;
+    if (activeRpcKey === nextKey) return true;
+    const entry = activeRpcKey ? rpcPool.get(activeRpcKey) : undefined;
+    if (activeRpcKey) rpcPool.delete(activeRpcKey);
+    if (entry) {
+      entry.lastUsed = Date.now();
+      const existing = rpcPool.get(nextKey);
+      if (existing && existing.rpc !== entry.rpc && existing.rpc.isRunning) {
+        // Another process already serves this session file; keep the existing one in the pool.
+        rpcPool.set(nextKey, existing);
+      } else {
+        rpcPool.set(nextKey, entry);
+      }
+    }
+    activeRpcKey = nextKey;
+    return true;
+  });
+
   ipcMain.handle("rpc:stop", async () => {
     const old = rpc;
+    const key = activeRpcKey;
     rpc = null;
+    activeRpcKey = null;
+    if (key) rpcPool.delete(key);
     if (old) await old.stop();
     return true;
   });
@@ -303,6 +365,16 @@ function registerIpc(): void {
   ipcMain.handle("sessions:list", () => listSessions(getAgentDir()));
 
   ipcMain.handle("sessions:delete", async (_event, sessionPath: string) => {
+    const key = `session:${path.resolve(sessionPath)}`;
+    const entry = rpcPool.get(key);
+    if (entry) {
+      rpcPool.delete(key);
+      if (rpc === entry.rpc) {
+        rpc = null;
+        activeRpcKey = null;
+      }
+      await entry.rpc.stop();
+    }
     await deleteSession(getAgentDir(), sessionPath);
     sendToRenderer("sessions:changed");
     return true;
@@ -323,6 +395,21 @@ function registerIpc(): void {
   ipcMain.handle("memory:write", (_event, payload: { name: string; content: string }) =>
     writeMemory(getAgentDir(), String(payload?.name), String(payload?.content ?? "")),
   );
+
+  ipcMain.handle("migration:info", () => migrationInfo(getAgentDir()));
+  ipcMain.handle("migration:import-sessions", async () => {
+    const result = importSessionsFromPi(getAgentDir());
+    sendToRenderer("sessions:changed");
+    return result;
+  });
+
+  ipcMain.handle("app:relaunch", () => {
+    setTimeout(() => {
+      app.relaunch();
+      app.quit();
+    }, 40);
+    return true;
+  });
 
   ipcMain.handle("prefs:get", () => loadPrefs());
   ipcMain.handle("prefs:update", (_event, patch: Record<string, unknown>) => updatePrefs(patch));
@@ -368,6 +455,14 @@ app.whenReady().then(() => {
   const prefs = loadPrefs();
   const agentDir = getAgentDir();
   void prefs;
+  try {
+    const seed = ensurePiNookAgentDir(agentDir);
+    if (!seed.created || seed.seeded.length) {
+      process.stderr.write(`[pi-nook] agent dir ${agentDir}${seed.seeded.length ? ` (seeded: ${seed.seeded.join(", ")})` : ""}\n`);
+    }
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to prepare agent dir: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   registerIpc();
   createWindow();
   try {
@@ -389,7 +484,12 @@ app.on("before-quit", () => {
   }
   const old = rpc;
   rpc = null;
-  if (old) void old.stop();
+  activeRpcKey = null;
+  const all = new Set<PiRpc>();
+  if (old) all.add(old);
+  for (const entry of rpcPool.values()) all.add(entry.rpc);
+  rpcPool.clear();
+  for (const instance of all) void instance.stop();
 });
 
 app.on("window-all-closed", () => {

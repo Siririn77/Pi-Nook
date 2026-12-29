@@ -1040,7 +1040,7 @@ export default function planExtension(pi: ExtensionAPI) {
 	pi.registerCommand("plan", {
 		description: "Plan mode: research only; F3 — toggle; F4 — plan menu; Ctrl+Alt+O — exit",
 		getArgumentCompletions: (prefix: string) => {
-			const items = ["view", "off", "status", "clear"]
+			const items = ["view", "on", "off", "status", "clear"]
 				.filter((value) => value.startsWith(prefix.toLowerCase()))
 				.map((value) => ({ value, label: value }));
 			return items.length > 0 ? items : null;
@@ -1064,6 +1064,11 @@ export default function planExtension(pi: ExtensionAPI) {
 					return;
 				}
 				disablePlanMode(ctx);
+				return;
+			}
+
+			if (lower === "on" || lower === "enable" || lower === "start") {
+				if (!planActive) enablePlanMode(ctx);
 				return;
 			}
 

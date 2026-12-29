@@ -11,7 +11,7 @@ import { contentImages, contentTextBlocks, contentToText } from "../../lib/messa
 import { LogoMark } from "../LogoMark";
 import { Markdown } from "./Markdown";
 import { ThinkingBlock } from "./ThinkingBlock";
-import { ToolCard } from "./ToolCard";
+import { TodoGroupCard, ToolCard } from "./ToolCard";
 
 interface MessageItemProps {
   message: UIMessage;
@@ -77,6 +77,57 @@ function AssistantMessage({
     (Boolean(message.errorMessage) && message.stopReason !== "aborted" && message.stopReason !== "length");
   const finalText = contentTextBlocks(message.content);
   const hasVisibleBlocks = blocks.length > 0;
+  const renderedBlocks: React.ReactNode[] = [];
+  for (let idx = 0; idx < blocks.length; idx++) {
+    const block = blocks[idx];
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "thinking") {
+      renderedBlocks.push(<ThinkingBlock key={idx} thinking={String(block.thinking || "")} streaming={message.streaming} />);
+      continue;
+    }
+    if (block.type === "text") {
+      renderedBlocks.push(<Markdown key={idx}>{String(block.text || "")}</Markdown>);
+      continue;
+    }
+    if (block.type === "toolCall") {
+      const toolName = String(block.name || toolExec[String(block.id || "")]?.name || "");
+      if (toolName === "todo") {
+        const group: any[] = [block];
+        let next = idx + 1;
+        while (next < blocks.length) {
+          const candidate = blocks[next];
+          if (!candidate || typeof candidate !== "object" || candidate.type !== "toolCall") break;
+          const candidateName = String(candidate.name || toolExec[String(candidate.id || "")]?.name || "");
+          if (candidateName !== "todo") break;
+          group.push(candidate);
+          next++;
+        }
+        if (group.length > 1) {
+          renderedBlocks.push(
+            <TodoGroupCard
+              key={`todo-group-${block.id || idx}`}
+              blocks={group}
+              message={message}
+              toolResults={toolResults}
+              toolExec={toolExec}
+            />,
+          );
+          idx = next - 1;
+          continue;
+        }
+      }
+      renderedBlocks.push(
+        <ToolCard
+          key={block.id || idx}
+          block={block}
+          message={message}
+          toolResult={toolResults[block.id]}
+          execution={toolExec[block.id]}
+          onOpenPlan={onOpenPlan}
+        />,
+      );
+    }
+  }
 
   return (
     <div className={`message-row message-assistant ${isError ? "is-error" : ""}`}>
@@ -87,28 +138,7 @@ function AssistantMessage({
         {message.thinkingLevel && <span className="assistant-thinking">{message.thinkingLevel}</span>}
       </div>
       <div className="assistant-body">
-        {blocks.map((block, idx) => {
-          if (!block || typeof block !== "object") return null;
-          if (block.type === "thinking") {
-            return <ThinkingBlock key={idx} thinking={String(block.thinking || "")} streaming={message.streaming} />;
-          }
-          if (block.type === "text") {
-            return <Markdown key={idx}>{String(block.text || "")}</Markdown>;
-          }
-          if (block.type === "toolCall") {
-            return (
-              <ToolCard
-                key={block.id || idx}
-                block={block}
-                message={message}
-                toolResult={toolResults[block.id]}
-                execution={toolExec[block.id]}
-                onOpenPlan={onOpenPlan}
-              />
-            );
-          }
-          return null;
-        })}
+        {renderedBlocks}
         {message.streaming && !hasVisibleBlocks && (
           <div className="assistant-typing">
             <IconLoader2 size={14} className="spin" />

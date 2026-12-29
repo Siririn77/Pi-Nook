@@ -1,0 +1,100 @@
+# AGENTS.md — Pi Nook
+
+Desktop-клиент Pi (Electron 45 + Vite + React 19 + TS + Zustand + Tabler). Общается с встроенным Pi Agent 1.12.0 по JSONL RPC через stdio. UI на английском, ответы ассистента — на русском. Тема одна: тёмная Nocturne.
+
+## Команды
+
+```bash
+npm install
+npm run build       # prebuild: vendor:pi → vite build (renderer) + esbuild (electron)
+npm run dev         # vite dev server + Electron (сам запускает vendor:pi), --no-sandbox
+npm run typecheck   # tsc --noEmit
+npm run smoke:rpc   # smoke-тест embedded RPC (Electron как Node); PI_NOOK_SMOKE_CLEAN=1 — без ~/.pi конфига
+npm start           # запуск собранного приложения (electron . --no-sandbox)
+npm run dist        # build → electron-builder AppImage в release/
+./scripts/install-linux.sh  # launcher, desktop entry, иконки hicolor
+```
+
+- `vendor/` генерируется (`scripts/vendor-pi.mjs`) и в git не входит: не редактировать руками, после обновлений зависимостей — `npm run vendor:pi`.
+- Порядок правок: сначала `npm run build`, и только отдельным шагом запускать приложение/тесты — иначе подхватится старый `dist`/`dist-electron`.
+- Electron на Ubuntu требует `--no-sandbox` в argv (уже в `npm start`, `dev.mjs`, лаунчере). При тестах Electron/CDP запускать detached и убивать группу процессов, иначе остаётся single-instance lock.
+
+## Архитектура
+
+```
+electron/           main process (esbuild → dist-electron/main.mjs ESM, preload.cjs CJS)
+  main.ts           BrowserWindow, IPC, allowlist RPC-команд, security policy, single-instance
+  pi-runtime.ts     выбор embedded/external runtime, бандл-расширения и провайдер
+  pi-rpc.ts         супервизор JSONL RPC (LF-фрейминг, id/timeout, stop epoch, stderr tail)
+  sessions.ts       индекс JSONL-сессий, watcher, удаление в корзину
+  memory.ts         чтение/запись memory с валидацией (soul.md/AGENTS.md защищены)
+  prefs.ts          ~/.config/pi-nook/prefs.json (атомарная запись)
+  migration.ts      bootstrap отдельного agent dir Pi Nook + импорт сессий из Pi (~/.pi/agent)
+  pi-binary.ts      resolveAgentDir / resolveSessionRoot / resolvePiBinary
+src/                renderer (React)
+  state/store.ts    zustand-стор: RPC-редьюсер, действия, восстановление plan/todo из branch
+  components/       TitleBar, Sidebar, TopBar, chat/, Composer, Panels (модалки Plan/Todo/Memory/Context), ModalHost, ExtensionDialogHost…
+  lib/messages.ts   нормализация сообщений Pi → UIMessage
+  styles/           tokens.css (Nocturne), base.css, app.css
+agent/extensions/   встроенные plan.ts, todo.ts, memory.ts, init.ts, project-context.ts + ui/*, init/* (также работают в Pi TUI)
+scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, install-linux.sh
+```
+
+### Embedded Pi
+
+- Dev: `vendor/pi/dist/bundle/rpc-entry.js`; packaged: `resources/pi` (+ `resources/pi-packages`, `resources/pi-extensions` из `electron-builder.yml`).
+- Запуск: `ELECTRON_RUN_AS_NODE=1 process.execPath <rpc-entry> --extension … [--session <path>]`, `NODE_PATH=<pi>/jiti-runtime` (TS-расширения грузятся через jiti), `PI_CODING_AGENT_DIR` = agent dir Pi Nook (передаётся child-процессу; main его не наследует).
+- Бандл-расширения (`plan/todo/memory/init/project-context`) подключаются, только если у пользователя нет одноимённого файла в `<agentDir>/extensions/` или `<cwd>/.pi/extensions/`; провайдер `pi-ollama-cloud` — если нет в `settings.json packages` или `<agentDir>/npm/node_modules`.
+- `/init` детерминированно сканирует репозиторий и пишет `PROJECT-MAP.md`; `AGENTS.md` генерирует сам агент по карте и исходникам (при отсутствии файла или по `/init force`, без force существующий не трогается). `project-context.ts` на каждом `before_agent_start` свежими читает локальные `AGENTS.md` и `PROJECT-MAP.md` и добавляет их в секцию `project_docs`, фильтруя дубль из штатного `project_context`.
+- Процессы Pi в main живут в пуле (`rpcPool`): переключение чатов не убивает процесс, активный run продолжается в фоне и восстанавливается при возврате; LRU-вытесняются только idle-процессы, на quit останавливаются все.
+- Fallback: `PI_NOOK_EXTERNAL_PI=1` или `prefs.piBinary` → внешний `pi --mode rpc`.
+- Хранилище Pi Nook полностью отделено от Pi: при первом запуске `ensurePiNookAgentDir` создаёт agent dir и одноразово seed-ит из legacy `~/.pi/agent` auth/models/models-store/settings (без TUI-полей)/AGENTS.md/memory/npm; сессии не копируются, для них явный импорт `migration:import-sessions` (кнопка Settings → Migration from Pi и пустой sidebar).
+
+### RPC и IPC
+
+- Транспорт: JSONL stdout, строгий фрейминг по `\n` (снимать `\r`), команды с `id` → `response`; события Pi идут в `rpc:record`, падение процесса — в `rpc:exit`.
+- Renderer не имеет Node: только `window.piDesktop` из `electron/preload.ts` (`contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`); строгий CSP в `index.html`, внешние ссылки открываются только через `shell.openExternal` для http/https/mailto.
+- Новая RPC-команда должна быть добавлена в `ALLOWED_COMMANDS` в `electron/main.ts`, иначе `rpc:command` её отклонит.
+- Extension UI: `extension_ui_request` (`select/confirm/input/editor`) → `ExtensionDialogHost` → `rpc:extension-response`.
+
+### Пути и конфиг
+
+- Agent dir: `PI_NOOK_AGENT_DIR` → `prefs.agentDir` → `$XDG_CONFIG_HOME/pi-nook/agent` (~/.config/pi-nook/agent). `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR` из окружения старого Pi не используются.
+- Session root: `PI_NOOK_SESSION_DIR` → `settings.sessionDir` → `<agentDir>/sessions`.
+- Legacy Pi dir: `PI_NOOK_LEGACY_AGENT_DIR` или `~/.pi/agent` — только источник bootstrap/миграции сессий.
+- Prefs приложения: `$XDG_CONFIG_HOME/pi-nook/prefs.json` (`windowBounds`, `lastSessionPath`, `lastWorkspace`, `recentWorkspaces`, `piBinary`, `agentDir`).
+- UI-настройки (notifications, reducedMotion, fontScale) — в `localStorage` под ключом `pi-nook-settings-v1`, применяются через `html[data-*]`.
+
+### Состояние
+
+- Plan/todo состояние живёт в tool-result `details` и восстанавливается из `sessionManager.getBranch()` (`refreshBranchState` / `parseBranchState` в сторе); не дублировать его в отдельном хранилище.
+- Composer содержит встроенный control bar (`.composer-chips`): Workspace, Plan, Saved plan, Todo, Memory, Context, Compact context, Model, Reasoning и More. Общие `ContextRing.tsx` и `MoreMenu.tsx` используются и в `TopBar`; меню More из композера открывается вверх (`.more-menu-wrap.is-up`). Пока идёт компактификация (`compacting` из `compaction_start`/`compaction_end`), Compact context статично ярко подсвечен (без пульсаций), а отправленные сообщения не блокируются: они копятся в `queuedPrompts` (Queued в queue-bar) и уходят в `flushQueuedPrompts()` по `compaction_end`; тосты компактификации идут только из RPC-событий.
+- Стриминг: `handleRpcRecord` собирает сообщения и `toolExec` по событиям RPC; ключи сообщений стабильные (`nextKey`).
+- Fork возвращает `{text}` и создаёт ленивую сессию без файла (файл появляется после первого сообщения); clone создаёт файл сразу.
+
+## Встроенные расширения (`agent/extensions/`)
+
+- Работают одновременно в Pi TUI и в Pi Nook (RPC). TUI-виджеты в RPC игнорируются, диалоги идут через extension UI sub-protocol.
+- `ui/bridge.ts` — общий мост через `globalThis[Symbol.for("pi.cockpit.bridge")]`, ленивые геттеры; `ui/kit.ts` — примитивы фиксированной раскладки (`modalMetrics`, `fitField`, `fitBoth`, `HitMap`, рамки).
+- Fullscreen-инвариант: число строк и слоты зависят только от `(cols, rows)`, не от данных. Activity и Todo — по 1 строке, Dock — 2 ряда (1 при rows<18); модалки ровно `6 + bodyRows` строк, контент скроллится/паддится внутри.
+- Не инвалидировать `HitMap` на press/release — клики придут с пустой картой.
+- Изменение расширения влияет и на TUI-агента пользователя: проверять, что не ломаются RPC-режим и компактные геометрии.
+- Форматирование расширений: табы, двойные кавычки; импорты `./ui/*.ts` с расширением.
+
+## Соглашения кода
+
+- `electron/`, `src/`, `scripts/`: 2 пробела, двойные кавычки, точки с запятой; импорты в `electron/` — с `.ts`-расширением (`allowImportingTsExtensions`, бандлит esbuild).
+- TypeScript `strict: false`, `noImplicitAny: false`; `typecheck` всё равно обязателен после правок.
+- UI: только английский текст; иконки Tabler; цвета из `tokens.css`, не хардкодить палитру; `rose` — только ошибки; контраст text/muted/accent/success/error/warning на panel/selected ≥ 7:1.
+- Правая панель убрана в пользу модалок: Plan/Todo/Memory/Context открываются через `ModalHost` (`PanelModal` + `Panels.tsx`), хоткеи `F1`–`F4` и `Ctrl/Cmd+1…4`; `ModalShell` закрывает по Esc.
+- Перезагрузка приложения: кнопка в TitleBar, пункт More-меню/Command Palette, хоткеи F5 и `Ctrl/Cmd+Shift+R` → `reloadApp()` → IPC `app:relaunch` (`app.relaunch(); app.quit()`); при busy спрашивает подтверждение.
+- Markdown/GFM + highlight.js для сообщений, ThinkingBlock сворачивается, ToolCard рендерит bash/edit/write/read/grep/find/ls, todo/plan/memory, web-инструменты, ask_user_question и изображения.
+- Не патчить `node_modules` и `vendor/pi`; общие изменения Pi-харнесса — в `agent/extensions/` и `electron/`.
+- Секреты/ключи не коммитить: `auth.json` живёт в agent dir, `release/`, `dist/`, `dist-electron/`, `vendor/` — в `.gitignore`.
+
+## Проверка изменений
+
+1. `npm run typecheck`.
+2. `npm run build` (отдельным шагом) и `npm run smoke:rpc` (+ `PI_NOOK_SMOKE_CLEAN=1` при изменении бандл-расширений/провайдера).
+3. Ручной/автоматический прогон UI: запуск `npm start` (или CDP-харнесс на `--remote-debugging-port=9222`), проверка streaming, tool cards, todo/plan live, memory editor, fork/clone/delete, stop/queue, extension dialogs, восстановление сессии после рестарта.
+4. Для расширений TUI — jiti + PTY-эмулятор с SGR-кликами и набором геометрий (`80×24`…`184×30`), мутации данных для проверки инвариантов и контраст WCAG-скриптом.

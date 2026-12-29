@@ -33,11 +33,12 @@
 
 - **Standalone harness** — Pi Agent (`@earendil-works/pi-coding-agent` 1.12.0) is embedded inside the app. Pi Nook starts the official RPC entry through Electron's Node runtime; no `pi` CLI or global Node installation is needed at runtime.
 - **Native desktop shell** — frameless Wayland-friendly window with a custom titlebar, soft glass surfaces and the Nocturne palette: deep stage `#08152E`, cobalt `#8FB4FF`, lavender `#C4A7FF`, teal `#6FD3D0`, rose only for errors.
-- **Pi-compatible data** — uses the standard `~/.pi/agent` directory (`PI_CODING_AGENT_DIR` override): sessions, memory, settings, credentials, models and extensions keep working and can be shared with the Pi CLI.
-- **Bundled harness features** — `plan`, `todo` and `memory` extensions plus the `pi-ollama-cloud` provider ship with the app and are enabled automatically when your agent directory doesn't already provide them.
-- **Conversation-first** — markdown/GFM, syntax highlighting, collapsible thinking, streaming responses, queued steering/follow-ups, copy actions and a calm empty state.
+- **Separate storage** — Pi Nook keeps its own agent directory (`$XDG_CONFIG_HOME/pi-nook/agent`, `PI_NOOK_AGENT_DIR` override) with its own sessions, memory, settings and credentials, independent from the Pi CLI (`~/.pi/agent`). On first launch the runtime config is seeded from Pi if present; old Pi sessions are never shared and can be copied with **Settings → Migration from Pi → Import sessions** (or the “Import sessions from Pi” button in an empty sidebar).
+- **Bundled harness features** — `plan`, `todo`, `memory`, `init` and `project-context` extensions plus the `pi-ollama-cloud` provider ship with the app and are enabled automatically when your agent directory doesn't already provide them.
+- **Project context on autopilot** — `/init` deterministically scans the repository and writes a detailed adaptive `PROJECT-MAP.md` (dependencies, modules, elements, cross-links, IPC, routes); the agent itself then writes `AGENTS.md` from the map and real sources when the file is missing (or on `/init force`). Local `AGENTS.md` and `PROJECT-MAP.md` are injected into the system prompt on every run with clear labels; no extra tool call needed.
+- **Conversation-first** — markdown/GFM, syntax highlighting, collapsible thinking, streaming responses, queued steering/follow-ups, copy actions and a calm empty state. The composer has its own control bar (workspace, plan, todo, memory, context, compact context, model, reasoning and session actions), so the header is optional.
 - **Tools that read well** — streaming bash terminals, edit diffs, write previews, read/grep/find/ls output, image attachments and lightboxes, todo checklists and plan cards.
-- **Plan · Todo · Memory · Context** — a right rail that follows the agent live: saved plans, task progress with completion reports, a validated memory editor (`soul.md` protected), token/cost usage and changed files.
+- **Plan · Todo · Memory · Context** — focused modals that follow the agent live: saved plans, task progress with completion reports, a validated memory editor (`soul.md` protected), token/cost usage and changed files.
 - **Keyboard + mouse** — command palette, slash commands, model and reasoning pickers, plan-mode toggle, extension dialogs, native notifications.
 
 ## Screenshots
@@ -100,12 +101,13 @@ Run it with `--no-sandbox` on systems where the Electron SUID sandbox helper is 
 
 ### Credentials and agent directory
 
-Pi Nook uses the standard Pi-compatible agent directory:
+Pi Nook has its own agent directory, fully separate from Pi:
 
-1. `PI_CODING_AGENT_DIR` environment variable
-2. `~/.pi/agent` by default
+1. `PI_NOOK_AGENT_DIR` environment variable
+2. `agentDir` in `~/.config/pi-nook/prefs.json`
+3. `$XDG_CONFIG_HOME/pi-nook/agent` by default (`~/.config/pi-nook/agent`)
 
-Credentials in `auth.json` / environment variables, `settings.json`, `models.json` and sessions from an existing Pi setup are reused as-is. On a fresh setup, authenticate providers through Pi credentials or environment API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.).
+On first launch the new directory is created and seeded once from the legacy Pi directory (`~/.pi/agent`): `auth.json`, `models.json`, `models-store.json`, settings (TUI-only keys stripped), `AGENTS.md`, `memory/` and npm packages are copied so Pi Nook works standalone. Nothing is shared afterwards, and Pi files are never modified. Sessions are not copied automatically — use **Settings → Migration from Pi → Import sessions** to copy all `*.jsonl` sessions from `~/.pi/agent/sessions` into Pi Nook's own `sessions/` directory (existing Pi Nook sessions are kept).
 
 ## Development
 
@@ -119,7 +121,9 @@ npm run smoke:rpc  # embedded runtime smoke test (Electron-as-Node)
 
 Useful environment switches:
 
-- `PI_CODING_AGENT_DIR` — alternative agent directory
+- `PI_NOOK_AGENT_DIR` — alternative Pi Nook agent directory (default `$XDG_CONFIG_HOME/pi-nook/agent`)
+- `PI_NOOK_SESSION_DIR` — alternative Pi Nook session directory
+- `PI_NOOK_LEGACY_AGENT_DIR` — migration source directory (default `~/.pi/agent`)
 - `PI_NOOK_EXTERNAL_PI=1` — opt out of the embedded runtime and use an external `pi` binary (debug/fallback only)
 - `PI_NOOK_SMOKE_CLEAN=1` — smoke-test bundled extensions/provider without an installed agent config
 
@@ -133,14 +137,15 @@ electron/
   sessions.ts      JSONL session index, titles, watcher, trash delete
   memory.ts        validated memory read/write (soul.md protected)
   prefs.ts         ~/.config/pi-nook/prefs.json
-  pi-binary.ts     agent/session path resolution (external fallback)
+  migration.ts     Pi Nook agent bootstrap + Pi → Pi Nook session import
+  pi-binary.ts     agent/session path resolution (Pi Nook dir, external fallback)
 scripts/
   vendor-pi.mjs    stages Pi Agent + export assets + bundled provider into vendor/
   rpc-smoke.mjs    embedded RPC smoke test (Electron-as-Node)
-agent/extensions/  bundled plan, todo, memory + UI modules
+agent/extensions/  bundled plan, todo, memory, init, project-context + UI modules
 src/
   state/store.ts   session state, RPC reducer, actions
-  components/      TitleBar, Sidebar, TopBar, Chat, Composer, RightRail, modals
+  components/      TitleBar, Sidebar, TopBar, Chat, Composer, Panels (modals), modals
   styles/          Nocturne tokens + layout polish
 ```
 
@@ -150,7 +155,11 @@ In packaged builds, the embedded runtime lives under `resources/pi` and is start
 ELECTRON_RUN_AS_NODE=1 <electron> resources/pi/dist/bundle/rpc-entry.js --session <path> [--extension ...]
 ```
 
-pi extensions (`plan`, `todo`, `memory`, `ask_user_question`) are loaded by the embedded Pi process. TUI-only widgets are ignored in RPC mode; dialogs use the extension UI sub-protocol (`select`, `confirm`, `input`, `editor`).
+pi extensions (`plan`, `todo`, `memory`, `init`, `project-context`, `ask_user_question`) are loaded by the embedded Pi process. TUI-only widgets are ignored in RPC mode; dialogs use the extension UI sub-protocol (`select`, `confirm`, `input`, `editor`).
+
+### Project context
+
+Run `/init` inside Pi Nook (or the TUI): the deterministic scanner regenerates `PROJECT-MAP.md` (no model needed) and, if `AGENTS.md` is missing, asks the agent to author `AGENTS.md` from the map and repository sources. `/init force` asks the agent to rewrite an existing `AGENTS.md`; `/init` alone keeps it. The scanner detects languages/frameworks, parses manifests, resolves internal links and symbols, and adds stack-specific sections (Electron, web frontend, backend, CLI, monorepo, tests). `project-context` reads the local files freshly on every agent start and injects them into a labelled `project_docs` system prompt section; the global Pi Nook `AGENTS.md` stays in `project_context`.
 
 ## Keyboard shortcuts
 
@@ -159,9 +168,13 @@ pi extensions (`plan`, `todo`, `memory`, `ask_user_question`) are loaded by the 
 | `Ctrl/Cmd + N` | New chat |
 | `Ctrl/Cmd + B` | Toggle sidebar |
 | `Ctrl/Cmd + K` | Command palette |
-| `Ctrl/Cmd + Shift + P` | Toggle right panel |
+| `F1` | Command palette |
+| `F2` | Open todo (modal) |
+| `F3` | Toggle plan mode |
+| `F4` | Open plan (modal) |
+| `F5` / `Ctrl/Cmd + Shift + R` | Reload Pi Nook |
 | `Ctrl/Cmd + ,` | Settings |
-| `Ctrl/Cmd + 1…4` | Plan / Todo / Memory / Context |
+| `Ctrl/Cmd + 1…4` | Plan / Todo / Memory / Context modals |
 | `Enter` | Send message |
 | `Shift + Enter` | New line in composer |
 | `Esc` | Stop run / close dialog |

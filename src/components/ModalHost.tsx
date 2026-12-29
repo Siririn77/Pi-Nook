@@ -28,6 +28,7 @@ import {
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
 import { cleanLabel, homeShorten } from "../lib/format";
+import { PlanPanel, TodoPanel, MemoryPanel, ContextPanel } from "./Panels";
 
 function ModalShell({
   title,
@@ -261,7 +262,32 @@ function SettingsModal() {
   const updateSettings = useApp((s) => s.updateSettings);
   const appInfo = useApp((s) => s.appInfo);
   const setModal = useApp((s) => s.setModal);
-  const home = appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
+  const importPiSessions = useApp((s) => s.importPiSessions);
+  const home = appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
+  const [migration, setMigration] = useState<any>(null);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<any>(null);
+
+  useEffect(() => {
+    let alive = true;
+    window.piDesktop.migration
+      .info()
+      .then((info) => {
+        if (alive) setMigration(info);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleImport = async () => {
+    setImporting(true);
+    const result = await importPiSessions();
+    if (result) setImportResult(result);
+    setImporting(false);
+    window.piDesktop.migration.info().then(setMigration).catch(() => undefined);
+  };
 
   return (
     <ModalShell title="Settings" subtitle="Pi Nook · Nocturne" size="medium" onClose={() => setModal(null)}>
@@ -325,6 +351,28 @@ function SettingsModal() {
         </section>
 
         <section className="settings-section">
+          <div className="settings-section-title">Migration from Pi</div>
+          <div className="settings-row">
+            <div>
+              <div className="settings-label">Import sessions from Pi</div>
+              <div className="settings-desc">
+                Copy sessions from Pi ({homeShorten(migration?.legacySessionRoot || appInfo?.legacySessionRoot || "~/.pi/agent/sessions", home)}) into Pi Nook's own storage. Existing Pi Nook sessions are kept; Pi files are not modified.
+              </div>
+            </div>
+            <button className="btn btn-ghost btn-small" disabled={importing} onClick={() => void handleImport()}>
+              <IconDownload size={14} /> {importing ? "Importing…" : "Import sessions"}
+            </button>
+          </div>
+          <div className="settings-desc settings-migration-note">
+            {importResult
+              ? `Last import: ${importResult.copied} copied · ${importResult.skipped} skipped · ${importResult.total} total`
+              : migration
+                ? `Legacy sessions: ${migration.legacySessionCount} · Pi Nook sessions: ${migration.nookSessionCount}`
+                : "Pi Nook uses its own agent directory; Pi data is only read when you import."}
+          </div>
+        </section>
+
+        <section className="settings-section">
           <div className="settings-section-title">Paths</div>
           <div className="path-row">
             <span className="settings-label">Pi runtime</span>
@@ -365,15 +413,20 @@ const SHORTCUTS = [
   ["Ctrl/Cmd + N", "New chat"],
   ["Ctrl/Cmd + B", "Toggle sidebar"],
   ["Ctrl/Cmd + K", "Command palette"],
-  ["Ctrl/Cmd + Shift + P", "Toggle right panel"],
+  ["F1", "Command palette"],
+  ["F2", "Open todo"],
+  ["F3", "Toggle plan mode"],
+  ["F4", "Open plan"],
+  ["F5", "Reload Pi Nook"],
+  ["Ctrl/Cmd + Shift + R", "Reload Pi Nook"],
   ["Ctrl/Cmd + ,", "Settings"],
   ["Enter", "Send message"],
   ["Shift + Enter", "New line in composer"],
   ["Esc", "Stop run / close dialog"],
-  ["Ctrl/Cmd + 1", "Plan panel"],
-  ["Ctrl/Cmd + 2", "Todo panel"],
-  ["Ctrl/Cmd + 3", "Memory panel"],
-  ["Ctrl/Cmd + 4", "Context panel"],
+  ["Ctrl/Cmd + 1", "Open plan"],
+  ["Ctrl/Cmd + 2", "Open todo"],
+  ["Ctrl/Cmd + 3", "Open memory"],
+  ["Ctrl/Cmd + 4", "Open context"],
 ];
 
 function ShortcutsModal() {
@@ -417,7 +470,7 @@ function AboutModal() {
           <span>Node</span>
           <code>{info?.piNodeVersion || info?.node || "—"}</code>
           <span>Agent dir</span>
-          <code title={info?.agentDir}>~/.pi/agent</code>
+          <code title={info?.agentDir}>{homeShorten(info?.agentDir || "", info?.homeDir)}</code>
         </div>
         <div className="about-credit">
           <div className="about-credit-title">
@@ -456,12 +509,11 @@ function CommandPalette() {
       { id: "new", label: "New chat", hint: "Ctrl+N", icon: <IconPlus size={16} />, run: () => void app.newChat(app.cwd) },
       { id: "workspace", label: "Open workspace folder…", hint: "", icon: <IconFolderOpen size={16} />, run: () => void app.chooseWorkspace() },
       { id: "sidebar", label: "Toggle sidebar", hint: "Ctrl+B", icon: <IconLayoutSidebarLeftCollapse size={16} />, run: () => app.setSidebarOpen(!app.sidebarOpen) },
-      { id: "rail", label: "Toggle right panel", hint: "Ctrl+Shift+P", icon: <IconLayoutSidebarRightCollapse size={16} />, run: () => app.setRightRailOpen(!app.rightRailOpen) },
-      { id: "plan", label: app.planState.active ? "Exit plan mode" : "Enter plan mode", hint: "", icon: <IconMap size={16} />, run: () => void app.togglePlanMode() },
-      { id: "plan-view", label: "Open plan panel", hint: "Ctrl+1", icon: <IconMap size={16} />, run: () => app.setRightRailTab("plan") },
-      { id: "todo", label: "Open todo panel", hint: "Ctrl+2", icon: <IconClipboardList size={16} />, run: () => app.setRightRailTab("todo") },
-      { id: "memory", label: "Open memory editor", hint: "Ctrl+3", icon: <IconBrain size={16} />, run: () => app.setRightRailTab("memory") },
-      { id: "context", label: "Open context panel", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setRightRailTab("context") },
+      { id: "plan", label: app.planState.active ? "Exit plan mode" : "Enter plan mode", hint: "F3", icon: <IconMap size={16} />, run: () => void app.togglePlanMode() },
+      { id: "plan-view", label: "Open plan", hint: "Ctrl+1 · F4", icon: <IconMap size={16} />, run: () => app.setModal({ kind: "plan" }) },
+      { id: "todo", label: "Open todo", hint: "Ctrl+2 · F2", icon: <IconClipboardList size={16} />, run: () => app.setModal({ kind: "todo" }) },
+      { id: "memory", label: "Open memory editor", hint: "Ctrl+3", icon: <IconBrain size={16} />, run: () => app.setModal({ kind: "memory" }) },
+      { id: "context", label: "Open context", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setModal({ kind: "context" }) },
       { id: "model", label: "Switch model…", hint: "", icon: <IconCpu size={16} />, run: () => app.setModal({ kind: "model" }) },
       { id: "thinking", label: "Switch reasoning level…", hint: "", icon: <IconBolt size={16} />, run: () => app.setModal({ kind: "thinking" }) },
       { id: "rename", label: "Rename chat…", hint: "", icon: <IconPencil size={16} />, run: () => app.setModal({ kind: "rename" }) },
@@ -470,6 +522,8 @@ function CommandPalette() {
       { id: "compact", label: "Compact context", hint: "", icon: <IconRotateClockwise size={16} />, run: () => void app.compactSession() },
       { id: "export", label: "Export session as HTML", hint: "", icon: <IconDownload size={16} />, run: () => void app.exportSessionHtml() },
       { id: "stats", label: "Refresh stats", hint: "", icon: <IconRefresh size={16} />, run: () => void app.refreshStats() },
+      { id: "import-sessions", label: "Import sessions from Pi", hint: "", icon: <IconDownload size={16} />, run: () => void app.importPiSessions() },
+      { id: "reload", label: "Reload Pi Nook", hint: "F5", icon: <IconRefresh size={16} />, run: () => void app.reloadApp() },
       { id: "shortcuts", label: "Keyboard shortcuts", hint: "", icon: <IconKeyboard size={16} />, run: () => app.setModal({ kind: "shortcuts" }) },
       { id: "settings", label: "Settings", hint: "Ctrl+,", icon: <IconSettings size={16} />, run: () => app.setModal({ kind: "settings" }) },
       { id: "about", label: "About Pi Nook", hint: "", icon: <IconSparkles size={16} />, run: () => app.setModal({ kind: "about" }) },
@@ -540,6 +594,40 @@ function CommandPalette() {
   );
 }
 
+function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) {
+  const setModal = useApp((s) => s.setModal);
+  const planState = useApp((s) => s.planState);
+  const todoItems = useApp((s) => s.todoItems);
+  const steps = planState.plan
+    ? planState.plan.split("\n").filter((line) => /^\s*(?:\d+[.)]|[-*])\s+/.test(line)).length
+    : 0;
+  const todoDone = todoItems.filter((i) => i.status === "done").length;
+  const meta = {
+    plan: {
+      title: "Plan",
+      subtitle: planState.active ? `Plan mode active${steps ? ` · ${steps} step${steps === 1 ? "" : "s"}` : ""}` : planState.plan ? "Saved plan" : "No plan yet",
+      size: "large" as const,
+    },
+    todo: {
+      title: "Todo",
+      subtitle: todoItems.length ? `${todoDone}/${todoItems.length} done` : "No task list yet",
+      size: "large" as const,
+    },
+    memory: { title: "Memory", subtitle: "Pi Nook agent memory", size: "large" as const },
+    context: { title: "Context", subtitle: "Session, model, usage and changed files", size: "medium" as const },
+  }[kind];
+  return (
+    <ModalShell title={meta.title} subtitle={meta.subtitle} size={meta.size} onClose={() => setModal(null)}>
+      <div className={`panel-modal-body panel-modal-${kind}`}>
+        {kind === "plan" && <PlanPanel />}
+        {kind === "todo" && <TodoPanel />}
+        {kind === "memory" && <MemoryPanel />}
+        {kind === "context" && <ContextPanel />}
+      </div>
+    </ModalShell>
+  );
+}
+
 export function ModalHost() {
   const modal = useApp((s) => s.modal);
   if (!modal) return null;
@@ -560,6 +648,11 @@ export function ModalHost() {
       return <AboutModal />;
     case "command":
       return <CommandPalette />;
+    case "plan":
+    case "todo":
+    case "memory":
+    case "context":
+      return <PanelModal kind={modal.kind} />;
     default:
       return null;
   }

@@ -11,7 +11,7 @@ export function MessageList() {
   const toolExec = useApp((s) => s.toolExec);
   const busy = useApp((s) => s.busy);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
-  const setRightRailTab = useApp((s) => s.setRightRailTab);
+  const setModal = useApp((s) => s.setModal);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -92,7 +92,7 @@ export function MessageList() {
                   message={message}
                   toolResults={toolResults}
                   toolExec={toolExec}
-                  onOpenPlan={() => setRightRailTab("plan")}
+                  onOpenPlan={() => setModal({ kind: "plan" })}
                 />
               ))}
             </>

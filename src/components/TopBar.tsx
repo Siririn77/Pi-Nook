@@ -1,64 +1,18 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
-  IconLayoutSidebarRightCollapse,
-  IconLayoutSidebarRightExpand,
   IconFolder,
   IconPencil,
-  IconDots,
-  IconDownload,
-  IconGitBranch,
-  IconSettings,
-  IconKeyboard,
-  IconInfoCircle,
-  IconCommand,
-  IconRotateClockwise,
   IconCpu,
   IconBolt,
   IconMap,
   IconChevronDown,
-  IconTrash,
-  IconTerminal2,
-  IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import { basenameOf, formatCost, formatNumber, homeShorten } from "../lib/format";
-
-function ContextRing() {
-  const stats = useApp((s) => s.stats);
-  const usage = stats?.contextUsage;
-  const percent = typeof usage?.percent === "number" ? Math.max(0, Math.min(100, usage.percent)) : 0;
-  const radius = 9;
-  const circumference = 2 * Math.PI * radius;
-  const dash = (percent / 100) * circumference;
-  return (
-    <div
-      className="context-ring"
-      title={
-        usage
-          ? `Context ${formatNumber(usage.tokens ?? 0)} / ${formatNumber(usage.contextWindow)} (${usage.percent != null ? usage.percent.toFixed(0) : "?"}%)\nCost ${formatCost(stats?.cost)}`
-          : "Context usage unavailable"
-      }
-    >
-      <svg width="24" height="24" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r={radius} fill="none" stroke="var(--hairline-strong)" strokeWidth="2.2" />
-        <circle
-          cx="12"
-          cy="12"
-          r={radius}
-          fill="none"
-          stroke="var(--cobalt)"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeDasharray={`${dash} ${circumference - dash}`}
-          transform="rotate(-90 12 12)"
-        />
-      </svg>
-      <span>{usage?.percent != null ? `${Math.round(usage.percent)}%` : "—"}</span>
-    </div>
-  );
-}
+import { basenameOf, homeShorten } from "../lib/format";
+import { ContextRing } from "./ContextRing";
+import { MoreMenu } from "./MoreMenu";
 
 export function TopBar() {
   const activeTitle = useApp((s) => s.activeTitle);
@@ -66,23 +20,16 @@ export function TopBar() {
   const cwd = useApp((s) => s.cwd);
   const sidebarOpen = useApp((s) => s.sidebarOpen);
   const setSidebarOpen = useApp((s) => s.setSidebarOpen);
-  const rightRailOpen = useApp((s) => s.rightRailOpen);
-  const setRightRailOpen = useApp((s) => s.setRightRailOpen);
   const planState = useApp((s) => s.planState);
   const togglePlanMode = useApp((s) => s.togglePlanMode);
   const model = useApp((s) => s.model);
   const thinkingLevel = useApp((s) => s.thinkingLevel);
   const setModal = useApp((s) => s.setModal);
   const statuses = useApp((s) => s.statuses);
-  const compactSession = useApp((s) => s.compactSession);
-  const cloneSession = useApp((s) => s.cloneSession);
-  const exportSessionHtml = useApp((s) => s.exportSessionHtml);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const todoItems = useApp((s) => s.todoItems);
   const stats = useApp((s) => s.stats);
   const appInfo = useApp((s) => s.appInfo);
-
-  const [moreOpen, setMoreOpen] = useState(false);
 
   const planSteps = useMemo(() => {
     if (!planState.plan) return 0;
@@ -118,7 +65,7 @@ export function TopBar() {
         <span className="topbar-workspace" title={cwd}>
           <IconFolder size={14} />
           <span>{basenameOf(cwd)}</span>
-          <small>{homeShorten(cwd, appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, ""))}</small>
+          <small>{homeShorten(cwd, appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, ""))}</small>
         </span>
         <button
           className={`topbar-chip topbar-plan ${planState.active ? "is-active" : ""}`}
@@ -131,8 +78,8 @@ export function TopBar() {
         {!planState.active && planState.plan && (
           <button
             className="topbar-chip topbar-plan-view"
-            onClick={() => useApp.getState().setRightRailTab("plan")}
-            title="View saved plan"
+            onClick={() => setModal({ kind: "plan" })}
+            title="View saved plan (F4 / Ctrl+1)"
           >
             <IconMap size={14} />
             <span>Saved plan</span>
@@ -141,8 +88,8 @@ export function TopBar() {
         {todoItems.length > 0 && (
           <button
             className="topbar-chip topbar-todo"
-            onClick={() => useApp.getState().setRightRailTab("todo")}
-            title="Open todo list"
+            onClick={() => setModal({ kind: "todo" })}
+            title="Open todo list (F2 / Ctrl+2)"
           >
             <span className="todo-chip-dot" />
             <span>
@@ -158,7 +105,11 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right">
-        {stats?.contextUsage && <ContextRing />}
+        {stats?.contextUsage && (
+          <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
+            <ContextRing />
+          </button>
+        )}
         <button className="topbar-chip model-chip" onClick={() => setModal({ kind: "model" })} title="Switch model">
           <IconCpu size={14} />
           <span>{model?.id || "No model"}</span>
@@ -169,109 +120,7 @@ export function TopBar() {
           <span>{thinkingLevel}</span>
           <IconChevronDown size={13} />
         </button>
-        <div className="topbar-more-wrap">
-          <button className="icon-btn" onClick={() => setMoreOpen((v) => !v)} aria-label="More actions" title="More actions">
-            <IconDots size={17} />
-          </button>
-          {moreOpen && (
-            <>
-              <div className="popover-backdrop" onClick={() => setMoreOpen(false)} />
-              <div className="dropdown-menu">
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setModal({ kind: "rename" });
-                  }}
-                >
-                  <IconPencil size={14} /> Rename chat
-                </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    void compactSession();
-                  }}
-                >
-                  <IconRotateClockwise size={14} /> Compact context
-                </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    void cloneSession();
-                  }}
-                >
-                  <IconGitBranch size={14} /> Clone session
-                </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setModal({ kind: "fork" });
-                  }}
-                >
-                  <IconGitBranch size={14} /> Fork from a prompt
-                </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    void exportSessionHtml();
-                  }}
-                >
-                  <IconDownload size={14} /> Export HTML
-                </button>
-                <div className="popover-divider" />
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setModal({ kind: "command" });
-                  }}
-                >
-                  <IconCommand size={14} /> Command palette
-                  <span className="menu-shortcut">Ctrl K</span>
-                </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setModal({ kind: "shortcuts" });
-                  }}
-                >
-                  <IconKeyboard size={14} /> Keyboard shortcuts
-                </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setModal({ kind: "settings" });
-                  }}
-                >
-                  <IconSettings size={14} /> Settings
-                </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setModal({ kind: "about" });
-                  }}
-                >
-                  <IconInfoCircle size={14} /> About
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-        <button
-          className={`icon-btn ${rightRailOpen ? "is-active" : ""}`}
-          onClick={() => setRightRailOpen(!rightRailOpen)}
-          title={rightRailOpen ? "Hide panel" : "Show panel"}
-          aria-label="Toggle panel"
-        >
-          {rightRailOpen ? <IconLayoutSidebarRightCollapse size={18} /> : <IconLayoutSidebarRightExpand size={18} />}
-        </button>
+        <MoreMenu placement="down" />
       </div>
     </div>
   );

@@ -9,7 +9,6 @@ import {
   IconMap,
   IconCpu,
   IconCopy,
-  IconX,
   IconFolder,
   IconFileText,
   IconRefresh,
@@ -24,7 +23,7 @@ import { basenameOf, formatBytes, formatCost, formatNumber, formatTime, homeShor
 import { Markdown } from "./chat/Markdown";
 import type { MemoryFileInfo, TodoItem } from "../types";
 
-function PlanPanel() {
+export function PlanPanel() {
   const planState = useApp((s) => s.planState);
   const [copied, setCopied] = useState(false);
   const steps = planState.plan
@@ -84,7 +83,7 @@ function TodoStatusIcon({ status }: { status: TodoItem["status"] }) {
   return <span className="todo-pending-dot" />;
 }
 
-function TodoPanel() {
+export function TodoPanel() {
   const items = useApp((s) => s.todoItems);
   const done = items.filter((i) => i.status === "done").length;
   const percent = items.length ? Math.round((done / items.length) * 100) : 0;
@@ -141,7 +140,7 @@ function TodoPanel() {
   );
 }
 
-function MemoryPanel() {
+export function MemoryPanel() {
   const [files, setFiles] = useState<MemoryFileInfo[]>([]);
   const [selected, setSelected] = useState<string>("soul.md");
   const [content, setContent] = useState("");
@@ -261,13 +260,13 @@ function MemoryPanel() {
         placeholder={loading ? "Loading…" : "Memory file is empty"}
       />
       <div className="memory-hint">
-        Files in ~/.pi/agent/memory are injected into the system prompt on every launch.
+        Files in the Pi Nook agent memory folder are injected into the system prompt on every launch.
       </div>
     </div>
   );
 }
 
-function ContextPanel() {
+export function ContextPanel() {
   const appInfo = useApp((s) => s.appInfo);
   const cwd = useApp((s) => s.cwd);
   const model = useApp((s) => s.model);
@@ -299,7 +298,7 @@ function ContextPanel() {
 
   const usage = stats?.contextUsage;
   const percent = usage?.percent != null ? Math.max(0, Math.min(100, usage.percent)) : 0;
-  const home = appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
+  const home = appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
 
   return (
     <div className="context-panel">
@@ -416,53 +415,3 @@ function ContextPanel() {
   );
 }
 
-export function RightRail() {
-  const open = useApp((s) => s.rightRailOpen);
-  const tab = useApp((s) => s.rightRailTab);
-  const setTab = useApp((s) => s.setRightRailTab);
-  const setOpen = useApp((s) => s.setRightRailOpen);
-  const planState = useApp((s) => s.planState);
-  const todoItems = useApp((s) => s.todoItems);
-  if (!open) return null;
-  const todoDone = todoItems.filter((i) => i.status === "done").length;
-
-  const tabs = [
-    { id: "plan" as const, label: "Plan", icon: <IconMap size={15} /> },
-    { id: "todo" as const, label: "Todo", icon: <IconListCheckIcon /> },
-    { id: "memory" as const, label: "Memory", icon: <IconBrain size={15} /> },
-    { id: "context" as const, label: "Context", icon: <IconDatabase size={15} /> },
-  ];
-
-  return (
-    <aside className="right-rail">
-      <div className="right-rail-head">
-        <div className="right-rail-tabs">
-          {tabs.map((item) => (
-            <button
-              key={item.id}
-              className={`rail-tab ${tab === item.id ? "is-active" : ""}`}
-              onClick={() => setTab(item.id)}
-              title={item.id === "todo" && todoItems.length ? `${item.label} \u00b7 ${todoDone}/${todoItems.length}` : item.id === "plan" && planState.active ? `${item.label} \u00b7 active` : item.label}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </div>
-        <button className="icon-btn" onClick={() => setOpen(false)} title="Close panel">
-          <IconX size={16} />
-        </button>
-      </div>
-      <div className="right-rail-body">
-        {tab === "plan" && <PlanPanel />}
-        {tab === "todo" && <TodoPanel />}
-        {tab === "memory" && <MemoryPanel />}
-        {tab === "context" && <ContextPanel />}
-      </div>
-    </aside>
-  );
-}
-
-function IconListCheckIcon() {
-  return <IconClipboardList size={15} />;
-}

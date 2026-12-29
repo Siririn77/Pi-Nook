@@ -16,7 +16,7 @@ export function EmptyState() {
   const appInfo = useApp((s) => s.appInfo);
   const setComposerPatch = useApp((s) => s.setComposerPatch);
   const togglePlanMode = useApp((s) => s.togglePlanMode);
-  const home = appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
+  const home = appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
 
   return (
     <div className="empty-state">

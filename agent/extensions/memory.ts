@@ -44,8 +44,9 @@ import { pluralEn } from "./ui/kit.ts";
 // Константы и состояние файлов
 // ---------------------------------------------------------------------------
 
-const MEMORY_DIR = path.join(homedir(), ".pi", "agent", "memory");
-const AGENTS_PATH = path.join(homedir(), ".pi", "agent", "AGENTS.md");
+const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi", "agent");
+const MEMORY_DIR = path.join(AGENT_DIR, "memory");
+const AGENTS_PATH = path.join(AGENT_DIR, "AGENTS.md");
 const SOUL_FILE = "soul.md";
 const FILE_RE = /^[A-Za-z0-9._-]+\.(md|txt)$/;
 const WARN_LINES = 200;
@@ -361,7 +362,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		name: "memory",
 		label: "Memory",
 		description:
-			"Read and update durable memory files in ~/.pi/agent/memory. All files are injected into the system prompt; use this tool to learn and keep memory current.",
+			"Read and update durable memory files in the agent memory directory (all files are injected into the system prompt); use this tool to learn and keep memory current.",
 		promptSnippet: "Read or update durable memory files (all are injected into the system prompt)",
 		promptGuidelines: [
 			"Learn continuously: when you discover a durable fact, preference, correction, environment detail, or lesson, immediately update the appropriate memory file with the memory tool.",
@@ -620,7 +621,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
 
 	function sendReviewPrompt(ctx: ExtensionContext): void {
 		const prompt = [
-			"Review long-term memory in ~/.pi/agent/memory/.",
+			`Review long-term memory in ${MEMORY_DIR}.`,
 			"Inspect the files with the memory tool (action list/read), remove duplicates and outdated notes, and add durable lessons, corrections, and preferences from recent tasks.",
 			"Keep everything concise and factual; do not store secrets or transient task context. Edit soul.md only when clearly necessary.",
 			"If in plan mode, do not modify project files; update only memory files through the memory tool.",

@@ -3,6 +3,7 @@ import type {
   AppInfo,
   ExtensionDialog,
   MemoryFileInfo,
+  MigrationResult,
   ModelInfo,
   PlanState,
   Prefs,
@@ -26,7 +27,7 @@ import {
   uiMessageFromRaw,
 } from "../lib/messages";
 
-type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork";
+type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context";
 
 export interface AppSettings {
   notifications: boolean;
@@ -181,6 +182,11 @@ function parseBranchState(entries: any[], leafId: string | null | undefined, fal
   return { plan, todo, name, model, thinkingLevel };
 }
 
+export interface QueuedPrompt {
+  text: string;
+  images?: { type: "image"; data: string; mimeType: string }[];
+}
+
 export interface AppState {
   booted: boolean;
   appInfo: AppInfo | null;
@@ -199,6 +205,8 @@ export interface AppState {
   messages: UIMessage[];
   toolExec: Record<string, ToolExecution>;
   busy: boolean;
+  compacting: boolean;
+  queuedPrompts: QueuedPrompt[];
   queues: QueueState;
   planState: PlanState;
   todoItems: TodoItem[];
@@ -213,8 +221,6 @@ export interface AppState {
   dialogs: ExtensionDialog[];
   sidebarOpen: boolean;
   sidebarSearch: string;
-  rightRailOpen: boolean;
-  rightRailTab: "plan" | "todo" | "memory" | "context";
   modal: { kind: ModalKind; payload?: any } | null;
   composerPatch: { text: string; seq: number } | null;
   queueMode: "steer" | "followUp";
@@ -237,15 +243,16 @@ export interface AppState {
   forkSession: (entryId: string) => Promise<void>;
   exportSessionHtml: () => Promise<void>;
   compactSession: () => Promise<void>;
+  flushQueuedPrompts: () => Promise<void>;
   refreshStats: () => Promise<void>;
   respondDialog: (dialog: ExtensionDialog, payload: Record<string, unknown>) => Promise<void>;
   pushToast: (message: string, type?: ToastItem["type"]) => void;
   dismissToast: (id: string) => void;
   setModal: (modal: AppState["modal"]) => void;
+  reloadApp: () => Promise<void>;
+  importPiSessions: () => Promise<MigrationResult | null>;
   setSidebarOpen: (open: boolean) => void;
   setSidebarSearch: (value: string) => void;
-  setRightRailOpen: (open: boolean) => void;
-  setRightRailTab: (tab: AppState["rightRailTab"]) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   setComposerPatch: (text: string) => void;
   handleRpcRecord: (record: RpcRecord) => void;
@@ -254,6 +261,20 @@ export interface AppState {
   refreshBranchState: () => Promise<void>;
   refreshMessages: () => Promise<void>;
 }
+
+function compactionErrorText(message: string): string {
+  const clean = message.trim() || "Compaction failed";
+  if (/^(?:Compaction failed|Auto-compaction failed|Context overflow recovery failed|Compaction aborted|Compaction cancelled)\b/i.test(clean)) return clean;
+  return `Compaction failed: ${clean}`;
+}
+
+function compactionBlocked(get: () => AppState): boolean {
+  if (!get().compacting) return false;
+  get().pushToast("Compacting context — wait for it to finish", "warning");
+  return true;
+}
+
+let compactionRunSeq = 0;
 
 export const useApp = create<AppState>((set, get) => ({
   booted: false,
@@ -273,6 +294,8 @@ export const useApp = create<AppState>((set, get) => ({
   messages: [],
   toolExec: {},
   busy: false,
+  compacting: false,
+  queuedPrompts: [],
   queues: { steering: [], followUp: [] },
   planState: EMPTY_PLAN,
   todoItems: [],
@@ -287,8 +310,6 @@ export const useApp = create<AppState>((set, get) => ({
   dialogs: [],
   sidebarOpen: true,
   sidebarSearch: "",
-  rightRailOpen: true,
-  rightRailTab: "plan",
   modal: null,
   composerPatch: null,
   queueMode: "steer",
@@ -303,7 +324,7 @@ export const useApp = create<AppState>((set, get) => ({
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
       ]);
-      const home = appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
+      const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       set({ appInfo, sessions, prefs, sessionsLoaded: true });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (target) {
@@ -340,6 +361,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   openSession: async (session) => {
+    if (compactionBlocked(get)) return;
     const epoch = ++rpcEpoch;
     const prefs = get().prefs;
     const cwd = session.cwd || prefs?.lastWorkspace || get().cwd;
@@ -354,6 +376,8 @@ export const useApp = create<AppState>((set, get) => ({
       messages: [],
       toolExec: {},
       busy: false,
+      compacting: false,
+      queuedPrompts: [],
       queues: { steering: [], followUp: [] },
       planState: EMPTY_PLAN,
       todoItems: [],
@@ -398,6 +422,10 @@ export const useApp = create<AppState>((set, get) => ({
       get().pushToast("Pi is not ready yet", "warning");
       return false;
     }
+    if (get().compacting) {
+      set((state) => ({ queuedPrompts: [...state.queuedPrompts, { text: trimmed, images }] }));
+      return true;
+    }
     set({ composerBusySending: true });
     try {
       const command: Record<string, any> = { type: "prompt", message: trimmed };
@@ -409,7 +437,15 @@ export const useApp = create<AppState>((set, get) => ({
       }
       return true;
     } catch (error) {
-      get().pushToast(`Prompt failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      const message = error instanceof Error ? error.message : String(error);
+      if (/compaction is in progress/i.test(message)) {
+        set((state) => ({
+          compacting: true,
+          queuedPrompts: [...state.queuedPrompts, { text: trimmed, images }],
+        }));
+        return true;
+      }
+      get().pushToast(`Prompt failed: ${message}`, "error");
       return false;
     } finally {
       set({ composerBusySending: false });
@@ -425,7 +461,7 @@ export const useApp = create<AppState>((set, get) => ({
         // queue may be empty
       }
       await rpcCommand({ type: "abort" });
-      set({ busy: false, queues: { steering: [], followUp: [] } });
+      set({ busy: false, queuedPrompts: [], queues: { steering: [], followUp: [] } });
       await get().refreshStats();
     } catch (error) {
       get().pushToast(`Stop failed: ${error instanceof Error ? error.message : String(error)}`, "error");
@@ -435,6 +471,7 @@ export const useApp = create<AppState>((set, get) => ({
   setQueueMode: (mode) => set({ queueMode: mode }),
 
   setModel: async (provider, modelId) => {
+    if (compactionBlocked(get)) return;
     try {
       const model = await rpcCommand<ModelInfo>({ type: "set_model", provider, modelId });
       set({ model });
@@ -453,6 +490,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   setThinkingLevel: async (level) => {
+    if (compactionBlocked(get)) return;
     try {
       await rpcCommand({ type: "set_thinking_level", level });
       set({ thinkingLevel: level });
@@ -463,12 +501,13 @@ export const useApp = create<AppState>((set, get) => ({
 
   togglePlanMode: async () => {
     if (get().rpcStatus !== "ready") return;
+    if (compactionBlocked(get)) return;
     const next = !get().planState.active;
     try {
       await rpcCommand({ type: "prompt", message: `/plan ${next ? "on" : "off"}` });
       await get().refreshBranchState();
       if (next) {
-        set({ rightRailTab: "plan", rightRailOpen: true });
+        set({ modal: { kind: "plan" } });
       }
     } catch (error) {
       get().pushToast(`Plan mode failed: ${error instanceof Error ? error.message : String(error)}`, "error");
@@ -476,6 +515,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   renameSession: async (name) => {
+    if (compactionBlocked(get)) return;
     const trimmed = name.trim();
     if (!trimmed) return;
     try {
@@ -488,6 +528,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   deleteSession: async (sessionPath) => {
+    if (compactionBlocked(get)) return;
     try {
       await window.piDesktop.sessions.delete(sessionPath);
       if (sessionPath === get().activeSessionPath) {
@@ -501,6 +542,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   cloneSession: async () => {
+    if (compactionBlocked(get)) return;
     try {
       const result = await rpcCommand<{ cancelled?: boolean }>({ type: "clone" });
       if (result?.cancelled) {
@@ -515,6 +557,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   forkSession: async (entryId) => {
+    if (compactionBlocked(get)) return;
     try {
       const baseName = get().sessionName || get().activeTitle;
       const result = await rpcCommand<{ cancelled?: boolean; text?: string }>({ type: "fork", entryId });
@@ -540,6 +583,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   exportSessionHtml: async () => {
+    if (compactionBlocked(get)) return;
     try {
       const result = await rpcCommand<{ path?: string }>({ type: "export_html" });
       if (result?.path) {
@@ -554,14 +598,50 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   compactSession: async () => {
+    if (get().compacting) return;
+    const runSeq = ++compactionRunSeq;
+    set({ compacting: true });
     try {
-      get().pushToast("Compacting context…", "info");
       await rpcCommand({ type: "compact" });
-      await get().refreshStats();
-      await get().refreshMessages();
-      get().pushToast("Context compacted", "info");
+      // compaction_end normally clears this before the RPC response resolves; guard against a lost event.
+      window.setTimeout(() => {
+        if (!get().compacting || runSeq !== compactionRunSeq) return;
+        set({ compacting: false });
+        void get().refreshStats();
+        void get().refreshMessages();
+        void get().flushQueuedPrompts();
+      }, 300);
     } catch (error) {
-      get().pushToast(`Compaction failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      const message = error instanceof Error ? error.message : String(error);
+      // Pi emits compaction_end (and its error toast) before rejecting the command;
+      // wait a beat so a transport failure without an event still gets feedback.
+      window.setTimeout(() => {
+        if (!get().compacting || runSeq !== compactionRunSeq) return;
+        set({ compacting: false });
+        get().pushToast(compactionErrorText(message), "error");
+        void get().flushQueuedPrompts();
+      }, 250);
+    }
+  },
+
+  flushQueuedPrompts: async () => {
+    if (get().compacting) return;
+    const pending = get().queuedPrompts;
+    if (pending.length === 0) return;
+    set({ queuedPrompts: [] });
+    for (let index = 0; index < pending.length; index++) {
+      if (get().compacting) {
+        set((state) => ({ queuedPrompts: [...pending.slice(index), ...state.queuedPrompts] }));
+        return;
+      }
+      const item = pending[index];
+      const ok = await get().sendPrompt(item.text, item.images);
+      if (!ok) {
+        if (get().compacting) {
+          set((state) => ({ queuedPrompts: [...pending.slice(index), ...state.queuedPrompts] }));
+        }
+        return;
+      }
     }
   },
 
@@ -599,11 +679,31 @@ export const useApp = create<AppState>((set, get) => ({
 
   setModal: (modal) => set({ modal }),
 
+  reloadApp: async () => {
+    if (get().busy && !window.confirm("Reload Pi Nook? Active runs will stop.")) return;
+    try {
+      await window.piDesktop.app.relaunch();
+    } catch (error) {
+      get().pushToast(`Reload failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  importPiSessions: async () => {
+    try {
+      const result = await window.piDesktop.migration.importSessions();
+      await get().refreshSessions();
+      const parts = [`Imported ${result.copied} session${result.copied === 1 ? "" : "s"} from Pi`];
+      if (result.skipped > 0) parts.push(`${result.skipped} already present`);
+      get().pushToast(parts.join(" · "), result.copied > 0 ? "info" : "warning");
+      return result;
+    } catch (error) {
+      get().pushToast(`Session migration failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return null;
+    }
+  },
+
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
   setSidebarSearch: (value) => set({ sidebarSearch: value }),
-
-  setRightRailOpen: (open) => set({ rightRailOpen: open }),
-  setRightRailTab: (tab) => set({ rightRailTab: tab, rightRailOpen: true }),
 
   updateSettings: (patch) => {
     const next = { ...get().settings, ...patch };
@@ -916,15 +1016,25 @@ export const useApp = create<AppState>((set, get) => ({
         return;
       }
       case "compaction_start": {
-        get().pushToast("Compacting context…", "info");
+        set({ compacting: true });
+        const reason = typeof record.reason === "string" ? record.reason : "manual";
+        const label =
+          reason === "manual"
+            ? "Compacting context…"
+            : reason === "overflow"
+              ? "Context overflow — compacting…"
+              : "Auto-compacting context…";
+        get().pushToast(label, "info");
         return;
       }
       case "compaction_end": {
+        set({ compacting: false });
         if (record.aborted) get().pushToast("Compaction aborted", "warning");
-        else if (record.errorMessage) get().pushToast(`Compaction failed: ${record.errorMessage}`, "error");
+        else if (record.errorMessage) get().pushToast(compactionErrorText(String(record.errorMessage)), "error");
         else get().pushToast("Context compacted", "info");
         void get().refreshStats();
         void get().refreshMessages();
+        void get().flushQueuedPrompts();
         return;
       }
       case "auto_retry_start": {
@@ -1007,6 +1117,8 @@ export const useApp = create<AppState>((set, get) => ({
       rpcStatus: "exited",
       rpcError: tail ? `${message}\n${tail}` : message,
       busy: false,
+      compacting: false,
+      queuedPrompts: [],
       composerBusySending: false,
       dialogs: [],
       messages: state.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
@@ -1126,6 +1238,9 @@ async function hydrateFromRpc(
     rpcStatus: "ready",
     rpcError: null,
   });
+  if (activePath) {
+    void window.piDesktop.rpc.rekey(activePath).catch(() => undefined);
+  }
 }
 
 async function syncSessionAfterAgent(
@@ -1144,6 +1259,7 @@ async function syncSessionAfterAgent(
     });
     if (path) {
       await window.piDesktop.prefs.update({ lastSessionPath: path, lastWorkspace: get().cwd });
+      void window.piDesktop.rpc.rekey(path).catch(() => undefined);
     }
     await get().refreshSessions();
     const active = get().sessions.find((s) => s.path === path);

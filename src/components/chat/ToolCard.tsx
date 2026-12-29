@@ -121,6 +121,136 @@ export interface ToolCardProps {
   onOpenPlan?: () => void;
 }
 
+function toolStatus(
+  execution: ToolExecution | undefined,
+  result: UIMessage | undefined,
+  message: UIMessage,
+): "running" | "done" | "error" {
+  if (execution) return execution.status;
+  if (result) return result.isError ? "error" : "done";
+  return message.streaming ? "running" : "done";
+}
+
+function summarizeTodoGroup(calls: Array<{ args: any; summary: string }>): string {
+  if (calls.length === 0) return "";
+  const actions = calls.map((call) => (typeof call.args?.action === "string" ? call.args.action.trim() : ""));
+  const sameAction = actions[0] !== "" && actions.every((action) => action === actions[0]);
+  if (sameAction) {
+    const ids = calls.map((call) => call.args?.id);
+    const hasAllIds = ids.every((id) => id !== undefined && id !== null && String(id).trim() !== "");
+    if (hasAllIds) {
+      const labels = ids.map((id) => `#${String(id).trim()}`);
+      if (labels.length <= 4) return `${actions[0]} ${labels.join(", ")}`;
+      return `${actions[0]} ${labels.slice(0, 4).join(", ")} +${labels.length - 4}`;
+    }
+    return `${actions[0]} ×${calls.length}`;
+  }
+  const parts = calls.map((call) => call.summary).filter(Boolean);
+  return parts.join(" · ") || `${calls.length} actions`;
+}
+
+export interface TodoGroupCardProps {
+  blocks: any[];
+  message: UIMessage;
+  toolResults: Record<string, UIMessage>;
+  toolExec: Record<string, ToolExecution>;
+}
+
+/** Renders a batch of consecutive `todo` tool calls from one assistant message as a single tool card. */
+export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGroupCardProps) {
+  const calls = useMemo(
+    () =>
+      blocks.map((block, index) => {
+        const id = String(block?.id || "");
+        const execution = id ? toolExec[id] : undefined;
+        const result = id ? toolResults[id] : undefined;
+        const args = execution?.args ?? block?.arguments ?? {};
+        const status = toolStatus(execution, result, message);
+        const summary = toolSummary("todo", args);
+        const details = execution?.details ?? result?.details;
+        const resultText = execution?.resultText ?? contentToText(execution?.resultContent ?? result?.content);
+        const isError = status === "error" || Boolean(result?.isError);
+        return { id, index, block, execution, result, args, status, summary, details, resultText, isError };
+      }),
+    [blocks, message, toolExec, toolResults],
+  );
+
+  const anyError = calls.some((call) => call.isError);
+  const anyRunning = calls.some((call) => call.status === "running");
+  const status: "running" | "done" | "error" = anyError ? "error" : anyRunning ? "running" : "done";
+  const summary = summarizeTodoGroup(calls);
+  const durations = calls
+    .map((call) => call.execution?.durationMs)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const duration = durations.length > 0 ? formatDuration(durations.reduce((sum, value) => sum + value, 0)) : "";
+
+  let todoItems: any[] = [];
+  for (const call of calls) {
+    if (Array.isArray(call.details?.items)) todoItems = call.details.items;
+  }
+  const errors = calls.filter((call) => call.isError);
+  const fallbackText = [...calls].reverse().find((call) => call.resultText)?.resultText || "";
+
+  const [open, setOpen] = useState(anyError);
+  useEffect(() => {
+    if (anyError) setOpen(true);
+  }, [anyError]);
+
+  const showBody = open && (todoItems.length > 0 || errors.length > 0 || Boolean(fallbackText));
+
+  return (
+    <div className={`tool-card tool-card-group ${open ? "is-open" : ""} status-${status} ${anyError ? "is-error" : ""}`}>
+      <div className="tool-card-head">
+        <button className="tool-card-toggle" onClick={() => setOpen((value) => !value)} type="button">
+          <span className="tool-chevron">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
+          <span className="tool-icon">
+            <ToolIcon name="todo" />
+          </span>
+          <span className="tool-name">Todo</span>
+          {summary ? (
+            <span className="tool-summary" title={summary}>
+              {summary}
+            </span>
+          ) : null}
+        </button>
+        <div className="tool-card-meta">
+          {duration && <span className="tool-duration">{duration}</span>}
+          {status === "running" ? (
+            <IconLoader2 size={15} className="spin tool-spinner" />
+          ) : anyError ? (
+            <IconCircleX size={16} className="tool-error-icon" />
+          ) : (
+            <IconCircleCheck size={16} className="tool-check-icon" />
+          )}
+        </div>
+      </div>
+
+      {todoItems.length > 0 && !open && (
+        <div className="tool-card-preview">
+          <TodoInline items={todoItems.slice(0, 2)} />
+          {todoItems.length > 2 && <div className="tool-more-note">+{todoItems.length - 2} more…</div>}
+        </div>
+      )}
+
+      {showBody && (
+        <div className="tool-card-body">
+          {todoItems.length > 0 && <TodoInline items={todoItems} />}
+          {errors.length > 0 && (
+            <pre className="tool-output-pre">
+              {errors
+                .map((call) => [call.summary || "Todo error", call.resultText].filter(Boolean).join("\n"))
+                .join("\n\n")}
+            </pre>
+          )}
+          {todoItems.length === 0 && errors.length === 0 && fallbackText && (
+            <pre className="tool-output-pre">{fallbackText}</pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: ToolCardProps) {
   const id = String(block?.id || "");
   const name = String(block?.name || execution?.name || toolResult?.toolName || "tool");

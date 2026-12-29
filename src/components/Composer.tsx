@@ -1,13 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconArrowUp,
+  IconBolt,
+  IconBrain,
+  IconChevronDown,
   IconCommand,
+  IconCpu,
+  IconFolder,
+  IconListCheck,
   IconLoader2,
+  IconMap,
   IconPhoto,
   IconPlayerStop,
+  IconRotateClockwise,
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { basenameOf } from "../lib/format";
+import { ContextRing } from "./ContextRing";
+import { MoreMenu } from "./MoreMenu";
 
 interface Attachment {
   id: string;
@@ -43,6 +54,8 @@ async function fileToAttachment(file: File): Promise<Attachment | null> {
 
 export function Composer() {
   const busy = useApp((s) => s.busy);
+  const compacting = useApp((s) => s.compacting);
+  const queuedPrompts = useApp((s) => s.queuedPrompts);
   const queues = useApp((s) => s.queues);
   const queueMode = useApp((s) => s.queueMode);
   const setQueueMode = useApp((s) => s.setQueueMode);
@@ -54,6 +67,14 @@ export function Composer() {
   const planState = useApp((s) => s.planState);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const composerBusySending = useApp((s) => s.composerBusySending);
+  const todoItems = useApp((s) => s.todoItems);
+  const model = useApp((s) => s.model);
+  const thinkingLevel = useApp((s) => s.thinkingLevel);
+  const cwd = useApp((s) => s.cwd);
+  const setModal = useApp((s) => s.setModal);
+  const togglePlanMode = useApp((s) => s.togglePlanMode);
+  const chooseWorkspace = useApp((s) => s.chooseWorkspace);
+  const compactSession = useApp((s) => s.compactSession);
 
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -105,6 +126,15 @@ export function Composer() {
     return commands.filter((cmd) => cmd.name.toLowerCase().includes(slashQuery)).slice(0, 8);
   }, [commands, slashQuery]);
 
+  const planSteps = useMemo(() => {
+    if (!planState.plan) return 0;
+    return planState.plan
+      .split("\n")
+      .filter((line) => /^\s*(?:\d+[.)]|[-*])\s+/.test(line)).length;
+  }, [planState.plan]);
+  const todoDone = todoItems.filter((item) => item.status === "done").length;
+  const workspaceName = basenameOf(cwd);
+
   const addFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     const next: Attachment[] = [];
@@ -135,8 +165,18 @@ export function Composer() {
 
   return (
     <div className="composer-wrap">
-      {(queues.steering.length > 0 || queues.followUp.length > 0) && (
+      {(queuedPrompts.length > 0 || queues.steering.length > 0 || queues.followUp.length > 0) && (
         <div className="queue-bar">
+          {queuedPrompts.length > 0 && (
+            <div className="queue-group queue-group-queued">
+              <span className="queue-label">Queued</span>
+              {queuedPrompts.map((item, idx) => (
+                <span key={idx} className="queue-chip" title={item.text || "Image attachment"}>
+                  {item.text || "Image attachment"}
+                </span>
+              ))}
+            </div>
+          )}
           {queues.steering.length > 0 && (
             <div className="queue-group">
               <span className="queue-label">Steering</span>
@@ -161,7 +201,8 @@ export function Composer() {
       )}
 
       <div
-        className={`composer ${focused ? "is-focused" : ""} ${dragOver ? "is-drag" : ""} ${disabled ? "is-disabled" : ""}`}
+        className={`composer ${focused ? "is-focused" : ""} ${dragOver ? "is-drag" : ""} ${disabled ? "is-disabled" : ""} ${compacting ? "is-compacting" : ""}`}
+        aria-busy={compacting}
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
@@ -205,6 +246,7 @@ export function Composer() {
                   className="attachment-remove"
                   onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
                   aria-label="Remove attachment"
+                  disabled={disabled}
                 >
                   <IconX size={11} />
                 </button>
@@ -223,11 +265,13 @@ export function Composer() {
           placeholder={
             disabled
               ? "Pi is not connected…"
-              : busy
-                ? queueMode === "steer"
-                  ? "Steer the current run…"
-                  : "Queue a follow-up…"
-                : "Ask anything…"
+              : compacting
+                ? "Compacting context… type to queue"
+                : busy
+                  ? queueMode === "steer"
+                    ? "Steer the current run…"
+                    : "Queue a follow-up…"
+                  : "Ask anything…"
           }
           onChange={(e) => setText(e.target.value)}
           onFocus={() => setFocused(true)}
@@ -249,6 +293,127 @@ export function Composer() {
             }
           }}
         />
+
+        <div className="composer-chips">
+          <button
+            type="button"
+            className="composer-chip composer-chip-workspace"
+            onClick={() => void chooseWorkspace()}
+            title={`Change workspace · ${cwd}`}
+            disabled={disabled}
+          >
+            <IconFolder size={14} />
+            <span className="composer-chip-label">{workspaceName}</span>
+          </button>
+          <button
+            type="button"
+            className={`composer-chip composer-chip-plan ${planState.active ? "is-active" : ""}`}
+            onClick={() => void togglePlanMode()}
+            title={
+              planState.active
+                ? "Plan mode is on — research only. Click to exit."
+                : "Enter plan mode: research only, no edits."
+            }
+            disabled={disabled}
+          >
+            <IconMap size={14} />
+            <span className="composer-chip-label">
+              {planState.active
+                ? planSteps
+                  ? `Plan · ${planSteps} step${planSteps === 1 ? "" : "s"}`
+                  : "Plan mode"
+                : "Plan"}
+            </span>
+          </button>
+          {!planState.active && planState.plan && (
+            <button
+              type="button"
+              className="composer-chip composer-chip-saved"
+              onClick={() => setModal({ kind: "plan" })}
+              title="View saved plan (F4 / Ctrl+1)"
+              disabled={disabled}
+            >
+              <IconMap size={14} />
+              <span className="composer-chip-label">Saved plan</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="composer-chip composer-chip-todo"
+            onClick={() => setModal({ kind: "todo" })}
+            title="Open todo list (F2 / Ctrl+2)"
+            disabled={disabled}
+          >
+            <IconListCheck size={14} />
+            <span className="composer-chip-label">
+              {todoItems.length > 0 ? `Todo ${todoDone}/${todoItems.length}` : "Todo"}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="composer-chip composer-chip-memory"
+            onClick={() => setModal({ kind: "memory" })}
+            title="Open memory (Ctrl+3)"
+            disabled={disabled}
+          >
+            <IconBrain size={14} />
+            <span className="composer-chip-label">Memory</span>
+          </button>
+          <button
+            type="button"
+            className="composer-chip composer-chip-context"
+            onClick={() => setModal({ kind: "context" })}
+            title="Context usage · open context (Ctrl+4)"
+            aria-label="Context usage"
+            disabled={disabled}
+          >
+            <ContextRing compact />
+          </button>
+          <button
+            type="button"
+            className={`composer-chip composer-chip-compact ${compacting ? "is-compacting" : ""}`}
+            onClick={() => void compactSession()}
+            title={
+              compacting
+                ? "Compacting context — new messages go to the queue"
+                : "Compact context — summarize older messages to free context"
+            }
+            disabled={disabled || compacting}
+            aria-busy={compacting}
+          >
+            <IconRotateClockwise size={14} className={compacting ? "spin" : undefined} />
+            <span className="composer-chip-label">{compacting ? "Compacting…" : "Compact context"}</span>
+          </button>
+          <button
+            type="button"
+            className="composer-chip composer-chip-model"
+            onClick={() => setModal({ kind: "model" })}
+            title={model ? `Switch model · ${model.provider}/${model.id}` : "Switch model"}
+            disabled={disabled}
+          >
+            <IconCpu size={14} />
+            <span className="composer-chip-value">{model?.id || "No model"}</span>
+            <IconChevronDown size={12} />
+          </button>
+          <button
+            type="button"
+            className="composer-chip composer-chip-thinking"
+            onClick={() => setModal({ kind: "thinking" })}
+            title="Reasoning level"
+            disabled={disabled}
+          >
+            <IconBolt size={14} />
+            <span className="composer-chip-value">{thinkingLevel}</span>
+            <IconChevronDown size={12} />
+          </button>
+          <MoreMenu
+            placement="up"
+            buttonClassName="composer-chip composer-chip-icon"
+            buttonTitle={compacting ? "Compacting context…" : "More actions"}
+            ariaLabel="More actions"
+            disabled={disabled}
+          />
+        </div>
 
         <div className="composer-toolbar">
           <div className="composer-tools-left">
@@ -297,6 +462,7 @@ export function Composer() {
                 className="composer-mode-toggle"
                 onClick={() => setQueueMode(queueMode === "steer" ? "followUp" : "steer")}
                 title="Toggle how the next message is queued"
+                disabled={disabled}
               >
                 {queueMode === "steer" ? "Steer" : "Follow-up"}
               </button>
@@ -317,7 +483,7 @@ export function Composer() {
               className="composer-send-btn"
               onClick={() => void handleSend()}
               disabled={disabled || composerBusySending || (!text.trim() && attachments.length === 0)}
-              title={busy ? (queueMode === "steer" ? "Steer run" : "Queue follow-up") : "Send (Enter)"}
+              title={compacting ? "Queue message" : busy ? (queueMode === "steer" ? "Steer run" : "Queue follow-up") : "Send (Enter)"}
             >
               {composerBusySending ? (
                 <IconLoader2 size={17} className="spin" />
@@ -331,9 +497,9 @@ export function Composer() {
         </div>
       </div>
       <div className="composer-hint">
-        <span>Enter send · Shift+Enter newline · / commands</span>
-        <span className="composer-hint-right">
-          {busy ? "Working — type to steer or queue" : "All changes are saved to the pi session"}
+        <span>{compacting ? "Compacting context — new messages go to the queue" : "Enter send · Shift+Enter newline · / commands"}</span>
+        <span className={`composer-hint-right ${compacting ? "is-compacting" : ""}`}>
+          {compacting ? "Compacting context…" : busy ? "Working — type to steer or queue" : "All changes are saved to the pi session"}
         </span>
       </div>
     </div>
