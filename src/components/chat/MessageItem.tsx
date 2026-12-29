@@ -72,7 +72,9 @@ function AssistantMessage({
   onOpenPlan: () => void;
 }) {
   const blocks = Array.isArray(message.content) ? message.content : [];
-  const isError = message.stopReason === "error" || Boolean(message.errorMessage);
+  const isError =
+    message.stopReason === "error" ||
+    (Boolean(message.errorMessage) && message.stopReason !== "aborted" && message.stopReason !== "length");
   const finalText = contentTextBlocks(message.content);
   const hasVisibleBlocks = blocks.length > 0;
 

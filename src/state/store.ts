@@ -517,7 +517,7 @@ export const useApp = create<AppState>((set, get) => ({
   forkSession: async (entryId) => {
     try {
       const baseName = get().sessionName || get().activeTitle;
-      const result = await rpcCommand<{ cancelled?: boolean }>({ type: "fork", entryId });
+      const result = await rpcCommand<{ cancelled?: boolean; text?: string }>({ type: "fork", entryId });
       if (result?.cancelled) {
         get().pushToast("Fork cancelled", "info");
         return;

@@ -2,6 +2,8 @@
 
 A quiet, Nocturne-themed desktop client for [pi](https://pi.dev) — a coding agent harness.
 
+Repository: `git@github.com:Siririn77/Pi-Nook.git`
+
 Pi Nook wraps the official `pi --mode rpc` runtime in a mouse-first Electron app while sharing the same sessions, settings, models, extensions, and memory as the terminal UI.
 
 ## Status
@@ -38,13 +40,28 @@ npm run build
 npm start
 ```
 
-On systems where the Electron SUID sandbox helper is not configured (e.g. Ubuntu with unprivileged userns restrictions), run with:
+Or install the launcher, icon and desktop entry:
 
 ```bash
-PI_DESKTOP_NO_SANDBOX=1 npm start
-# or
-./node_modules/.bin/electron . --no-sandbox
+./scripts/install-linux.sh
+pi-nook
 ```
+
+Build a distributable AppImage:
+
+```bash
+npm run dist
+# release/Pi-Nook-0.1.0-x86_64.AppImage
+```
+
+On systems where the Electron SUID sandbox helper is not configured (e.g. Ubuntu with unprivileged userns restrictions), pass `--no-sandbox`:
+
+```bash
+npm start
+# equivalent to: electron . --no-sandbox
+```
+
+`npm start` already passes the flag for this setup. AppImages need `libfuse2` (or run with `APPIMAGE_EXTRACT_AND_RUN=1`).
 
 ## Development
 

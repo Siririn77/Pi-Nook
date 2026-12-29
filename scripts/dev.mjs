@@ -31,7 +31,7 @@ const url = `http://localhost:${server.config.server.port || 5173}`;
 console.log(`[vite] ${url}`);
 
 const electronBin = join(root, "node_modules/.bin/electron");
-const child = spawn(electronBin, ["."], {
+const child = spawn(electronBin, [".", "--no-sandbox"], {
   cwd: root,
   env: { ...process.env, VITE_DEV_SERVER_URL: url },
   stdio: "inherit",

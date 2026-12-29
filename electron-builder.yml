@@ -1,0 +1,28 @@
+appId: dev.siririn77.pinook
+productName: Pi Nook
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - dist-electron/**
+  - build/icon.png
+  - package.json
+extraMetadata:
+  main: dist-electron/main.mjs
+linux:
+  target:
+    - AppImage
+  category: Development
+  icon: build/icon.png
+  executableName: pi-nook
+  artifactName: Pi-Nook-${version}-${arch}.${ext}
+  desktop:
+    entry:
+      Name: Pi Nook
+      Comment: Nocturne desktop client for pi
+      Terminal: "false"
+      Categories: Development;Utility;
+      StartupWMClass: Pi Nook
+appImage:
+  license: LICENSE
