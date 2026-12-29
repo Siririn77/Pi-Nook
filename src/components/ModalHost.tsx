@@ -388,7 +388,7 @@ function AboutModal() {
   return (
     <ModalShell title="About" size="small" onClose={() => setModal(null)}>
       <div className="about-card">
-        <LogoMark size={48} />
+        <LogoMark size={58} />
         <div className="about-name">Pi Nook</div>
         <div className="about-tagline">Nocturne — a quiet desktop client for pi.</div>
         <div className="about-grid">

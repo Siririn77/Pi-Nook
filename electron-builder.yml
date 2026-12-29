@@ -16,6 +16,7 @@ linux:
   category: Development
   icon: build/icon.png
   executableName: pi-nook
+  syncDesktopName: true
   artifactName: Pi-Nook-${version}-${arch}.${ext}
   desktop:
     entry:
@@ -23,6 +24,6 @@ linux:
       Comment: Nocturne desktop client for pi
       Terminal: "false"
       Categories: Development;Utility;
-      StartupWMClass: Pi Nook
+      StartupWMClass: pi-nook
 appImage:
   license: LICENSE

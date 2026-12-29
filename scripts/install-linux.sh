@@ -27,7 +27,7 @@ Icon=pi-nook
 Terminal=false
 Categories=Development;Utility;
 StartupNotify=true
-StartupWMClass=Pi Nook
+StartupWMClass=pi-nook
 Keywords=pi;ai;agent;editor;chat;
 EOF
 

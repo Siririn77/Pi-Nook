@@ -20,8 +20,13 @@ export function EmptyState() {
 
   return (
     <div className="empty-state">
+      <div className="empty-kicker">
+        <span className="empty-kicker-line" />
+        Pi Nook · Nocturne
+        <span className="empty-kicker-line" />
+      </div>
       <div className="empty-mark">
-        <LogoMark size={58} />
+        <LogoMark size={78} />
       </div>
       <h1 className="empty-title">A calmer way to build.</h1>
       <p className="empty-subtitle">

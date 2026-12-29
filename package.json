@@ -5,6 +5,7 @@
   "description": "Pi Nook — a Nocturne desktop client for pi",
   "author": "Siririn77",
   "license": "MIT",
+  "desktopName": "pi-nook.desktop",
   "type": "module",
   "main": "dist-electron/main.mjs",
   "scripts": {

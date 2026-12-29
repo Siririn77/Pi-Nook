@@ -81,7 +81,7 @@ function AssistantMessage({
   return (
     <div className={`message-row message-assistant ${isError ? "is-error" : ""}`}>
       <div className="assistant-head">
-        <LogoMark size={18} />
+        <LogoMark size={20} />
         <span className="assistant-name">Pi Nook</span>
         {message.model && <span className="assistant-model">{message.model}</span>}
         {message.thinkingLevel && <span className="assistant-thinking">{message.thinkingLevel}</span>}

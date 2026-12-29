@@ -24,7 +24,7 @@ export function TitleBar() {
   return (
     <header className="titlebar">
       <div className="titlebar-brand" title="Pi Nook">
-        <LogoMark size={24} />
+        <LogoMark size={28} />
         <span className="titlebar-name">Pi Nook</span>
       </div>
       <div className="titlebar-drag">

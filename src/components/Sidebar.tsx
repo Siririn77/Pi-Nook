@@ -86,7 +86,7 @@ export function Sidebar() {
     <aside className="sidebar">
       <div className="sidebar-top">
         <div className="sidebar-brand">
-          <LogoMark size={22} />
+          <LogoMark size={28} />
           <div>
             <div className="sidebar-brand-name">Pi Nook</div>
             <div className="sidebar-brand-version">Nocturne · v{appInfo?.version || "0.1.0"}</div>

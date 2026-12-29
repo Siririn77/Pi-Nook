@@ -28,6 +28,9 @@ let saveBoundsTimer: NodeJS.Timeout | null = null;
 let quitting = false;
 
 app.setName("Pi Nook");
+if (process.platform === "linux" && typeof app.setDesktopName === "function") {
+  app.setDesktopName("pi-nook.desktop");
+}
 
 if (process.env.PI_DESKTOP_NO_SANDBOX === "1") {
   app.commandLine.appendSwitch("no-sandbox");
