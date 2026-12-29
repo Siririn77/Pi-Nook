@@ -1,0 +1,46 @@
+import { contextBridge, ipcRenderer } from "electron";
+
+const api = {
+  appInfo: () => ipcRenderer.invoke("app:info"),
+  rpc: {
+    start: (options: { cwd: string; sessionPath?: string | null }) => ipcRenderer.invoke("rpc:start", options),
+    command: (command: Record<string, unknown>) => ipcRenderer.invoke("rpc:command", command),
+    extensionResponse: (record: Record<string, unknown>) => ipcRenderer.invoke("rpc:extension-response", record),
+    stop: () => ipcRenderer.invoke("rpc:stop"),
+    onRecord: (callback: (record: any) => void) => {
+      ipcRenderer.on("rpc:record", (_event, record) => callback(record));
+    },
+    onExit: (callback: (info: any) => void) => {
+      ipcRenderer.on("rpc:exit", (_event, info) => callback(info));
+    },
+  },
+  sessions: {
+    list: () => ipcRenderer.invoke("sessions:list"),
+    delete: (sessionPath: string) => ipcRenderer.invoke("sessions:delete", sessionPath),
+    onChanged: (callback: () => void) => {
+      ipcRenderer.on("sessions:changed", () => callback());
+    },
+  },
+  dialog: {
+    chooseDirectory: () => ipcRenderer.invoke("dialog:choose-directory"),
+  },
+  memory: {
+    list: () => ipcRenderer.invoke("memory:list"),
+    read: (name: string) => ipcRenderer.invoke("memory:read", name),
+    write: (name: string, content: string) => ipcRenderer.invoke("memory:write", { name, content }),
+  },
+  prefs: {
+    get: () => ipcRenderer.invoke("prefs:get"),
+    update: (patch: Record<string, unknown>) => ipcRenderer.invoke("prefs:update", patch),
+  },
+  window: {
+    minimize: () => ipcRenderer.invoke("window:minimize"),
+    maximize: () => ipcRenderer.invoke("window:maximize"),
+    close: () => ipcRenderer.invoke("window:close"),
+  },
+  notify: (title: string, body: string) => ipcRenderer.invoke("app:notify", { title, body }),
+  openExternal: (url: string) => ipcRenderer.invoke("app:open-external", url),
+  openPath: (target: string) => ipcRenderer.invoke("app:open-path", target),
+};
+
+contextBridge.exposeInMainWorld("piDesktop", api);

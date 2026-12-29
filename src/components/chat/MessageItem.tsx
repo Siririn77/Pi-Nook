@@ -1,0 +1,195 @@
+import React, { useState } from "react";
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconCopy,
+  IconLoader2,
+  IconTerminal2,
+} from "@tabler/icons-react";
+import type { ToolExecution, UIMessage } from "../../types";
+import { contentImages, contentTextBlocks, contentToText } from "../../lib/messages";
+import { LogoMark } from "../LogoMark";
+import { Markdown } from "./Markdown";
+import { ThinkingBlock } from "./ThinkingBlock";
+import { ToolCard } from "./ToolCard";
+
+interface MessageItemProps {
+  message: UIMessage;
+  toolResults: Record<string, UIMessage>;
+  toolExec: Record<string, ToolExecution>;
+  onOpenPlan: () => void;
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      className="message-action-btn"
+      title="Copy message"
+      onClick={() => {
+        void navigator.clipboard?.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
+      <span>{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
+
+function UserMessage({ message }: { message: UIMessage }) {
+  const text = contentTextBlocks(message.content);
+  const images = contentImages(message.content);
+  return (
+    <div className="message-row message-user">
+      <div className="user-bubble">
+        {text && <div className="user-text">{text}</div>}
+        {images.length > 0 && (
+          <div className="user-images">
+            {images.map((image, idx) => (
+              <img key={idx} src={`data:${image.mimeType};base64,${image.data}`} alt="Attachment" />
+            ))}
+          </div>
+        )}
+        <div className="user-actions">
+          <CopyButton text={text || "[image]"} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AssistantMessage({
+  message,
+  toolResults,
+  toolExec,
+  onOpenPlan,
+}: {
+  message: UIMessage;
+  toolResults: Record<string, UIMessage>;
+  toolExec: Record<string, ToolExecution>;
+  onOpenPlan: () => void;
+}) {
+  const blocks = Array.isArray(message.content) ? message.content : [];
+  const isError = message.stopReason === "error" || Boolean(message.errorMessage);
+  const finalText = contentTextBlocks(message.content);
+  const hasVisibleBlocks = blocks.length > 0;
+
+  return (
+    <div className={`message-row message-assistant ${isError ? "is-error" : ""}`}>
+      <div className="assistant-head">
+        <LogoMark size={18} />
+        <span className="assistant-name">Pi Nook</span>
+        {message.model && <span className="assistant-model">{message.model}</span>}
+        {message.thinkingLevel && <span className="assistant-thinking">{message.thinkingLevel}</span>}
+      </div>
+      <div className="assistant-body">
+        {blocks.map((block, idx) => {
+          if (!block || typeof block !== "object") return null;
+          if (block.type === "thinking") {
+            return <ThinkingBlock key={idx} thinking={String(block.thinking || "")} streaming={message.streaming} />;
+          }
+          if (block.type === "text") {
+            return <Markdown key={idx}>{String(block.text || "")}</Markdown>;
+          }
+          if (block.type === "toolCall") {
+            return (
+              <ToolCard
+                key={block.id || idx}
+                block={block}
+                message={message}
+                toolResult={toolResults[block.id]}
+                execution={toolExec[block.id]}
+                onOpenPlan={onOpenPlan}
+              />
+            );
+          }
+          return null;
+        })}
+        {message.streaming && !hasVisibleBlocks && (
+          <div className="assistant-typing">
+            <IconLoader2 size={14} className="spin" />
+            <span>Thinking…</span>
+          </div>
+        )}
+        {isError && (
+          <div className="error-card">
+            <IconAlertTriangle size={16} />
+            <div>
+              <div className="error-card-title">Response error</div>
+              <div className="error-card-text">{message.errorMessage || "The provider returned an error."}</div>
+            </div>
+          </div>
+        )}
+        {message.stopReason === "length" && (
+          <div className="notice-card">Output limit reached — the response may be incomplete.</div>
+        )}
+        {message.stopReason === "aborted" && <div className="notice-card">Stopped by user.</div>}
+      </div>
+      {!message.streaming && (finalText || blocks.length > 0) && (
+        <div className="assistant-actions">
+          <CopyButton text={finalText || ""} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NoticeMessage({ message }: { message: UIMessage }) {
+  if (message.role === "compactionSummary") {
+    return (
+      <div className="message-row message-notice">
+        <div className="notice-card">
+          <div className="notice-title">Context compacted</div>
+          {message.summary && <Markdown compact>{String(message.summary)}</Markdown>}
+        </div>
+      </div>
+    );
+  }
+  if (message.role === "branchSummary") {
+    return (
+      <div className="message-row message-notice">
+        <div className="notice-card">
+          <div className="notice-title">Branch summary</div>
+          {message.summary && <Markdown compact>{String(message.summary)}</Markdown>}
+        </div>
+      </div>
+    );
+  }
+  if (message.role === "bashExecution") {
+    return (
+      <div className="message-row message-notice">
+        <div className="terminal-block">
+          <div className="terminal-head">
+            <IconTerminal2 size={14} />
+            <span className="terminal-label">{message.command || "command"}</span>
+          </div>
+          <pre className="terminal-output">{message.output || ""}</pre>
+        </div>
+      </div>
+    );
+  }
+  if (message.role === "custom") {
+    if (message.display === false) return null;
+    return (
+      <div className="message-row message-notice">
+        <div className="notice-card">
+          {message.customType && <div className="notice-title">{message.customType}</div>}
+          <Markdown compact>{contentToText(message.content)}</Markdown>
+        </div>
+      </div>
+    );
+  }
+  return null;
+}
+
+export function MessageItem(props: MessageItemProps) {
+  const { message } = props;
+  if (message.role === "user") return <UserMessage message={message} />;
+  if (message.role === "assistant") return <AssistantMessage {...props} />;
+  if (["compactionSummary", "branchSummary", "bashExecution", "custom"].includes(message.role)) {
+    return <NoticeMessage message={message} />;
+  }
+  return null;
+}

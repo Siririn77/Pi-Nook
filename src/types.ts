@@ -1,0 +1,205 @@
+export interface AppInfo {
+  name: string;
+  version: string;
+  electron: string;
+  chrome: string;
+  node: string;
+  platform: string;
+  piBinary: string;
+  agentDir: string;
+  sessionRoot: string;
+  userData: string;
+}
+
+export interface SessionInfo {
+  path: string;
+  id: string;
+  name: string | null;
+  title: string;
+  cwd: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  preview: string;
+  size: number;
+  parentSession?: string;
+}
+
+export interface MemoryFileInfo {
+  name: string;
+  size: number;
+  mtime: string;
+  core: boolean;
+  kind: "memory" | "agents";
+}
+
+export interface Prefs {
+  windowBounds?: { x?: number; y?: number; width: number; height: number; maximized?: boolean };
+  lastSessionPath?: string | null;
+  lastWorkspace?: string | null;
+  recentWorkspaces?: string[];
+  piBinary?: string;
+  agentDir?: string;
+}
+
+export interface ToolExecution {
+  id: string;
+  name: string;
+  args?: any;
+  status: "running" | "done" | "error";
+  partialText?: string;
+  partialContent?: any[];
+  resultContent?: any[];
+  resultText?: string;
+  details?: any;
+  isError?: boolean;
+  durationMs?: number;
+}
+
+export interface UIMessage {
+  key: string;
+  role: string;
+  content: any;
+  timestamp: number;
+  streaming?: boolean;
+  model?: string;
+  provider?: string;
+  stopReason?: string;
+  errorMessage?: string;
+  usage?: any;
+  thinkingLevel?: string;
+  toolCallId?: string;
+  toolName?: string;
+  details?: any;
+  isError?: boolean;
+  customType?: string;
+  display?: boolean;
+  command?: string;
+  output?: string;
+  exitCode?: number;
+  summary?: string;
+  fromId?: string | null;
+  tokensBefore?: number;
+  nestedCalls?: any;
+}
+
+export interface TodoItem {
+  id: number;
+  title: string;
+  details: string;
+  status: "pending" | "in_progress" | "done" | "blocked";
+  report?: string;
+  updatedAt?: number;
+  startedAt?: number;
+  completedAt?: number;
+}
+
+export interface PlanState {
+  active: boolean;
+  plan: string;
+  title: string;
+  updatedAt: number | null;
+}
+
+export interface ExtensionDialog {
+  id: string;
+  method: "select" | "confirm" | "input" | "editor";
+  title: string;
+  message?: string;
+  options?: string[];
+  placeholder?: string;
+  prefill?: string;
+  timeout?: number;
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  type: "info" | "warning" | "error";
+}
+
+export interface StatusItem {
+  key: string;
+  text: string;
+}
+
+export interface ModelInfo {
+  id: string;
+  name?: string;
+  provider: string;
+  reasoning?: boolean;
+  contextWindow?: number;
+  input?: string[];
+  [key: string]: any;
+}
+
+export interface RpcCommandItem {
+  name: string;
+  description?: string;
+  source?: string;
+  sourceInfo?: any;
+}
+
+export interface QueueState {
+  steering: string[];
+  followUp: string[];
+}
+
+export interface SessionStats {
+  sessionFile?: string;
+  sessionId?: string;
+  userMessages?: number;
+  assistantMessages?: number;
+  toolCalls?: number;
+  toolResults?: number;
+  totalMessages?: number;
+  tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+  cost?: number;
+  contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null };
+}
+
+export interface RpcRecord {
+  type: string;
+  [key: string]: any;
+}
+
+declare global {
+  interface Window {
+    piDesktop: {
+      appInfo: () => Promise<AppInfo>;
+      rpc: {
+        start: (options: { cwd: string; sessionPath?: string | null }) => Promise<any>;
+        command: (command: Record<string, unknown>) => Promise<any>;
+        extensionResponse: (record: Record<string, unknown>) => Promise<void>;
+        stop: () => Promise<boolean>;
+        onRecord: (callback: (record: RpcRecord) => void) => void;
+        onExit: (callback: (info: any) => void) => void;
+      };
+      sessions: {
+        list: () => Promise<SessionInfo[]>;
+        delete: (sessionPath: string) => Promise<boolean>;
+        onChanged: (callback: () => void) => void;
+      };
+      dialog: {
+        chooseDirectory: () => Promise<string | null>;
+      };
+      memory: {
+        list: () => Promise<MemoryFileInfo[]>;
+        read: (name: string) => Promise<{ name: string; content: string; core: boolean; kind: "memory" | "agents" }>;
+        write: (name: string, content: string) => Promise<MemoryFileInfo>;
+      };
+      prefs: {
+        get: () => Promise<Prefs>;
+        update: (patch: Record<string, unknown>) => Promise<Prefs>;
+      };
+      window: {
+        minimize: () => Promise<void>;
+        maximize: () => Promise<boolean>;
+        close: () => Promise<void>;
+      };
+      notify: (title: string, body: string) => Promise<boolean>;
+      openExternal: (url: string) => Promise<boolean>;
+      openPath: (target: string) => Promise<string>;
+    };
+  }
+}

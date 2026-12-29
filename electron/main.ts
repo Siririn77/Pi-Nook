@@ -1,0 +1,368 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  Notification,
+  shell,
+  session,
+} from "electron";
+import { existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { PiRpc } from "./pi-rpc.ts";
+import { resolveAgentDir, resolvePiBinary, resolveSessionRoot } from "./pi-binary.ts";
+import { deleteSession, listSessions, watchSessions } from "./sessions.ts";
+import { loadPrefs, updatePrefs, type WindowBounds } from "./prefs.ts";
+import { listMemory, readMemory, writeMemory } from "./memory.ts";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectRoot = path.resolve(__dirname, "..");
+
+let mainWindow: BrowserWindow | null = null;
+let rpc: PiRpc | null = null;
+let stopWatching: (() => void) | null = null;
+let saveBoundsTimer: NodeJS.Timeout | null = null;
+let quitting = false;
+
+app.setName("Pi Nook");
+
+if (process.env.PI_DESKTOP_NO_SANDBOX === "1") {
+  app.commandLine.appendSwitch("no-sandbox");
+}
+if (process.env.PI_DESKTOP_OZONE) {
+  app.commandLine.appendSwitch("ozone-platform", process.env.PI_DESKTOP_OZONE);
+}
+app.commandLine.appendSwitch("ozone-platform-hint", "auto");
+app.commandLine.appendSwitch("enable-features", "WaylandWindowDecorations");
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
+function getAgentDir(): string {
+  return resolveAgentDir(loadPrefs());
+}
+
+function sendToRenderer(channel: string, payload?: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function createWindow(): void {
+  const prefs = loadPrefs();
+  const bounds = prefs.windowBounds;
+  const iconPath = path.join(projectRoot, "build", "icon.png");
+  mainWindow = new BrowserWindow({
+    width: bounds?.width ?? 1440,
+    height: bounds?.height ?? 900,
+    x: bounds?.x,
+    y: bounds?.y,
+    minWidth: 960,
+    minHeight: 620,
+    backgroundColor: "#08152e",
+    frame: false,
+    title: "Pi Nook",
+    show: false,
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
+      backgroundThrottling: false,
+    },
+  });
+
+  if (bounds?.maximized) mainWindow.maximize();
+  Menu.setApplicationMenu(null);
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void mainWindow.loadURL(devUrl);
+  } else {
+    void mainWindow.loadFile(path.join(projectRoot, "dist", "index.html"));
+  }
+
+  mainWindow.once("ready-to-show", () => {
+    mainWindow?.show();
+  });
+
+  if (process.env.PI_DESKTOP_DEVTOOLS === "1") {
+    mainWindow.webContents.openDevTools({ mode: "detach" });
+  }
+
+  const saveBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const normal = mainWindow.getNormalBounds();
+    const next: WindowBounds = {
+      x: normal.x,
+      y: normal.y,
+      width: normal.width,
+      height: normal.height,
+      maximized: mainWindow.isMaximized(),
+    };
+    updatePrefs({ windowBounds: next });
+  };
+  const scheduleBounds = () => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(saveBounds, 400);
+  };
+  mainWindow.on("resize", scheduleBounds);
+  mainWindow.on("move", scheduleBounds);
+  mainWindow.on("maximize", scheduleBounds);
+  mainWindow.on("unmaximize", scheduleBounds);
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    const allowedDev = process.env.VITE_DEV_SERVER_URL && url.startsWith(process.env.VITE_DEV_SERVER_URL);
+    if (!url.startsWith("file://") && !allowedDev) {
+      event.preventDefault();
+      if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
+    }
+  });
+
+  mainWindow.on("close", () => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBounds();
+  });
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+}
+
+function registerIpc(): void {
+  ipcMain.handle("app:info", () => {
+    const prefs = loadPrefs();
+    const agentDir = getAgentDir();
+    return {
+      name: "Pi Nook",
+      version: app.getVersion(),
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node,
+      platform: process.platform,
+      piBinary: resolvePiBinary(prefs),
+      agentDir,
+      sessionRoot: resolveSessionRoot(agentDir),
+      userData: app.getPath("userData"),
+    };
+  });
+
+  ipcMain.handle("rpc:start", async (_event, options: { cwd: string; sessionPath?: string | null }) => {
+    const prefs = loadPrefs();
+    const binary = resolvePiBinary(prefs);
+    const agentDir = getAgentDir();
+
+    let cwd = typeof options?.cwd === "string" && options.cwd.trim() ? path.resolve(options.cwd) : process.env.HOME || "/";
+    if (!existsSync(cwd)) cwd = process.env.HOME || "/";
+    let sessionPath = typeof options?.sessionPath === "string" && options.sessionPath.trim() ? path.resolve(options.sessionPath) : null;
+    if (sessionPath && !existsSync(sessionPath)) sessionPath = null;
+
+    if (rpc) {
+      const old = rpc;
+      rpc = null;
+      await old.stop();
+    }
+
+    const instance = new PiRpc();
+    rpc = instance;
+    instance.on("record", (record: any) => {
+      if (rpc === instance) sendToRenderer("rpc:record", record);
+    });
+    instance.on("exit", (info: any) => {
+      if (rpc === instance) rpc = null;
+      sendToRenderer("rpc:exit", info);
+    });
+    await instance.start({ binary, cwd, sessionPath });
+    if (sessionPath) {
+      updatePrefs({ lastSessionPath: sessionPath, lastWorkspace: cwd });
+      const current = loadPrefs();
+      const recent = [cwd, ...(current.recentWorkspaces || []).filter((p) => p !== cwd)].slice(0, 8);
+      updatePrefs({ recentWorkspaces: recent });
+    } else {
+      updatePrefs({ lastSessionPath: null, lastWorkspace: cwd });
+      const current = loadPrefs();
+      const recent = [cwd, ...(current.recentWorkspaces || []).filter((p) => p !== cwd)].slice(0, 8);
+      updatePrefs({ recentWorkspaces: recent });
+    }
+    // Ensure session directory exists so watchers can observe new sessions.
+    mkdirSync(resolveSessionRoot(agentDir), { recursive: true });
+    return { cwd, sessionPath, binary };
+  });
+
+  const ALLOWED_COMMANDS = new Set([
+    "prompt",
+    "steer",
+    "follow_up",
+    "abort",
+    "clear_queue",
+    "new_session",
+    "get_state",
+    "get_messages",
+    "set_model",
+    "cycle_model",
+    "get_available_models",
+    "set_thinking_level",
+    "cycle_thinking_level",
+    "get_available_thinking_levels",
+    "set_steering_mode",
+    "set_follow_up_mode",
+    "compact",
+    "set_auto_compaction",
+    "set_auto_retry",
+    "abort_retry",
+    "get_session_stats",
+    "export_html",
+    "switch_session",
+    "fork",
+    "clone",
+    "get_fork_messages",
+    "get_entries",
+    "get_tree",
+    "get_last_assistant_text",
+    "set_session_name",
+    "get_commands",
+  ]);
+
+  ipcMain.handle("rpc:command", async (_event, command: Record<string, any>) => {
+    if (!rpc || !rpc.isRunning) throw new Error("Pi RPC is not running");
+    if (!command || typeof command.type !== "string" || !ALLOWED_COMMANDS.has(command.type)) {
+      throw new Error(`Unsupported RPC command: ${String(command?.type)}`);
+    }
+    return await rpc.command(command);
+  });
+
+  ipcMain.handle("rpc:extension-response", async (_event, record: Record<string, any>) => {
+    if (!rpc || !rpc.isRunning) return;
+    if (!record || record.type !== "extension_ui_response" || typeof record.id !== "string") {
+      throw new Error("Invalid extension UI response");
+    }
+    rpc.writeRaw(record);
+  });
+
+  ipcMain.handle("rpc:stop", async () => {
+    const old = rpc;
+    rpc = null;
+    if (old) await old.stop();
+    return true;
+  });
+
+  ipcMain.handle("sessions:list", () => listSessions(getAgentDir()));
+
+  ipcMain.handle("sessions:delete", async (_event, sessionPath: string) => {
+    await deleteSession(getAgentDir(), sessionPath);
+    sendToRenderer("sessions:changed");
+    return true;
+  });
+
+  ipcMain.handle("dialog:choose-directory", async () => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: "Choose workspace",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+  });
+
+  ipcMain.handle("memory:list", () => listMemory(getAgentDir()));
+  ipcMain.handle("memory:read", (_event, name: string) => readMemory(getAgentDir(), String(name)));
+  ipcMain.handle("memory:write", (_event, payload: { name: string; content: string }) =>
+    writeMemory(getAgentDir(), String(payload?.name), String(payload?.content ?? "")),
+  );
+
+  ipcMain.handle("prefs:get", () => loadPrefs());
+  ipcMain.handle("prefs:update", (_event, patch: Record<string, unknown>) => updatePrefs(patch));
+
+  ipcMain.handle("window:minimize", () => {
+    BrowserWindow.getFocusedWindow()?.minimize();
+  });
+  ipcMain.handle("window:maximize", () => {
+    const win = BrowserWindow.getFocusedWindow();
+    if (!win) return false;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+    return win.isMaximized();
+  });
+  ipcMain.handle("window:close", () => {
+    BrowserWindow.getFocusedWindow()?.close();
+  });
+
+  ipcMain.handle("app:notify", (_event, payload: { title?: string; body?: string }) => {
+    if (!Notification.isSupported()) return false;
+    new Notification({
+      title: String(payload?.title || "Pi Nook"),
+      body: String(payload?.body || ""),
+      silent: false,
+    }).show();
+    return true;
+  });
+
+  ipcMain.handle("app:open-external", async (_event, url: string) => {
+    if (typeof url !== "string" || !/^(https?:|mailto:)/i.test(url)) throw new Error("Unsupported URL");
+    await shell.openExternal(url);
+    return true;
+  });
+
+  ipcMain.handle("app:open-path", async (_event, target: string) => {
+    if (typeof target !== "string" || !target.trim()) throw new Error("Invalid path");
+    const result = await shell.openPath(target);
+    return result;
+  });
+}
+
+app.whenReady().then(() => {
+  const prefs = loadPrefs();
+  const agentDir = getAgentDir();
+  void prefs;
+  registerIpc();
+  createWindow();
+  try {
+    stopWatching = watchSessions(agentDir, () => sendToRenderer("sessions:changed"));
+  } catch {
+    stopWatching = null;
+  }
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("before-quit", () => {
+  quitting = true;
+  if (stopWatching) {
+    stopWatching();
+    stopWatching = null;
+  }
+  const old = rpc;
+  rpc = null;
+  if (old) void old.stop();
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("render-process-gone", (_event, _webContents, details) => {
+  process.stderr.write(`[pi-nook] renderer gone: ${details.reason}\n`);
+});
+
+void quitting;

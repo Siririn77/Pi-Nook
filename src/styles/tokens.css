@@ -1,0 +1,65 @@
+:root {
+  color-scheme: dark;
+
+  /* Nocturne stage */
+  --stage: #08152e;
+  --panel: #101f3d;
+  --panel-soft: #0c1b35;
+  --panel-raised: #14274a;
+  --selected: #14274a;
+  --hover: #122441;
+  --user-bubble: #101f3d;
+
+  /* Ink */
+  --text: #eaf2ff;
+  --muted: #b3c9f3;
+  --dim: #91aadc;
+  --faint: #748dbd;
+
+  /* Accents */
+  --cobalt: #8fb4ff;
+  --accent: #8fb4ff;
+  --accent-strong: #bcd3ff;
+  --lavender: #c4a7ff;
+  --teal: #6fd3d0;
+  --rose: #ff96a9;
+  --amber: #e8c98a;
+  --success: #6fd3d0;
+  --error: #ff96a9;
+  --warning: #e8c98a;
+  --on-accent: #08152e;
+
+  /* Lines */
+  --hairline: rgba(143, 180, 255, 0.14);
+  --hairline-strong: rgba(143, 180, 255, 0.26);
+  --soft-tint: rgba(143, 180, 255, 0.08);
+  --accent-tint: rgba(143, 180, 255, 0.14);
+  --error-tint: rgba(255, 150, 169, 0.12);
+  --teal-tint: rgba(111, 211, 208, 0.12);
+
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 18px;
+  --shadow: 0 24px 64px rgba(0, 0, 0, 0.48), 0 2px 12px rgba(0, 0, 0, 0.28);
+  --shadow-soft: 0 8px 28px rgba(0, 0, 0, 0.28);
+
+  --font-sans: "Golos Text", "Cantarell", "DejaVu Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
+
+  --titlebar-h: 38px;
+  --topbar-h: 50px;
+  --sidebar-w: 272px;
+  --rail-w: 364px;
+  --content-max: 840px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html {
+  font-size: 15px;
+}
+html[data-font-scale="small"] {
+  font-size: 14px;
+}
+html[data-font-scale="large"] {
+  font-size: 16.5px;
+}

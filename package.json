@@ -1,0 +1,39 @@
+{
+  "name": "pi-nook",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pi Nook — a Nocturne desktop client for pi",
+  "type": "module",
+  "main": "dist-electron/main.mjs",
+  "scripts": {
+    "build:renderer": "vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build": "npm run build:renderer && npm run build:electron",
+    "start": "electron .",
+    "dev": "node scripts/dev.mjs",
+    "typecheck": "tsc --noEmit",
+    "dist": "npm run build && electron-builder --linux AppImage",
+    "smoke:rpc": "node scripts/rpc-smoke.mjs"
+  },
+  "dependencies": {
+    "@tabler/icons-react": "^3.64.0",
+    "diff": "^10.0.1",
+    "highlight.js": "^11.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

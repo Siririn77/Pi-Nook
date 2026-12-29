@@ -1,0 +1,58 @@
+import React from "react";
+import { IconArrowUpRight, IconFolder, IconMap, IconSparkles } from "@tabler/icons-react";
+import { useApp } from "../../state/store";
+import { basenameOf, homeShorten } from "../../lib/format";
+import { LogoMark } from "../LogoMark";
+
+const SUGGESTIONS = [
+  { title: "Explain this workspace", prompt: "Explain the structure of this workspace and where the main entry points are." },
+  { title: "Review recent changes", prompt: "Review the recent changes in this workspace and point out risks." },
+  { title: "Draft an implementation plan", prompt: "Research this workspace and draft an implementation plan for the next feature.", plan: true },
+  { title: "Fix a failing test", prompt: "Find failing tests and fix them, verifying the result." },
+];
+
+export function EmptyState() {
+  const cwd = useApp((s) => s.cwd);
+  const appInfo = useApp((s) => s.appInfo);
+  const setComposerPatch = useApp((s) => s.setComposerPatch);
+  const togglePlanMode = useApp((s) => s.togglePlanMode);
+  const home = appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
+
+  return (
+    <div className="empty-state">
+      <div className="empty-mark">
+        <LogoMark size={58} />
+      </div>
+      <h1 className="empty-title">A calmer way to build.</h1>
+      <p className="empty-subtitle">
+        Plan, code, and verify with your pi agent — all in one quiet instrument.
+      </p>
+      <div className="empty-workspace" title={cwd}>
+        <IconFolder size={14} />
+        <span>{basenameOf(cwd)}</span>
+        <small>{homeShorten(cwd, home)}</small>
+      </div>
+      <div className="suggestion-grid">
+        {SUGGESTIONS.map((item) => (
+          <button
+            key={item.title}
+            className="suggestion-card"
+            onClick={() => {
+              setComposerPatch(item.prompt);
+              if (item.plan && !useApp.getState().planState.active) {
+                void togglePlanMode();
+              }
+            }}
+          >
+            <span className="suggestion-icon">{item.plan ? <IconMap size={16} /> : <IconSparkles size={16} />}</span>
+            <span className="suggestion-text">
+              <span className="suggestion-title">{item.title}</span>
+              <span className="suggestion-prompt">{item.prompt}</span>
+            </span>
+            <IconArrowUpRight size={15} className="suggestion-arrow" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
