@@ -23,6 +23,7 @@ import {
   IconClipboardList,
   IconSearch,
   IconSparkles,
+  IconExternalLink,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
@@ -326,8 +327,14 @@ function SettingsModal() {
         <section className="settings-section">
           <div className="settings-section-title">Paths</div>
           <div className="path-row">
-            <span className="settings-label">Pi binary</span>
-            <code title={appInfo?.piBinary}>{appInfo?.piBinary || "—"}</code>
+            <span className="settings-label">Pi runtime</span>
+            <code title={appInfo?.piEntry || appInfo?.piBinary}>
+              {appInfo?.piRuntime === "embedded"
+                ? `Embedded Pi Agent ${appInfo?.piVersion || ""}`
+                : appInfo?.piRuntime === "external"
+                  ? "External pi binary"
+                  : "Missing"}
+            </code>
           </div>
           <div className="path-row">
             <span className="settings-label">Agent directory</span>
@@ -343,6 +350,9 @@ function SettingsModal() {
             </button>
             <button className="btn btn-ghost btn-small" onClick={() => void window.piDesktop.openPath(appInfo?.sessionRoot || "")}>
               <IconFolder size={14} /> Open sessions
+            </button>
+            <button className="btn btn-ghost btn-small" onClick={() => void window.piDesktop.openExternal("https://pi.dev")}>
+              <IconSparkles size={14} /> pi.dev
             </button>
           </div>
         </section>
@@ -385,25 +395,49 @@ function ShortcutsModal() {
 function AboutModal() {
   const info = useApp((s) => s.appInfo);
   const setModal = useApp((s) => s.setModal);
+  const runtimeLabel =
+    info?.piRuntime === "embedded"
+      ? `Embedded Pi Agent ${info.piVersion || ""}`
+      : info?.piRuntime === "external"
+        ? "External pi binary"
+        : "Missing";
   return (
     <ModalShell title="About" size="small" onClose={() => setModal(null)}>
       <div className="about-card">
         <LogoMark size={58} />
         <div className="about-name">Pi Nook</div>
-        <div className="about-tagline">Nocturne — a quiet desktop client for pi.</div>
+        <div className="about-tagline">Nocturne — a quiet desktop harness built on Pi.</div>
         <div className="about-grid">
           <span>App version</span>
-          <code>{info?.version || "0.1.0"}</code>
+          <code>{info?.version || "0.2.0"}</code>
+          <span>Runtime</span>
+          <code title={info?.piEntry || info?.piBinary}>{runtimeLabel}</code>
           <span>Electron</span>
           <code>{info?.electron || "—"}</code>
-          <span>Chromium</span>
-          <code>{info?.chrome || "—"}</code>
           <span>Node</span>
-          <code>{info?.node || "—"}</code>
-          <span>Pi binary</span>
-          <code title={info?.piBinary}>{info?.piBinary ? "detected" : "missing"}</code>
+          <code>{info?.piNodeVersion || info?.node || "—"}</code>
           <span>Agent dir</span>
           <code title={info?.agentDir}>~/.pi/agent</code>
+        </div>
+        <div className="about-credit">
+          <div className="about-credit-title">
+            <span className="built-on-mark">π</span> Built on Pi
+          </div>
+          <p>
+            Pi Nook embeds Pi Agent — an open-source coding agent harness by Mario Zechner and contributors —
+            and talks to it over the official RPC protocol.
+          </p>
+          <div className="about-links">
+            <button className="about-link" onClick={() => void window.piDesktop.openExternal("https://pi.dev")}>
+              pi.dev <IconExternalLink size={12} />
+            </button>
+            <button
+              className="about-link"
+              onClick={() => void window.piDesktop.openExternal("https://github.com/earendil-works/pi")}
+            >
+              github.com/earendil-works/pi <IconExternalLink size={12} />
+            </button>
+          </div>
         </div>
       </div>
     </ModalShell>

@@ -1,0 +1,130 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { resolvePiBinary, type PathPrefs } from "./pi-binary.ts";
+
+export interface ResolvedPiRuntime {
+  kind: "embedded" | "external";
+  version: string;
+  entry: string;
+  packageDir: string;
+  executable: string;
+  /** Arguments before session-specific arguments (includes the embedded rpc entry or --mode rpc). */
+  baseArgs: string[];
+  env: Record<string, string>;
+  extensions: string[];
+  providerBundled: boolean;
+  nodeVersion: string;
+}
+
+interface ResolveOptions {
+  projectRoot: string;
+  packaged: boolean;
+  resourcesPath: string;
+  prefs?: PathPrefs;
+  agentDir: string;
+  cwd: string;
+}
+
+function readJsonVersion(file: string): string {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    return typeof parsed?.version === "string" ? parsed.version : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+function hasUserExtension(agentDir: string, cwd: string, filename: string): boolean {
+  return (
+    existsSync(path.join(agentDir, "extensions", filename)) ||
+    existsSync(path.join(cwd, ".pi", "extensions", filename))
+  );
+}
+
+function userHasOllamaProvider(agentDir: string): boolean {
+  try {
+    const settingsPath = path.join(agentDir, "settings.json");
+    if (existsSync(settingsPath)) {
+      const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+      if (Array.isArray(settings?.packages)) {
+        if (settings.packages.some((item: unknown) => typeof item === "string" && item.includes("pi-ollama-cloud"))) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // ignore malformed settings
+  }
+  return existsSync(path.join(agentDir, "npm", "node_modules", "pi-ollama-cloud"));
+}
+
+export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
+  const embeddedRoot = options.packaged
+    ? path.join(options.resourcesPath, "pi")
+    : path.join(options.projectRoot, "vendor", "pi");
+  const embeddedEntry = path.join(embeddedRoot, "dist", "bundle", "rpc-entry.js");
+  const embeddedVersion = readJsonVersion(path.join(embeddedRoot, "package.json"));
+
+  const forceExternal =
+    process.env.PI_NOOK_EXTERNAL_PI === "1" || Boolean(options.prefs?.piBinary && options.prefs.piBinary.trim());
+
+  if (!forceExternal && existsSync(embeddedEntry)) {
+    const bundledExtensionsRoot = options.packaged
+      ? path.join(options.resourcesPath, "pi-extensions")
+      : path.join(options.projectRoot, "agent", "extensions");
+    const providerDir = options.packaged
+      ? path.join(options.resourcesPath, "pi-packages", "pi-ollama-cloud")
+      : path.join(options.projectRoot, "vendor", "packages", "pi-ollama-cloud");
+
+    const extensions: string[] = [];
+    for (const filename of ["plan.ts", "todo.ts", "memory.ts"]) {
+      const bundledFile = path.join(bundledExtensionsRoot, filename);
+      if (existsSync(bundledFile) && !hasUserExtension(options.agentDir, options.cwd, filename)) {
+        extensions.push(bundledFile);
+      }
+    }
+
+    let providerBundled = false;
+    if (existsSync(providerDir) && !userHasOllamaProvider(options.agentDir)) {
+      extensions.push(providerDir);
+      providerBundled = true;
+    }
+
+    return {
+      kind: "embedded",
+      version: embeddedVersion,
+      entry: embeddedEntry,
+      packageDir: embeddedRoot,
+      executable: process.execPath,
+      baseArgs: [embeddedEntry, ...extensions.flatMap((ext) => ["--extension", ext])],
+      env: {
+        ELECTRON_RUN_AS_NODE: "1",
+        PI_NOOK_EMBEDDED: "1",
+        NODE_PATH: path.join(embeddedRoot, "jiti-runtime"),
+      },
+      extensions,
+      providerBundled,
+      nodeVersion: process.versions.node,
+    };
+  }
+
+  if (forceExternal) {
+    const binary = resolvePiBinary(options.prefs);
+    return {
+      kind: "external",
+      version: "external",
+      entry: binary,
+      packageDir: "",
+      executable: binary,
+      baseArgs: ["--mode", "rpc"],
+      env: {},
+      extensions: [],
+      providerBundled: false,
+      nodeVersion: process.versions.node,
+    };
+  }
+
+  throw new Error(
+    "Embedded Pi runtime is missing. Run `npm run vendor:pi` (or install a release build), or set PI_NOOK_EXTERNAL_PI=1 to use an external pi binary.",
+  );
+}

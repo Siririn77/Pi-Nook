@@ -1,16 +1,36 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const binary =
-  process.env.PI_DESKTOP_PI_BINARY ||
-  [path.join(homedir(), ".pi/agent/bin/pi"), path.join(homedir(), ".local/bin/pi")].find((p) => existsSync(p)) ||
-  "pi";
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const entry = path.join(root, "vendor", "pi", "dist", "bundle", "rpc-entry.js");
+const electron =
+  process.platform === "linux"
+    ? path.join(root, "node_modules", "electron", "dist", "electron")
+    : path.join(root, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
 const cwd = process.argv[2] || process.env.HOME || "/";
 
-const child = spawn(binary, ["--mode", "rpc", "--no-session"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+if (!existsSync(entry)) {
+  console.error("Embedded Pi runtime is missing. Run `npm run vendor:pi` first.");
+  process.exit(1);
+}
+
+const args = [entry, "--no-session"];
+const cleanSmoke = process.env.PI_NOOK_SMOKE_CLEAN === "1";
+if (cleanSmoke) {
+  for (const ext of ["plan.ts", "todo.ts", "memory.ts"]) {
+    args.push("--extension", path.join(root, "agent", "extensions", ext));
+  }
+  args.push("--extension", path.join(root, "vendor", "packages", "pi-ollama-cloud"));
+}
+
+const child = spawn(electron, args, {
+  cwd,
+  env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NO_COLOR: "1" },
+  stdio: ["pipe", "pipe", "pipe"],
+});
 const decoder = new StringDecoder("utf8");
 let buffer = "";
 let nextId = 1;
@@ -75,9 +95,9 @@ async function main() {
     child.once("spawn", resolve);
     child.once("error", reject);
   });
-  await command({ type: "get_state" });
   const state = await command({ type: "get_state" });
-  assert(typeof state.sessionId === "string", "get_state returns sessionId");
+  assert(typeof state.sessionId === "string", "get_state returns sessionId (embedded runtime)");
+  assert(typeof state.model?.id === "string", `model loaded: ${state.model?.id}`);
   const models = await command({ type: "get_available_models" });
   assert(Array.isArray(models.models) && models.models.length > 0, "get_available_models returns models");
   const levels = await command({ type: "get_available_thinking_levels" });
@@ -85,6 +105,9 @@ async function main() {
   const cmds = await command({ type: "get_commands" });
   const names = (cmds.commands || []).map((c) => c.name);
   assert(names.includes("plan") && names.includes("todo") && names.includes("memory"), "extension commands loaded");
+  if (cleanSmoke) {
+    assert(names.some((n) => n.includes("ollama")), "bundled pi-ollama-cloud provider loaded");
+  }
   const messages = await command({ type: "get_messages" });
   assert(Array.isArray(messages.messages), "get_messages returns array");
 
@@ -92,7 +115,6 @@ async function main() {
   const afterThinking = await command({ type: "get_state" });
   assert(afterThinking.thinkingLevel === "max", "thinking level max accepted");
 
-  // Plan mode toggles via extension command; must not emit extension_error.
   const on = await command({ type: "prompt", message: "/plan on" });
   assert(on.disposition === "handled", `plan on handled (${on.disposition})`);
   await new Promise((r) => setTimeout(r, 300));
@@ -110,8 +132,7 @@ async function main() {
   assert(parseFailures === 0, "no stdout parse failures");
   const statusRequests = extensionUi.filter((e) => e.method === "setStatus" && e.statusKey === "plan");
   assert(statusRequests.length >= 2, `plan setStatus requests: ${statusRequests.length}`);
-  console.log("status texts:", statusRequests.map((r) => JSON.stringify(r.statusText)).join(" -> "));
-  console.log("events:", events.map((e) => e.type).join(", "));
+  console.log("runtime: embedded rpc-entry via Electron-as-Node");
 }
 
 try {
@@ -133,7 +154,9 @@ try {
     if (child.exitCode !== null) return r();
     child.once("exit", r);
     setTimeout(() => {
-      try { child.kill("SIGKILL"); } catch {}
+      try {
+        child.kill("SIGKILL");
+      } catch {}
       r();
     }, 2500);
   });

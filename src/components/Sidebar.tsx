@@ -15,6 +15,7 @@ import {
   IconLoader2,
   IconX,
   IconChevronDown,
+  IconExternalLink,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, dayGroup, formatTime, homeShorten } from "../lib/format";
@@ -273,9 +274,24 @@ export function Sidebar() {
           <IconSettings size={16} />
           <span>Settings</span>
         </button>
+        <button
+          className="sidebar-bottom-btn sidebar-built-on"
+          onClick={() => void window.piDesktop.openExternal("https://pi.dev")}
+          title={`Built on Pi${appInfo?.piVersion ? ` ${appInfo.piVersion}` : ""} — open pi.dev`}
+        >
+          <span className="built-on-mark">π</span>
+          <span>Built on Pi</span>
+          <IconExternalLink size={12} className="built-on-arrow" />
+        </button>
         <div className={`sidebar-status ${rpcStatus === "error" || rpcStatus === "exited" ? "is-error" : ""}`} title={rpcStatus}>
           <span className="status-dot" />
-          {rpcStatus === "ready" ? "pi connected" : rpcStatus === "starting" ? "connecting…" : rpcStatus}
+          {rpcStatus === "ready"
+            ? appInfo?.piRuntime === "embedded"
+              ? `Pi runtime · ${appInfo?.piVersion || "embedded"}`
+              : "pi connected"
+            : rpcStatus === "starting"
+              ? "connecting…"
+              : rpcStatus}
         </div>
       </div>
 

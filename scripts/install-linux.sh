@@ -21,7 +21,7 @@ cat > "$APP_DIR/pi-nook.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Pi Nook
-Comment=Nocturne desktop client for pi
+Comment=Nocturne standalone desktop harness built on Pi
 Exec=$BIN_DIR/pi-nook %U
 Icon=pi-nook
 Terminal=false

@@ -1,8 +1,8 @@
 {
   "name": "pi-nook",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Pi Nook — a Nocturne desktop client for pi",
+  "description": "Pi Nook — a standalone Nocturne desktop harness built on Pi",
   "author": "Siririn77",
   "license": "MIT",
   "desktopName": "pi-nook.desktop",
@@ -16,7 +16,11 @@
     "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit",
     "dist": "npm run build && electron-builder --linux AppImage",
-    "smoke:rpc": "node scripts/rpc-smoke.mjs"
+    "smoke:rpc": "node scripts/rpc-smoke.mjs",
+    "vendor:pi": "node scripts/vendor-pi.mjs",
+    "prebuild": "npm run vendor:pi",
+    "predev": "npm run vendor:pi",
+    "presmoke:rpc": "npm run vendor:pi"
   },
   "dependencies": {
     "@tabler/icons-react": "^3.64.0",
@@ -29,6 +33,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
@@ -36,6 +41,7 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "pi-ollama-cloud": "0.13.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

@@ -12,7 +12,8 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PiRpc } from "./pi-rpc.ts";
-import { resolveAgentDir, resolvePiBinary, resolveSessionRoot } from "./pi-binary.ts";
+import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
+import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, listSessions, watchSessions } from "./sessions.ts";
 import { loadPrefs, updatePrefs, type WindowBounds } from "./prefs.ts";
 import { listMemory, readMemory, writeMemory } from "./memory.ts";
@@ -56,6 +57,17 @@ if (!gotSingleInstanceLock) {
 
 function getAgentDir(): string {
   return resolveAgentDir(loadPrefs());
+}
+
+function getPiRuntime(prefs = loadPrefs(), agentDir = getAgentDir(), cwd = prefs.lastWorkspace || process.env.HOME || "/") {
+  return resolvePiRuntime({
+    projectRoot,
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    prefs,
+    agentDir,
+    cwd,
+  });
 }
 
 function sendToRenderer(channel: string, payload?: unknown): void {
@@ -155,6 +167,12 @@ function registerIpc(): void {
   ipcMain.handle("app:info", () => {
     const prefs = loadPrefs();
     const agentDir = getAgentDir();
+    let runtime: ReturnType<typeof getPiRuntime> | null = null;
+    try {
+      runtime = getPiRuntime(prefs, agentDir);
+    } catch {
+      runtime = null;
+    }
     return {
       name: "Pi Nook",
       version: app.getVersion(),
@@ -162,7 +180,13 @@ function registerIpc(): void {
       chrome: process.versions.chrome,
       node: process.versions.node,
       platform: process.platform,
-      piBinary: resolvePiBinary(prefs),
+      piBinary: runtime?.entry ?? "",
+      piRuntime: runtime?.kind ?? "missing",
+      piVersion: runtime?.version ?? "—",
+      piEntry: runtime?.entry ?? "",
+      piNodeVersion: runtime?.nodeVersion ?? process.versions.node,
+      piExtensions: runtime?.extensions ?? [],
+      piProviderBundled: Boolean(runtime?.providerBundled),
       agentDir,
       sessionRoot: resolveSessionRoot(agentDir),
       userData: app.getPath("userData"),
@@ -171,13 +195,14 @@ function registerIpc(): void {
 
   ipcMain.handle("rpc:start", async (_event, options: { cwd: string; sessionPath?: string | null }) => {
     const prefs = loadPrefs();
-    const binary = resolvePiBinary(prefs);
     const agentDir = getAgentDir();
 
     let cwd = typeof options?.cwd === "string" && options.cwd.trim() ? path.resolve(options.cwd) : process.env.HOME || "/";
     if (!existsSync(cwd)) cwd = process.env.HOME || "/";
     let sessionPath = typeof options?.sessionPath === "string" && options.sessionPath.trim() ? path.resolve(options.sessionPath) : null;
     if (sessionPath && !existsSync(sessionPath)) sessionPath = null;
+
+    const runtime = getPiRuntime(prefs, agentDir, cwd);
 
     if (rpc) {
       const old = rpc;
@@ -194,7 +219,14 @@ function registerIpc(): void {
       if (rpc === instance) rpc = null;
       sendToRenderer("rpc:exit", info);
     });
-    await instance.start({ binary, cwd, sessionPath });
+    const args = [...runtime.baseArgs];
+    if (sessionPath) args.push("--session", sessionPath);
+    await instance.start({
+      executable: runtime.executable,
+      args,
+      env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir },
+      cwd,
+    });
     if (sessionPath) {
       updatePrefs({ lastSessionPath: sessionPath, lastWorkspace: cwd });
       const current = loadPrefs();
@@ -208,7 +240,7 @@ function registerIpc(): void {
     }
     // Ensure session directory exists so watchers can observe new sessions.
     mkdirSync(resolveSessionRoot(agentDir), { recursive: true });
-    return { cwd, sessionPath, binary };
+    return { cwd, sessionPath, binary: runtime.entry, runtime: runtime.kind, piVersion: runtime.version };
   });
 
   const ALLOWED_COMMANDS = new Set([

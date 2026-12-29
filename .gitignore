@@ -9,3 +9,6 @@ out/
 .env
 .env.*
 pi-session-*.html
+
+# Vendored Pi runtime (staged at build time)
+vendor/

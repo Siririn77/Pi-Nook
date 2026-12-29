@@ -8,6 +8,14 @@ files:
   - dist-electron/**
   - build/icon.png
   - package.json
+  - "!node_modules/**/*"
+extraResources:
+  - from: vendor/pi
+    to: pi
+  - from: vendor/packages
+    to: pi-packages
+  - from: agent/extensions
+    to: pi-extensions
 extraMetadata:
   main: dist-electron/main.mjs
 linux:
@@ -25,5 +33,3 @@ linux:
       Terminal: "false"
       Categories: Development;Utility;
       StartupWMClass: pi-nook
-appImage:
-  license: LICENSE

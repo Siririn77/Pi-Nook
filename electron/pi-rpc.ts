@@ -3,10 +3,10 @@ import { EventEmitter } from "node:events";
 import { StringDecoder } from "node:string_decoder";
 
 export interface RpcStartOptions {
-  binary: string;
+  executable: string;
+  args: string[];
+  env?: Record<string, string>;
   cwd: string;
-  sessionPath?: string | null;
-  extraArgs?: string[];
 }
 
 interface PendingCommand {
@@ -47,10 +47,6 @@ export class PiRpc extends EventEmitter {
   async start(options: RpcStartOptions): Promise<void> {
     if (this.proc) await this.stop();
 
-    const args = ["--mode", "rpc"];
-    if (options.sessionPath) args.push("--session", options.sessionPath);
-    if (options.extraArgs?.length) args.push(...options.extraArgs);
-
     this.stopping = false;
     this.decoder = new StringDecoder("utf8");
     this.buffer = "";
@@ -58,13 +54,14 @@ export class PiRpc extends EventEmitter {
     this.stopEpoch += 1;
     const epoch = this.stopEpoch;
 
-    const child = spawn(options.binary, args, {
+    const child = spawn(options.executable, options.args, {
       cwd: options.cwd,
       env: {
         ...process.env,
         NO_COLOR: "1",
         FORCE_COLOR: "0",
         TERM: process.env.TERM || "xterm-256color",
+        ...options.env,
       },
       stdio: ["pipe", "pipe", "pipe"],
     });

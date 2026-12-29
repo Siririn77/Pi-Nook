@@ -6,6 +6,12 @@ export interface AppInfo {
   node: string;
   platform: string;
   piBinary: string;
+  piRuntime?: "embedded" | "external" | "missing";
+  piVersion?: string;
+  piEntry?: string;
+  piNodeVersion?: string;
+  piExtensions?: string[];
+  piProviderBundled?: boolean;
   agentDir: string;
   sessionRoot: string;
   userData: string;
