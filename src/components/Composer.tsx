@@ -164,6 +164,15 @@ export function Composer() {
   };
 
   const disabled = rpcStatus !== "ready";
+  const sendLabel = composerBusySending
+    ? "Sending"
+    : compacting
+      ? "Queue"
+      : busy
+        ? queueMode === "steer"
+          ? "Steer"
+          : "Queue"
+        : "Send";
 
   return (
     <div className="composer-wrap">
@@ -297,127 +306,144 @@ export function Composer() {
         />
 
         <div className="composer-chips">
-          <button
-            type="button"
-            className="composer-chip composer-chip-workspace"
-            onClick={() => void chooseWorkspace()}
-            title={`Change workspace · ${cwd}`}
-            disabled={disabled}
-          >
-            <IconFolder size={14} />
-            <span className="composer-chip-label">{workspaceName}</span>
-          </button>
-          <button
-            type="button"
-            className={`composer-chip composer-chip-git ${gitDirty ? "is-dirty" : ""}`}
-            onClick={() => setModal({ kind: "git" })}
-            title={gitTitle}
-            disabled={disabled}
-          >
-            <IconGitBranch size={14} />
-            <span className="composer-chip-label">{gitBranch}</span>
-            {gitDirty && <span className="composer-chip-count">{gitInfo?.changedCount}</span>}
-          </button>
-          <button
-            type="button"
-            className={`composer-chip composer-chip-plan ${planState.active ? "is-active" : ""}`}
-            onClick={() => void togglePlanMode()}
-            title={
-              planState.active
-                ? "Plan mode is on — research only. Click to turn it off."
-                : "Turn on plan mode: research only, no edits."
-            }
-            disabled={disabled}
-          >
-            <IconMap size={14} />
-            <span className="composer-chip-label">Plan mode</span>
-          </button>
-          <button
-            type="button"
-            className="composer-chip composer-chip-view-plan"
-            onClick={() => setModal({ kind: "plan" })}
-            title="View plan (F4 / Ctrl+1)"
-            disabled={disabled}
-          >
-            <IconEye size={14} />
-            <span className="composer-chip-label">View plan</span>
-          </button>
-          <button
-            type="button"
-            className="composer-chip composer-chip-todo"
-            onClick={() => setModal({ kind: "todo" })}
-            title="Open todo list (F2 / Ctrl+2)"
-            disabled={disabled}
-          >
-            <IconListCheck size={14} />
-            <span className="composer-chip-label">
-              {todoItems.length > 0 ? `Todo ${todoDone}/${todoItems.length}` : "Todo"}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="composer-chip composer-chip-memory"
-            onClick={() => setModal({ kind: "memory" })}
-            title="Open memory (Ctrl+3)"
-            disabled={disabled}
-          >
-            <IconBrain size={14} />
-            <span className="composer-chip-label">Memory</span>
-          </button>
-          <button
-            type="button"
-            className="composer-chip composer-chip-context"
-            onClick={() => setModal({ kind: "context" })}
-            title="Context usage · open context (Ctrl+4)"
-            aria-label="Context usage"
-            disabled={disabled}
-          >
-            <ContextRing compact />
-          </button>
-          <button
-            type="button"
-            className={`composer-chip composer-chip-compact ${compacting ? "is-compacting" : ""}`}
-            onClick={() => void compactSession()}
-            title={
-              compacting
-                ? "Compacting context — new messages go to the queue"
-                : "Compact context — summarize older messages to free context"
-            }
-            disabled={disabled || compacting}
-            aria-busy={compacting}
-          >
-            <IconRotateClockwise size={14} className={compacting ? "spin" : undefined} />
-            <span className="composer-chip-label">{compacting ? "Compacting…" : "Compact context"}</span>
-          </button>
-          <button
-            type="button"
-            className="composer-chip composer-chip-model"
-            onClick={() => setModal({ kind: "model" })}
-            title={model ? `Switch model · ${model.provider}/${model.id}` : "Switch model"}
-            disabled={disabled}
-          >
-            <IconCpu size={14} />
-            <span className="composer-chip-value">{model?.id || "No model"}</span>
-            <IconChevronDown size={12} />
-          </button>
-          <button
-            type="button"
-            className="composer-chip composer-chip-thinking"
-            onClick={() => setModal({ kind: "thinking" })}
-            title="Reasoning level"
-            disabled={disabled}
-          >
-            <IconBolt size={14} />
-            <span className="composer-chip-value">{thinkingLevel}</span>
-            <IconChevronDown size={12} />
-          </button>
-          <MoreMenu
-            placement="up"
-            buttonClassName="composer-chip composer-chip-icon"
-            buttonTitle={compacting ? "Compacting context…" : "More actions"}
-            ariaLabel="More actions"
-            disabled={disabled}
-          />
+          <div className="composer-chip-group">
+            <button
+              type="button"
+              className="composer-chip composer-chip-workspace is-ghost"
+              onClick={() => void chooseWorkspace()}
+              title={`Change workspace · ${cwd}`}
+              disabled={disabled}
+            >
+              <IconFolder size={14} />
+              <span className="composer-chip-label">{workspaceName}</span>
+            </button>
+            <button
+              type="button"
+              className={`composer-chip composer-chip-git is-ghost ${gitDirty ? "is-dirty" : ""}`}
+              onClick={() => setModal({ kind: "git" })}
+              title={gitTitle}
+              disabled={disabled}
+            >
+              <IconGitBranch size={14} />
+              <span className="composer-chip-label">{gitBranch}</span>
+              {gitDirty && <span className="composer-chip-count">{gitInfo?.changedCount}</span>}
+            </button>
+            <button
+              type="button"
+              className="composer-chip composer-chip-context is-ghost"
+              onClick={() => setModal({ kind: "context" })}
+              title="Context usage · open context (Ctrl+4)"
+              aria-label="Context usage"
+              disabled={disabled}
+            >
+              <ContextRing compact />
+            </button>
+            <button
+              type="button"
+              className="composer-chip composer-chip-todo is-ghost"
+              onClick={() => setModal({ kind: "todo" })}
+              title="Open todo list (F2 / Ctrl+2)"
+              disabled={disabled}
+            >
+              <IconListCheck size={14} />
+              <span className="composer-chip-label">
+                {todoItems.length > 0 ? `Todo ${todoDone}/${todoItems.length}` : "Todo"}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="composer-chip composer-chip-memory is-ghost"
+              onClick={() => setModal({ kind: "memory" })}
+              title="Open memory (Ctrl+3)"
+              disabled={disabled}
+            >
+              <IconBrain size={14} />
+              <span className="composer-chip-label">Memory</span>
+            </button>
+          </div>
+
+          <span className="composer-chip-divider" aria-hidden="true" />
+
+          <div className="composer-chip-group">
+            <button
+              type="button"
+              className={`composer-chip composer-chip-plan ${planState.active ? "is-active" : ""}`}
+              onClick={() => void togglePlanMode()}
+              title={
+                planState.active
+                  ? "Plan mode is on — plan first, tools stay available. Click to turn it off."
+                  : "Turn on plan mode: plan first, publish a plan before big changes."
+              }
+              disabled={disabled}
+            >
+              <IconMap size={14} />
+              <span className="composer-chip-label">Plan mode</span>
+            </button>
+            <button
+              type="button"
+              className="composer-chip composer-chip-view-plan"
+              onClick={() => setModal({ kind: "plan" })}
+              title="View plan (F4 / Ctrl+1)"
+              disabled={disabled}
+            >
+              <IconEye size={14} />
+              <span className="composer-chip-label">View plan</span>
+            </button>
+          </div>
+
+          <span className="composer-chip-divider" aria-hidden="true" />
+
+          <div className="composer-chip-group">
+            <button
+              type="button"
+              className="composer-chip composer-chip-model is-ghost"
+              onClick={() => setModal({ kind: "model" })}
+              title={model ? `Switch model · ${model.provider}/${model.id}` : "Switch model"}
+              disabled={disabled}
+            >
+              <IconCpu size={14} />
+              <span className="composer-chip-value">{model?.id || "No model"}</span>
+              <IconChevronDown size={12} />
+            </button>
+            <button
+              type="button"
+              className="composer-chip composer-chip-thinking is-ghost"
+              onClick={() => setModal({ kind: "thinking" })}
+              title="Reasoning level"
+              disabled={disabled}
+            >
+              <IconBolt size={14} />
+              <span className="composer-chip-value">{thinkingLevel}</span>
+              <IconChevronDown size={12} />
+            </button>
+          </div>
+
+          <span className="composer-chip-divider" aria-hidden="true" />
+
+          <div className="composer-chip-group">
+            <button
+              type="button"
+              className={`composer-chip composer-chip-compact ${compacting ? "is-compacting" : ""}`}
+              onClick={() => void compactSession()}
+              title={
+                compacting
+                  ? "Compacting context — new messages go to the queue"
+                  : "Compact context — summarize older messages to free context"
+              }
+              disabled={disabled || compacting}
+              aria-busy={compacting}
+            >
+              <IconRotateClockwise size={14} className={compacting ? "spin" : undefined} />
+              <span className="composer-chip-label">{compacting ? "Compacting…" : "Compact context"}</span>
+            </button>
+            <MoreMenu
+              placement="up"
+              buttonClassName="composer-chip composer-chip-icon is-ghost"
+              buttonTitle={compacting ? "Compacting context…" : "More actions"}
+              ariaLabel="More actions"
+              disabled={disabled}
+            />
+          </div>
         </div>
 
         <div className="composer-toolbar">
@@ -455,8 +481,8 @@ export function Composer() {
               <IconCommand size={17} />
             </button>
             {planState.active && (
-              <span className="composer-plan-badge" title="Plan mode is active — research only">
-                Plan mode · research only
+              <span className="composer-plan-badge" title="Plan mode is active — plan first, tools stay available">
+                Plan mode · plan first
               </span>
             )}
           </div>
@@ -489,20 +515,37 @@ export function Composer() {
               onClick={() => void handleSend()}
               disabled={disabled || composerBusySending || (!text.trim() && attachments.length === 0)}
               title={compacting ? "Queue message" : busy ? (queueMode === "steer" ? "Steer run" : "Queue follow-up") : "Send (Enter)"}
+              aria-label={sendLabel}
             >
               {composerBusySending ? (
-                <IconLoader2 size={17} className="spin" />
-              ) : busy ? (
-                <IconArrowUp size={17} />
+                <IconLoader2 size={16} className="spin" />
               ) : (
-                <IconArrowUp size={18} />
+                <IconArrowUp size={16} />
               )}
+              <span>{sendLabel}</span>
             </button>
           </div>
         </div>
       </div>
       <div className="composer-hint">
-        <span>{compacting ? "Compacting context — new messages go to the queue" : "Enter send · Shift+Enter newline · / commands"}</span>
+        <span className="composer-hint-left">
+          {compacting ? (
+            <span>Compacting context — new messages go to the queue</span>
+          ) : (
+            <>
+              <kbd>Enter</kbd>
+              <span>Send</span>
+              <span className="hint-sep">·</span>
+              <kbd>Shift</kbd>
+              <span>+</span>
+              <kbd>Enter</kbd>
+              <span>Newline</span>
+              <span className="hint-sep">·</span>
+              <kbd>/</kbd>
+              <span>Commands</span>
+            </>
+          )}
+        </span>
         <span className={`composer-hint-right ${compacting ? "is-compacting" : ""}`}>
           {compacting ? "Compacting context…" : busy ? "Working — type to steer or queue" : "All changes are saved to the pi session"}
         </span>

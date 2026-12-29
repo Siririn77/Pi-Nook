@@ -12,16 +12,29 @@ import {
   IconDownload,
   IconTrash,
   IconMessage2,
-  IconLoader2,
   IconX,
   IconChevronDown,
   IconExternalLink,
+  IconCommand,
+  IconPin,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, dayGroup, formatTime, homeShorten } from "../lib/format";
 import type { SessionInfo } from "../types";
 import { LogoMark } from "./LogoMark";
 import { ConfirmDialog } from "./ConfirmDialog";
+
+const PINNED_KEY = "pi-nook-pinned-sessions-v1";
+
+function loadPinned(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export function Sidebar() {
   const sessions = useApp((s) => s.sessions);
@@ -47,6 +60,20 @@ export function Sidebar() {
   const [workspaceMenu, setWorkspaceMenu] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<SessionInfo | null>(null);
   const [renaming, setRenaming] = useState<{ session: SessionInfo; value: string } | null>(null);
+  const [pinned, setPinned] = useState<string[]>(() => loadPinned());
+  const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
+
+  const togglePinned = (path: string) => {
+    setPinned((prev) => {
+      const next = prev.includes(path) ? prev.filter((item) => item !== path) : [...prev, path];
+      try {
+        localStorage.setItem(PINNED_KEY, JSON.stringify(next));
+      } catch {
+        // localStorage may be unavailable; pinning is a UI nicety
+      }
+      return next;
+    });
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -58,16 +85,22 @@ export function Sidebar() {
   }, [sessions, search]);
 
   const groups = useMemo(() => {
+    const pinnedItems: SessionInfo[] = [];
     const map = new Map<string, SessionInfo[]>();
     for (const session of filtered) {
+      if (pinnedSet.has(session.path)) {
+        pinnedItems.push(session);
+        continue;
+      }
       const group = dayGroup(session.updatedAt);
       if (!map.has(group)) map.set(group, []);
       map.get(group)!.push(session);
     }
-    return ["Today", "Yesterday", "Earlier"]
+    const dayGroups = ["Today", "Yesterday", "Earlier"]
       .map((label) => ({ label, items: map.get(label) || [] }))
       .filter((g) => g.items.length > 0);
-  }, [filtered]);
+    return [...(pinnedItems.length > 0 ? [{ label: "Pinned", items: pinnedItems }] : []), ...dayGroups];
+  }, [filtered, pinnedSet]);
 
   const activeSession = sessions.find((s) => s.path === activeSessionPath) || null;
   const recentWorkspaces = Array.from(new Set([cwd, ...(prefs?.recentWorkspaces || []), ...sessions.map((s) => s.cwd)].filter(Boolean))).slice(0, 8);
@@ -97,6 +130,7 @@ export function Sidebar() {
         <button className="btn btn-new-chat" onClick={() => void newChat(cwd)} title="New chat (Ctrl/Cmd+N)">
           <IconPlus size={16} />
           <span>New chat</span>
+          <kbd className="btn-new-chat-kbd">Ctrl N</kbd>
         </button>
         <div className="sidebar-search">
           <IconSearch size={15} className="search-icon" />
@@ -186,7 +220,7 @@ export function Sidebar() {
           </div>
         )}
         {groups.map((group) => (
-          <section key={group.label} className="session-group">
+          <section key={group.label} className={`session-group ${group.label === "Pinned" ? "is-pinned" : ""}`}>
             <div className="session-group-label">{group.label}</div>
             {group.items.map((session) => {
               const active = session.path === activeSessionPath;
@@ -200,14 +234,17 @@ export function Sidebar() {
                     title={`${session.title}\n${session.cwd}`}
                   >
                     <span className="session-item-icon">
-                      {active && busy ? <IconLoader2 size={15} className="spin" /> : <IconMessage2 size={15} />}
+                      {active && busy ? <LogoMark size={17} active /> : <IconMessage2 size={15} />}
                     </span>
                     <span className="session-item-main">
-                      <span className="session-item-title">{session.title}</span>
+                      <span className="session-item-title-line">
+                        <span className="session-item-title">{session.title}</span>
+                        {pinnedSet.has(session.path) && <IconPin size={11} className="session-pin-mark" />}
+                      </span>
                       <span className="session-item-sub">
                         {formatTime(session.updatedAt)}
                         <span className="dot-sep">·</span>
-                        {session.messageCount} msg
+                        {session.messageCount.toLocaleString()} {session.messageCount === 1 ? "msg" : "msgs"}
                         {session.name ? <span className="session-named-tag">named</span> : null}
                       </span>
                     </span>
@@ -226,6 +263,15 @@ export function Sidebar() {
                     <>
                       <div className="popover-backdrop" onClick={() => setMenuFor(null)} />
                       <div className="session-menu">
+                        <button
+                          className="menu-item"
+                          onClick={() => {
+                            setMenuFor(null);
+                            togglePinned(session.path);
+                          }}
+                        >
+                          <IconPin size={14} /> {pinnedSet.has(session.path) ? "Unpin chat" : "Pin chat"}
+                        </button>
                         <button
                           className="menu-item"
                           onClick={() => {
@@ -290,6 +336,11 @@ export function Sidebar() {
         <button className="sidebar-bottom-btn" onClick={() => setModal({ kind: "settings" })}>
           <IconSettings size={16} />
           <span>Settings</span>
+        </button>
+        <button className="sidebar-bottom-btn sidebar-bottom-command" onClick={() => setModal({ kind: "command" })}>
+          <IconCommand size={16} />
+          <span>Command palette</span>
+          <span className="sidebar-shortcut">Ctrl K</span>
         </button>
         <button
           className="sidebar-bottom-btn sidebar-built-on"

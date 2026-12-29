@@ -5,6 +5,7 @@ import { useApp } from "./state/store";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
+import "./styles/signature.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
 window.piDesktop.rpc.onExit((info) => useApp.getState().handleRpcExit(info));

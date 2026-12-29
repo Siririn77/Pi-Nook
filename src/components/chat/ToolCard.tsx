@@ -105,7 +105,12 @@ function TodoInline({ items }: { items: any[] }) {
               {item.title}
             </div>
             {item.details && <div className="todo-inline-details">{item.details}</div>}
-            {item.report && <div className="todo-inline-report">{item.report}</div>}
+            {item.report && (
+              <div className="todo-inline-report">
+                <span className="todo-report-tag">Report</span>
+                <span className="todo-report-text">{item.report}</span>
+              </div>
+            )}
           </div>
         </div>
       ))}
@@ -190,6 +195,8 @@ export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGr
   }
   const errors = calls.filter((call) => call.isError);
   const fallbackText = [...calls].reverse().find((call) => call.resultText)?.resultText || "";
+  const doneCount = todoItems.filter((item: any) => item.status === "done").length;
+  const progressPct = todoItems.length > 0 ? Math.round((doneCount / todoItems.length) * 100) : 0;
 
   const [open, setOpen] = useState(anyError);
   useEffect(() => {
@@ -201,7 +208,7 @@ export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGr
   return (
     <div className={`tool-card tool-card-group ${open ? "is-open" : ""} status-${status} ${anyError ? "is-error" : ""}`}>
       <div className="tool-card-head">
-        <button className="tool-card-toggle" onClick={() => setOpen((value) => !value)} type="button">
+        <button className="tool-card-toggle" onClick={() => setOpen((value) => !value)} type="button" aria-expanded={open}>
           <span className="tool-chevron">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
           <span className="tool-icon">
             <ToolIcon name="todo" />
@@ -214,6 +221,11 @@ export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGr
           ) : null}
         </button>
         <div className="tool-card-meta">
+          {todoItems.length > 0 && (
+            <span className="tool-progress-count" title={`${doneCount} of ${todoItems.length} done`}>
+              {doneCount}/{todoItems.length}
+            </span>
+          )}
           {duration && <span className="tool-duration">{duration}</span>}
           {status === "running" ? (
             <IconLoader2 size={15} className="spin tool-spinner" />
@@ -224,6 +236,12 @@ export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGr
           )}
         </div>
       </div>
+
+      {todoItems.length > 0 && (
+        <div className="todo-progress-mini" aria-hidden="true">
+          <span style={{ width: `${progressPct}%` }} />
+        </div>
+      )}
 
       {todoItems.length > 0 && !open && (
         <div className="tool-card-preview">
@@ -284,6 +302,8 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
   const planMarkdown = typeof details?.plan === "string" ? details.plan : typeof args?.plan === "string" ? args.plan : "";
   const planTitle = details?.title || args?.title || "Plan";
   const todoItems = Array.isArray(details?.items) ? details.items : [];
+  const todoDone = todoItems.filter((item: any) => item.status === "done").length;
+  const todoProgressPct = todoItems.length > 0 ? Math.round((todoDone / todoItems.length) * 100) : 0;
   const bashOutput = status === "running" ? partialText || resultText : resultText;
   const editParts: { oldText: string; newText: string }[] = [];
   if (name === "edit") {
@@ -323,7 +343,7 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
   return (
     <div className={`tool-card ${open ? "is-open" : ""} status-${status} ${isError ? "is-error" : ""}`}>
       <div className="tool-card-head">
-        <button className="tool-card-toggle" onClick={() => setOpen((v) => !v)} type="button">
+        <button className="tool-card-toggle" onClick={() => setOpen((v) => !v)} type="button" aria-expanded={open}>
           <span className="tool-chevron">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
           <span className="tool-icon">
             <ToolIcon name={name} />
@@ -332,6 +352,11 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
           {summary ? <span className="tool-summary">{summary}</span> : null}
         </button>
         <div className="tool-card-meta">
+          {isTodo && todoItems.length > 0 && (
+            <span className="tool-progress-count" title={`${todoDone} of ${todoItems.length} done`}>
+              {todoDone}/{todoItems.length}
+            </span>
+          )}
           {duration && <span className="tool-duration">{duration}</span>}
           {status === "running" ? (
             <IconLoader2 size={15} className="spin tool-spinner" />
@@ -342,6 +367,12 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
           )}
         </div>
       </div>
+
+      {isTodo && todoItems.length > 0 && (
+        <div className="todo-progress-mini" aria-hidden="true">
+          <span style={{ width: `${todoProgressPct}%` }} />
+        </div>
+      )}
 
       {isTodo && todoItems.length > 0 && !open && (
         <div className="tool-card-preview">

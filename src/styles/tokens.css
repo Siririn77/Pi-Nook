@@ -43,6 +43,19 @@
   --shadow: 0 24px 64px rgba(0, 0, 0, 0.48), 0 2px 12px rgba(0, 0, 0, 0.28);
   --shadow-soft: 0 8px 28px rgba(0, 0, 0, 0.28);
 
+  /* Signature Nocturne — derived surfaces, light and depth */
+  --stage-deep: #061123;
+  --glass: rgba(16, 31, 61, 0.72);
+  --glass-strong: rgba(18, 36, 68, 0.9);
+  --glass-soft: rgba(12, 27, 53, 0.5);
+  --hairline-soft: rgba(143, 180, 255, 0.09);
+  --highlight-top: inset 0 1px 0 rgba(234, 242, 255, 0.06);
+  --glow-cobalt: 0 0 34px rgba(143, 180, 255, 0.16);
+  --glow-lavender: 0 0 42px rgba(196, 167, 255, 0.12);
+  --primary-gradient: linear-gradient(135deg, #c8dbff 0%, #8fb4ff 58%, #9fb8ff 100%);
+  --accent-gradient: linear-gradient(135deg, rgba(143, 180, 255, 0.24), rgba(196, 167, 255, 0.14));
+  --radius-xl: 22px;
+
   --font-sans: "Golos Text", "Cantarell", "DejaVu Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
 

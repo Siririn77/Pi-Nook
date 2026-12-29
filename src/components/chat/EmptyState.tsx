@@ -26,6 +26,8 @@ export function EmptyState() {
         <span className="empty-kicker-line" />
       </div>
       <div className="empty-mark">
+        <span className="empty-ring empty-ring-outer" aria-hidden="true" />
+        <span className="empty-ring empty-ring-inner" aria-hidden="true" />
         <LogoMark size={78} />
       </div>
       <h1 className="empty-title">A calmer way to build.</h1>
@@ -57,6 +59,11 @@ export function EmptyState() {
             <IconArrowUpRight size={15} className="suggestion-arrow" />
           </button>
         ))}
+      </div>
+      <div className="empty-hints" aria-label="Keyboard shortcuts">
+        <span className="empty-hint"><kbd>F1</kbd> Command palette</span>
+        <span className="empty-hint"><kbd>F3</kbd> Plan mode</span>
+        <span className="empty-hint"><kbd>Ctrl 5</kbd> Git</span>
       </div>
     </div>
   );
