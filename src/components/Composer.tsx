@@ -7,9 +7,11 @@ import {
   IconCommand,
   IconCpu,
   IconFolder,
+  IconGitBranch,
   IconListCheck,
   IconLoader2,
   IconMap,
+  IconEye,
   IconPhoto,
   IconPlayerStop,
   IconRotateClockwise,
@@ -71,6 +73,7 @@ export function Composer() {
   const model = useApp((s) => s.model);
   const thinkingLevel = useApp((s) => s.thinkingLevel);
   const cwd = useApp((s) => s.cwd);
+  const gitInfo = useApp((s) => s.gitInfo);
   const setModal = useApp((s) => s.setModal);
   const togglePlanMode = useApp((s) => s.togglePlanMode);
   const chooseWorkspace = useApp((s) => s.chooseWorkspace);
@@ -126,14 +129,13 @@ export function Composer() {
     return commands.filter((cmd) => cmd.name.toLowerCase().includes(slashQuery)).slice(0, 8);
   }, [commands, slashQuery]);
 
-  const planSteps = useMemo(() => {
-    if (!planState.plan) return 0;
-    return planState.plan
-      .split("\n")
-      .filter((line) => /^\s*(?:\d+[.)]|[-*])\s+/.test(line)).length;
-  }, [planState.plan]);
   const todoDone = todoItems.filter((item) => item.status === "done").length;
   const workspaceName = basenameOf(cwd);
+  const gitBranch = gitInfo?.isRepo ? (gitInfo.detached ? "HEAD" : gitInfo.branch) : "Git";
+  const gitDirty = Boolean(gitInfo?.isRepo && gitInfo.changedCount > 0);
+  const gitTitle = gitInfo?.isRepo
+    ? `Git · ${gitBranch}${gitDirty ? ` · ${gitInfo.changedCount} changed file${gitInfo.changedCount === 1 ? "" : "s"}` : " · working tree clean"}`
+    : "Open git repository";
 
   const addFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
@@ -307,36 +309,39 @@ export function Composer() {
           </button>
           <button
             type="button"
+            className={`composer-chip composer-chip-git ${gitDirty ? "is-dirty" : ""}`}
+            onClick={() => setModal({ kind: "git" })}
+            title={gitTitle}
+            disabled={disabled}
+          >
+            <IconGitBranch size={14} />
+            <span className="composer-chip-label">{gitBranch}</span>
+            {gitDirty && <span className="composer-chip-count">{gitInfo?.changedCount}</span>}
+          </button>
+          <button
+            type="button"
             className={`composer-chip composer-chip-plan ${planState.active ? "is-active" : ""}`}
             onClick={() => void togglePlanMode()}
             title={
               planState.active
-                ? "Plan mode is on — research only. Click to exit."
-                : "Enter plan mode: research only, no edits."
+                ? "Plan mode is on — research only. Click to turn it off."
+                : "Turn on plan mode: research only, no edits."
             }
             disabled={disabled}
           >
             <IconMap size={14} />
-            <span className="composer-chip-label">
-              {planState.active
-                ? planSteps
-                  ? `Plan · ${planSteps} step${planSteps === 1 ? "" : "s"}`
-                  : "Plan mode"
-                : "Plan"}
-            </span>
+            <span className="composer-chip-label">Plan mode</span>
           </button>
-          {!planState.active && planState.plan && (
-            <button
-              type="button"
-              className="composer-chip composer-chip-saved"
-              onClick={() => setModal({ kind: "plan" })}
-              title="View saved plan (F4 / Ctrl+1)"
-              disabled={disabled}
-            >
-              <IconMap size={14} />
-              <span className="composer-chip-label">Saved plan</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="composer-chip composer-chip-view-plan"
+            onClick={() => setModal({ kind: "plan" })}
+            title="View plan (F4 / Ctrl+1)"
+            disabled={disabled}
+          >
+            <IconEye size={14} />
+            <span className="composer-chip-label">View plan</span>
+          </button>
           <button
             type="button"
             className="composer-chip composer-chip-todo"

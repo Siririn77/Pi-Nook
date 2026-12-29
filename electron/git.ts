@@ -1,0 +1,505 @@
+import { execFile } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import path from "node:path";
+
+export interface GitFileChange {
+  path: string;
+  origPath?: string;
+  index: string;
+  worktree: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflicted: boolean;
+  additions: number | null;
+  deletions: number | null;
+  stagedAdditions: number | null;
+  stagedDeletions: number | null;
+  worktreeAdditions: number | null;
+  worktreeDeletions: number | null;
+  binary: boolean;
+}
+
+export interface GitCommit {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  date: string;
+  refs: string[];
+}
+
+export interface GitRemote {
+  name: string;
+  url: string;
+}
+
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  upstream: string;
+  hash: string;
+}
+
+export interface GitStash {
+  ref: string;
+  message: string;
+}
+
+export interface GitInfo {
+  available: boolean;
+  isRepo: boolean;
+  error?: string;
+  root?: string;
+  branch: string;
+  head: string;
+  detached: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  conflictedCount: number;
+  changedCount: number;
+  insertions: number;
+  deletions: number;
+  commits: GitCommit[];
+  remotes: GitRemote[];
+  branches: GitBranch[];
+  tags: string[];
+  stashes: GitStash[];
+  fetchedAt: number;
+}
+
+export interface GitFileDiff {
+  path: string;
+  staged: boolean;
+  untracked: boolean;
+  binary: boolean;
+  truncated: boolean;
+  diff: string;
+}
+
+export interface GitCommitDiff {
+  hash: string;
+  binary: boolean;
+  truncated: boolean;
+  diff: string;
+}
+
+interface GitResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  code: number;
+  missing: boolean;
+}
+
+const MAX_OUTPUT = 8 * 1024 * 1024;
+const MAX_DIFF_CHARS = 240_000;
+const GIT_TIMEOUT_MS = 10_000;
+
+function runGit(cwd: string, args: string[]): Promise<GitResult> {
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      args,
+      {
+        cwd,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: MAX_OUTPUT,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_OPTIONAL_LOCKS: "0",
+          LC_ALL: "C",
+        },
+      },
+      (error: any, stdout: string, stderr: string) => {
+        if (error) {
+          resolve({
+            ok: false,
+            stdout: stdout ?? "",
+            stderr: stderr || String(error.message || error),
+            code: typeof error.code === "number" ? error.code : -1,
+            missing: error.code === "ENOENT",
+          });
+          return;
+        }
+        resolve({ ok: true, stdout: stdout ?? "", stderr: stderr ?? "", code: 0, missing: false });
+      },
+    );
+  });
+}
+
+function emptyInfo(overrides: Partial<GitInfo>): GitInfo {
+  return {
+    available: true,
+    isRepo: false,
+    branch: "",
+    head: "",
+    detached: false,
+    upstream: "",
+    ahead: 0,
+    behind: 0,
+    files: [],
+    stagedCount: 0,
+    unstagedCount: 0,
+    untrackedCount: 0,
+    conflictedCount: 0,
+    changedCount: 0,
+    insertions: 0,
+    deletions: 0,
+    commits: [],
+    remotes: [],
+    branches: [],
+    tags: [],
+    stashes: [],
+    fetchedAt: Date.now(),
+    ...overrides,
+  };
+}
+
+function checkWorkspace(cwd: string): { dir: string; error?: string } {
+  if (typeof cwd !== "string" || !cwd.trim()) return { dir: "", error: "No workspace folder selected" };
+  const dir = path.resolve(cwd);
+  if (!existsSync(dir)) return { dir, error: "Workspace folder does not exist" };
+  try {
+    if (!statSync(dir).isDirectory()) return { dir, error: "Workspace path is not a folder" };
+  } catch {
+    return { dir, error: "Workspace folder is not readable" };
+  }
+  return { dir };
+}
+
+async function resolveRepoRoot(cwd: string): Promise<{ root?: string; error?: string; missing?: boolean }> {
+  const workspace = checkWorkspace(cwd);
+  if (workspace.error) return { error: workspace.error };
+  const top = await runGit(workspace.dir, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok) {
+    if (top.missing) return { error: "git is not installed", missing: true };
+    return { error: "Not a git repository" };
+  }
+  const root = top.stdout.trim();
+  if (!root) return { error: "Not a git repository" };
+  return { root };
+}
+
+function parseNumstatZ(stdout: string): Map<string, { additions: number; deletions: number; binary: boolean }> {
+  const map = new Map<string, { additions: number; deletions: number; binary: boolean }>();
+  const tokens = stdout.split("\0");
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token) continue;
+    const firstTab = token.indexOf("\t");
+    const secondTab = token.indexOf("\t", firstTab + 1);
+    if (firstTab < 0 || secondTab < 0) continue;
+    const rawAdd = token.slice(0, firstTab);
+    const rawDel = token.slice(firstTab + 1, firstTab + 1 + (secondTab - firstTab - 1));
+    const rest = token.slice(secondTab + 1);
+    const binary = rawAdd === "-" || rawDel === "-";
+    const additions = binary ? 0 : Number(rawAdd) || 0;
+    const deletions = binary ? 0 : Number(rawDel) || 0;
+    let target = rest;
+    if (!rest) {
+      const oldPath = tokens[++i] ?? "";
+      const newPath = tokens[++i] ?? "";
+      target = newPath || oldPath;
+    }
+    if (target) map.set(target, { additions, deletions, binary });
+  }
+  return map;
+}
+
+function parseStatusZ(stdout: string): GitFileChange[] {
+  const files: GitFileChange[] = [];
+  const tokens = stdout.split("\0");
+  for (let i = 0; i < tokens.length; i++) {
+    const record = tokens[i];
+    if (!record || record.length < 4) continue;
+    const index = record[0] || " ";
+    const worktree = record[1] || " ";
+    const filePath = record.slice(3);
+    if (!filePath) continue;
+    if (index === "!" && worktree === "!") continue;
+    let origPath: string | undefined;
+    if (index === "R" || index === "C" || worktree === "R" || worktree === "C") {
+      origPath = tokens[++i] || undefined;
+    }
+    const xy = `${index}${worktree}`;
+    const conflicted = xy.includes("U") || xy === "AA" || xy === "DD";
+    const untracked = xy === "??";
+    const staged = !untracked && index !== " " && index !== "?" && index !== "!";
+    const unstaged = !untracked && worktree !== " " && worktree !== "?" && worktree !== "!";
+    files.push({
+      path: filePath,
+      ...(origPath ? { origPath } : {}),
+      index,
+      worktree,
+      staged,
+      unstaged,
+      untracked,
+      conflicted,
+      additions: null,
+      deletions: null,
+      stagedAdditions: null,
+      stagedDeletions: null,
+      worktreeAdditions: null,
+      worktreeDeletions: null,
+      binary: false,
+    });
+  }
+  return files;
+}
+
+function parseCommits(stdout: string): GitCommit[] {
+  const commits: GitCommit[] = [];
+  for (const raw of stdout.split("\x1e")) {
+    const record = raw.replace(/^\n+/, "");
+    if (!record) continue;
+    const parts = record.split("\x1f");
+    if (parts.length < 2) continue;
+    const [hash, shortHash, subject, author, date, refs] = parts;
+    commits.push({
+      hash: hash || shortHash || "",
+      shortHash: shortHash || (hash ? hash.slice(0, 7) : ""),
+      subject: subject || "(no subject)",
+      author: author || "",
+      date: date || "",
+      refs: (refs || "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean),
+    });
+  }
+  return commits;
+}
+
+function parseRemotes(stdout: string): GitRemote[] {
+  const map = new Map<string, string>();
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const match = /^(\S+)\s+(.+?)\s+\((fetch|push)\)$/.exec(trimmed);
+    if (!match) continue;
+    const [, name, url, kind] = match;
+    if (kind === "fetch" || !map.has(name)) map.set(name, url);
+  }
+  return Array.from(map.entries()).map(([name, url]) => ({ name, url }));
+}
+
+function parseBranches(stdout: string): GitBranch[] {
+  const branches: GitBranch[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    const [name, marker, upstream, hash] = line.split("\t");
+    if (!name) continue;
+    branches.push({
+      name,
+      current: marker === "*",
+      upstream: upstream || "",
+      hash: hash || "",
+    });
+  }
+  return branches;
+}
+
+function parseStashes(stdout: string): GitStash[] {
+  const stashes: GitStash[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    const [ref, message] = line.split("\x1f");
+    if (!ref) continue;
+    stashes.push({ ref, message: message || "(no message)" });
+  }
+  return stashes;
+}
+
+function parseAheadBehind(stdout: string): { ahead: number; behind: number } {
+  const [left, right] = stdout.trim().split(/\s+/).map((value) => Number(value) || 0);
+  return { ahead: left || 0, behind: right || 0 };
+}
+
+export async function getGitInfo(cwd: string): Promise<GitInfo> {
+  const resolved = await resolveRepoRoot(cwd);
+  if (!resolved.root) {
+    return emptyInfo({
+      available: !resolved.missing,
+      error: resolved.error || "Not a git repository",
+      fetchedAt: Date.now(),
+    });
+  }
+  const root = resolved.root;
+  const [branchRes, headRes, upstreamRes, statusRes, stagedStatRes, worktreeStatRes, logRes, remotesRes, branchesRes, tagsRes, stashesRes] =
+    await Promise.all([
+      runGit(root, ["symbolic-ref", "--short", "-q", "HEAD"]),
+      runGit(root, ["rev-parse", "--short", "HEAD"]),
+      runGit(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+      runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+      runGit(root, ["diff", "--cached", "--numstat", "-z"]),
+      runGit(root, ["diff", "--numstat", "-z"]),
+      runGit(root, ["log", "-n", "20", "--date=iso-strict", "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1e"]),
+      runGit(root, ["remote", "-v"]),
+      runGit(root, ["for-each-ref", "--format=%(refname:short)%09%(HEAD)%09%(upstream:short)%09%(objectname:short)", "refs/heads"]),
+      runGit(root, ["tag", "--list", "--sort=-creatordate"]),
+      runGit(root, ["stash", "list", "--pretty=format:%gd%x1f%s"]),
+    ]);
+
+  const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : "";
+  let ahead = 0;
+  let behind = 0;
+  if (upstream) {
+    const ab = await runGit(root, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]);
+    if (ab.ok) {
+      const parsed = parseAheadBehind(ab.stdout);
+      ahead = parsed.ahead;
+      behind = parsed.behind;
+    }
+  }
+
+  const branch = branchRes.ok ? branchRes.stdout.trim() : "";
+  const head = headRes.ok ? headRes.stdout.trim() : "";
+  const detached = !branch && Boolean(head);
+  const files = statusRes.ok ? parseStatusZ(statusRes.stdout) : [];
+  const stagedStats = stagedStatRes.ok ? parseNumstatZ(stagedStatRes.stdout) : new Map();
+  const worktreeStats = worktreeStatRes.ok ? parseNumstatZ(worktreeStatRes.stdout) : new Map();
+
+  let insertions = 0;
+  let deletions = 0;
+  for (const file of files) {
+    const staged = stagedStats.get(file.path);
+    const worktree = worktreeStats.get(file.path);
+    if (staged || worktree) {
+      const binary = Boolean(staged?.binary || worktree?.binary);
+      const adds = (staged?.additions ?? 0) + (worktree?.additions ?? 0);
+      const dels = (staged?.deletions ?? 0) + (worktree?.deletions ?? 0);
+      file.binary = binary;
+      file.additions = binary ? null : adds;
+      file.deletions = binary ? null : dels;
+      file.stagedAdditions = staged ? (staged.binary ? null : staged.additions) : null;
+      file.stagedDeletions = staged ? (staged.binary ? null : staged.deletions) : null;
+      file.worktreeAdditions = worktree ? (worktree.binary ? null : worktree.additions) : null;
+      file.worktreeDeletions = worktree ? (worktree.binary ? null : worktree.deletions) : null;
+      if (!binary) {
+        insertions += adds;
+        deletions += dels;
+      }
+    }
+  }
+
+  const filesSorted = [...files].sort((a, b) => {
+    const bucket = (file: GitFileChange) => (file.conflicted ? 0 : file.staged ? 1 : file.unstaged ? 2 : 3);
+    const diff = bucket(a) - bucket(b);
+    return diff !== 0 ? diff : a.path.localeCompare(b.path);
+  });
+
+  return {
+    available: true,
+    isRepo: true,
+    root,
+    branch: detached ? "HEAD" : branch || "HEAD",
+    head,
+    detached,
+    upstream,
+    ahead,
+    behind,
+    files: filesSorted,
+    stagedCount: filesSorted.filter((file) => file.staged).length,
+    unstagedCount: filesSorted.filter((file) => file.unstaged).length,
+    untrackedCount: filesSorted.filter((file) => file.untracked).length,
+    conflictedCount: filesSorted.filter((file) => file.conflicted).length,
+    changedCount: filesSorted.length,
+    insertions,
+    deletions,
+    commits: logRes.ok ? parseCommits(logRes.stdout) : [],
+    remotes: remotesRes.ok ? parseRemotes(remotesRes.stdout) : [],
+    branches: branchesRes.ok ? parseBranches(branchesRes.stdout) : [],
+    tags: tagsRes.ok ? tagsRes.stdout.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 40) : [],
+    stashes: stashesRes.ok ? parseStashes(stashesRes.stdout) : [],
+    fetchedAt: Date.now(),
+  };
+}
+
+function capDiff(diff: string): { diff: string; truncated: boolean } {
+  if (diff.length <= MAX_DIFF_CHARS) return { diff, truncated: false };
+  return { diff: `${diff.slice(0, MAX_DIFF_CHARS)}\n… diff truncated …\n`, truncated: true };
+}
+
+function isBinaryDiff(diff: string): boolean {
+  return /^Binary files .* differ$/m.test(diff) || /^GIT binary patch$/m.test(diff);
+}
+
+function resolveInsideRoot(root: string, filePath: string): string {
+  if (typeof filePath !== "string" || !filePath.trim()) throw new Error("Invalid file path");
+  const abs = path.resolve(root, filePath);
+  const relative = path.relative(root, abs);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("File path escapes the repository");
+  }
+  return relative.split(path.sep).join("/");
+}
+
+export async function getGitFileDiff(
+  cwd: string,
+  filePath: string,
+  options: { staged?: boolean; untracked?: boolean; origPath?: string } = {},
+): Promise<GitFileDiff> {
+  const resolved = await resolveRepoRoot(cwd);
+  if (!resolved.root) throw new Error(resolved.error || "Not a git repository");
+  const root = resolved.root;
+  const relative = resolveInsideRoot(root, filePath);
+  const staged = Boolean(options.staged);
+  const untracked = Boolean(options.untracked);
+  let diff = "";
+  if (untracked) {
+    const res = await runGit(root, ["--no-pager", "diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", relative]);
+    diff = res.stdout;
+  } else {
+    const args = ["--no-pager", "diff", "--no-color", "--no-ext-diff", "-M"];
+    if (staged) args.push("--cached");
+    args.push("--", relative);
+    if (options.origPath && options.origPath !== filePath) {
+      const origRelative = resolveInsideRoot(root, options.origPath);
+      if (origRelative !== relative) args.push(origRelative);
+    }
+    const res = await runGit(root, args);
+    if (!res.ok && res.missing) throw new Error("git is not installed");
+    diff = res.stdout;
+  }
+  const capped = capDiff(diff);
+  return {
+    path: relative,
+    staged,
+    untracked,
+    binary: isBinaryDiff(capped.diff),
+    truncated: capped.truncated,
+    diff: capped.diff,
+  };
+}
+
+export async function getGitCommit(cwd: string, hash: string): Promise<GitCommitDiff> {
+  if (typeof hash !== "string" || !/^[0-9a-f]{7,40}$/i.test(hash)) throw new Error("Invalid commit hash");
+  const resolved = await resolveRepoRoot(cwd);
+  if (!resolved.root) throw new Error(resolved.error || "Not a git repository");
+  const res = await runGit(resolved.root, [
+    "--no-pager",
+    "show",
+    "--no-color",
+    "--no-ext-diff",
+    "--stat",
+    "--patch",
+    "--format=fuller",
+    hash,
+  ]);
+  if (!res.ok) throw new Error(res.stderr.trim() || "Failed to read commit");
+  const capped = capDiff(res.stdout);
+  return {
+    hash,
+    binary: isBinaryDiff(capped.diff),
+    truncated: capped.truncated,
+    diff: capped.diff,
+  };
+}

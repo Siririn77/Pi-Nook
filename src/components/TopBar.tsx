@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
@@ -7,6 +7,8 @@ import {
   IconCpu,
   IconBolt,
   IconMap,
+  IconEye,
+  IconGitBranch,
   IconChevronDown,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
@@ -30,16 +32,15 @@ export function TopBar() {
   const todoItems = useApp((s) => s.todoItems);
   const stats = useApp((s) => s.stats);
   const appInfo = useApp((s) => s.appInfo);
-
-  const planSteps = useMemo(() => {
-    if (!planState.plan) return 0;
-    return planState.plan
-      .split("\n")
-      .filter((line) => /^\s*(?:\d+[.)]|[-*])\s+/.test(line)).length;
-  }, [planState.plan]);
+  const gitInfo = useApp((s) => s.gitInfo);
 
   const extraStatuses = Object.entries(statuses).filter(([key, value]) => key !== "plan" && value?.trim());
   const todoDone = todoItems.filter((i) => i.status === "done").length;
+  const gitBranch = gitInfo?.isRepo ? (gitInfo.detached ? "HEAD" : gitInfo.branch) : "Git";
+  const gitDirty = Boolean(gitInfo?.isRepo && gitInfo.changedCount > 0);
+  const gitTitle = gitInfo?.isRepo
+    ? `Git · ${gitBranch}${gitDirty ? ` · ${gitInfo.changedCount} changed file${gitInfo.changedCount === 1 ? "" : "s"}` : " · working tree clean"} (Ctrl+5)`
+    : "Open git repository (Ctrl+5)";
 
   return (
     <div className="topbar">
@@ -70,21 +71,19 @@ export function TopBar() {
         <button
           className={`topbar-chip topbar-plan ${planState.active ? "is-active" : ""}`}
           onClick={() => void togglePlanMode()}
-          title={planState.active ? "Plan mode is on — research only. Click to exit." : "Enter plan mode: research only, no edits."}
+          title={planState.active ? "Plan mode is on — research only. Click to turn it off." : "Turn on plan mode: research only, no edits."}
         >
           <IconMap size={14} />
-          <span>{planState.active ? (planSteps ? `Plan · ${planSteps} step${planSteps === 1 ? "" : "s"}` : "Plan mode") : "Plan"}</span>
+          <span>Plan mode</span>
         </button>
-        {!planState.active && planState.plan && (
-          <button
-            className="topbar-chip topbar-plan-view"
-            onClick={() => setModal({ kind: "plan" })}
-            title="View saved plan (F4 / Ctrl+1)"
-          >
-            <IconMap size={14} />
-            <span>Saved plan</span>
-          </button>
-        )}
+        <button
+          className="topbar-chip topbar-plan-view"
+          onClick={() => setModal({ kind: "plan" })}
+          title="View plan (F4 / Ctrl+1)"
+        >
+          <IconEye size={14} />
+          <span>View plan</span>
+        </button>
         {todoItems.length > 0 && (
           <button
             className="topbar-chip topbar-todo"
@@ -105,6 +104,15 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right">
+        <button
+          className={`topbar-chip topbar-git ${gitDirty ? "is-dirty" : ""}`}
+          onClick={() => setModal({ kind: "git" })}
+          title={gitTitle}
+        >
+          <IconGitBranch size={14} />
+          <span className="topbar-git-label">{gitBranch}</span>
+          {gitDirty && <span className="topbar-git-count">{gitInfo?.changedCount}</span>}
+        </button>
         {stats?.contextUsage && (
           <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
             <ContextRing />

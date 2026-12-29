@@ -34,6 +34,11 @@ const api = {
     info: () => ipcRenderer.invoke("migration:info"),
     importSessions: () => ipcRenderer.invoke("migration:import-sessions"),
   },
+  git: {
+    info: (cwd: string) => ipcRenderer.invoke("git:info", cwd),
+    diff: (payload: { cwd: string; path: string; staged?: boolean; untracked?: boolean; origPath?: string }) => ipcRenderer.invoke("git:diff", payload),
+    commit: (payload: { cwd: string; hash: string }) => ipcRenderer.invoke("git:commit", payload),
+  },
   app: {
     relaunch: () => ipcRenderer.invoke("app:relaunch"),
   },

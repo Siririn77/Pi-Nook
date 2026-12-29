@@ -52,6 +52,93 @@ export interface SessionInfo {
   parentSession?: string;
 }
 
+export interface GitFileChange {
+  path: string;
+  origPath?: string;
+  index: string;
+  worktree: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflicted: boolean;
+  additions: number | null;
+  deletions: number | null;
+  stagedAdditions: number | null;
+  stagedDeletions: number | null;
+  worktreeAdditions: number | null;
+  worktreeDeletions: number | null;
+  binary: boolean;
+}
+
+export interface GitCommit {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  date: string;
+  refs: string[];
+}
+
+export interface GitRemote {
+  name: string;
+  url: string;
+}
+
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  upstream: string;
+  hash: string;
+}
+
+export interface GitStash {
+  ref: string;
+  message: string;
+}
+
+export interface GitInfo {
+  available: boolean;
+  isRepo: boolean;
+  error?: string;
+  root?: string;
+  branch: string;
+  head: string;
+  detached: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  conflictedCount: number;
+  changedCount: number;
+  insertions: number;
+  deletions: number;
+  commits: GitCommit[];
+  remotes: GitRemote[];
+  branches: GitBranch[];
+  tags: string[];
+  stashes: GitStash[];
+  fetchedAt: number;
+}
+
+export interface GitFileDiff {
+  path: string;
+  staged: boolean;
+  untracked: boolean;
+  binary: boolean;
+  truncated: boolean;
+  diff: string;
+}
+
+export interface GitCommitDiff {
+  hash: string;
+  binary: boolean;
+  truncated: boolean;
+  diff: string;
+}
+
 export interface MemoryFileInfo {
   name: string;
   size: number;
@@ -219,6 +306,11 @@ declare global {
       migration: {
         info: () => Promise<MigrationInfo>;
         importSessions: () => Promise<MigrationResult>;
+      };
+      git: {
+        info: (cwd: string) => Promise<GitInfo>;
+        diff: (payload: { cwd: string; path: string; staged?: boolean; untracked?: boolean; origPath?: string }) => Promise<GitFileDiff>;
+        commit: (payload: { cwd: string; hash: string }) => Promise<GitCommitDiff>;
       };
       app: {
         relaunch: () => Promise<boolean>;

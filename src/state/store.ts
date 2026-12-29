@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   AppInfo,
   ExtensionDialog,
+  GitInfo,
   MemoryFileInfo,
   MigrationResult,
   ModelInfo,
@@ -27,7 +28,7 @@ import {
   uiMessageFromRaw,
 } from "../lib/messages";
 
-type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context";
+type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git";
 
 export interface AppSettings {
   notifications: boolean;
@@ -61,6 +62,8 @@ function saveLocalSettings(settings: AppSettings): void {
 
 let rpcEpoch = 0;
 let toastCounter = 1;
+let gitEpoch = 0;
+let gitRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function rpcCommand<T = any>(command: Record<string, unknown>): Promise<T> {
   return await window.piDesktop.rpc.command(command);
@@ -221,6 +224,9 @@ export interface AppState {
   dialogs: ExtensionDialog[];
   sidebarOpen: boolean;
   sidebarSearch: string;
+  gitInfo: GitInfo | null;
+  gitLoading: boolean;
+  gitError: string | null;
   modal: { kind: ModalKind; payload?: any } | null;
   composerPatch: { text: string; seq: number } | null;
   queueMode: "steer" | "followUp";
@@ -249,6 +255,7 @@ export interface AppState {
   pushToast: (message: string, type?: ToastItem["type"]) => void;
   dismissToast: (id: string) => void;
   setModal: (modal: AppState["modal"]) => void;
+  refreshGit: (silent?: boolean) => Promise<void>;
   reloadApp: () => Promise<void>;
   importPiSessions: () => Promise<MigrationResult | null>;
   setSidebarOpen: (open: boolean) => void;
@@ -310,6 +317,9 @@ export const useApp = create<AppState>((set, get) => ({
   dialogs: [],
   sidebarOpen: true,
   sidebarSearch: "",
+  gitInfo: null,
+  gitLoading: false,
+  gitError: null,
   modal: null,
   composerPatch: null,
   queueMode: "steer",
@@ -383,6 +393,9 @@ export const useApp = create<AppState>((set, get) => ({
       todoItems: [],
       stats: null,
       statuses: {},
+      gitInfo: null,
+      gitLoading: false,
+      gitError: null,
       dialogs: [],
       modal: null,
       composerPatch: null,
@@ -394,6 +407,7 @@ export const useApp = create<AppState>((set, get) => ({
       await hydrateFromRpc(set, get, epoch);
       if (epoch !== rpcEpoch) return;
       set({ rpcStatus: "ready" });
+      void get().refreshGit(true);
       await get().refreshSessions();
     } catch (error) {
       if (epoch !== rpcEpoch) return;
@@ -502,14 +516,16 @@ export const useApp = create<AppState>((set, get) => ({
   togglePlanMode: async () => {
     if (get().rpcStatus !== "ready") return;
     if (compactionBlocked(get)) return;
-    const next = !get().planState.active;
+    const previous = get().planState;
+    const next = !previous.active;
+    // Update immediately; the plan extension also appends a custom entry and emits
+    // entry_appended with the canonical state. Do not fetch get_entries here:
+    // long sessions can make that payload multi-megabyte and stall the RPC pipe.
+    set({ planState: { ...previous, active: next } });
     try {
       await rpcCommand({ type: "prompt", message: `/plan ${next ? "on" : "off"}` });
-      await get().refreshBranchState();
-      if (next) {
-        set({ modal: { kind: "plan" } });
-      }
     } catch (error) {
+      set({ planState: previous });
       get().pushToast(`Plan mode failed: ${error instanceof Error ? error.message : String(error)}`, "error");
     }
   },
@@ -678,6 +694,29 @@ export const useApp = create<AppState>((set, get) => ({
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
 
   setModal: (modal) => set({ modal }),
+
+  refreshGit: async (silent = false) => {
+    const cwd = get().cwd;
+    if (!cwd) {
+      set({ gitInfo: null, gitLoading: false, gitError: null });
+      return;
+    }
+    const epoch = ++gitEpoch;
+    if (!silent) set({ gitLoading: true, gitError: null });
+    try {
+      const info = await window.piDesktop.git.info(cwd);
+      if (epoch !== gitEpoch || get().cwd !== cwd) return;
+      set({
+        gitInfo: info,
+        gitLoading: false,
+        gitError: info.isRepo ? null : info.error || null,
+      });
+    } catch (error) {
+      if (epoch !== gitEpoch || get().cwd !== cwd) return;
+      const message = error instanceof Error ? error.message : String(error);
+      set({ gitInfo: null, gitLoading: false, gitError: message });
+    }
+  },
 
   reloadApp: async () => {
     if (get().busy && !window.confirm("Reload Pi Nook? Active runs will stop.")) return;
@@ -960,6 +999,13 @@ export const useApp = create<AppState>((set, get) => ({
           planState: plan,
           todoItems: todo,
         });
+        if (["edit", "write", "bash"].includes(toolName)) {
+          if (gitRefreshTimer) clearTimeout(gitRefreshTimer);
+          gitRefreshTimer = setTimeout(() => {
+            gitRefreshTimer = null;
+            void get().refreshGit(true);
+          }, 700);
+        }
         return;
       }
       case "agent_start": {
@@ -971,6 +1017,7 @@ export const useApp = create<AppState>((set, get) => ({
         set({ busy: false, messages, queues: { steering: [], followUp: [] } });
         void get().refreshStats();
         void get().refreshSessions();
+        void get().refreshGit(true);
         void syncSessionAfterAgent(set, get);
         if (state.settings.notifications && (!document.hasFocus() || document.hidden)) {
           const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");

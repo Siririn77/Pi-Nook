@@ -19,6 +19,7 @@ import { deleteSession, listSessions, watchSessions } from "./sessions.ts";
 import { loadPrefs, updatePrefs, type WindowBounds } from "./prefs.ts";
 import { listMemory, readMemory, writeMemory } from "./memory.ts";
 import { ensurePiNookAgentDir, importSessionsFromPi, legacyPiAgentDir, legacyPiSessionRoot, migrationInfo } from "./migration.ts";
+import { getGitCommit, getGitFileDiff, getGitInfo } from "./git.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -394,6 +395,18 @@ function registerIpc(): void {
   ipcMain.handle("memory:read", (_event, name: string) => readMemory(getAgentDir(), String(name)));
   ipcMain.handle("memory:write", (_event, payload: { name: string; content: string }) =>
     writeMemory(getAgentDir(), String(payload?.name), String(payload?.content ?? "")),
+  );
+
+  ipcMain.handle("git:info", (_event, cwd: string) => getGitInfo(String(cwd || "")));
+  ipcMain.handle("git:diff", (_event, payload: { cwd?: string; path?: string; staged?: boolean; untracked?: boolean; origPath?: string }) =>
+    getGitFileDiff(String(payload?.cwd || ""), String(payload?.path || ""), {
+      staged: Boolean(payload?.staged),
+      untracked: Boolean(payload?.untracked),
+      origPath: typeof payload?.origPath === "string" ? payload.origPath : undefined,
+    }),
+  );
+  ipcMain.handle("git:commit", (_event, payload: { cwd?: string; hash?: string }) =>
+    getGitCommit(String(payload?.cwd || ""), String(payload?.hash || "")),
   );
 
   ipcMain.handle("migration:info", () => migrationInfo(getAgentDir()));

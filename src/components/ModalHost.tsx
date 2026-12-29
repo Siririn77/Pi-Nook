@@ -29,6 +29,7 @@ import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
 import { cleanLabel, homeShorten } from "../lib/format";
 import { PlanPanel, TodoPanel, MemoryPanel, ContextPanel } from "./Panels";
+import { GitPanel } from "./GitPanel";
 
 function ModalShell({
   title,
@@ -39,7 +40,7 @@ function ModalShell({
 }: {
   title: string;
   subtitle?: string;
-  size?: "small" | "medium" | "large";
+  size?: "small" | "medium" | "large" | "xlarge";
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -427,6 +428,7 @@ const SHORTCUTS = [
   ["Ctrl/Cmd + 2", "Open todo"],
   ["Ctrl/Cmd + 3", "Open memory"],
   ["Ctrl/Cmd + 4", "Open context"],
+  ["Ctrl/Cmd + 5", "Open git"],
 ];
 
 function ShortcutsModal() {
@@ -514,6 +516,7 @@ function CommandPalette() {
       { id: "todo", label: "Open todo", hint: "Ctrl+2 · F2", icon: <IconClipboardList size={16} />, run: () => app.setModal({ kind: "todo" }) },
       { id: "memory", label: "Open memory editor", hint: "Ctrl+3", icon: <IconBrain size={16} />, run: () => app.setModal({ kind: "memory" }) },
       { id: "context", label: "Open context", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setModal({ kind: "context" }) },
+      { id: "git", label: "Open git repository", hint: "Ctrl+5", icon: <IconGitBranch size={16} />, run: () => app.setModal({ kind: "git" }) },
       { id: "model", label: "Switch model…", hint: "", icon: <IconCpu size={16} />, run: () => app.setModal({ kind: "model" }) },
       { id: "thinking", label: "Switch reasoning level…", hint: "", icon: <IconBolt size={16} />, run: () => app.setModal({ kind: "thinking" }) },
       { id: "rename", label: "Rename chat…", hint: "", icon: <IconPencil size={16} />, run: () => app.setModal({ kind: "rename" }) },
@@ -628,6 +631,28 @@ function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) 
   );
 }
 
+function GitModal() {
+  const info = useApp((s) => s.gitInfo);
+  const error = useApp((s) => s.gitError);
+  const loading = useApp((s) => s.gitLoading);
+  const setModal = useApp((s) => s.setModal);
+  let subtitle = "Repository status, changed files and history";
+  if (loading && !info) subtitle = "Reading repository…";
+  else if (info?.isRepo) {
+    const changes = info.changedCount === 0 ? "working tree clean" : `${info.changedCount} changed file${info.changedCount === 1 ? "" : "s"}`;
+    subtitle = `${info.detached ? "detached HEAD" : info.branch}${info.head ? ` · ${info.head}` : ""} · ${changes}`;
+  } else if (error || info?.error) {
+    subtitle = info?.available === false ? "git is not available" : "Not a git repository";
+  }
+  return (
+    <ModalShell title="Git" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+      <div className="git-modal-body">
+        <GitPanel />
+      </div>
+    </ModalShell>
+  );
+}
+
 export function ModalHost() {
   const modal = useApp((s) => s.modal);
   if (!modal) return null;
@@ -653,6 +678,8 @@ export function ModalHost() {
     case "memory":
     case "context":
       return <PanelModal kind={modal.kind} />;
+    case "git":
+      return <GitModal />;
     default:
       return null;
   }

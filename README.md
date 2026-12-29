@@ -38,7 +38,8 @@
 - **Project context on autopilot** — `/init` deterministically scans the repository and writes a detailed adaptive `PROJECT-MAP.md` (dependencies, modules, elements, cross-links, IPC, routes); the agent itself then writes `AGENTS.md` from the map and real sources when the file is missing (or on `/init force`). Local `AGENTS.md` and `PROJECT-MAP.md` are injected into the system prompt on every run with clear labels; no extra tool call needed.
 - **Conversation-first** — markdown/GFM, syntax highlighting, collapsible thinking, streaming responses, queued steering/follow-ups, copy actions and a calm empty state. The composer has its own control bar (workspace, plan, todo, memory, context, compact context, model, reasoning and session actions), so the header is optional.
 - **Tools that read well** — streaming bash terminals, edit diffs, write previews, read/grep/find/ls output, image attachments and lightboxes, todo checklists and plan cards.
-- **Plan · Todo · Memory · Context** — focused modals that follow the agent live: saved plans, task progress with completion reports, a validated memory editor (`soul.md` protected), token/cost usage and changed files.
+- **Plan · Todo · Memory · Context** — focused modals that follow the agent live: saved plans, task progress with completion reports, a validated memory editor (`soul.md` protected), token/cost usage and changed files. Plan mode toggle and View plan are separate buttons with separate icons and shortcuts.
+- **Git repository inspector** — a full Git modal for the active workspace: branch, HEAD, upstream, ahead/behind, staged / unstaged / untracked / conflicted files with per-file +/- stats, inline unified diff preview (with Staged / Working tree switch), recent commits with full patch view, and a repository tab with root, remotes, branches, tags and stashes. Live refresh while open, branch + dirty count chips in the top bar and composer, plus a graceful “Not a git repository” state. Read-only — Pi Nook never runs mutating git commands.
 - **Keyboard + mouse** — command palette, slash commands, model and reasoning pickers, plan-mode toggle, extension dialogs, native notifications.
 
 ## Screenshots
@@ -138,6 +139,7 @@ electron/
   memory.ts        validated memory read/write (soul.md protected)
   prefs.ts         ~/.config/pi-nook/prefs.json
   migration.ts     Pi Nook agent bootstrap + Pi → Pi Nook session import
+  git.ts           read-only git inspector (status, branches, diffs, commits, remotes)
   pi-binary.ts     agent/session path resolution (Pi Nook dir, external fallback)
 scripts/
   vendor-pi.mjs    stages Pi Agent + export assets + bundled provider into vendor/
@@ -145,7 +147,7 @@ scripts/
 agent/extensions/  bundled plan, todo, memory, init, project-context + UI modules
 src/
   state/store.ts   session state, RPC reducer, actions
-  components/      TitleBar, Sidebar, TopBar, Chat, Composer, Panels (modals), modals
+  components/      TitleBar, Sidebar, TopBar, Chat, Composer, Panels (modals), GitPanel, modals
   styles/          Nocturne tokens + layout polish
 ```
 
@@ -170,11 +172,11 @@ Run `/init` inside Pi Nook (or the TUI): the deterministic scanner regenerates `
 | `Ctrl/Cmd + K` | Command palette |
 | `F1` | Command palette |
 | `F2` | Open todo (modal) |
-| `F3` | Toggle plan mode |
-| `F4` | Open plan (modal) |
+| `F3` | Toggle plan mode (does not open the plan modal) |
+| `F4` | View plan (opens the plan modal) |
 | `F5` / `Ctrl/Cmd + Shift + R` | Reload Pi Nook |
 | `Ctrl/Cmd + ,` | Settings |
-| `Ctrl/Cmd + 1…4` | Plan / Todo / Memory / Context modals |
+| `Ctrl/Cmd + 1…5` | Plan / Todo / Memory / Context / Git modals |
 | `Enter` | Send message |
 | `Shift + Enter` | New line in composer |
 | `Esc` | Stop run / close dialog |

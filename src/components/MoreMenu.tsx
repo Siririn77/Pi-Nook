@@ -6,6 +6,7 @@ import {
   IconDots,
   IconDownload,
   IconGitBranch,
+  IconGitCommit,
   IconInfoCircle,
   IconKeyboard,
   IconPencil,
@@ -155,6 +156,18 @@ export function MoreMenu({
             }}
           >
             <IconDatabase size={14} /> Context
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
+              setModal({ kind: "git" });
+            }}
+          >
+            <IconGitCommit size={14} /> Git repository
+            <span className="menu-shortcut">Ctrl 5</span>
           </button>
           <div className="popover-divider" />
           <button
