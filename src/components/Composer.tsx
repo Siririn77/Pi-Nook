@@ -10,16 +10,20 @@ import {
   IconFileText,
   IconFolder,
   IconGitBranch,
+  IconHammer,
   IconListCheck,
   IconMap,
+  IconMessageCircleQuestion,
   IconEye,
   IconPaperclip,
   IconPlayerStop,
   IconRotateClockwise,
+  IconSitemap,
+  IconUser,
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import type { PromptAttachment, PromptImageAttachment } from "../types";
+import type { AgentMode, PromptAttachment, PromptImageAttachment } from "../types";
 import { basenameOf, formatBytes } from "../lib/format";
 import {
   MAX_ATTACHMENTS,
@@ -33,6 +37,7 @@ import {
   type MentionContext,
 } from "../lib/attachments";
 import { ContextRing } from "./ContextRing";
+import { ChipSelect, type ChipSelectOption } from "./ChipSelect";
 import { MoreMenu } from "./MoreMenu";
 import { NookCompanion } from "./NookCompanion";
 import { Spinner } from "./Spinner";
@@ -61,6 +66,43 @@ function queuedLabel(item: { text: string; files?: PromptAttachment[] }): string
   return "Image attachment";
 }
 
+type AgentChoice = "sole" | "swarm";
+
+const MODE_META: Record<AgentMode, { label: string; description: string; hint: string }> = {
+  ask: {
+    label: "Ask",
+    description: "Ask questions and inspect — no edits",
+    hint: "answer and inspect; edit/write and the plan tool are off the table",
+  },
+  plan: {
+    label: "Plan",
+    description: "Research and publish a plan first — no edits",
+    hint: "plan first; edit/write are off the table",
+  },
+  build: {
+    label: "Build",
+    description: "Full access — edit, write, run and verify",
+    hint: "full access to edit, write and run tools",
+  },
+};
+
+const MODE_ICONS: Record<AgentMode, React.ReactNode> = {
+  ask: <IconMessageCircleQuestion size={14} />,
+  plan: <IconMap size={14} />,
+  build: <IconHammer size={14} />,
+};
+
+const MODE_OPTIONS: ChipSelectOption<AgentMode>[] = [
+  { value: "ask", label: "Ask", description: MODE_META.ask.description, icon: <IconMessageCircleQuestion size={15} /> },
+  { value: "plan", label: "Plan", description: MODE_META.plan.description, icon: <IconMap size={15} /> },
+  { value: "build", label: "Build", description: MODE_META.build.description, icon: <IconHammer size={15} /> },
+];
+
+const AGENT_OPTIONS: ChipSelectOption<AgentChoice>[] = [
+  { value: "sole", label: "Sole Agent", description: "One agent handles everything — no delegation", icon: <IconUser size={15} /> },
+  { value: "swarm", label: "Swarm", description: "Delegate independent work to isolated subagents", icon: <IconSitemap size={15} /> },
+];
+
 export function Composer() {
   const busy = useApp((s) => s.busy);
   const compacting = useApp((s) => s.compacting);
@@ -82,7 +124,9 @@ export function Composer() {
   const cwd = useApp((s) => s.cwd);
   const gitInfo = useApp((s) => s.gitInfo);
   const setModal = useApp((s) => s.setModal);
-  const togglePlanMode = useApp((s) => s.togglePlanMode);
+  const setAgentMode = useApp((s) => s.setAgentMode);
+  const swarmModeActive = useApp((s) => s.swarmModeActive);
+  const setSwarmMode = useApp((s) => s.setSwarmMode);
   const chooseWorkspace = useApp((s) => s.chooseWorkspace);
   const compactSession = useApp((s) => s.compactSession);
 
@@ -195,6 +239,7 @@ export function Composer() {
   const activeMentionIndex = mentionMatches.length > 0 ? Math.min(mentionIndex, mentionMatches.length - 1) : 0;
 
   const todoDone = todoItems.filter((item) => item.status === "done").length;
+  const mode: AgentMode = planState.mode || (planState.active ? "plan" : "build");
   const workspaceName = basenameOf(cwd);
   const gitBranch = gitInfo?.isRepo ? (gitInfo.detached ? "HEAD" : gitInfo.branch) : "Git";
   const gitDirty = Boolean(gitInfo?.isRepo && gitInfo.changedCount > 0);
@@ -617,20 +662,18 @@ export function Composer() {
           <span className="composer-chip-divider" aria-hidden="true" />
 
           <div className="composer-chip-group">
-            <button
-              type="button"
-              className={`composer-chip composer-chip-plan ${planState.active ? "is-active" : ""}`}
-              onClick={() => void togglePlanMode()}
-              title={
-                planState.active
-                  ? "Plan mode is on — plan first, edit/write are off the table. Click to turn it off."
-                  : "Turn on plan mode: plan first, edit/write off the table until you exit."
-              }
+            <ChipSelect<AgentMode>
+              value={mode}
+              options={MODE_OPTIONS}
+              onSelect={(next) => void setAgentMode(next)}
+              icon={MODE_ICONS[mode]}
+              label={MODE_META[mode].label}
+              title={`Mode · ${MODE_META[mode].label}: ${MODE_META[mode].hint}`}
+              ariaLabel={`Mode: ${MODE_META[mode].label}`}
+              buttonClassName={`composer-chip composer-chip-mode is-ghost ${mode === "plan" ? "is-active" : ""}`}
+              menuLabel="Mode"
               disabled={disabled}
-            >
-              <IconMap size={14} />
-              <span className="composer-chip-label">Plan mode</span>
-            </button>
+            />
             <button
               type="button"
               className="composer-chip composer-chip-view-plan"
@@ -641,6 +684,22 @@ export function Composer() {
               <IconEye size={14} />
               <span className="composer-chip-label">View plan</span>
             </button>
+            <ChipSelect<AgentChoice>
+              value={swarmModeActive ? "swarm" : "sole"}
+              options={AGENT_OPTIONS}
+              onSelect={(next) => void setSwarmMode(next === "swarm")}
+              icon={swarmModeActive ? <IconSitemap size={14} /> : <IconUser size={14} />}
+              label={swarmModeActive ? "Swarm" : "Sole Agent"}
+              title={
+                swarmModeActive
+                  ? "Agent · Swarm: the agent delegates independent work to isolated subagents. Click to switch."
+                  : "Agent · Sole Agent: one agent handles everything without delegation. Click to switch."
+              }
+              ariaLabel={`Agent: ${swarmModeActive ? "Swarm" : "Sole Agent"}`}
+              buttonClassName={`composer-chip composer-chip-agent is-ghost ${swarmModeActive ? "is-active" : ""}`}
+              menuLabel="Agent"
+              disabled={disabled}
+            />
           </div>
 
           <span className="composer-chip-divider" aria-hidden="true" />
@@ -732,9 +791,16 @@ export function Composer() {
             >
               <IconCommand size={17} />
             </button>
-            {planState.active && (
-              <span className="composer-plan-badge" title="Plan mode is active — plan first, edit/write are off the table">
-                Plan mode · edits off
+            {mode !== "build" && (
+              <span
+                className={`composer-plan-badge ${mode === "ask" ? "is-ask" : ""}`}
+                title={
+                  mode === "ask"
+                    ? "Ask mode is active — answer and inspect, edit/write are off the table"
+                    : "Plan mode is active — plan first, edit/write are off the table"
+                }
+              >
+                {mode === "ask" ? "Ask mode · edits off" : "Plan mode · edits off"}
               </span>
             )}
           </div>

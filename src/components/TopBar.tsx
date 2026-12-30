@@ -6,6 +6,7 @@ import {
   IconPencil,
   IconCpu,
   IconMap,
+  IconMessageCircleQuestion,
   IconGitBranch,
   IconChevronDown,
   IconSitemap,
@@ -23,6 +24,7 @@ export function TopBar() {
   const sidebarOpen = useApp((s) => s.sidebarOpen);
   const setSidebarOpen = useApp((s) => s.setSidebarOpen);
   const planState = useApp((s) => s.planState);
+  const agentMode = planState.mode || (planState.active ? "plan" : "build");
   const model = useApp((s) => s.model);
   const setModal = useApp((s) => s.setModal);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
@@ -69,10 +71,17 @@ export function TopBar() {
           <span>{basenameOf(cwd)}</span>
           <small>{homeShorten(cwd, appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, ""))}</small>
         </span>
-        {planState.active && (
-          <span className="topbar-mode" title="Plan mode is active — plan first, edit/write are off the table">
-            <IconMap size={13} />
-            <span>Plan mode</span>
+        {agentMode !== "build" && (
+          <span
+            className="topbar-mode"
+            title={
+              agentMode === "ask"
+                ? "Ask mode is active — answer and inspect, edit/write are off the table"
+                : "Plan mode is active — plan first, edit/write are off the table"
+            }
+          >
+            {agentMode === "ask" ? <IconMessageCircleQuestion size={13} /> : <IconMap size={13} />}
+            <span>{agentMode === "ask" ? "Ask mode" : "Plan mode"}</span>
           </span>
         )}
       </div>

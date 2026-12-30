@@ -127,6 +127,18 @@ async function main() {
   const entries2 = await command({ type: "get_entries" });
   const planEntry2 = [...(entries2.entries || [])].reverse().find((e) => e.type === "custom" && e.customType === "plan-mode");
   assert(planEntry2?.data?.active === false, "plan mode off entry appended");
+  const ask = await command({ type: "prompt", message: "/mode ask" });
+  assert(ask.disposition === "handled", "mode ask handled");
+  await new Promise((r) => setTimeout(r, 300));
+  const entriesAsk = await command({ type: "get_entries" });
+  const askEntry = [...(entriesAsk.entries || [])].reverse().find((e) => e.type === "custom" && e.customType === "plan-mode");
+  assert(askEntry?.data?.mode === "ask" && askEntry?.data?.active === false, "ask mode entry appended");
+  const build = await command({ type: "prompt", message: "/mode build" });
+  assert(build.disposition === "handled", "mode build handled");
+  await new Promise((r) => setTimeout(r, 300));
+  const entriesBuild = await command({ type: "get_entries" });
+  const buildEntry = [...(entriesBuild.entries || [])].reverse().find((e) => e.type === "custom" && e.customType === "plan-mode");
+  assert(buildEntry?.data?.mode === "build" && buildEntry?.data?.active === false, "build mode entry appended");
   const extensionErrors = events.filter((e) => e.type === "extension_error");
   assert(extensionErrors.length === 0, `no extension_error events${extensionErrors.length ? `: ${JSON.stringify(extensionErrors)}` : ""}`);
   assert(parseFailures === 0, "no stdout parse failures");

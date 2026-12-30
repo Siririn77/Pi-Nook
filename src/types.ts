@@ -312,8 +312,11 @@ export interface TodoItem {
   completedAt?: number;
 }
 
+export type AgentMode = "ask" | "plan" | "build";
+
 export interface PlanState {
   active: boolean;
+  mode: AgentMode;
   plan: string;
   title: string;
   updatedAt: number | null;
@@ -487,7 +490,7 @@ declare global {
       sessions: {
         list: () => Promise<SessionInfo[]>;
         busy: () => Promise<string[]>;
-        branchState: (sessionPath: string) => Promise<{ plan: { active: boolean; plan: string; title: string; updatedAt: number | null }; todo: any[]; swarmActive?: boolean } | null>;
+        branchState: (sessionPath: string) => Promise<{ plan: { active: boolean; mode?: "ask" | "plan" | "build"; plan: string; title: string; updatedAt: number | null }; todo: any[]; swarmActive?: boolean } | null>;
         delete: (sessionPath: string) => Promise<boolean>;
         onChanged: (callback: () => void) => void;
         onBusyChanged: (callback: (paths: string[]) => void) => void;

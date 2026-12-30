@@ -37,7 +37,7 @@ export function PlanPanel() {
           <IconMap size={26} />
         </div>
         <div className="rail-empty-title">No plan yet</div>
-        <p>Enable Plan mode in the top bar and ask the agent to research and draft a plan.</p>
+        <p>Switch to Plan mode in the composer and ask the agent to research and draft a plan.</p>
       </div>
     );
   }

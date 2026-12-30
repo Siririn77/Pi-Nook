@@ -1453,6 +1453,120 @@ kbd,
   justify-content: center;
 }
 
+/* Mode and agent chip dropdowns */
+.chip-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.chip-select-wrap .dropdown-menu {
+  max-height: min(70vh, calc(100vh - 100px));
+  overflow-y: auto;
+}
+
+.chip-select-wrap.is-up .dropdown-menu {
+  top: auto;
+  bottom: calc(100% + 8px);
+  right: 0;
+}
+
+.chip-select-menu {
+  min-width: 258px;
+  max-width: min(316px, calc(100vw - 32px));
+}
+
+.chip-select-head {
+  padding: 5px 9px 6px;
+  font-size: 0.61rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--faint);
+}
+
+.chip-select-item {
+  width: 100%;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  white-space: normal;
+  text-align: left;
+}
+
+.chip-select-item + .chip-select-item {
+  margin-top: 2px;
+}
+
+.chip-select-icon {
+  width: 23px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  background: rgba(143, 180, 255, 0.08);
+  color: var(--cobalt);
+}
+
+.chip-select-item.is-active .chip-select-icon {
+  background: var(--accent-tint);
+}
+
+.chip-select-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.chip-select-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: inherit;
+}
+
+.chip-select-desc {
+  font-size: 0.67rem;
+  line-height: 1.35;
+  color: var(--dim);
+  white-space: normal;
+}
+
+.chip-select-item.is-active .chip-select-desc {
+  color: var(--muted);
+}
+
+.chip-select-check {
+  flex: 0 0 auto;
+  color: var(--cobalt);
+}
+
+.composer-chip-mode .composer-chip-label,
+.composer-chip-agent .composer-chip-label {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.composer-chip-mode.is-active .composer-chip-label,
+.composer-chip-agent.is-active .composer-chip-label {
+  color: var(--accent-strong);
+}
+
+.composer-chip-mode svg:last-child,
+.composer-chip-agent svg:last-child {
+  color: var(--faint);
+  opacity: 0.72;
+  margin-left: -1px;
+}
+
+.composer-plan-badge.is-ask {
+  color: var(--lavender);
+  border-color: rgba(196, 167, 255, 0.24);
+  background: rgba(196, 167, 255, 0.1);
+}
+
 /* Composer toolbar and primary action */
 .composer-toolbar {
   padding-top: 6px;

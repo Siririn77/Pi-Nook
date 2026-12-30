@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AgentMode,
   AppInfo,
   CompactionSettingsResult,
   ExtensionDialog,
@@ -41,7 +42,7 @@ export interface AppSettings {
   fontScale: "small" | "medium" | "large";
 }
 
-const EMPTY_PLAN: PlanState = { active: false, plan: "", title: "", updatedAt: null };
+const EMPTY_PLAN: PlanState = { active: false, mode: "build", plan: "", title: "", updatedAt: null };
 const SETTINGS_KEY = "pi-nook-settings-v1";
 const TERMINAL_HEIGHT_KEY = "pi-nook-terminal-height-v1";
 const DEFAULT_TERMINAL_HEIGHT = 280;
@@ -127,8 +128,17 @@ function attachContextFallback(stats: SessionStats, messages: UIMessage[], model
 
 function normalizePlanState(input: Partial<PlanState> | undefined, previous: PlanState): PlanState {
   if (!input) return previous;
+  const mode =
+    input.mode === "ask" || input.mode === "plan" || input.mode === "build"
+      ? input.mode
+      : typeof input.active === "boolean"
+        ? input.active
+          ? "plan"
+          : "build"
+        : previous.mode || (previous.active ? "plan" : "build");
   return {
-    active: input.active ?? previous.active,
+    active: mode === "plan",
+    mode,
     plan: typeof input.plan === "string" ? input.plan : previous.plan,
     title: typeof input.title === "string" ? input.title : previous.title,
     updatedAt: input.updatedAt !== undefined ? input.updatedAt : previous.updatedAt,
@@ -244,6 +254,7 @@ export interface AppState {
   setModel: (provider: string, modelId: string) => Promise<void>;
   setThinkingLevel: (level: string) => Promise<void>;
   togglePlanMode: () => Promise<void>;
+  setAgentMode: (mode: AgentMode) => Promise<void>;
   renameSession: (name: string) => Promise<void>;
   deleteSession: (sessionPath: string) => Promise<void>;
   cloneSession: () => Promise<void>;
@@ -588,16 +599,32 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().rpcStatus !== "ready") return;
     if (compactionBlocked(get)) return;
     const previous = get().planState;
-    const next = !previous.active;
+    const previousMode = previous.mode || (previous.active ? "plan" : "build");
+    const nextMode: AgentMode = previousMode === "plan" ? "build" : "plan";
     // Update immediately; the plan extension also appends a custom entry and emits
     // entry_appended with the canonical state. Do not fetch get_entries here:
     // long sessions can make that payload multi-megabyte and stall the RPC pipe.
-    set({ planState: { ...previous, active: next } });
+    set({ planState: { ...previous, mode: nextMode, active: nextMode === "plan" } });
     try {
-      await rpcCommand({ type: "prompt", message: `/plan ${next ? "on" : "off"}` });
+      await rpcCommand({ type: "prompt", message: `/plan ${nextMode === "plan" ? "on" : "off"}` });
     } catch (error) {
       set({ planState: previous });
-      get().pushToast(`Plan mode failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      get().pushToast(`Mode switch failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  setAgentMode: async (mode) => {
+    if (get().rpcStatus !== "ready") return;
+    if (compactionBlocked(get)) return;
+    const previous = get().planState;
+    const previousMode = previous.mode || (previous.active ? "plan" : "build");
+    if (previousMode === mode) return;
+    set({ planState: { ...previous, mode, active: mode === "plan" } });
+    try {
+      await rpcCommand({ type: "prompt", message: `/mode ${mode}` });
+    } catch (error) {
+      set({ planState: previous });
+      get().pushToast(`Mode switch failed: ${error instanceof Error ? error.message : String(error)}`, "error");
     }
   },
 
@@ -1379,6 +1406,12 @@ export const useApp = create<AppState>((set, get) => ({
             planState: normalizePlanState(
               {
                 active: Boolean(entry.data.active),
+                mode:
+                  entry.data.mode === "ask" || entry.data.mode === "plan" || entry.data.mode === "build"
+                    ? entry.data.mode
+                    : entry.data.active
+                      ? "plan"
+                      : "build",
                 plan: typeof entry.data.plan === "string" ? entry.data.plan : state.planState.plan,
                 title: typeof entry.data.title === "string" ? entry.data.title : state.planState.title,
                 updatedAt: typeof entry.data.updatedAt === "number" ? entry.data.updatedAt : state.planState.updatedAt,

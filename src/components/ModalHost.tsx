@@ -419,7 +419,7 @@ const SHORTCUTS = [
   ["Ctrl/Cmd + K", "Command palette"],
   ["F1", "Command palette"],
   ["F2", "Open todo"],
-  ["F3", "Toggle plan mode"],
+  ["F3", "Toggle Plan / Build mode"],
   ["F4", "Open plan"],
   ["F5", "Reload Pi Nook"],
   ["F6", "Open Swarm Mission Control"],

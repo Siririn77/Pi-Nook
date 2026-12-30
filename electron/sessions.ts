@@ -18,7 +18,7 @@ export interface SessionInfo {
 }
 
 export interface SessionBranchState {
-  plan: { active: boolean; plan: string; title: string; updatedAt: number | null };
+  plan: { active: boolean; mode: "ask" | "plan" | "build"; plan: string; title: string; updatedAt: number | null };
   todo: any[];
   swarmActive: boolean;
 }
@@ -271,13 +271,16 @@ export function getSessionBranchState(agentDir: string, sessionPath: string): Se
     }
     branch.reverse();
 
-    let plan: SessionBranchState["plan"] = { active: false, plan: "", title: "", updatedAt: null };
+    let plan: SessionBranchState["plan"] = { active: false, mode: "build", plan: "", title: "", updatedAt: null };
     let todo: any[] = [];
     let swarmActive = false;
     for (const entry of branch) {
       if (entry.type === "custom" && entry.customType === "plan-mode" && entry.data && typeof entry.data === "object") {
+        const rawMode = entry.data.mode;
+        const mode = rawMode === "ask" || rawMode === "plan" || rawMode === "build" ? rawMode : entry.data.active ? "plan" : "build";
         plan = {
-          active: Boolean(entry.data.active),
+          active: mode === "plan",
+          mode,
           plan: typeof entry.data.plan === "string" ? entry.data.plan : plan.plan,
           title: typeof entry.data.title === "string" ? entry.data.title : plan.title,
           updatedAt: typeof entry.data.updatedAt === "number" ? entry.data.updatedAt : plan.updatedAt,
@@ -292,6 +295,7 @@ export function getSessionBranchState(agentDir: string, sessionPath: string): Se
         if (entry.message.toolName === "plan" && typeof details?.plan === "string") {
           plan = {
             active: plan.active,
+            mode: plan.mode,
             plan: details.plan,
             title: typeof details.title === "string" ? details.title : plan.title,
             updatedAt: typeof details.updatedAt === "number" ? details.updatedAt : plan.updatedAt,

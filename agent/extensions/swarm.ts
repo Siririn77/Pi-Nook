@@ -133,6 +133,14 @@ function swarmModeSection(): string {
   ].join("\n");
 }
 
+function soleAgentSection(): string {
+  return [
+    "**CURRENT MODE: SOLE AGENT — no delegation**",
+    "Work as a single agent and complete the task yourself. The `subagent` and `swarm` tools are disabled while Sole Agent is selected.",
+    "If the work would clearly benefit from parallel subagents or isolated worktrees, tell the user they can switch to Swarm in the composer agent dropdown.",
+  ].join("\n");
+}
+
 function groupProgressText(group: SwarmGroupSnapshot): string {
   const agents = Array.isArray(group.agents) ? group.agents : [];
   const done = agents.filter((agent) => agent.status === "completed").length;
@@ -369,8 +377,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
     updateStatus(ctx);
     ctx.ui.notify(
       active
-        ? "swarm · mode on — delegate independent work to subagents (use /swarm status to inspect, /swarm off to stop encouraging it)."
-        : "swarm · mode off — subagent tools remain available on request, but the agent will not proactively delegate.",
+        ? "swarm · Swarm on — delegate independent work to subagents (use /swarm status to inspect, /swarm off to return to Sole Agent)."
+        : "swarm · Sole Agent on — delegation disabled; the agent works alone. Switch to Swarm in the composer agent dropdown to delegate.",
       "info",
     );
   }
@@ -389,11 +397,22 @@ export default function swarmExtension(pi: ExtensionAPI) {
     const options = event?.systemPromptOptions;
     if (!options) return;
     options.sections = options.sections ?? {};
-    if (swarmModeActive && BRIDGE_AVAILABLE) {
-      options.sections["swarm_mode"] = swarmModeSection();
-    } else {
+    if (!BRIDGE_AVAILABLE) {
       delete options.sections["swarm_mode"];
+      return;
     }
+    options.sections["swarm_mode"] = swarmModeActive ? swarmModeSection() : soleAgentSection();
+  });
+
+  pi.on("tool_call", (event: any) => {
+    if ((event.toolName === "subagent" || event.toolName === "swarm") && !swarmModeActive) {
+      return {
+        block: true,
+        reason:
+          "Sole Agent mode: subagent/swarm delegation is disabled. Switch to Swarm in the composer agent dropdown (or /swarm on) to delegate work.",
+      };
+    }
+    return;
   });
 
   pi.on("tool_result", (event: any) => {
