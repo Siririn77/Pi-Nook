@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T11:12:02.855Z.
+> Сгенерировано командой `/init` в 2026-12-30T11:15:03.777Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (70 файлов, 28143 строк), CSS (4 файлов, 10743 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 1980 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
+- Языки: TypeScript (70 файлов, 28145 строк), CSS (4 файлов, 10743 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 2000 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,10 +19,10 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 70 | 28143 |
+| TypeScript | 70 | 28145 |
 | CSS | 4 | 10743 |
 | JavaScript | 6 | 2092 |
-| Markdown | 6 | 1980 |
+| Markdown | 6 | 2000 |
 | HTML | 1 | 329 |
 | JSON | 3 | 74 |
 | Shell | 1 | 43 |
@@ -33,7 +33,7 @@
 
 ### Манифесты
 
-- **`package.json`** — npm · pi-nook@0.2.1
+- **`package.json`** — npm · pi-nook@0.2.2
 
 ## 3. Команды и точки входа
 
@@ -99,7 +99,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **106** · прочитано текстовых: **93** · исходных: **77** · строк: **43476** · элементов: **1070**.
+Файлов: **106** · прочитано текстовых: **93** · исходных: **77** · строк: **43498** · элементов: **1070**.
 
 ```text
 pi-nook/
@@ -115,7 +115,7 @@ pi-nook/
 │       │   ├── memory-menu.ts — TypeScript · 439 LOC
 │       │   ├── overlays.ts — TypeScript · 1683 LOC
 │       │   ├── plan-menu.ts — TypeScript · 314 LOC
-│       │   ├── runtime-state.ts — TypeScript · 98 LOC
+│       │   ├── runtime-state.ts — TypeScript · 100 LOC
 │       │   └── widgets.ts — TypeScript · 745 LOC
 │       ├── context.ts — TypeScript · 34 LOC
 │       ├── init.ts — TypeScript · 132 LOC
@@ -220,9 +220,9 @@ pi-nook/
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 54 LOC · config
-├── PROJECT-MAP.md — Markdown · 1092 LOC · docs
+├── PROJECT-MAP.md — Markdown · 1111 LOC · docs
 ├── README.md — Markdown · 212 LOC · docs
-├── ROADMAP.md — Markdown · 340 LOC · docs
+├── ROADMAP.md — Markdown · 341 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 66 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -257,7 +257,7 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 1092 LOC · docs_
+_Markdown · 1111 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
@@ -268,7 +268,7 @@ _Markdown · 212 LOC · docs_
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 340 LOC · docs_
+_Markdown · 341 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -424,7 +424,7 @@ _TypeScript · 314 LOC · source · 6 элементов_
 - **Исходящие связи:** → `agent/extensions/ui/bridge.ts` (import)
 
 #### `agent/extensions/ui/runtime-state.ts`
-_TypeScript · 98 LOC · source · 16 элементов_
+_TypeScript · 100 LOC · source · 16 элементов_
 
 - **Элементы:** `function root`, `function store`, `function getRuntimeState`, `function setRuntimeAgentMode`, `function setRuntimeDelegation`, `function modeSummary`, `function delegationSummary`, `function renderRuntimeStateBlock`, `function applyRuntimeStateToPromptOptions`, `interface RuntimeState`, `type RuntimeAgentMode`, `type RuntimeDelegation`, `const STATE_KEY`, `const BLOCK_START`, `const BLOCK_END`, `const BLOCK_RE`
 - **Входящие ссылки:** ← `agent/extensions/plan.ts` (import), ← `agent/extensions/swarm.ts` (import)

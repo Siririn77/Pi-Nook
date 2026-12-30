@@ -131,7 +131,7 @@ function updateStatus(ctx: ExtensionContext): void {
  */
 function swarmModeSection(): string {
   return [
-    "**SWARM MODE — ON (subagents enabled)**",
+    "**CURRENT MODE: SWARM MODE — ON (subagents enabled) — delegation recommended, not mandatory**",
     "Delegation is RECOMMENDED, not mandatory: delegate when it clearly improves speed, context isolation or verification; otherwise do the work yourself. You remain the lead — own the plan, decomposition, integration and final verification.",
     "Tools: `subagent` (one focused task) and `swarm` (DAG via dependsOn, concurrency up to 8, token/cost budgets).",
     "",

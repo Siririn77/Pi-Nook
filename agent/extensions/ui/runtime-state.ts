@@ -55,21 +55,23 @@ export function setRuntimeDelegation(delegation: RuntimeDelegation): void {
 }
 
 function modeSummary(mode: RuntimeAgentMode): string {
-	if (mode === "ask") return "ASK mode: edit/write and the plan tool are OFF; answer and inspect only.";
-	if (mode === "plan") {
-		return "PLAN mode: edit/write are OFF, plan tool is ON — research, publish the plan with `plan`, set todo, then wait for the user's go-ahead.";
+	if (mode === "ask") {
+		return "CURRENT MODE: ASK MODE — answer and inspect, edits are off the table. edit/write/plan are OFF.";
 	}
-	return "BUILD mode: edit/write are ON; all tools are available.";
+	if (mode === "plan") {
+		return "CURRENT MODE: PLAN MODE — plan first, edit/write are off the table. edit/write OFF; plan tool ON.";
+	}
+	return "CURRENT MODE: BUILD MODE — full access. edit/write ON; all tools available.";
 }
 
 function delegationSummary(delegation: RuntimeDelegation): string {
 	if (delegation === "swarm") {
-		return "Delegation SWARM is ON: recommended, not mandatory — delegate parallel, fresh-context or isolated work when it adds value; follow <swarm_mode>.";
+		return "CURRENT DELEGATION: SWARM MODE — recommended, not mandatory: delegate parallel, fresh-context or isolated work when it adds value; follow <swarm_mode>.";
 	}
 	if (delegation === "sole") {
-		return "Delegation is OFF (Sole Agent): complete the work yourself; do not call `subagent`/`swarm`.";
+		return "CURRENT DELEGATION: SOLE AGENT — no delegation: complete the work yourself; do not call `subagent`/`swarm`.";
 	}
-	return "Delegation tools are unavailable in this environment.";
+	return "CURRENT DELEGATION: UNAVAILABLE — delegation tools are unavailable in this environment.";
 }
 
 export function renderRuntimeStateBlock(): string {
