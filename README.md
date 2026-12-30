@@ -20,6 +20,7 @@
 
 <p align="center">
   <a href="#highlights">Highlights</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#built-on-pi">Built on Pi</a> ·
   <a href="#install">Install</a> ·

@@ -1,0 +1,287 @@
+# ROADMAP.md — Pi Nook: планы и backlog
+
+> Рабочая карта развития Pi Nook. Здесь собрано всё, что уже сделано, что запланировано следующим этапом и что лежит в backlog «на потом».
+> Актуальный baseline репозитория: коммит `ef9c48b` («Add Swarm Mission Control and UI performance overhaul»), ветка `main`, remote `git@github.com:Siririn77/Pi-Nook.git`.
+>
+> Связанные документы: [AGENTS.md](AGENTS.md) (правила и инварианты), [PROJECT-MAP.md](PROJECT-MAP.md) (автокарта репозитория, обновляется `/init`), [README.md](README.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Легенда
+
+- ✅ — готово и проверено
+- 🚧 — следующий активный этап
+- ⏳ — запланировано
+- 💡 — backlog / идея (детали проработать при старте)
+
+---
+
+## 1. Уже сделано (база, от которой продолжаем)
+
+### 1.1. Харнесс и рабочий процесс
+- ✅ `/init`: детерминированный сканер `PROJECT-MAP.md` (`agent/extensions/init.ts`, `init/scan.ts`, `init/template.ts`) + `AGENTS.md` пишет сам агент (не шаблон); `project-context.ts` инжектит локальные `AGENTS.md`/`PROJECT-MAP.md` в секцию `project_docs` на каждом старте.
+- ✅ Отдельное хранилище Pi Nook (`$XDG_CONFIG_HOME/pi-nook/agent`, `PI_NOOK_AGENT_DIR`, session root) с одноразовым seed из `~/.pi/agent`; сессии старого Pi копируются только явной миграцией (`Settings → Migration from Pi` / `migration:import-sessions`).
+- ✅ Встроенные расширения `plan`, `todo`, `memory`, `init`, `project-context`, `swarm` + провайдер `pi-ollama-cloud`; копии расширений синхронизируются в `~/.pi/agent/extensions` для TUI.
+- ✅ Пул RPC-процессов `rpcPool` (активный run продолжается в фоне, LRU выселяет только idle, busy/compacting не трогает).
+- ✅ Фоновые сессии в сайдбаре: `sessions:busy` / `sessions:busy-changed`, класс `.is-working`, бейдж `Working`, анимированные кубики `LogoMark active`.
+- ✅ Plan mode / View plan разведены; Plan mode — planning-first, **`edit` и `write` off the table** (удаляются из activeTools и блокируются в `tool_call`), обычный bash/read/memory/todo остаются, лёгкий `DESTRUCTIVE_RULES` guard; в системный промпт всегда инжектится блок `agent_mode` (`NORMAL MODE` / `PLAN MODE`).
+- ✅ `togglePlanMode()` не вызывает `get_entries` (на длинной сессии 25+ MB / 5+ с) — оптимистичный toggle 8–12 мс.
+- ✅ Контекстное окно: `get_session_stats` + fallback-оценка `≈` (`attachContextFallback`, chars/4) после компактификации, источник и amber ≥85%, `ContextRing` в TopBar и Composer.
+- ✅ Компактификация: тосты только из RPC-событий, без дублей и пульсаций, композер не блокируется — сообщения уходят в `queuedPrompts` и отправляются после `compaction_end`.
+- ✅ Инкрементальный индекс сессий (`electron/sessions.ts`: offset/tail, `readSync` только новых байт) и локальный `sessions:branch-state` (plan/todo/swarm-mode) вместо `get_entries` в горячих путях.
+- ✅ Git-инспектор read-only (`electron/git.ts`): ветка/HEAD/upstream, staged/unstaged/untracked/conflicted, numstat, unified diff (Staged/Working tree, rename через `-M`, untracked через `--no-index`), коммиты с патчем, remotes/branches/tags/stashes; модалка `Git` (`Ctrl/Cmd+5`, чипы TopBar/Composer, More, Command Palette); лёгкий `git:quick` для фоновых обновлений.
+- ✅ Splash до полной загрузки (`#boot-splash` inline в `index.html`, спокойный Nocturne, min 720 мс, fade, `prefers-reduced-motion`).
+- ✅ Nocturne signature look: сцена/аврора/пыль, glass-сайдбар и топбар, 6 кубиков `LogoMark`, timeline-тулзы, типографика Markdown, ghost-чипы композера (11 контролов в 4 группах), Pinned-сессии, empty state с орбитой, Command Palette, pin-меню, hotkeys `F1`–`F6`, `Ctrl/Cmd+1…5`, `Ctrl/Cmd+N/B/K/,`, `F5`.
+- ✅ Тема одна — тёмная Nocturne (`src/styles/tokens.css` + `signature.css`); контраст текста ≥ 7:1, `rose` только у ошибок, иконки Tabler, UI на английском.
+
+### 1.2. Perf Part A (готово)
+- ✅ Композитинг вместо SVG/filter: `LogoMark` — HTML/CSS-кубики с общим 25fps JS-тикером; `Spinner.tsx` — CSS-border; сняты `drop-shadow`/`backdrop-filter`/`filter: blur` с горячих элементов.
+- ✅ Streaming-пайплайн: коалесцинг дельт `message_update`/`tool_execution_update` (`STREAM_FLUSH_MS = 50`), однократный `JSON.parse` аргументов tool call в `toolcall_end`.
+- ✅ React: `React.memo` + `same*Props` в `Markdown`/`ThinkingBlock`/`ToolCard`/`MessageItem`, стабильные `toolResults`, LRU highlight.js без `highlightAuto` на streaming, один rAF-планировщик скролла.
+- ✅ DOM/фон: `.message-row` с `content-visibility: auto` + `contain-intrinsic-size`; follow-mode через `ResizeObserver` на `.thread` + `scrollTo({behavior:"instant"})`; снятие follow только при скролле вверх; `sessions:changed` троттлится 600 мс и `refreshSessions` дедуплицируется; фоновый Git через `getGitQuick`.
+- ✅ Perf-харнесс `scripts/perf-smoke.mjs` + `npm run perf:smoke`: изолированный temp XDG/user-data, mock OpenAI SSE (400 дельт), idle CPU через `/proc`, stream frames/long tasks, автопрокрутка, typing, scroll, console errors; пороги и JSON-отчёт.
+- ✅ Последний замер: `ok: true`; idle renderer/GPU 0.6%, stream max 18.2 мс (p95 6.2 мс), 0 long tasks, autoscroll gap 0, typing max 6.2 мс, scroll max 6.2 мс, console errors 0.
+
+### 1.3. Swarm (готово)
+- ✅ `electron/swarm.ts` — `SwarmRuntime`: loopback HTTP bridge (`127.0.0.1:0` + bearer token; env `PI_NOOK_SWARM_URL`/`PI_NOOK_SWARM_TOKEN`), NDJSON-поток прогресса, DAG-планировщик (`dependsOn`), concurrency 4/max 8, depth limit, timeout, token/cost бюджеты, каскадная отмена, роли:
+  - `researcher` / `reviewer` — readonly, tools `read`/`grep`/`find`/`ls`;
+  - `tester` — `read`/`bash`/`grep`/`find`/`ls`, worktree, без edit/write;
+  - `coder` — `read`/`bash`/`edit`/`write`/`grep`/`find`/`ls`, worktree.
+  - Изоляция `readonly` / `worktree` / `shared`; worktree через `git worktree add --detach` и автоочистку; nested spawn отключён; дочерние сессии в `<agentDir>/sessions/swarm`.
+- ✅ `agent/extensions/swarm.ts` — инструменты `subagent` и `swarm` (TypeBox-схемы, прогресс через `onUpdate`, abort → cancel), команда `/swarm [status|on|off|roles|stop [groupId]|help]`, персист `swarm-mode`, секция `swarm_mode` в системном промпте; без bridge (TUI) тулы не регистрируются.
+- ✅ UI Mission Control (`src/components/SwarmPanel.tsx`, `SwarmModal`): F6, тихий topbar-чип при running, More-меню (`Swarm Mission Control`, `Swarm mode On/Off`), Command Palette; live-группы/агенты, роли, isolation, activity, длительность, токены/стоимость, changed files, разворачиваемый вывод/ошибки, Steer/Stop/Stop all, Open session, empty state с роль-гайдом; `subagent`/`swarm` tool-card в чате с превью и Open Mission Control.
+- ✅ `sessions:branch-state` возвращает `swarmActive`; swarm-сессии скрыты из `listSessions`/watcher и не перезаписывают `prefs.lastSessionPath`; при открытии subagent-сессии из Mission Control путь не сохраняется как последний чат.
+- ✅ Проверено: `PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs`, `/tmp/test-swarm-runtime.mjs`, `/tmp/test-swarm-extension.mjs`, `/tmp/test-swarm-ui.mjs` (полный Electron E2E, `UI_E2E_OK`), `node scripts/perf-smoke.mjs`.
+
+### 1.4. Возможные мелкие доработки Swarm (не блокируют Part B)
+- [ ] Просмотр diff/worktree-изменений прямо в карточке агента + явный Apply/Promote (связано с Nocturne Stage).
+- [ ] Мини-граф DAG в Mission Control (визуальные стрелки `dependsOn`) и фильтр «This chat only».
+- [ ] История завершённых групп после рестарта (сейчас runtime живёт в памяти main-процесса).
+- [ ] Публикация прогресса субагентов в системный статус/нотификации без тостов на каждый шаг.
+
+---
+
+## 2. Part B — следующий активный этап: MCP + LSP + Skills + Evals
+
+Порядок работ: сначала инфраструктура и evals, затем MCP, LSP, Skills. После каждого блока — обязательные evals/проверки и отчёт.
+
+### 7. MCP-серверы: поддержка и UI ⏳
+
+**Цель.** Полноценно поддержать MCP в Pi Nook: встроенный MCP-слой Pi, конфиги, статусы серверов, доверие к project-конфигу и удобный UI.
+
+**Опора на встроенные возможности Pi.**
+- Pi 1.12.0 уже содержит built-in extension `mcp` и поддержку MCP: конфиг `<agentDir>/mcp.json` и project-конфиг `.pi/mcp.json`, команда `/mcp`, exposures, OAuth, инструменты с именами `mcp__<server>__<tool>` (см. `vendor/pi/docs/mcp.md`, `vendor/pi/examples/sdk/14-codemode-mcp.ts`).
+- Не патчить `node_modules`/`vendor/pi`; обёртка/управление — в `electron/mcp.ts` и/или `agent/extensions/mcp-control.ts`.
+
+**Планируемая реализация.**
+- `electron/mcp.ts` (или аналог): чтение/валидация конфигов MCP, статусы серверов и tools, безопасное переключение enabled/disabled, reload, путь к логам; не отдавать секреты (env/headers/tokens) в renderer (маскировать, только имена/статусы).
+- Project `.pi/mcp.json` подключать **только после явного trust** (диалог/подтверждение пользователя), с понятным предупреждением о запуске сторонних серверов.
+- `agent/extensions/mcp-control.ts` — fallback/команда статуса, если встроенного `/mcp` недостаточно; интеграция с bridge/UI.
+- UI: `McpPanel.tsx` + `McpModal` в `ModalHost` (Command Palette / More / hotkey опционально): список серверов (stdio/http, scope user/project, статус connected/connecting/error, число tools, ошибка), вкл/выкл, reload, открыть конфиг, заметка о доверии project-конфигу.
+- В Settings — аккуратный раздел MCP (без показа секретов).
+
+**Безопасность и лимиты.**
+- Секреты только в main/agent dir; файл конфига при необходимости `0600`; в логах и renderer не печатать значения токенов/заголовков.
+- Лимиты на размер/таймауты запуска/подключения; ошибки серверов показывать текстом (не только цветом).
+- Не запускать project MCP-серверы без trust.
+
+**Критерии приёмки.**
+- [ ] MCP-сервер (mock stdio и/или локальный HTTP) подключается, его tools появляются у агента как `mcp__server__tool`.
+- [ ] UI показывает серверы/статусы/tools, умеет toggle/reload, не раскрывает секреты.
+- [ ] Project `.pi/mcp.json` требует trust; после отказа не запускается.
+- [ ] Evals покрывают подключение, ошибки, маскирование секретов и trust-сценарий.
+- [ ] `typecheck`, `build`, `rpc-smoke`, `perf-smoke` зелёные; документация обновлена.
+
+### 8. LSP-слой и интерфейс диагностик ⏳
+
+**Цель.** Дать агенту и пользователю быстрые language-server возможности (диагностики, hover, definition, references, symbols) без права менять код через LSP.
+
+**Планируемая реализация.**
+- `electron/lsp.ts`: собственный JSON-RPC клиент (Content-Length framing, stdio), менеджер процессов/сессий, timeouts, перезапуск при падении, лимиты вывода.
+- Конфиги: `<agentDir>/lsp.json` + project `.pi/lsp.json` (только после trust, по аналогии с MCP); авто-детект серверов для TS (`typescript-language-server`), Python (`pyright`/`basedpyright` или `python-lsp-server`), Go (`gopls`), Rust (`rust-analyzer`), C/C++ (`clangd`) — только если бинарь найден, иначе понятная подсказка «not installed».
+- **v1 только read-only методы**: `diagnostics` (pull/publishDiagnostics), `hover`, `definition`, `references`, `documentSymbol`, `workspaceSymbol`. **Без** rename/format-применения и любых write-методов.
+- Мост к агенту: loopback env `PI_NOOK_LSP_URL`/`PI_NOOK_LSP_TOKEN` → `agent/extensions/lsp.ts`: tool `lsp` (action + path/line/char) и хук после `edit`/`write` для запроса свежих диагностик.
+- UI: `DiagnosticsPanel.tsx` + `DiagnosticsModal` (или вкладка/панель в Mission Control/Status): список диагностик по файлам (error/warning/info, строка/колонка), переход к файлу/строке, статус серверов, кнопка refresh; в TopBar/Composer — тихий индикатор числа ошибок для активного workspace.
+- Кэш диагностик по файлу/версии, debounce, отмена устаревших запросов; не блокировать renderer.
+
+**Критерии приёмки.**
+- [ ] Для тестового TS/Python-репо LSP стартует, отдаёт diagnostics/hover/definition/references/symbols.
+- [ ] Write-методы LSP недоступны (только whitelist read-only v1).
+- [ ] Project-конфиг не активируется без trust; отсутствие бинаря не роняет приложение.
+- [ ] Tool `lsp` и хук после edit/write работают в Pi Nook; вне моста TUI-расширение не регистрирует tool.
+- [ ] Evals на temp-репо (mock LSP-сервер + реальный сервер при наличии), UI-проверка diagnostics modal, `perf-smoke` без регрессий.
+
+### 9. Skills: менеджмент и UI ⏳
+
+**Цель.** Сделать skills (agentskills.io-формат, `SKILL.md`) видимыми и управляемыми в Pi Nook, не ломая встроенный loader Pi.
+
+**Планируемая реализация.**
+- `electron/skills.ts`: сканирование `<agentDir>/skills`, `.pi/skills`, `.agents/skills` и установленных packages; парсинг frontmatter (`name`, `description`, `disable-model-invocation`), валидация путей, лимиты размера/глубины, защита от выхода за разрешённые директории; кеш с инвалидацией по mtime.
+- UI: `SkillsPanel.tsx` + `SkillsModal` (Command Palette / More): список skills по источникам (user/project/package), описание, путь, статус (enabled/disabled, model-invocation on/off), диагностика ошибок парсинга; просмотр `SKILL.md`, enable/disable (если Pi это поддерживает конфигом/настройками — иначе только чтение/инспекция), reload.
+- Учитывать встроенный Pi skills-слой (`vendor/pi/docs/skills.md`, `loadSkillsFromDir`, `skills.d.ts`); не дублировать реализацию загрузки, а дополнять UI/управление.
+- Project skills — с пометкой источника и trust-предупреждением, если это требуется политикой Pi.
+
+**Критерии приёмки.**
+- [ ] Сканер находит skills в user/project/package директориях, показывает frontmatter/описание/диагностику.
+- [ ] Path-guard не позволяет читать/показывать файлы вне разрешённых roots.
+- [ ] UI показывает источники и статусы; reload подхватывает изменения.
+- [ ] Evals с temp-директориями (валидный/битый SKILL.md, symlink/escape, лимиты), `typecheck`/`build`/`rpc-smoke`/`perf-smoke`.
+
+### 10. Evals и финальная приёмка ⏳
+
+**Цель.** Детерминированная регрессионная защита для всех новых функций: без платных API-вызовов, на mock-провайдере и temp-репозиториях.
+
+**Планируемая реализация.**
+- Каталог `evals/`: фикстуры, mock-провайдер (OpenAI SSE), temp git-репозитории, helpers запуска Electron/Pi Nook и расширений.
+- `scripts/eval-swarm.mjs` + npm-скрипты `eval:swarm`, `eval:all` (и отдельные `eval:mcp`, `eval:lsp`, `eval:skills` по мере готовности).
+- Портировать из `/tmp` в репозиторий проверенные тесты:
+  - `/tmp/test-swarm-runtime.mjs` (bridge auth, DAG, worktree, budgets, cancel, timeout);
+  - `/tmp/test-swarm-extension.mjs` (tools/mode/model/abort/isError);
+  - `/tmp/test-swarm-ui.mjs` (F6, Mission Control, live/steer/complete/cancel, tool-card, branch state);
+  - полезные проверки из `/tmp/test-plan-extension.mjs`, `/tmp/test-sidebar-working.mjs` и др.
+- Формат отчёта: `evals/reports/<timestamp>.json` + markdown pass/fail; ненулевой exit code при падении; краткий вывод в консоль.
+- Evals обязательны после реализации каждого блока (MCP/LSP/Skills) и перед финальным «готово».
+
+**Финальная приёмка Part B.**
+1. `npm run typecheck`.
+2. `npm run build` (отдельным шагом — не параллелить с тестами).
+3. `PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs`.
+4. `npm run perf:smoke` — без регрессий (idle ≤3%, stream max ≤40 мс / advisory ≤25 мс, 0 long tasks, autoscroll gap ≤2, console errors 0).
+5. `npm run eval:all` (или актуальные `eval:*`) — все зелёные.
+6. CDP-регрессия UI: streaming, tool cards, plan/todo live, memory, Git, Swarm Mission Control, новые MCP/LSP/Skills модалки, восстановление сессии.
+7. TUI-проверка расширений (jiti + PTY-эмулятор, геометрии `80×24`…`184×30`, SGR-клики, контраст WCAG) для изменённых `agent/extensions`.
+8. Документация: `AGENTS.md`, `README.md`, `ROADMAP.md`, перегенерировать `PROJECT-MAP.md` (`/init` или jiti-скрипт сканера); обновить память; проверить `THIRD_PARTY_NOTICES.md` при переиспользовании MIT-кода.
+
+---
+
+## 3. Backlog: Nocturne Stage — флагманская «вау»-фича ⏳
+
+**Идея.** Единый цикл «репетиция → хроника → дубли → премьера» вокруг реального workspace. Local-first; реальный workspace не меняется до явного **Promote**. Должно быть изящно и понятно, без превращения в отдельную IDE.
+
+### 11. Stage — репетиция в изолированном worktree
+- Агент работает в отдельном git worktree, основной workspace остаётся нетронутым до Promote.
+- Показ diff относительно базового коммита/чекпоинта, список файлов, возможность Promote (применить изменения в основной workspace) или Discard.
+- Worktree-каталог: `app.getPath("userData")/stage/<repoHash>/<takeId>`; создание `git worktree add --detach`; аккуратная очистка.
+
+### 12. Chronicle / Rewind — хроника и откат
+- Визуальная лента-дерево ходов сессии: сообщения, tool calls, длительности, токены, ошибки, файловые снапшоты.
+- Скраббинг по времени (как таймлайн), diff на выбранный момент, переход к сообщению/инструменту.
+- Откат к точке с обязательным страховочным снапшотом (сначала сохранить текущее состояние, потом восстанавливать), ветвление от выбранной точки.
+- **Shadow-снапшоты**: alternate `GIT_INDEX_FILE` + `git add -A` + `git write-tree`/`commit-tree`; скрытые refs `refs/pi-nook/checkpoints/<sessionId>/<seq>`; sidecar JSON в `$XDG_CONFIG_HOME/pi-nook/checkpoints/`; не трогать ignored-файлы; не засорять обычные ветки/статус.
+
+### 13. Takes / Multiverse — параллельные дубли
+- 2–3 параллельных дубля из чекпоинта с разными моделями / thinking / промптами (и, при необходимости, разными worktree).
+- Сравнение: diff'ы, расход токенов/стоимость, активность/длительность, результаты.
+- Действия: Promote (выбрать победителя и применить), Discard, сохранить как ветку/ветвление.
+
+**Планируемые модули (уточнить при старте):** `electron/stage.ts`, `electron/checkpoints.ts`, UI `StagePanel`/`ChronicleTimeline`/`TakesCompare` (возможно, отдельный модальный/панельный слой в Nocturne-стиле), интеграция с `rpcPool` и `sessions:branch-state`.
+
+**Инварианты:** все git-операции с таймаутами и `GIT_TERMINAL_PROMPT=0`; ошибки обратимы; перед restore — safety-снапшот; тяжёлые diff/снапшоты не блокируют renderer; права/пути проверяются path-guard.
+
+---
+
+## 4. Backlog: встроенный браузер, поиск и скрапинг ⏳
+
+### 14. Browser Panel
+- Панель на Electron `WebContentsView` (не `<webview>` и не iframe): раскладка `sidebar | chat | browser`, resizable-панель.
+- Партиция `persist:pinook-browser`; `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`; permissions deny; downloads cancel; блокировать `javascript:`/`data:`; `file://` только внутри workspace; `_blank` открывать в том же view; скрывать view при открытых модалках/Command Palette; bounds через `ResizeObserver` → IPC `browser:set-bounds`.
+- Loopback HTTP bridge (`127.0.0.1` + bearer token) через env `PI_NOOK_BROWSER_URL` / `PI_NOOK_BROWSER_TOKEN`; `agent/extensions/browser.ts` — инструменты `open/search/snapshot/click/type/press/scroll/wait/screenshot/console/network/back/forward/reload/info`; скриншоты как `ImageContent`; **без произвольного `evaluate`**.
+- Планируемые файлы: `electron/browser.ts`, `agent/extensions/browser.ts`, `src/components/BrowserPanel.tsx` (плюс IPC/preload/types).
+
+### 15. Nocturne Search
+- Поиск внутри BrowserPanel: поле поиска синхронизировано с address bar, провайдер-селектор, recency, карточки результатов с локальной буквой-иконкой домена, действия Open / Ask agent, история в localStorage.
+- `electron/search.ts`: читает `<agentDir>/web-search.json` + env, кеш TTL/LRU; ключи только в main; настройки в Settings → Search & Browser; секреты маскируются, файл `0600`.
+- CSP renderer остаётся строгой: renderer не ходит во внешнюю сеть, только через main.
+
+### 16. Scraping / Fetch Routing
+- `electron/scrape.ts`: маршрутизация `http → chromium → Jina Reader → Firecrawl → Crawl4AI → Exa Contents → Ollama Web Fetch → Bright Data (только явно)`.
+- SSRF-guard (private/local/link-local/metadata адреса запрещены), revalidation редиректов, лимиты размера/времени, PDF открывается через Chromium (PDF/YouTube-экстракция не в v1).
+- Внешние hosted-провайдеры скрапинга по умолчанию **выключены**; включение — осознанный opt-in `fetchRouting.allowRemoteHostedProviders: true`.
+- Ключи/токены только в main, маскирование в Settings, `0600`, не логировать.
+- Совместимость конфига с `<agentDir>/web-search.json` + секция `browser`.
+
+### 17. Провайдеры (утверждённый список)
+
+**Браузеры (только Chromium; без Firefox/WebKit):**
+- v1: Electron Chromium (встроенный `WebContentsView`).
+- v1.5: Local Chrome/Chromium via CDP; Generic remote CDP.
+- v1.5+: облачные пресеты Browserbase, Steel.dev, Browserless (по явному выбору пользователя).
+
+**Поиск (порядок приоритета):**
+1. SearXNG (опциональный внешний HTTP-сервис; AGPL-3.0-or-later — **не копировать и не бандлить**, только подключать по HTTP; Python/Redis/Docker, JSON-вывод по умолчанию выключен — включить в конфиге инстанса)
+2. Exa API
+3. Brave Search
+4. Tavily
+5. Ollama Web Search
+6. Firecrawl Search
+7. Jina Search
+8. Exa MCP keyless (`https://mcp.exa.ai/mcp?tools=web_search_exa`)
+9. DuckDuckGo HTML fallback
+
+**Скрапинг/fetch:**
+- `http` → Chromium → Jina Reader → Firecrawl → Crawl4AI → Exa Contents → Ollama Web Fetch → Bright Data (только явно).
+
+**Не в ядро UI** (доступны через пакет `pi-web-access`, при желании — позже): Perplexity, OpenAI/Codex, Gemini, Parallel, Kagi, Searchinfinity, Querit, Valyu, You.com, xAI, Mistral, DeepSeek, Tabstack, Cloudflare, degoog, TinyFish.
+
+**Переиспользование кода (MIT):**
+- Можно адаптировать MIT-модули `pi-web-access` (`exa`, `searxng`, `duckduckgo`, `brave`, `tavily`, `ollama`, `firecrawl`, `crawl4ai`, `jina`, `brightdata`, `extract`) в `electron/search.ts` / `electron/scrape.ts` / `electron/browser.ts` с сохранением copyright/license notice и записью в `THIRD_PARTY_NOTICES.md`.
+- AGPL-код (например, SearXNG) не копировать и не бандлить — только опциональный внешний сервис по HTTP.
+- Отбирать полезное, не тащить всё подряд.
+
+---
+
+## 5. Дальние идеи / backlog 💡
+
+- **Vision QA** — визуальная проверка UI/результатов (скриншоты, сравнение состояний, замечания модели) как отдельный инструмент/панель.
+- **Flight Recorder** — запись и воспроизведение сессий/действий агента для отладки и разбора инцидентов.
+- **Total Recall** — сквозной поиск/воспоминание по прошлым сессиям и памяти (локальный индекс, быстрый поиск по чатам/tool-вызовам/решениям).
+- Детали и UX этих идей проработать при старте; не смешивать с текущими этапами.
+
+---
+
+## 6. Инварианты и ограничения (обязательны для всех этапов)
+
+- **UI только на английском**; ответы ассистента, документация и память — на русском (если в репозитории нет другого сложившегося языка).
+- **Тема одна** — тёмная Nocturne; новые элементы только на токенах/производных `tokens.css`/`signature.css`, без новых хардкод-цветов; `rose` только для ошибок; контраст text/muted/accent/success/error/warning на panel/selected ≥ 7:1; dim/faint — только для декоративных подсказок ≥ 4.5:1.
+- **Иконки Tabler** (`@tabler/icons-react` / tabler SVG), не lucide.
+- **Хранилище Pi Nook отделено от Pi** (`~/.pi/agent` не изменять; сессии — только явный импорт).
+- **Не патчить** `node_modules` и `vendor/pi`; общие изменения Pi-харнесса — в `agent/extensions/` и `electron/`.
+- **Plan mode**: planning-first, `edit`/`write` off the table, лёгкий destructive guard, `agent_mode` в системном промпте.
+- **Секреты**: только main/agent dir; не показывать в renderer, не логировать, маскировать в Settings; файлы с ключами `0600`; renderer не ходит во внешнюю сеть, CSP строгая.
+- **Git-инспектор read-only** (`GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, `LC_ALL=C`, timeout 10 с, path-guard); новые git-операции Stage/checkpoint — обратимые, с safety-снапшотом и таймаутами.
+- **Swarm**: readonly-роли не получают edit/write; tester/coder по умолчанию в worktree; лимиты concurrency/depth/timeout/бюджеты; nested spawn off; дочерние сессии не светятся в сайдбаре.
+- **MCP**: project `.pi/mcp.json` только после trust; секреты не в renderer.
+- **LSP v1**: только read-only методы, без rename/format-применения.
+- **Тесты и evals**: детерминированные, на mock-провайдере/temp-репозиториях, без платных API-вызовов; запуск после каждого блока и до отчёта «готово».
+- **Скорость**: не ломать Part A (композитинг, батчинг стрима, memoization, `content-visibility`, follow-mode, лёгкий `git:quick`, инкрементальные сессии); `perf-smoke` — регрессионная защита; не вызывать `get_entries` в горячих путях.
+- **Коммиты/пуш**: только в GitHub `origin` (`git@github.com:Siririn77/Pi-Nook.git`), ветка `main`; после значимых этапов — обновлять `AGENTS.md`, `README.md`, `ROADMAP.md`, `PROJECT-MAP.md`, память.
+
+---
+
+## 7. Быстрые команды
+
+```bash
+npm run typecheck
+npm run build          # отдельным шагом, не параллелить с тестами (prebuild гоняет vendor:pi)
+npm run smoke:rpc      # или PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs
+npm run perf:smoke     # после build
+npm start              # electron . --no-sandbox
+npm run dev
+npm run dist
+./scripts/install-linux.sh
+```
+
+Планируемые команды после Part B:
+```bash
+npm run eval:swarm
+npm run eval:all
+# по мере готовности: eval:mcp, eval:lsp, eval:skills
+```
+
+---
+
+## 8. Как продолжать работу
+
+1. Взять следующий незакрытый пункт из раздела 2 (или backlog по согласованию с пользователем).
+2. Создать/дополнить `todo` с конкретными шагами, файлами и проверкой.
+3. Сначала прочитать актуальные исходники и `AGENTS.md`/`PROJECT-MAP.md`; не полагаться только на этот roadmap.
+4. Реализовать слой, затем evals/проверки, затем отчёт и коммит/пуш.
+5. Обновить этот файл: отметить выполненное ✅ и перенести/уточнить оставшееся.

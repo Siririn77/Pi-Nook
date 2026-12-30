@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T04:42:01.211Z.
+> Сгенерировано командой `/init` в 2026-12-30T04:47:19.800Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (56 файлов, 22482 строк), CSS (4 файлов, 8509 строк), JavaScript (5 файлов, 1275 строк), Markdown (4 файлов, 1189 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 69 строк), Shell (1 файлов, 43 строк), Other (2 файлов, 35 строк)
+- Языки: TypeScript (56 файлов, 22482 строк), CSS (4 файлов, 8509 строк), Markdown (5 файлов, 1534 строк), JavaScript (5 файлов, 1275 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 69 строк), Shell (1 файлов, 43 строк), Other (2 файлов, 35 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -21,8 +21,8 @@
 | --- | --- | --- |
 | TypeScript | 56 | 22482 |
 | CSS | 4 | 8509 |
+| Markdown | 5 | 1534 |
 | JavaScript | 5 | 1275 |
-| Markdown | 4 | 1189 |
 | HTML | 1 | 329 |
 | JSON | 3 | 69 |
 | Shell | 1 | 43 |
@@ -93,7 +93,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **83** · прочитано текстовых: **76** · исходных: **62** · строк: **33966** · элементов: **771**.
+Файлов: **84** · прочитано текстовых: **77** · исходных: **62** · строк: **34311** · элементов: **771**.
 
 ```text
 pi-nook/
@@ -184,14 +184,15 @@ pi-nook/
 │   ├── types.ts — TypeScript · 447 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
 ├── .gitignore — Other · 14 LOC · config
-├── AGENTS.md — Markdown · 117 LOC · docs
+├── AGENTS.md — Markdown · 121 LOC · docs
 ├── electron-builder.yml — YAML · 35 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 49 LOC · config
-├── PROJECT-MAP.md — Markdown · 827 LOC · docs
-├── README.md — Markdown · 195 LOC · docs
+├── PROJECT-MAP.md — Markdown · 880 LOC · docs
+├── README.md — Markdown · 196 LOC · docs
+├── ROADMAP.md — Markdown · 287 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 50 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -210,6 +211,11 @@ pi-nook/
 
 ### `./`
 
+#### `AGENTS.md`
+_Markdown · 121 LOC · docs_
+
+- **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
+
 #### `index.html`
 _HTML · 329 LOC · docs_
 
@@ -220,15 +226,26 @@ _Other · 21 LOC · docs_
 
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
+#### `PROJECT-MAP.md`
+_Markdown · 880 LOC · docs_
+
+- **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
+
 #### `README.md`
-_Markdown · 195 LOC · docs_
+_Markdown · 196 LOC · docs_
 
 - **Исходящие связи:** → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link), → `LICENSE` (markdown link)
+- **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
+
+#### `ROADMAP.md`
+_Markdown · 287 LOC · docs_
+
+- **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
 #### `THIRD_PARTY_NOTICES.md`
 _Markdown · 50 LOC · docs_
 
-- **Входящие ссылки:** ← `README.md` (markdown link)
+- **Входящие ссылки:** ← `README.md` (markdown link), ← `ROADMAP.md` (markdown link)
 
 #### `vite.config.ts`
 _TypeScript · 17 LOC · config_
@@ -753,7 +770,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **235** · внутренних разрешённых: **109** · внешних пакетов: **31** · неразрешённых: **0**.
+Всего связей: **239** · внутренних разрешённых: **113** · внешних пакетов: **31** · неразрешённых: **0**.
 
 ### IPC-каналы Electron
 
