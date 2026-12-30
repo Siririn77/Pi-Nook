@@ -59,7 +59,7 @@ async function verifyLinuxAppImage(appImage) {
   };
   for (const key of ["ELECTRON_RUN_AS_NODE", "PI_CODING_AGENT_DIR", "PI_NOOK_AGENT_DIR", "PI_NOOK_SESSION_DIR"]) delete env[key];
   const args = ["--appimage-extract-and-run", "--no-sandbox", `--remote-debugging-port=${cdpPort}`, "--user-data-dir", path.join(tmp, "user-data")];
-  const child = spawn(appImage, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(appImage, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let logs = "";
   child.stdout?.on("data", (c) => { logs += String(c); });
   child.stderr?.on("data", (c) => { logs += String(c); });
@@ -77,8 +77,9 @@ async function verifyLinuxAppImage(appImage) {
     if (!ready) throw new Error("CDP endpoint died during smoke");
     return { ok: true, cdpPort, title, url, agentDirCreated: existsSync(path.join(tmp, "config", "pi-nook")) };
   } finally {
-    try { child.kill("SIGTERM"); } catch {}
+    try { process.kill(-child.pid, "SIGTERM"); } catch {}
     await sleep(500);
+    try { process.kill(-child.pid, "SIGKILL"); } catch {}
     try { child.kill("SIGKILL"); } catch {}
     await sleep(200);
     rmSync(tmp, { recursive: true, force: true });
@@ -93,7 +94,8 @@ export async function runPackagedE2E() {
   }
   const sums = report.artifacts.map((item) => `${item.sha256}  ${item.file}`).join("\n") + "\n";
   writeFileSync(path.join(releaseDir, "SHA256SUMS.txt"), sums);
-  const appImage = artifacts.find((file) => file.endsWith(".AppImage"));
+  const currentArtifacts = artifacts.filter((file) => path.basename(file).includes(version));
+  const appImage = currentArtifacts.find((file) => file.endsWith(".AppImage")) || artifacts.filter((file) => file.endsWith(".AppImage")).sort().at(-1);
   const winZip = artifacts.find((file) => /\.(exe|zip)$/i.test(file));
   const macZip = artifacts.find((file) => /\.(dmg|zip)$/i.test(file));
   if (appImage) {

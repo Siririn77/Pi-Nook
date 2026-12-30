@@ -1,9 +1,12 @@
 {
   "name": "pi-nook",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "private": true,
   "description": "Pi Nook \u2014 a standalone Nocturne desktop harness built on Pi",
-  "author": "Siririn77",
+  "author": {
+    "name": "Siririn77",
+    "email": "siririn77@users.noreply.github.com"
+  },
   "license": "MIT",
   "desktopName": "pi-nook.desktop",
   "type": "module",

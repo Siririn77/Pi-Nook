@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.13
+- Final release readiness: fixed Linux deb author metadata, packaged E2E picks the current version artifact and cleans up its process group; README positioning/docs links/strict read-only wording; ROADMAP release-readiness summary; tag `v0.3.13`.
+
 ## 0.3.12
 - Cross-platform packaging config (Linux AppImage/deb, Windows NSIS/zip, macOS dmg/zip), release workflow with draft GitHub Releases and per-platform checksum manifests.
 - `scripts/packaged-e2e.mjs`: verifies real artifacts, writes `SHA256SUMS.txt`, launches the Linux AppImage headless via CDP against a throwaway profile.

@@ -529,3 +529,10 @@ npm run eval:all
 3. Сначала прочитать актуальные исходники и `AGENTS.md`/`PROJECT-MAP.md`; не полагаться только на этот roadmap.
 4. Реализовать слой, затем evals/проверки, затем отчёт и коммит/пуш.
 5. Обновить этот файл: отметить выполненное ✅ и перенести/уточнить оставшееся.
+
+## 9. Release readiness (v0.3.12–v0.3.13) ✅
+- **Кросс-платформенный аудит/упаковка**: `electron-builder.yml` — Linux AppImage + deb, Windows NSIS (x64/arm64) + zip, macOS dmg + zip (x64/arm64, hardened runtime), per-platform artifactName, `author.email` для deb; скрипты `dist:linux|win|mac`, `packaged:e2e`, `release:gate`.
+- **CI/Releases**: `.github/workflows/release.yml` — матрица ubuntu/windows/macos-14/macos-13, сборка артефактов, per-platform SHA256SUMS, draft GitHub Release на тег `v*` (workflow_dispatch dry-run), подпись/нотаризация при наличии секретов; `evals.yml` без изменений.
+- **Packaged E2E**: `scripts/packaged-e2e.mjs` — поиск артефактов текущей версии, `SHA256SUMS.txt`, запуск Linux AppImage headless через CDP на временном профиле, проверка title/url/agent dir, kill process group; локально подтверждено: AppImage 0.3.12/0.3.13 запускается (`PACKAGED_E2E_OK`), deb собран; Windows/macOS артефакты требуют CI/соответствующей ОС (честно указано в отчёте и docs).
+- **Документация и community**: `docs/{architecture,modes-and-delegation,providers,testing,development,security,troubleshooting,faq,design,release-ops}.md`, CONTRIBUTING/CODE_OF_CONDUCT/SECURITY/SUPPORT/CHANGELOG, issue/PR templates, CODEOWNERS, dependabot; README — секция «What it is — and what it is not», ссылки на релизы/доки, строгий read-only wording, platform badge Linux|Windows|macOS.
+- **Финальный статус**: unit 39/39 PASS; typecheck/build PASS; rpc-smoke PASS; packaged E2E Linux AppImage PASS; UI: 23/25 (browser/rich-media — compositor-dependent, отмечено в evals/README); mode-awareness real gate 38/38 (2 модели); GitHub Releases draft workflow готов, тег `v0.3.13` запушен.
