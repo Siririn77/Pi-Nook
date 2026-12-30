@@ -30,6 +30,7 @@ export const cases = [
   { name: "swarm-ui", file: "cases/swarm-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "composer-ui", file: "cases/composer-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "attachments", file: "cases/attachments.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "nook-ui", file: "cases/nook-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "compaction", file: "cases/compaction.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "compaction-settings", file: "cases/compaction-settings.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "todo-strip", file: "cases/todo-strip.mjs", suite: "ui", timeoutMs: 180_000 },

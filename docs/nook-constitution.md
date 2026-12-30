@@ -54,20 +54,26 @@ Every prop is square. There are no round props.
 
 ## 5. Motion
 
-Six states: Rest, Think, Work·Type, Work·Study, Work·Plan, Swarm. Work has three distinct states, not dimmed sub-actions: laptop for writing a file; open book for reading; notebook for planning. One lead prop per state.
+States (v2): Rest, Sleep, Think, Work·Type, Work·Study, Work·Plan, Terminal, Browser, Swarm, Compact, Wait, Error, Done. Work has distinct poses, not dimmed sub-actions: laptop for writing/editing; open book for reading and research; notebook and pencil for planning; terminal card for shell commands; browser window for the embedded browser. One lead prop per state.
 
-- 8 fps, stepped. 4–6 frames per state. 600 ms maximum per transition.
-- One frame of anticipation, one frame of settle. The square never loses its squareness: squash no more than 2 px, no jelly.
-- Hands lead, body follows, eyes last.
-- Rest: hands folded inside and invisible, a slow blink every 4–8 seconds. No random dancing.
+- The character is one layered HTML/CSS figure (body, eyes, hands, props, cells, fx) drawn directly in the app — no raster tiles, no filters; only the static error crack is inline SVG. Every state shares the same proportions, palette and line. Animations are scoped to the active `data-state` (rest stays still) and keyframes animate HTML transform/opacity in px units so they never trigger layout.
+- Motion is carried by parts, not by floating a whole image: thought cells orbit, hands tap or hold, code lines advance, pages turn, the pencil writes, the terminal cursor blinks, the six swarm cells breathe in sequence, the orbit folds during compaction, the raised hand waits, the crack pulses on error, a short nod and glow close a successful turn, and the body breathes while asleep. Transitions between poses crossfade over 420–520 ms.
+- Stepped accents run at 8–12 fps where the constitution calls for it; smooth easing is allowed only for body bob/breathe and short settle moves. Transforms and opacity only: no blur, filter or will-change.
+- Rest: hands folded inside and invisible, body still, a slow JS-timed blink every 5–8 seconds. No CSS animations run at idle.
+- Sleep: closed eyes, folded hands, slow breathing and rising cells after 5 minutes without activity.
 - Think: one hand at the chin, the other tapping; three cells above the head.
-- Work·Type: laptop, both hands on the keys.
-- Work·Study: open book, both hands on its edges.
-- Work·Plan: open notebook and pencil.
-- Swarm: six cells, even 3×2 grid.
-- After 60 seconds without events the eyes close. After 5 minutes, sleep.
-- When the window is hidden or `prefers-reduced-motion` is on: a still pose.
-- State comes from real session events, never from a timer. No fake busy.
+- Work·Type: laptop, both hands on the keys; code lines advance.
+- Work·Study: open book, hands on its edges; page turns.
+- Work·Plan: notebook with checkboxes and pencil; a check appears.
+- Terminal: dark terminal card, prompt and blinking cursor.
+- Browser: square window with three buttons; Nook looks through it.
+- Swarm: six cells, even 3×2 grid, the lead cell ringed; no wire between them.
+- Compact: eyes closed, three cells orbiting as the context folds.
+- Wait: raised hand, patient eyes, one floating cell.
+- Error: 3° tilt, one eye narrower, a crack pulses. No red.
+- Done: happy closed eyes, a short nod, raised hands and a glow pulse. No confetti.
+- After 5 minutes without events: Sleep. When the window is hidden: animations pause. With `prefers-reduced-motion` or `data-reduced-motion`: still poses.
+- State comes from real session events (busy, compacting, active tool, swarm groups, dialogs, browser/terminal panels, last outcome, transient done after a real settle, long idle), never fake busy. Done and Error are transient outcomes of real turns, not timers pretending to work.
 
 ## 6. Swarm
 

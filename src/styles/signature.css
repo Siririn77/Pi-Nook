@@ -141,7 +141,7 @@
   z-index: 1;
 }
 
-/* ---------- Nook companion (flat kit, transparent SVG states) ---------- */
+/* ---------- Nook companion (v2 layered HTML character) ---------- */
 /* Lives in the open space between the sidebar and the composer, centered on the composer. */
 .nook-companion {
   position: absolute;
@@ -158,56 +158,876 @@
 
 .nook-aura {
   position: absolute;
-  inset: 14%;
+  inset: 12%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(143, 180, 255, 0.2), rgba(143, 180, 255, 0) 68%);
-  opacity: 0.22;
-  transform: scale(0.92);
-  transition: opacity 700ms var(--ease), transform 700ms var(--ease);
+  background: radial-gradient(circle, rgba(143, 180, 255, 0.22), rgba(143, 180, 255, 0) 68%);
+  opacity: 0.18;
+  transform: scale(0.9);
+  transition:
+    opacity 700ms var(--ease),
+    transform 700ms var(--ease);
   pointer-events: none;
 }
 
-.nook-companion[data-state="rest"] .nook-aura {
-  opacity: 0.18;
+.nook-companion[data-state="rest"] .nook-aura,
+.nook-companion[data-state="sleep"] .nook-aura {
+  opacity: 0.14;
   transform: scale(0.9);
 }
 
-.nook-companion:not([data-state="rest"]) .nook-aura {
+.nook-companion:not([data-state="rest"]):not([data-state="sleep"]) .nook-aura {
   opacity: 0.58;
-  transform: scale(1.08);
+  transform: scale(1.06);
 }
 
-.nook-state {
+.nook-companion[data-state="done"] .nook-aura {
+  opacity: 0.82;
+  transform: scale(1.14);
+  animation: nook-aura-pulse 1.2s ease-out 1;
+}
+
+.nook-companion[data-state="error"] .nook-aura {
+  opacity: 0.32;
+  transform: scale(0.96);
+}
+
+.nook-canvas {
   position: absolute;
   inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  opacity: 0;
-  transform: translateY(7px) scale(0.94);
-  transition:
-    opacity 460ms cubic-bezier(0.22, 0.61, 0.36, 1),
-    transform 560ms cubic-bezier(0.22, 0.61, 0.36, 1);
-  pointer-events: none;
+  container-type: inline-size;
 }
 
-.nook-state.is-active {
+.nook-stage {
+  --u: 0.416667cqw;
+  position: absolute;
+  inset: 0;
+}
+
+.nook-pose-wrap {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: translateY(2px) scale(0.97);
+  transition:
+    opacity 420ms var(--ease),
+    transform 520ms var(--ease);
+}
+
+.nook-pose-wrap.is-active {
   opacity: 1;
   transform: translateY(0) scale(1);
 }
 
-.nook-companion:not([data-state="rest"]) .nook-state.is-active {
-  animation: nook-float 5.4s ease-in-out infinite;
+.nook-body {
+  background: linear-gradient(135deg, #c4a7ff 0%, #8fb4ff 52%, #6fd3d0 100%);
+  border: calc(var(--u) * 1.5) solid rgba(234, 242, 255, 0.16);
+  box-shadow:
+    0 calc(var(--u) * 8) calc(var(--u) * 18) rgba(4, 12, 28, 0.38),
+    inset 0 calc(var(--u) * 1.5) 0 rgba(234, 242, 255, 0.3);
+  overflow: hidden;
 }
 
-@keyframes nook-float {
+.nook-body-glint {
+  position: absolute;
+  left: 17%;
+  top: 9%;
+  width: 58%;
+  height: 27%;
+  border-top: calc(var(--u) * 4) solid rgba(234, 242, 255, 0.32);
+  border-radius: 50%;
+  transform: rotate(-2deg);
+}
+
+.nook-body-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 calc(var(--u) * -4) 0 rgba(6, 17, 35, 0.16);
+}
+
+.nook-eye {
+  background: var(--stage-deep);
+  overflow: hidden;
+  transform-origin: center;
+}
+
+.nook-eye::after {
+  content: "";
+  position: absolute;
+  left: 24%;
+  top: 15%;
+  width: 36%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0.92;
+}
+
+.nook-eye.is-narrow {
+  transform: scaleY(0.55);
+}
+
+.nook-companion.is-blinking .nook-eye {
+  transform: scaleY(0.12);
+}
+
+.nook-eye-arc {
+  border-bottom: calc(var(--u) * 4.5) solid var(--stage-deep);
+  border-radius: 0 0 50% 50%;
+}
+
+.nook-eye-arc.is-happy {
+  border-bottom: 0;
+  border-top: calc(var(--u) * 4.5) solid var(--stage-deep);
+  border-radius: 50% 50% 0 0;
+}
+
+.nook-fill-lavender {
+  background: var(--lavender);
+}
+
+.nook-fill-cobalt {
+  background: var(--cobalt);
+}
+
+.nook-fill-teal {
+  background: var(--teal);
+}
+
+.nook-fill-rose {
+  background: var(--rose);
+}
+
+.nook-hand {
+  position: absolute;
+  inset: 0;
+  border-radius: 34%;
+  overflow: hidden;
+  box-shadow: 0 calc(var(--u) * 4) calc(var(--u) * 9) rgba(4, 12, 28, 0.34);
+  transform-origin: center;
+}
+
+.nook-hand-lavender {
+  background: linear-gradient(135deg, #d8c5ff 0%, #c4a7ff 55%, #8fb4ff 100%);
+}
+
+.nook-hand-teal {
+  background: linear-gradient(135deg, #a0e8e5 0%, #6fd3d0 55%, #8fb4ff 100%);
+}
+
+.nook-hand-glint {
+  position: absolute;
+  left: 22%;
+  top: 16%;
+  width: 46%;
+  height: 28%;
+  border-radius: 50%;
+  background: rgba(234, 242, 255, 0.35);
+}
+
+.nook-paper {
+  background: linear-gradient(150deg, #f2f7ff 0%, #dbe8ff 100%);
+  box-shadow: 0 calc(var(--u) * 4) calc(var(--u) * 10) rgba(4, 12, 28, 0.34);
+}
+
+.nook-page-spine {
+  background: rgba(8, 21, 46, 0.18);
+}
+
+.nook-page-line {
+  background: rgba(8, 21, 46, 0.22);
+}
+
+.nook-page-flap {
+  background: #f2f7ff;
+  border-right: calc(var(--u) * 1.5) solid rgba(143, 180, 255, 0.35);
+  border-bottom: calc(var(--u) * 1.5) solid rgba(143, 180, 255, 0.35);
+  box-shadow: 0 calc(var(--u) * 2) calc(var(--u) * 5) rgba(4, 12, 28, 0.22);
+  transform-origin: bottom left;
+}
+
+.nook-ring {
+  background: rgba(8, 21, 46, 0.35);
+}
+
+.nook-notebook-line {
+  background: rgba(8, 21, 46, 0.22);
+}
+
+.nook-check-outline {
+  border: calc(var(--u) * 1.4) solid rgba(8, 21, 46, 0.35);
+}
+
+.nook-check {
+  position: absolute;
+  left: 24%;
+  top: 2%;
+  width: 44%;
+  height: 72%;
+  border-right: calc(var(--u) * 1.8) solid var(--stage-deep);
+  border-bottom: calc(var(--u) * 1.8) solid var(--stage-deep);
+  transform: rotate(42deg);
+}
+
+.nook-device {
+  background: linear-gradient(160deg, #1a3058 0%, #102246 100%);
+  border: calc(var(--u) * 1.5) solid rgba(143, 180, 255, 0.22);
+  box-shadow: 0 calc(var(--u) * 6) calc(var(--u) * 14) rgba(4, 12, 28, 0.35);
+}
+
+.nook-screen {
+  background: linear-gradient(160deg, #08152e 0%, #0c1b35 100%);
+  border: calc(var(--u) * 1.2) solid rgba(143, 180, 255, 0.12);
+  overflow: hidden;
+}
+
+.nook-base-notch {
+  background: rgba(143, 180, 255, 0.25);
+}
+
+.nook-code-line {
+  transform-origin: left center;
+}
+
+.nook-pencil {
+  background: transparent;
+  transform-origin: center;
+}
+
+.nook-pencil-body {
+  position: absolute;
+  left: 16%;
+  top: 0;
+  width: 68%;
+  height: 100%;
+  border-radius: calc(var(--u) * 3);
+  background: linear-gradient(180deg, #ffd5a1 0%, #e8a86b 100%);
+}
+
+.nook-pencil-eraser {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18%;
+  height: 100%;
+  border-radius: calc(var(--u) * 3);
+  background: var(--rose);
+}
+
+.nook-pencil-tip {
+  position: absolute;
+  right: 0;
+  top: 8%;
+  width: 17%;
+  height: 84%;
+  background: #f2f7ff;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.nook-chevron {
+  border-right: calc(var(--u) * 1.8) solid var(--teal);
+  border-bottom: calc(var(--u) * 1.8) solid var(--teal);
+  transform: rotate(-45deg);
+}
+
+.nook-cursor {
+  background: var(--text);
+}
+
+.nook-terminal-line-a,
+.nook-terminal-line-b {
+  background: var(--muted);
+}
+
+.nook-browser-block {
+  background: linear-gradient(135deg, rgba(143, 180, 255, 0.45), rgba(196, 167, 255, 0.35));
+  border: calc(var(--u) * 1.2) solid rgba(143, 180, 255, 0.18);
+}
+
+.nook-browser-line-a,
+.nook-browser-line-b,
+.nook-browser-line-c,
+.nook-browser-line-d {
+  background: rgba(234, 242, 255, 0.42);
+}
+
+.nook-browser-line-d {
+  background: rgba(143, 180, 255, 0.3);
+}
+
+.nook-swarm-ghost {
+  border: calc(var(--u) * 1.5) dashed rgba(143, 180, 255, 0.28);
+}
+
+.nook-swarm-cell {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transform-origin: center;
+  box-shadow: 0 calc(var(--u) * 5) calc(var(--u) * 12) rgba(4, 12, 28, 0.34);
+}
+
+.nook-grad-lav {
+  background: linear-gradient(135deg, #d8c5ff 0%, #c4a7ff 55%, #8fb4ff 100%);
+}
+
+.nook-grad-cob {
+  background: linear-gradient(135deg, #bcd3ff 0%, #8fb4ff 55%, #7aa5ff 100%);
+}
+
+.nook-grad-teal {
+  background: linear-gradient(135deg, #a0e8e5 0%, #6fd3d0 55%, #8fb4ff 100%);
+}
+
+.nook-swarm-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 calc(var(--u) * 1.5) 0 rgba(234, 242, 255, 0.3);
+}
+
+.nook-swarm-eyes {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44%;
+  height: 32%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  justify-content: space-between;
+}
+
+.nook-swarm-eye {
+  position: relative;
+  width: 28%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--stage-deep);
+}
+
+.nook-swarm-eye::after {
+  content: "";
+  position: absolute;
+  left: 24%;
+  top: 16%;
+  width: 36%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0.9;
+}
+
+.nook-lead-ring {
+  position: absolute;
+  inset: calc(var(--u) * -3.5);
+  border-radius: calc(var(--u) * 20);
+  border: calc(var(--u) * 1.5) solid rgba(143, 180, 255, 0.55);
+}
+
+.nook-orbit {
+  transform-origin: 50% 46.667%;
+}
+
+.nook-crack svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.nook-crack {
+  opacity: 0.85;
+}
+
+.nook-crack-path {
+  fill: none;
+  stroke: var(--rose);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- Stepped pose animations (transform / opacity only) ---------- */
+.nook-companion[data-state="think"] .nook-person {
+  animation: nook-bob 1.15s steps(2, end) infinite;
+}
+.nook-companion[data-state="think"] .nook-thought-1 {
+  animation: nook-thought 1.1s steps(2, end) infinite;
+}
+.nook-companion[data-state="think"] .nook-thought-2 {
+  animation: nook-thought 1.1s steps(2, end) 180ms infinite;
+}
+.nook-companion[data-state="think"] .nook-thought-3 {
+  animation: nook-thought 1.1s steps(2, end) 360ms infinite;
+}
+.nook-companion[data-state="think"] .nook-chin .nook-hand {
+  animation: nook-chin 1.3s steps(2, end) infinite;
+}
+.nook-companion[data-state="think"] .nook-tapper .nook-hand {
+  animation: nook-tap 0.72s steps(1, end) infinite;
+}
+
+.nook-companion[data-state="work-type"] .nook-person {
+  animation: nook-bob 1.05s steps(2, end) infinite;
+}
+.nook-companion[data-state="work-type"] .nook-code-a {
+  animation: nook-code-pulse 0.9s steps(2, end) infinite;
+}
+.nook-companion[data-state="work-type"] .nook-code-b {
+  animation: nook-code-pulse 0.9s steps(2, end) 200ms infinite;
+}
+.nook-companion[data-state="work-type"] .nook-code-c {
+  animation: nook-code-pulse 0.9s steps(2, end) 400ms infinite;
+}
+.nook-companion[data-state="work-type"] .nook-type-l .nook-hand {
+  animation: nook-tap-a 0.52s steps(1, end) infinite;
+}
+.nook-companion[data-state="work-type"] .nook-type-r .nook-hand {
+  animation: nook-tap-b 0.52s steps(1, end) 120ms infinite;
+}
+
+.nook-companion[data-state="work-study"] .nook-person {
+  animation: nook-bob 1.25s steps(2, end) infinite;
+}
+.nook-companion[data-state="work-study"] .nook-page-flap {
+  animation: nook-page-turn 1.35s steps(2, end) infinite;
+}
+.nook-companion[data-state="work-study"] .nook-hold-l .nook-hand {
+  animation: nook-hold-a 1.25s steps(2, end) infinite;
+}
+.nook-companion[data-state="work-study"] .nook-hold-r .nook-hand {
+  animation: nook-hold-b 1.25s steps(2, end) 220ms infinite;
+}
+
+.nook-companion[data-state="work-plan"] .nook-person {
+  animation: nook-bob 1.25s steps(2, end) infinite;
+}
+.nook-companion[data-state="work-plan"] .nook-write-hand .nook-hand {
+  animation: nook-write-hand 0.78s steps(2, end) infinite;
+}
+.nook-companion[data-state="work-plan"] .nook-check {
+  animation: nook-check-pop 1.6s steps(2, end) infinite;
+}
+.nook-companion[data-state="work-plan"] .nook-hold-l .nook-hand {
+  animation: nook-hold-a 1.25s steps(2, end) infinite;
+}
+
+.nook-companion[data-state="terminal"] .nook-person {
+  animation: nook-bob 1.4s steps(2, end) infinite;
+}
+.nook-companion[data-state="terminal"] .nook-hold-l .nook-hand {
+  animation: nook-hold-a 1.4s steps(2, end) infinite;
+}
+.nook-companion[data-state="terminal"] .nook-hold-r .nook-hand {
+  animation: nook-hold-b 1.4s steps(2, end) 200ms infinite;
+}
+
+.nook-companion[data-state="browser"] .nook-person {
+  animation: nook-bob 1.4s steps(2, end) infinite;
+}
+.nook-companion[data-state="browser"] .nook-hold-l .nook-hand {
+  animation: nook-hold-a 1.4s steps(2, end) infinite;
+}
+.nook-companion[data-state="browser"] .nook-hold-r .nook-hand {
+  animation: nook-hold-b 1.4s steps(2, end) 200ms infinite;
+}
+
+.nook-companion[data-state="swarm"] .nook-cell-1 {
+  animation: nook-cell-bob 1.15s steps(2, end) infinite;
+}
+.nook-companion[data-state="swarm"] .nook-cell-2 {
+  animation: nook-cell-bob 1.15s steps(2, end) 160ms infinite;
+}
+.nook-companion[data-state="swarm"] .nook-cell-3 {
+  animation: nook-cell-bob 1.15s steps(2, end) 320ms infinite;
+}
+.nook-companion[data-state="swarm"] .nook-cell-4 {
+  animation: nook-cell-bob 1.15s steps(2, end) 480ms infinite;
+}
+.nook-companion[data-state="swarm"] .nook-cell-5 {
+  animation: nook-cell-bob 1.15s steps(2, end) 640ms infinite;
+}
+.nook-companion[data-state="swarm"] .nook-cell-6 {
+  animation: nook-cell-bob 1.15s steps(2, end) 800ms infinite;
+}
+
+.nook-companion[data-state="compact"] .nook-orbit {
+  animation: nook-orbit 9s linear infinite;
+}
+.nook-companion[data-state="compact"] .nook-compact-person {
+  animation: nook-breathe 1.8s steps(2, end) infinite;
+}
+
+.nook-companion[data-state="ask"] .nook-person {
+  animation: nook-bob 1.5s steps(2, end) infinite;
+}
+.nook-companion[data-state="ask"] .nook-ask-raised .nook-hand {
+  animation: nook-wave 0.9s steps(2, end) infinite;
+}
+.nook-companion[data-state="ask"] .nook-ask-dot {
+  animation: nook-ghost-pulse 1.2s steps(2, end) infinite;
+}
+.nook-companion[data-state="ask"] .nook-ask-low .nook-hand {
+  animation: nook-hold-a 1.5s steps(2, end) infinite;
+}
+
+.nook-companion[data-state="work-plan"] .nook-pencil {
+  animation: nook-write 1.3s steps(2, end) infinite;
+}
+.nook-companion[data-state="terminal"] .nook-cursor,
+.nook-companion[data-state="browser"] .nook-cursor {
+  animation: nook-cursor-blink 1s steps(1, end) infinite;
+}
+.nook-companion[data-state="terminal"] .nook-terminal-line-a {
+  animation: nook-line-pulse 1.2s steps(2, end) infinite;
+}
+.nook-companion[data-state="terminal"] .nook-terminal-line-b {
+  animation: nook-line-pulse 1.2s steps(2, end) 300ms infinite;
+}
+.nook-companion[data-state="browser"] .nook-browser-line-a {
+  animation: nook-line-pulse 1.4s steps(2, end) infinite;
+}
+.nook-companion[data-state="browser"] .nook-browser-line-b {
+  animation: nook-line-pulse 1.4s steps(2, end) 200ms infinite;
+}
+.nook-companion[data-state="browser"] .nook-browser-line-c {
+  animation: nook-line-pulse 1.4s steps(2, end) 400ms infinite;
+}
+.nook-companion[data-state="browser"] .nook-browser-line-d {
+  animation: nook-line-pulse 1.4s steps(2, end) 550ms infinite;
+}
+.nook-companion[data-state="swarm"] .nook-swarm-ghost,
+.nook-companion[data-state="swarm"] .nook-lead-ring {
+  animation: nook-ghost-pulse 1.6s steps(2, end) infinite;
+}
+.nook-companion[data-state="error"] .nook-crack {
+  animation: nook-crack-pulse 1.3s steps(2, end) infinite;
+}
+.nook-companion[data-state="error"] .nook-person {
+  animation: nook-tremble 0.28s steps(1, end) infinite;
+}
+.nook-companion[data-state="error"] .nook-droop-l .nook-hand,
+.nook-companion[data-state="error"] .nook-droop-r .nook-hand {
+  animation: nook-droop 1.5s steps(2, end) infinite;
+}
+
+.nook-companion[data-state="done"] .nook-nod {
+  animation: nook-nod 1s steps(2, end) infinite;
+}
+.nook-companion[data-state="done"] .nook-sparkle-a {
+  animation: nook-sparkle 0.9s steps(2, end) infinite;
+}
+.nook-companion[data-state="done"] .nook-sparkle-b {
+  animation: nook-sparkle 0.9s steps(2, end) 200ms infinite;
+}
+.nook-companion[data-state="done"] .nook-sparkle-c {
+  animation: nook-sparkle 0.9s steps(2, end) 400ms infinite;
+}
+.nook-companion[data-state="done"] .nook-happy-l .nook-hand {
+  animation: nook-happy-a 0.8s steps(2, end) infinite;
+}
+.nook-companion[data-state="done"] .nook-happy-r .nook-hand {
+  animation: nook-happy-b 0.8s steps(2, end) 120ms infinite;
+}
+
+.nook-companion[data-state="sleep"] .nook-breathe {
+  animation: nook-breathe 2.4s steps(2, end) infinite;
+}
+.nook-companion[data-state="sleep"] .nook-sleep-dot-a {
+  animation: nook-sleep-rise 2.4s steps(3, end) infinite;
+}
+.nook-companion[data-state="sleep"] .nook-sleep-dot-b {
+  animation: nook-sleep-rise 2.4s steps(3, end) 900ms infinite;
+}
+
+@keyframes nook-bob {
   0%,
   100% {
-    translate: 0 0;
+    transform: translateY(0);
   }
   50% {
-    translate: 0 -4px;
+    transform: translateY(-1.76px);
+  }
+}
+@keyframes nook-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-0.64px) scale(1.018);
+  }
+}
+@keyframes nook-thought {
+  0%,
+  100% {
+    transform: translateY(1.12px) scale(0.88);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateY(-2.08px) scale(1.08);
+    opacity: 1;
+  }
+}
+@keyframes nook-chin {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.92px);
+  }
+}
+@keyframes nook-tap {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-2.88px) rotate(-2deg);
+  }
+}
+@keyframes nook-tap-a {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3.04px);
+  }
+}
+@keyframes nook-tap-b {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3.04px);
+  }
+}
+@keyframes nook-code-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scaleX(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+@keyframes nook-page-turn {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0);
+  }
+  50% {
+    transform: rotate(-14deg) translateY(-0.80px);
+  }
+}
+@keyframes nook-hold-a {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-1.28px) rotate(-2deg);
+  }
+}
+@keyframes nook-hold-b {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-1.28px) rotate(2deg);
+  }
+}
+@keyframes nook-write {
+  0%,
+  100% {
+    transform: rotate(-32deg) translate(0, 0);
+  }
+  50% {
+    transform: rotate(-25deg) translate(-0.96px, -1.44px);
+  }
+}
+@keyframes nook-write-hand {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate(-1.28px, -1.92px) rotate(-4deg);
+  }
+}
+@keyframes nook-check-pop {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: rotate(42deg) scale(0.82);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(42deg) scale(1);
+  }
+}
+@keyframes nook-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.15;
+  }
+}
+@keyframes nook-line-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+@keyframes nook-ghost-pulse {
+  0%,
+  100% {
+    opacity: 0.38;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.045);
+  }
+}
+@keyframes nook-cell-bob {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2.08px) scale(1.035);
+  }
+}
+@keyframes nook-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes nook-wave {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(14deg);
+  }
+}
+@keyframes nook-ghost-pulse-opacity {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes nook-tremble {
+  0%,
+  100% {
+    transform: translateX(-0.64px) rotate(-0.5deg);
+  }
+  50% {
+    transform: translateX(0.64px) rotate(0.5deg);
+  }
+}
+@keyframes nook-crack-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes nook-droop {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(1.28px) rotate(3deg);
+  }
+}
+@keyframes nook-nod {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(2.56px);
+  }
+}
+@keyframes nook-happy-a {
+  0%,
+  100% {
+    transform: rotate(-4deg) translateY(0);
+  }
+  50% {
+    transform: rotate(8deg) translateY(-2.24px);
+  }
+}
+@keyframes nook-happy-b {
+  0%,
+  100% {
+    transform: rotate(4deg) translateY(0);
+  }
+  50% {
+    transform: rotate(-8deg) translateY(-2.24px);
+  }
+}
+@keyframes nook-sparkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.65) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08) rotate(12deg);
+  }
+}
+@keyframes nook-sleep-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(1.28px) scale(0.9);
+  }
+  35% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4.16px) scale(1.05);
+  }
+}
+@keyframes nook-aura-pulse {
+  0% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+  55% {
+    opacity: 0.9;
+    transform: scale(1.16);
+  }
+  100% {
+    opacity: 0.82;
+    transform: scale(1.14);
   }
 }
 
@@ -217,17 +1037,27 @@
   }
 }
 
-html[data-reduced-motion="true"] .nook-state,
+html[data-reduced-motion="true"] .nook-pose-wrap,
 html[data-reduced-motion="true"] .nook-aura {
   transition: none;
-  animation: none;
+}
+html[data-reduced-motion="true"] .nook-companion * {
+  animation: none !important;
+}
+html[data-reduced-motion="true"] .nook-companion.is-blinking .nook-eye {
+  transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nook-state,
+  .nook-pose-wrap,
   .nook-aura {
     transition: none;
-    animation: none;
+  }
+  .nook-companion * {
+    animation: none !important;
+  }
+  .nook-companion.is-blinking .nook-eye {
+    transform: none;
   }
 }
 

@@ -145,12 +145,14 @@ try {
   const geo = await evaluate(`(() => {
     const r = (s) => document.querySelector(s)?.getBoundingClientRect();
     const sidebar = r('.sidebar'), chat = r('.chat-area'), thread = r('.thread'), nook = r('.nook-companion'), composerWrap = r('.composer-wrap');
-    const styles = [...document.querySelectorAll('.nook-state')].map((el) => ({ active: el.classList.contains('is-active'), opacity: getComputedStyle(el).opacity, transition: getComputedStyle(el).transitionDuration }));
+    const layers = [...document.querySelectorAll('.nook-pose-wrap')];
+    const styles = layers.map((el) => ({ active: el.classList.contains('is-active'), opacity: Number(getComputedStyle(el).opacity), transition: getComputedStyle(el).transitionDuration, pose: el.querySelector('.nook-pose')?.getAttribute('class') || '' }));
+    const stage = document.querySelector('.nook-stage');
     return {
       sidebarRight: sidebar.right, threadLeft: thread.left, chatMidY: chat.top + chat.height / 2, composerWrapMidY: composerWrap ? composerWrap.top + composerWrap.height / 2 : 0,
       nook: nook && { left: nook.left, right: nook.right, top: nook.top, bottom: nook.bottom, width: nook.width, cx: nook.left + nook.width / 2, cy: nook.top + nook.height / 2 },
-      layers: styles.length, activeLayers: styles.filter((s) => s.active).length, styles,
-      tileBgInSvg: [...document.querySelectorAll('.nook-state')].some((img) => decodeURIComponent(img.getAttribute('src') || '').includes('tile-bg')),
+      layers: layers.length, activeLayers: styles.filter((s) => s.active).length, styles,
+      hasStage: Boolean(stage), oldImgs: document.querySelectorAll('.nook-state').length,
       gapMid: sidebar.right + (thread.left - sidebar.right) / 2,
       state: document.querySelector('.nook-companion')?.dataset.state,
     };
@@ -160,9 +162,10 @@ try {
   ok(geo.nook && geo.nook.right <= geo.threadLeft + 0.5, "nook stays inside gutter on right");
   ok(Math.abs(geo.nook.cx - geo.gapMid) < 2, "nook horizontally centered in gap");
   ok(Math.abs(geo.nook.cy - (geo.composerWrapMidY - 14)) < 2, "nook vertically centered on composer control panel");
-  ok(geo.layers === 6 && geo.activeLayers === 1, "6 crossfade layers, 1 active");
-  ok(!geo.tileBgInSvg, "tile-bg removed from all state SVGs");
-  ok(geo.styles.every((s) => s.transition.includes("0.46s")), "opacity transitions configured");
+  ok(geo.layers === 13 && geo.activeLayers === 1, "13 layered poses, 1 active");
+  ok(geo.hasStage && geo.oldImgs === 0, "Nook renders as layered HTML stage (no flat-pack imgs)");
+  ok(geo.styles.every((s) => s.transition.includes("0.42s")), "pose crossfade transitions configured");
+  ok(geo.styles.filter((s) => s.active)[0]?.pose.includes("nook-pose-rest"), "rest pose is active at idle");
 
   // Mention popover: @read -> pick README.md, Enter selects and must not send.
   await evaluate(`document.querySelector('.composer-input').focus()`);
@@ -261,19 +264,20 @@ try {
   // Verify state crossfade transition in CSS (simulate a state swap).
   const trans = await evaluate(`(async () => {
     const root = document.querySelector('.nook-companion');
-    const states = [...document.querySelectorAll('.nook-state')];
-    const rest = states[0];
-    const study = states[3];
+    const layers = [...document.querySelectorAll('.nook-pose-wrap')];
+    const rest = layers.find((el) => el.querySelector('.nook-pose-rest'));
+    const study = layers.find((el) => el.querySelector('.nook-pose-work-study'));
     rest.classList.remove('is-active'); study.classList.add('is-active'); root.dataset.state = 'work-study';
-    await new Promise((r) => setTimeout(r, 140));
+    await new Promise((r) => setTimeout(r, 120));
     const mid = { rest: Number(getComputedStyle(rest).opacity), study: Number(getComputedStyle(study).opacity) };
     await new Promise((r) => setTimeout(r, 560));
     const end = { rest: Number(getComputedStyle(rest).opacity), study: Number(getComputedStyle(study).opacity) };
-    return { mid, end, label: root.getAttribute('title') };
+    return { mid, end, activeAnimations: root.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length };
   })()`);
   console.log("TRANSITION", JSON.stringify(trans));
   ok(trans.mid.rest > 0 && trans.mid.rest < 1 && trans.mid.study > 0 && trans.mid.study < 1, "crossfade mid-transition has both layers visible");
   ok(trans.end.rest === 0 && trans.end.study === 1, "crossfade completes cleanly");
+  ok(trans.activeAnimations > 0, "active pose runs stepped animations");
 
   await metrics(1470, 928);
   await sleep(300);

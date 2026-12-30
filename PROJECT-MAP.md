@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T13:47:06.523Z.
+> Сгенерировано командой `/init` в 2026-12-30T14:45:57.644Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (96 файлов, 42996 строк), CSS (4 файлов, 13246 строк), JavaScript (53 файлов, 11005 строк), Markdown (7 файлов, 2838 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 82 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
+- Языки: TypeScript (96 файлов, 43591 строк), CSS (4 файлов, 14076 строк), JavaScript (54 файлов, 11283 строк), Markdown (7 файлов, 2822 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 82 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,21 +19,21 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 96 | 42996 |
-| CSS | 4 | 13246 |
-| JavaScript | 53 | 11005 |
-| Markdown | 7 | 2838 |
+| TypeScript | 96 | 43591 |
+| CSS | 4 | 14076 |
+| JavaScript | 54 | 11283 |
+| Markdown | 7 | 2822 |
 | HTML | 1 | 329 |
 | JSON | 3 | 82 |
 | YAML | 2 | 73 |
 | Shell | 1 | 43 |
 | Other | 2 | 38 |
-| SVG | 8 | 0 |
 | Binary | 4 | 0 |
+| SVG | 2 | 0 |
 
 ### Манифесты
 
-- **`package.json`** — npm · pi-nook@0.2.10
+- **`package.json`** — npm · pi-nook@0.2.11
 
 ## 3. Команды и точки входа
 
@@ -108,7 +108,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **181** · прочитано текстовых: **168** · исходных: **150** · строк: **70650** · элементов: **2222**.
+Файлов: **176** · прочитано текстовых: **169** · исходных: **151** · строк: **72337** · элементов: **2255**.
 
 ```text
 pi-nook/
@@ -152,7 +152,7 @@ pi-nook/
 │   │   ├── hero.png — Binary · docs
 │   │   └── plan.png — Binary · docs
 │   ├── logo.svg — SVG · docs
-│   └── nook-constitution.md — Markdown · 121 LOC · docs
+│   └── nook-constitution.md — Markdown · 127 LOC · docs
 ├── electron/
 │   ├── browser-bridge.ts — TypeScript · 379 LOC
 │   ├── browser.ts — TypeScript · 1613 LOC
@@ -184,7 +184,7 @@ pi-nook/
 ├── evals/
 │   ├── cases/
 │   │   ├── attachments-lib.mjs — JavaScript · 37 LOC
-│   │   ├── attachments.mjs — JavaScript · 294 LOC
+│   │   ├── attachments.mjs — JavaScript · 298 LOC
 │   │   ├── browser-extension.mjs — JavaScript · 159 LOC
 │   │   ├── browser.mjs — JavaScript · 350 LOC
 │   │   ├── chat-control.mjs — JavaScript · 98 LOC
@@ -202,7 +202,8 @@ pi-nook/
 │   │   ├── message-edit.mjs — JavaScript · 276 LOC
 │   │   ├── mode-dropdowns.mjs — JavaScript · 426 LOC
 │   │   ├── modes-extension.mjs — JavaScript · 136 LOC
-│   │   ├── nook-lib.mjs — JavaScript · 24 LOC
+│   │   ├── nook-lib.mjs — JavaScript · 44 LOC
+│   │   ├── nook-ui.mjs — JavaScript · 253 LOC
 │   │   ├── plan-extension.mjs — JavaScript · 102 LOC
 │   │   ├── recall-indexer.mjs — JavaScript · 129 LOC
 │   │   ├── recall.mjs — JavaScript · 310 LOC
@@ -229,7 +230,7 @@ pi-nook/
 │   │   ├── mock-provider.mjs — JavaScript · 144 LOC
 │   │   ├── paths.mjs — JavaScript · 7 LOC
 │   │   └── temp.mjs — JavaScript · 57 LOC
-│   ├── manifest.mjs — JavaScript · 45 LOC
+│   ├── manifest.mjs — JavaScript · 46 LOC
 │   ├── README.md — Markdown · 46 LOC · docs
 │   └── run.mjs — JavaScript · 255 LOC
 ├── scripts/
@@ -241,14 +242,6 @@ pi-nook/
 │   ├── terminal-smoke.mjs — JavaScript · 805 LOC
 │   └── vendor-pi.mjs — JavaScript · 55 LOC
 ├── src/
-│   ├── assets/
-│   │   └── nook/
-│   │       ├── rest.svg — SVG · asset
-│   │       ├── swarm.svg — SVG · asset
-│   │       ├── think.svg — SVG · asset
-│   │       ├── work-plan.svg — SVG · asset
-│   │       ├── work-study.svg — SVG · asset
-│   │       └── work-type.svg — SVG · asset
 │   ├── components/
 │   │   ├── chat/
 │   │   │   ├── EmptyState.tsx — TypeScript · 70 LOC
@@ -271,7 +264,7 @@ pi-nook/
 │   │   ├── McpPanel.tsx — TypeScript · 287 LOC
 │   │   ├── ModalHost.tsx — TypeScript · 837 LOC
 │   │   ├── MoreMenu.tsx — TypeScript · 339 LOC
-│   │   ├── NookCompanion.tsx — TypeScript · 55 LOC
+│   │   ├── NookCompanion.tsx — TypeScript · 584 LOC
 │   │   ├── Panels.tsx — TypeScript · 1043 LOC
 │   │   ├── RecallModal.tsx — TypeScript · 476 LOC
 │   │   ├── RewindModal.tsx — TypeScript · 442 LOC
@@ -290,28 +283,28 @@ pi-nook/
 │   │   ├── context.ts — TypeScript · 113 LOC
 │   │   ├── format.ts — TypeScript · 72 LOC
 │   │   ├── messages.ts — TypeScript · 134 LOC
-│   │   └── nook.ts — TypeScript · 65 LOC
+│   │   └── nook.ts — TypeScript · 131 LOC
 │   ├── state/
 │   │   └── store.ts — TypeScript · 2554 LOC
 │   ├── styles/
 │   │   ├── app.css — CSS · 5528 LOC · style
 │   │   ├── base.css — CSS · 157 LOC · style
-│   │   ├── signature.css — CSS · 7483 LOC · style
+│   │   ├── signature.css — CSS · 8313 LOC · style
 │   │   └── tokens.css — CSS · 78 LOC · style
 │   ├── App.tsx — TypeScript · 199 LOC
 │   ├── main.tsx — TypeScript · 43 LOC
 │   ├── types.ts — TypeScript · 1095 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
 ├── .gitignore — Other · 17 LOC · config
-├── AGENTS.md — Markdown · 187 LOC · docs
+├── AGENTS.md — Markdown · 186 LOC · docs
 ├── electron-builder.yml — YAML · 37 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 62 LOC · config
-├── PROJECT-MAP.md — Markdown · 1815 LOC · docs
-├── README.md — Markdown · 225 LOC · docs
-├── ROADMAP.md — Markdown · 356 LOC · docs
+├── PROJECT-MAP.md — Markdown · 1789 LOC · docs
+├── README.md — Markdown · 224 LOC · docs
+├── ROADMAP.md — Markdown · 362 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 88 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -332,7 +325,7 @@ pi-nook/
 ### `./`
 
 #### `AGENTS.md`
-_Markdown · 187 LOC · docs_
+_Markdown · 186 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
@@ -347,18 +340,18 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 1815 LOC · docs_
+_Markdown · 1789 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `README.md`
-_Markdown · 225 LOC · docs_
+_Markdown · 224 LOC · docs_
 
 - **Исходящие связи:** → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link), → `evals/README.md` (markdown link), → `docs/nook-constitution.md` (markdown link), → `LICENSE` (markdown link)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 356 LOC · docs_
+_Markdown · 362 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -565,7 +558,7 @@ _TypeScript · 745 LOC · source · 20 элементов_
 ### `docs/`
 
 #### `docs/nook-constitution.md`
-_Markdown · 121 LOC · docs_
+_Markdown · 127 LOC · docs_
 
 - **Исходящие связи:** → `docs/nook-character-sheet.png` (markdown link, не найден), → `docs/nook-states.mp4` (markdown link, не найден)
 - **Входящие ссылки:** ← `README.md` (markdown link)
@@ -783,7 +776,7 @@ _TypeScript · 286 LOC · source · 22 элементов_
 ### `evals/`
 
 #### `evals/manifest.mjs`
-_JavaScript · 45 LOC · source · 2 элементов_
+_JavaScript · 46 LOC · source · 2 элементов_
 
 - **Элементы:** `const cases`, `const suites`
 - **Входящие ссылки:** ← `evals/run.mjs` (import)
@@ -810,7 +803,7 @@ _JavaScript · 37 LOC · source · 12 элементов_
 - **Внешние импорты:** `node:fs`, `node:url`
 
 #### `evals/cases/attachments.mjs`
-_JavaScript · 294 LOC · source · 29 элементов_
+_JavaScript · 298 LOC · source · 29 элементов_
 
 - **Элементы:** `function chunk`, `function connect`, `function shot`, `function key`, `function waitFor`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const mock`, `const mockPort`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const metrics`, `const fail`, `const ok`
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
@@ -925,11 +918,17 @@ _JavaScript · 136 LOC · source · 22 элементов_
 - **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
 
 #### `evals/cases/nook-lib.mjs`
-_JavaScript · 24 LOC · source · 4 элементов_
+_JavaScript · 44 LOC · source · 4 элементов_
 
 - **Элементы:** `const mod`, `const run`, `const cases`, `const fail`
 - **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
 - **Внешние импорты:** `node:url`
+
+#### `evals/cases/nook-ui.mjs`
+_JavaScript · 253 LOC · source · 10 элементов_
+
+- **Элементы:** `function holdThink`, `function nookInfo`, `function waitState`, `function shotNook`, `function submit`, `const temp`, `const logs`, `const app`, `const mock`, `const thinkRelease`
+- **Внешние импорты:** `node:fs`, `node:path`
 
 #### `evals/cases/plan-extension.mjs`
 _JavaScript · 102 LOC · source · 21 элементов_
@@ -1168,38 +1167,6 @@ _TypeScript · 1 LOC · source_
 
 - Элементы/связи не обнаружены автоматически.
 
-### `src/assets/nook/`
-
-#### `src/assets/nook/rest.svg`
-_SVG · asset_
-
-- **Входящие ссылки:** ← `src/components/NookCompanion.tsx` (import)
-
-#### `src/assets/nook/swarm.svg`
-_SVG · asset_
-
-- **Входящие ссылки:** ← `src/components/NookCompanion.tsx` (import)
-
-#### `src/assets/nook/think.svg`
-_SVG · asset_
-
-- **Входящие ссылки:** ← `src/components/NookCompanion.tsx` (import)
-
-#### `src/assets/nook/work-plan.svg`
-_SVG · asset_
-
-- **Входящие ссылки:** ← `src/components/NookCompanion.tsx` (import)
-
-#### `src/assets/nook/work-study.svg`
-_SVG · asset_
-
-- **Входящие ссылки:** ← `src/components/NookCompanion.tsx` (import)
-
-#### `src/assets/nook/work-type.svg`
-_SVG · asset_
-
-- **Входящие ссылки:** ← `src/components/NookCompanion.tsx` (import)
-
 ### `src/components/`
 
 #### `src/components/BrowserPanel.tsx`
@@ -1312,10 +1279,10 @@ _TypeScript · 339 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `src/components/Composer.tsx` (import), ← `src/components/TopBar.tsx` (import)
 
 #### `src/components/NookCompanion.tsx`
-_TypeScript · 55 LOC · source · 3 элементов_
+_TypeScript · 584 LOC · source · 23 элементов_
 
-- **Элементы:** `function NookCompanion`, `const NOOK_IMAGES`, `const NOOK_STATES`
-- **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/nook.ts` (import), → `src/assets/nook/rest.svg` (import), → `src/assets/nook/think.svg` (import), → `src/assets/nook/work-type.svg` (import), → `src/assets/nook/work-study.svg` (import), → `src/assets/nook/work-plan.svg` (import), → `src/assets/nook/swarm.svg` (import)
+- **Элементы:** `function prefersReducedMotion`, `function u`, `function Box`, `function Body`, `function EyesOpen`, `function EyesClosed`, `function Person`, `function Hand`, `function MiniMark`, `function Laptop`, `function OpenBook`, `function Notebook`, `function Pencil`, `function TerminalCard`, `function BrowserWindow`, `function SwarmGrid`, `function OrbitCells`, `function Sparkles`, `function SleepDots`, `function Crack`, `function Pose`, `function buildPoses`, `function NookCompanion`
+- **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/nook.ts` (import)
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/components/Composer.tsx` (import)
 
@@ -1500,9 +1467,9 @@ _TypeScript · 134 LOC · source · 9 элементов_
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/MessageList.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import)
 
 #### `src/lib/nook.ts`
-_TypeScript · 65 LOC · source · 9 элементов_
+_TypeScript · 131 LOC · source · 12 элементов_
 
-- **Элементы:** `function stateForTool`, `function nookStateFromSession`, `interface NookSessionSnapshot`, `type NookState`, `const NOOK_LABELS`, `const WORK_TYPE_TOOLS`, `const WORK_STUDY_TOOLS`, `const WORK_PLAN_TOOLS`, `const SWARM_TOOLS`
+- **Элементы:** `function stateForTool`, `function nookStateFromSession`, `interface NookSessionSnapshot`, `type NookState`, `type NookLastOutcome`, `const NOOK_LABELS`, `const NOOK_STATES`, `const WORK_TYPE_TOOLS`, `const WORK_STUDY_TOOLS`, `const WORK_PLAN_TOOLS`, `const SWARM_TOOLS`, `const ASK_TOOLS`
 - **Исходящие связи:** → `src/types.ts` (import)
 - **Входящие ссылки:** ← `src/components/NookCompanion.tsx` (import)
 
@@ -1529,7 +1496,7 @@ _CSS · 157 LOC · style_
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/signature.css`
-_CSS · 7483 LOC · style_
+_CSS · 8313 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
@@ -1540,7 +1507,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **570** · внутренних разрешённых: **214** · внешних пакетов: **44** · неразрешённых: **23**.
+Всего связей: **566** · внутренних разрешённых: **208** · внешних пакетов: **44** · неразрешённых: **23**.
 
 ### Неразрешённые внутренние ссылки
 
