@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T07:53:30.536Z.
+> Сгенерировано командой `/init` в 2026-12-30T07:59:14.659Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (68 файлов, 26711 строк), CSS (4 файлов, 10512 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 1947 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
+- Языки: TypeScript (68 файлов, 26710 строк), CSS (4 файлов, 10498 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 1957 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,10 +19,10 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 68 | 26711 |
-| CSS | 4 | 10512 |
+| TypeScript | 68 | 26710 |
+| CSS | 4 | 10498 |
 | JavaScript | 6 | 2092 |
-| Markdown | 6 | 1947 |
+| Markdown | 6 | 1957 |
 | HTML | 1 | 329 |
 | JSON | 3 | 74 |
 | Shell | 1 | 43 |
@@ -99,7 +99,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **104** · прочитано текстовых: **91** · исходных: **75** · строк: **41780** · элементов: **988**.
+Файлов: **104** · прочитано текстовых: **91** · исходных: **75** · строк: **41775** · элементов: **989**.
 
 ```text
 pi-nook/
@@ -172,7 +172,7 @@ pi-nook/
 │   │   │   ├── MessageItem.tsx — TypeScript · 303 LOC
 │   │   │   ├── MessageList.tsx — TypeScript · 163 LOC
 │   │   │   ├── ThinkingBlock.tsx — TypeScript · 69 LOC
-│   │   │   └── ToolCard.tsx — TypeScript · 647 LOC
+│   │   │   └── ToolCard.tsx — TypeScript · 646 LOC
 │   │   ├── ChipSelect.tsx — TypeScript · 167 LOC
 │   │   ├── Composer.tsx — TypeScript · 950 LOC
 │   │   ├── ComposerContextMenu.tsx — TypeScript · 267 LOC
@@ -203,9 +203,9 @@ pi-nook/
 │   ├── state/
 │   │   └── store.ts — TypeScript · 2142 LOC
 │   ├── styles/
-│   │   ├── app.css — CSS · 5513 LOC · style
+│   │   ├── app.css — CSS · 5528 LOC · style
 │   │   ├── base.css — CSS · 157 LOC · style
-│   │   ├── signature.css — CSS · 4764 LOC · style
+│   │   ├── signature.css — CSS · 4735 LOC · style
 │   │   └── tokens.css — CSS · 78 LOC · style
 │   ├── App.tsx — TypeScript · 175 LOC
 │   ├── main.tsx — TypeScript · 40 LOC
@@ -218,9 +218,9 @@ pi-nook/
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 54 LOC · config
-├── PROJECT-MAP.md — Markdown · 1075 LOC · docs
+├── PROJECT-MAP.md — Markdown · 1084 LOC · docs
 ├── README.md — Markdown · 212 LOC · docs
-├── ROADMAP.md — Markdown · 326 LOC · docs
+├── ROADMAP.md — Markdown · 327 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 66 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -255,7 +255,7 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 1075 LOC · docs_
+_Markdown · 1084 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
@@ -266,7 +266,7 @@ _Markdown · 212 LOC · docs_
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 326 LOC · docs_
+_Markdown · 327 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -855,9 +855,9 @@ _TypeScript · 69 LOC · source · 1 элементов_
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import)
 
 #### `src/components/chat/ToolCard.tsx`
-_TypeScript · 647 LOC · source · 15 элементов_
+_TypeScript · 646 LOC · source · 16 элементов_
 
-- **Элементы:** `function ToolIcon`, `function toolStatus`, `function SwarmAgentGlyph`, `function summarizeTodoGroup`, `function TodoGroupCardInner`, `function sameTodoGroupProps`, `function ToolCardInner`, `function sameToolCardProps`, `interface ToolCardProps`, `interface TodoGroupCardProps`, `const DiffView`, `const TodoInline`, `const SWARM_AGENT_STATUS_LABEL`, `const TodoGroupCard`, `const ToolCard`
+- **Элементы:** `function ToolIcon`, `function toolStatus`, `function SwarmAgentGlyph`, `function summarizeTodoGroup`, `function TodoGroupCardInner`, `function sameTodoGroupProps`, `function ToolCardInner`, `function sameToolCardProps`, `interface ToolCardProps`, `interface TodoGroupCardProps`, `const DiffView`, `const TODO_STATUS_LABEL`, `const TodoInline`, `const SWARM_AGENT_STATUS_LABEL`, `const TodoGroupCard`, `const ToolCard`
 - **Исходящие связи:** → `src/lib/format.ts` (import), → `src/lib/messages.ts` (import), → `src/types.ts` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/Spinner.tsx` (import), → `src/state/store.ts` (import)
 - **Внешние импорты:** `react`, `diff`
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import)
@@ -911,7 +911,7 @@ _TypeScript · 2142 LOC · source · 59 элементов_
 ### `src/styles/`
 
 #### `src/styles/app.css`
-_CSS · 5513 LOC · style_
+_CSS · 5528 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
@@ -921,7 +921,7 @@ _CSS · 157 LOC · style_
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/signature.css`
-_CSS · 4764 LOC · style_
+_CSS · 4735 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 

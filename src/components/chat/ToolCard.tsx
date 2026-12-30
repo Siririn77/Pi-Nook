@@ -91,11 +91,18 @@ const DiffView = React.memo(function DiffView({ oldText, newText }: { oldText: s
   );
 });
 
+const TODO_STATUS_LABEL: Record<string, string> = {
+  pending: "Pending",
+  in_progress: "In progress",
+  done: "Done",
+  blocked: "Blocked",
+};
+
 const TodoInline = React.memo(function TodoInline({ items, animateInProgress = true }: { items: any[]; animateInProgress?: boolean }) {
   return (
     <div className="todo-inline">
       {items.map((item) => (
-        <div key={item.id} className={`todo-inline-row status-${item.status}`}>
+        <div key={item.id} className={`todo-inline-row status-${item.status}`} title={String(item.title || "")}>
           {item.status === "done" ? (
             <IconCircleCheck size={15} />
           ) : item.status === "in_progress" ? (
@@ -105,19 +112,11 @@ const TodoInline = React.memo(function TodoInline({ items, animateInProgress = t
           ) : (
             <span className="todo-pending-dot" />
           )}
-          <div className="todo-inline-text">
-            <div className="todo-inline-title">
-              {!/^\s*#?\d+[.)]?\s/.test(String(item.title || "")) && <span className="todo-id">#{item.id}</span>}{" "}
-              {item.title}
-            </div>
-            {item.details && <div className="todo-inline-details">{item.details}</div>}
-            {item.report && (
-              <div className="todo-inline-report">
-                <span className="todo-report-tag">Report</span>
-                <span className="todo-report-text">{item.report}</span>
-              </div>
-            )}
-          </div>
+          <span className="todo-inline-title">
+            {!/^\s*#?\d+[.)]?\s/.test(String(item.title || "")) && <span className="todo-id">#{item.id}</span>}
+            <span className="todo-inline-name">{item.title}</span>
+          </span>
+          <span className="todo-inline-status">{TODO_STATUS_LABEL[item.status] || item.status}</span>
         </div>
       ))}
     </div>

@@ -1872,19 +1872,22 @@
 .todo-inline {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 4px;
 }
 .todo-inline-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   color: var(--dim);
   font-size: 0.78rem;
+  min-width: 0;
 }
 .todo-inline-row .tool-icon,
 .todo-inline-row > svg {
-  margin-top: 2px;
   flex: 0 0 auto;
+}
+.todo-inline-row > .todo-pending-dot {
+  margin-top: 0;
 }
 .todo-inline-row.status-done > svg {
   color: var(--teal);
@@ -1903,33 +1906,45 @@
   border: 1.5px solid var(--faint);
   flex: 0 0 auto;
 }
-.todo-inline-text {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
 .todo-inline-title {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   color: var(--text);
 }
+.todo-inline-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .todo-id {
+  flex: 0 0 auto;
   color: var(--cobalt);
   font-family: var(--font-mono);
   font-size: 0.86em;
-  margin-right: 5px;
 }
-.todo-inline-details {
-  color: var(--faint);
-  font-size: 0.72rem;
-  line-height: 1.45;
-}
-.todo-inline-report {
+.todo-inline-status {
+  flex: 0 0 auto;
   color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.45;
-  padding: 4px 7px;
-  border-radius: 6px;
-  background: var(--soft-tint);
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.todo-inline-row.status-done .todo-inline-status {
+  color: var(--teal);
+}
+.todo-inline-row.status-in_progress .todo-inline-status {
+  color: var(--cobalt);
+}
+.todo-inline-row.status-blocked .todo-inline-status {
+  color: var(--rose);
 }
 
 /* ============ Composer ============ */

@@ -820,13 +820,15 @@ html[data-reduced-motion="true"] .nook-aura {
 
 /* Todo checklist without the box-in-box look */
 .todo-inline {
-  gap: 9px;
+  gap: 2px;
 }
 
 .todo-inline-row {
   gap: 9px;
+  min-height: 27px;
+  padding: 2px 0;
   font-size: 0.79rem;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .todo-inline-title {
@@ -836,45 +838,14 @@ html[data-reduced-motion="true"] .nook-aura {
 }
 
 .todo-id {
-  color: var(--cobalt);
-  margin-right: 4px;
+  margin-right: 0;
   font-variant-numeric: tabular-nums;
 }
 
-.todo-inline-details {
-  margin-top: 2px;
-  color: var(--dim);
-  font-size: 0.73rem;
-  line-height: 1.52;
-}
-
-.todo-inline-report {
-  display: block;
-  margin-top: 5px;
-  padding: 2px 0 2px 10px;
-  border: 0;
-  border-left: 2px solid rgba(143, 180, 255, 0.28);
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.73rem;
-  line-height: 1.52;
-}
-
-.todo-report-tag {
-  display: inline-block;
-  margin-right: 7px;
-  color: var(--faint);
-  font-family: var(--font-mono);
-  font-size: 0.58rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  vertical-align: 1px;
-}
-
-.todo-report-text {
-  white-space: pre-wrap;
+.todo-inline-status {
+  padding-left: 8px;
+  border-left: 1px solid rgba(143, 180, 255, 0.14);
+  font-variant-numeric: tabular-nums;
 }
 
 .tool-more-note {
