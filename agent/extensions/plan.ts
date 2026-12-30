@@ -36,6 +36,7 @@ import {
 import { Type } from "typebox";
 import { HitMap, chip, inlineText, pill, pluralEn } from "./ui/kit.ts";
 import { refreshCockpit, updateBridge } from "./ui/bridge.ts";
+import { applyRuntimeStateToPromptOptions, setRuntimeAgentMode } from "./ui/runtime-state.ts";
 import {
 	PlanMenu as CockpitPlanMenu,
 	type PlanMenuResult,
@@ -217,17 +218,6 @@ const PLAN_MODE_SECTION = [
 	"Authoritative: ignore any older Build/Ask mode mentions in memory, project docs, compaction summaries or previous messages.",
 ].join("\n");
 
-/** Короткий баннер режима в начале системного промпта (addendum после docs). */
-function modeBanner(mode: AgentMode): string {
-	if (mode === "ask") {
-		return "**CURRENT MODE: ASK MODE — answer and inspect, edits are off the table.** edit/write/plan are OFF; answer and inspect only. This is the live mode shown in the composer — ignore older mode claims in memory, project docs, compaction summaries or earlier messages.";
-	}
-	if (mode === "plan") {
-		return "**CURRENT MODE: PLAN MODE — plan first, edit/write are off the table.** edit/write are OFF, `plan` is ON; research, publish the plan with `plan`, set todo, then wait for the user. This is the live mode shown in the composer — ignore older mode claims in memory, project docs, compaction summaries or earlier messages.";
-	}
-	return "**CURRENT MODE: BUILD MODE — full access.** edit/write are ON, all tools are available. This is the live mode shown in the composer — ignore older mode claims in memory, project docs, compaction summaries or earlier messages.";
-}
-
 // ---------------------------------------------------------------------------
 // Строка для рендера инструмента plan
 // ---------------------------------------------------------------------------
@@ -274,6 +264,7 @@ function planLine(context: any, line: string): Component {
 // ---------------------------------------------------------------------------
 
 export default function planExtension(pi: ExtensionAPI) {
+	setRuntimeAgentMode(agentMode);
 	const PlanParams = Type.Object({
 		title: Type.Optional(
 			Type.String({
@@ -303,6 +294,7 @@ export default function planExtension(pi: ExtensionAPI) {
 	function setModeState(mode: AgentMode): void {
 		agentMode = mode;
 		planActive = mode === "plan";
+		setRuntimeAgentMode(mode);
 	}
 
 	// --- Состояние / сессия ---
@@ -608,9 +600,8 @@ export default function planExtension(pi: ExtensionAPI) {
 		delete event.systemPromptOptions.sections["plan_mode"];
 		event.systemPromptOptions.sections["agent_mode"] =
 			agentMode === "ask" ? ASK_MODE_SECTION : agentMode === "plan" ? PLAN_MODE_SECTION : BUILD_MODE_SECTION;
-		const existingAppend = String(event.systemPromptOptions.appendSystemPrompt ?? "").trim();
-		const banner = modeBanner(agentMode);
-		event.systemPromptOptions.appendSystemPrompt = existingAppend ? `${banner}\n\n${existingAppend}` : banner;
+		setRuntimeAgentMode(agentMode);
+		applyRuntimeStateToPromptOptions(event.systemPromptOptions);
 	});
 
 	pi.on("tool_call", async (event) => {

@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T08:43:50.400Z.
+> Сгенерировано командой `/init` в 2026-12-30T11:00:39.827Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (68 файлов, 26718 строк), CSS (4 файлов, 10498 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 1957 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
+- Языки: TypeScript (69 файлов, 26838 строк), CSS (4 файлов, 10498 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 1962 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,10 +19,10 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 68 | 26718 |
+| TypeScript | 69 | 26838 |
 | CSS | 4 | 10498 |
 | JavaScript | 6 | 2092 |
-| Markdown | 6 | 1957 |
+| Markdown | 6 | 1962 |
 | HTML | 1 | 329 |
 | JSON | 3 | 74 |
 | Shell | 1 | 43 |
@@ -99,7 +99,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **104** · прочитано текстовых: **91** · исходных: **75** · строк: **41783** · элементов: **990**.
+Файлов: **105** · прочитано текстовых: **92** · исходных: **76** · строк: **41908** · элементов: **1006**.
 
 ```text
 pi-nook/
@@ -115,13 +115,14 @@ pi-nook/
 │       │   ├── memory-menu.ts — TypeScript · 439 LOC
 │       │   ├── overlays.ts — TypeScript · 1683 LOC
 │       │   ├── plan-menu.ts — TypeScript · 314 LOC
+│       │   ├── runtime-state.ts — TypeScript · 98 LOC
 │       │   └── widgets.ts — TypeScript · 745 LOC
 │       ├── context.ts — TypeScript · 34 LOC
 │       ├── init.ts — TypeScript · 132 LOC
 │       ├── memory.ts — TypeScript · 745 LOC
-│       ├── plan.ts — TypeScript · 776 LOC
+│       ├── plan.ts — TypeScript · 767 LOC
 │       ├── project-context.ts — TypeScript · 136 LOC
-│       ├── swarm.ts — TypeScript · 716 LOC
+│       ├── swarm.ts — TypeScript · 747 LOC
 │       └── todo.ts — TypeScript · 1110 LOC
 ├── build/
 │   ├── icon.png — Binary · asset
@@ -220,7 +221,7 @@ pi-nook/
 ├── package.json — JSON · 54 LOC · config
 ├── PROJECT-MAP.md — Markdown · 1084 LOC · docs
 ├── README.md — Markdown · 212 LOC · docs
-├── ROADMAP.md — Markdown · 327 LOC · docs
+├── ROADMAP.md — Markdown · 332 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 66 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -266,7 +267,7 @@ _Markdown · 212 LOC · docs_
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 327 LOC · docs_
+_Markdown · 332 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -303,10 +304,10 @@ _TypeScript · 745 LOC · source · 37 элементов_
 - **Внешние импорты:** `node:fs`, `node:os`, `node:path`, `@earendil-works/pi-coding-agent`, `typebox`
 
 #### `agent/extensions/plan.ts`
-_TypeScript · 776 LOC · source · 32 элементов_
+_TypeScript · 767 LOC · source · 31 элементов_
 
-- **Элементы:** `function normalizeAgentMode`, `function setPlanFlag`, `function plural`, `function formatTime`, `function formatDuration`, `function plainTitle`, `function titleFromMarkdown`, `function stripTitleHeading`, `function countSteps`, `function checkPlanSafety`, `function modeBanner`, `function planLine`, `function planExtension`, `class PlanLine`, `interface PlanStateEntry`, `interface PlanSnapshot`, `interface SafetyRule`, `type AgentMode`, `const STATE_TYPE`, `const PLAN_TOOL_NAME`, `const PLAN_BLOCKED_TOOLS`, `const PLAN_FLAG`, `const agentMode`, `const planActive`, `const plan`, `const title`, `const updatedAt`, `const toolsBefore`, `const DESTRUCTIVE_RULES`, `const BUILD_MODE_SECTION`, `const ASK_MODE_SECTION`, `const PLAN_MODE_SECTION`
-- **Исходящие связи:** → `agent/extensions/ui/kit.ts` (import), → `agent/extensions/ui/bridge.ts` (import)
+- **Элементы:** `function normalizeAgentMode`, `function setPlanFlag`, `function plural`, `function formatTime`, `function formatDuration`, `function plainTitle`, `function titleFromMarkdown`, `function stripTitleHeading`, `function countSteps`, `function checkPlanSafety`, `function planLine`, `function planExtension`, `class PlanLine`, `interface PlanStateEntry`, `interface PlanSnapshot`, `interface SafetyRule`, `type AgentMode`, `const STATE_TYPE`, `const PLAN_TOOL_NAME`, `const PLAN_BLOCKED_TOOLS`, `const PLAN_FLAG`, `const agentMode`, `const planActive`, `const plan`, `const title`, `const updatedAt`, `const toolsBefore`, `const DESTRUCTIVE_RULES`, `const BUILD_MODE_SECTION`, `const ASK_MODE_SECTION`, `const PLAN_MODE_SECTION`
+- **Исходящие связи:** → `agent/extensions/ui/kit.ts` (import), → `agent/extensions/ui/bridge.ts` (import), → `agent/extensions/ui/runtime-state.ts` (import)
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`, `typebox`
 
 #### `agent/extensions/project-context.ts`
@@ -316,9 +317,10 @@ _TypeScript · 136 LOC · source · 8 элементов_
 - **Внешние импорты:** `node:fs`, `node:path`, `@earendil-works/pi-coding-agent`
 
 #### `agent/extensions/swarm.ts`
-_TypeScript · 716 LOC · source · 30 элементов_
+_TypeScript · 747 LOC · source · 31 элементов_
 
-- **Элементы:** `function reconstructMode`, `function updateStatus`, `function swarmModeSection`, `function soleAgentSection`, `function groupProgressText`, `function compactAgents`, `function truncateText`, `function summarizeGroupForModel`, `function bridgeJson`, `function spawnSwarm`, `function commonRequestFields`, `function failedResult`, `function cancelledResult`, `function swarmExtension`, `interface SwarmUsage`, `interface SwarmAgentSnapshot`, `interface SwarmGroupSnapshot`, `interface SpawnResult`, `type ProgressCallback`, `const BRIDGE_URL`, `const BRIDGE_TOKEN`, `const BRIDGE_DEPTH`, `const BRIDGE_AVAILABLE`, `const STATE_TYPE`, `const DEFAULT_CONCURRENCY`, `const MAX_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const MAX_OUTPUT_CHARS`, `const ROLE_DESCRIPTIONS`, `const swarmModeActive`
+- **Элементы:** `function reconstructMode`, `function updateStatus`, `function swarmModeSection`, `function soleAgentSection`, `function syncRuntimeDelegation`, `function groupProgressText`, `function compactAgents`, `function truncateText`, `function summarizeGroupForModel`, `function bridgeJson`, `function spawnSwarm`, `function commonRequestFields`, `function failedResult`, `function cancelledResult`, `function swarmExtension`, `interface SwarmUsage`, `interface SwarmAgentSnapshot`, `interface SwarmGroupSnapshot`, `interface SpawnResult`, `type ProgressCallback`, `const BRIDGE_URL`, `const BRIDGE_TOKEN`, `const BRIDGE_DEPTH`, `const BRIDGE_AVAILABLE`, `const STATE_TYPE`, `const DEFAULT_CONCURRENCY`, `const MAX_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const MAX_OUTPUT_CHARS`, `const ROLE_DESCRIPTIONS`, `const swarmModeActive`
+- **Исходящие связи:** → `agent/extensions/ui/runtime-state.ts` (import)
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, `typebox`
 
 #### `agent/extensions/todo.ts`
@@ -413,6 +415,12 @@ _TypeScript · 314 LOC · source · 6 элементов_
 
 - **Элементы:** `function formatTime`, `function stripTitleHeading`, `function wrapCentered`, `class PlanMenu`, `interface PlanSnapshot`, `type PlanMenuResult`
 - **Исходящие связи:** → `agent/extensions/ui/bridge.ts` (import)
+
+#### `agent/extensions/ui/runtime-state.ts`
+_TypeScript · 98 LOC · source · 16 элементов_
+
+- **Элементы:** `function root`, `function store`, `function getRuntimeState`, `function setRuntimeAgentMode`, `function setRuntimeDelegation`, `function modeSummary`, `function delegationSummary`, `function renderRuntimeStateBlock`, `function applyRuntimeStateToPromptOptions`, `interface RuntimeState`, `type RuntimeAgentMode`, `type RuntimeDelegation`, `const STATE_KEY`, `const BLOCK_START`, `const BLOCK_END`, `const BLOCK_RE`
+- **Входящие ссылки:** ← `agent/extensions/plan.ts` (import), ← `agent/extensions/swarm.ts` (import)
 
 #### `agent/extensions/ui/widgets.ts`
 _TypeScript · 745 LOC · source · 20 элементов_
@@ -932,7 +940,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **303** · внутренних разрешённых: **146** · внешних пакетов: **35** · неразрешённых: **2**.
+Всего связей: **305** · внутренних разрешённых: **148** · внешних пакетов: **35** · неразрешённых: **2**.
 
 ### Неразрешённые внутренние ссылки
 

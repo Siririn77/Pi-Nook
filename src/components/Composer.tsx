@@ -145,8 +145,8 @@ const MODE_OPTIONS: ChipSelectOption<AgentMode>[] = [
 ];
 
 const AGENT_OPTIONS: ChipSelectOption<AgentChoice>[] = [
-  { value: "sole", label: "Sole Agent", description: "One agent handles everything — no delegation", icon: <IconUser size={15} /> },
-  { value: "swarm", label: "Swarm", description: "Delegate independent work to isolated subagents", icon: <IconSitemap size={15} /> },
+  { value: "sole", label: "Sole Agent", description: "One agent handles everything — delegation is off", icon: <IconUser size={15} /> },
+  { value: "swarm", label: "Swarm", description: "Recommended: delegate parallel or isolated work", icon: <IconSitemap size={15} /> },
 ];
 
 export function Composer() {
@@ -834,8 +834,8 @@ export function Composer() {
               label={swarmModeActive ? "Swarm" : "Sole Agent"}
               title={
                 (swarmModeActive
-                  ? "Agent · Swarm: the agent delegates independent work to isolated subagents. Click to switch."
-                  : "Agent · Sole Agent: one agent handles everything without delegation. Click to switch.") +
+                  ? "Agent · Swarm: delegation is recommended, not mandatory — delegate parallel, fresh-context or isolated work when it helps. Click to switch."
+                  : "Agent · Sole Agent: one agent handles everything; delegation is off. Click to switch.") +
                 (compacting ? " Applies after compaction." : "")
               }
               ariaLabel={`Agent: ${swarmModeActive ? "Swarm" : "Sole Agent"}`}

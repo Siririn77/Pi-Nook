@@ -20,6 +20,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { applyRuntimeStateToPromptOptions, setRuntimeDelegation } from "./ui/runtime-state.ts";
 
 const BRIDGE_URL = String(process.env.PI_NOOK_SWARM_URL || "").trim().replace(/\/+$/, "");
 const BRIDGE_TOKEN = String(process.env.PI_NOOK_SWARM_TOKEN || "").trim();
@@ -109,6 +110,7 @@ function reconstructMode(ctx: ExtensionContext): void {
   } catch {
     swarmModeActive = false;
   }
+  syncRuntimeDelegation();
 }
 
 function updateStatus(ctx: ExtensionContext): void {
@@ -121,15 +123,31 @@ function updateStatus(ctx: ExtensionContext): void {
   }
 }
 
+/**
+ * Delegation is recommended, not forced. Conventions below follow
+ * orchestrator-worker practice (Anthropic multi-agent research, Anthropic
+ * context engineering, Claude Code subagents) plus the shared-context
+ * caution from Cognition's "Don't Build Multi-Agents".
+ */
 function swarmModeSection(): string {
   return [
     "**SWARM MODE — ON (subagents enabled)**",
-    "You are working in Pi Nook Swarm mode: actively delegate independent work to isolated subagents, then collect and verify their results.",
-    "Tools: `subagent` (single task) and `swarm` (multiple tasks, optional DAG dependencies via dependsOn, concurrency cap up to 8, token/cost budgets).",
-    "Roles: researcher/reviewer (read-only: read/grep/find/ls), tester (bash without edit/write), coder (edit/write/bash).",
-    "Isolation: worktree (isolated git worktree, auto-cleaned; only changed-file list is returned), readonly (no edit/write), shared (same workspace; only when explicitly safe).",
-    "Guidance: split large research/implementation/review work into parallel subagents; use dependsOn for sequential handoffs; give each subagent a clear, self-contained task; do not delegate trivial single-step work; nested spawning is disabled; verify important results before reporting.",
-    "When a swarm runs, summarize what each subagent found or changed and mention remaining risks. Keep your own todo list for the overall plan.",
+    "Delegation is RECOMMENDED, not mandatory: delegate when it clearly improves speed, context isolation or verification; otherwise do the work yourself. You remain the lead — own the plan, decomposition, integration and final verification.",
+    "Tools: `subagent` (one focused task) and `swarm` (DAG via dependsOn, concurrency up to 8, token/cost budgets).",
+    "",
+    "When to delegate:",
+    "- 2+ independent, parallelizable workstreams (research across areas, separate reviews, isolated file slices).",
+    "- Side investigation that would flood your context with logs/search results — a subagent returns a condensed summary.",
+    "- Fresh-context analysis or independent verification of your own work.",
+    "When NOT to delegate:",
+    "- Trivial, small or tightly coupled sequential work; tasks sharing implicit context where parallel agents could make conflicting decisions; ambiguous requirements needing user dialogue; quick single-file edits.",
+    "",
+    "Conventions (orchestrator-worker best practice):",
+    "- Brief every task self-contained: goal, why/context, exact paths, constraints and non-goals, output format, definition of done. Share enough context so subtasks cannot make conflicting assumptions.",
+    "- Roles/isolation: researcher/reviewer readonly (no edit/write); tester bash without edit/write; coder edit/write/bash in an isolated worktree; shared only when explicitly safe. worktree changes are returned as changed files, not applied.",
+    "- Keep the DAG small and purposeful (2–4 tasks typical, max 8); parallelize independent tasks; dependsOn only for real handoffs; pass compact outputs.",
+    "- Ask for evidence: findings with file:line, changed files, tests run, remaining risks. Read diffs/outputs yourself before accepting; never trust a summary blindly.",
+    "- Nested spawning is disabled; budgets/timeouts apply. Summarize what each subagent found/changed and keep your own todo list for the overall plan.",
   ].join("\n");
 }
 
@@ -137,8 +155,12 @@ function soleAgentSection(): string {
   return [
     "**CURRENT MODE: SOLE AGENT — no delegation**",
     "Work as a single agent and complete the task yourself. The `subagent` and `swarm` tools are disabled while Sole Agent is selected.",
-    "If the work would clearly benefit from parallel subagents or isolated worktrees, tell the user they can switch to Swarm in the composer agent dropdown.",
+    "Delegation is never forced; if the work would clearly benefit from parallel research, isolated worktrees or independent review, tell the user they can switch to Swarm in the composer agent dropdown.",
   ].join("\n");
+}
+
+function syncRuntimeDelegation(): void {
+  setRuntimeDelegation(BRIDGE_AVAILABLE ? (swarmModeActive ? "swarm" : "sole") : "unavailable");
 }
 
 function groupProgressText(group: SwarmGroupSnapshot): string {
@@ -357,6 +379,7 @@ function cancelledResult(mode: string) {
 }
 
 export default function swarmExtension(pi: ExtensionAPI) {
+  syncRuntimeDelegation();
   const isAbortError = (error: unknown): boolean =>
     Boolean(
       (error && typeof error === "object" && ((error as any).name === "AbortError" || (error as any).code === "ABORT_ERR")) ||
@@ -369,6 +392,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       return;
     }
     swarmModeActive = active;
+    syncRuntimeDelegation();
     try {
       pi.appendEntry(STATE_TYPE, { active });
     } catch {
@@ -377,7 +401,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     updateStatus(ctx);
     ctx.ui.notify(
       active
-        ? "swarm · Swarm on — delegate independent work to subagents (use /swarm status to inspect, /swarm off to return to Sole Agent)."
+        ? "swarm · Swarm on — delegation is recommended, not mandatory: delegate parallel, fresh-context or isolated work when it helps (use /swarm status to inspect, /swarm off to return to Sole Agent)."
         : "swarm · Sole Agent on — delegation disabled; the agent works alone. Switch to Swarm in the composer agent dropdown to delegate.",
       "info",
     );
@@ -397,11 +421,14 @@ export default function swarmExtension(pi: ExtensionAPI) {
     const options = event?.systemPromptOptions;
     if (!options) return;
     options.sections = options.sections ?? {};
+    syncRuntimeDelegation();
     if (!BRIDGE_AVAILABLE) {
       delete options.sections["swarm_mode"];
+      applyRuntimeStateToPromptOptions(options);
       return;
     }
     options.sections["swarm_mode"] = swarmModeActive ? swarmModeSection() : soleAgentSection();
+    applyRuntimeStateToPromptOptions(options);
   });
 
   pi.on("tool_call", (event: any) => {
@@ -567,14 +594,16 @@ export default function swarmExtension(pi: ExtensionAPI) {
     label: "Subagent",
     description: [
       "Delegate one focused, self-contained task to an isolated Pi subagent.",
+      "Delegation is recommended, not mandatory: use it when a fresh context window or independent workstream clearly helps; skip trivial or tightly coupled work.",
       "The subagent runs in its own Pi session with its own tools; coder/tester roles default to an isolated git worktree (changes are not applied to the workspace; only the changed-file list is returned).",
       "Use readonly roles (researcher/reviewer) for investigation and review; use coder for scoped implementation in a worktree.",
     ].join(" "),
-    promptSnippet: "Delegate a focused task to an isolated subagent (role, model, thinking, isolation)",
+    promptSnippet: "Delegate a focused task to an isolated subagent (recommended, not forced)",
     promptGuidelines: [
-      "Use subagent for a single independent investigation, review, or scoped implementation task that benefits from a fresh context window.",
-      "Give the subagent a complete, self-contained task: goal, relevant paths, constraints and expected output.",
-      "Use readonly roles (researcher/reviewer) when no files should change; coder runs in an isolated worktree by default.",
+      "Delegation is recommended, not mandatory — skip it for trivial, tightly coupled or ambiguous work; do the work yourself when delegation adds no clear value.",
+      "Brief the subagent self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done.",
+      "Use readonly roles (researcher/reviewer) when no files should change; coder/tester run in an isolated worktree by default (only changed files are returned, not applied).",
+      "Ask for evidence (file:line, changed files, checks run) and verify important results yourself; a subagent summary is not proof.",
       "Nested spawning is disabled; subagents cannot spawn other subagents.",
     ],
     parameters: SubagentParams,
@@ -641,15 +670,17 @@ export default function swarmExtension(pi: ExtensionAPI) {
     label: "Swarm",
     description: [
       "Run multiple isolated subagents with a dependency DAG (dependsOn), bounded concurrency (default 4, max 8), per-task timeouts and optional token/cost budgets.",
+      "Delegation is recommended, not mandatory: use it for 2+ independent parallelizable tasks or a small DAG with real handoffs; prefer solo for trivial, tightly coupled or ambiguous work.",
       "Tasks run in parallel when ready; dependency outputs are passed as context. Failures skip dependents; cancellation cascades.",
       "Roles: researcher/reviewer (read-only), tester (bash without edit/write, worktree), coder (edit/write/bash, worktree default). Isolation: worktree/readonly/shared.",
     ].join(" "),
-    promptSnippet: "Run a DAG of isolated subagents in parallel (dependsOn, concurrency, budgets, roles/isolation)",
+    promptSnippet: "Run a DAG of isolated subagents in parallel (recommended, not forced)",
     promptGuidelines: [
-      "Use swarm when work splits into 2+ independent tasks (research, implementation slices, reviews) or a DAG with dependsOn handoffs.",
-      "Keep the DAG small and purposeful; use dependsOn only when a task truly needs another task's output.",
-      "Respect role policies: researcher/reviewer are read-only; tester/coder use an isolated worktree by default; shared isolation writes directly to the workspace and should be explicit.",
-      "Nested spawning is disabled. Budgets (budgetTokens/budgetCostUsd) cancel the run when exceeded.",
+      "Use swarm when work splits into 2+ independent parallelizable tasks (research, implementation slices, independent reviews) or a small DAG with real handoffs. Delegation is recommended, not mandatory — prefer solo when tasks are trivial, tightly coupled or need shared implicit context.",
+      "Keep the DAG small and purposeful (2–4 tasks typical, max 8); dependsOn only when a task truly needs another task's output; parallelize independent tasks and pass compact outputs.",
+      "Brief every task self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done so parallel agents do not make conflicting assumptions.",
+      "Respect role policies: researcher/reviewer read-only; tester/coder isolated worktree by default (changes returned as changed files, not applied); shared writes to the workspace and must be explicit.",
+      "Verify results yourself (diffs, tests, file:line evidence) — summaries are not proof. Nested spawning is disabled; budgets cancel the run when exceeded.",
     ],
     parameters: SwarmParams,
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
