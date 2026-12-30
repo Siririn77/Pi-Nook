@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   AppInfo,
+  CompactionSettingsResult,
   ExtensionDialog,
   GitInfo,
   MemoryFileInfo,
@@ -8,6 +9,7 @@ import type {
   ModelInfo,
   PlanState,
   Prefs,
+  PromptAttachment,
   QueueState,
   RpcCommandItem,
   RpcRecord,
@@ -29,6 +31,7 @@ import {
   uiMessageFromRaw,
 } from "../lib/messages";
 import { estimateMessageTokens } from "../lib/context";
+import { formatPromptWithAttachments } from "../lib/attachments";
 
 type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm";
 
@@ -175,6 +178,7 @@ function extractToolResultState(messages: UIMessage[], previousPlan: PlanState, 
 export interface QueuedPrompt {
   text: string;
   images?: { type: "image"; data: string; mimeType: string }[];
+  files?: PromptAttachment[];
 }
 
 export interface AppState {
@@ -208,6 +212,10 @@ export interface AppState {
   availableThinking: string[];
   commands: RpcCommandItem[];
   stats: SessionStats | null;
+  autoCompactionEnabled: boolean;
+  compactionSettings: CompactionSettingsResult | null;
+  compactionLoading: boolean;
+  compactionSaving: boolean;
   statuses: Record<string, string>;
   toasts: ToastItem[];
   dialogs: ExtensionDialog[];
@@ -230,7 +238,7 @@ export interface AppState {
   openSession: (session: Partial<SessionInfo> & { path?: string | null; cwd: string }) => Promise<void>;
   newChat: (cwd?: string) => Promise<void>;
   chooseWorkspace: () => Promise<void>;
-  sendPrompt: (text: string, images?: { type: "image"; data: string; mimeType: string }[]) => Promise<boolean>;
+  sendPrompt: (text: string, images?: { type: "image"; data: string; mimeType: string }[], files?: PromptAttachment[]) => Promise<boolean>;
   stopAgent: () => Promise<void>;
   setQueueMode: (mode: "steer" | "followUp") => void;
   setModel: (provider: string, modelId: string) => Promise<void>;
@@ -244,6 +252,10 @@ export interface AppState {
   compactSession: () => Promise<void>;
   flushQueuedPrompts: () => Promise<void>;
   refreshStats: () => Promise<void>;
+  loadCompactionSettings: (silent?: boolean) => Promise<CompactionSettingsResult | null>;
+  setAutoCompaction: (enabled: boolean) => Promise<void>;
+  updateCompactionSettings: (input: { limit?: number; keepRecentTokens?: number; reset?: boolean }) => Promise<boolean>;
+  flushContextReload: () => Promise<void>;
   respondDialog: (dialog: ExtensionDialog, payload: Record<string, unknown>) => Promise<void>;
   pushToast: (message: string, type?: ToastItem["type"]) => void;
   dismissToast: (id: string) => void;
@@ -286,6 +298,7 @@ function compactionBlocked(get: () => AppState): boolean {
 }
 
 let compactionRunSeq = 0;
+let pendingContextReload = false;
 
 export const useApp = create<AppState>((set, get) => ({
   booted: false,
@@ -318,6 +331,10 @@ export const useApp = create<AppState>((set, get) => ({
   availableThinking: ["off"],
   commands: [],
   stats: null,
+  autoCompactionEnabled: true,
+  compactionSettings: null,
+  compactionLoading: false,
+  compactionSaving: false,
   statuses: {},
   toasts: [],
   dialogs: [],
@@ -479,20 +496,21 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  sendPrompt: async (text, images) => {
+  sendPrompt: async (text, images, files) => {
     const trimmed = text.trim();
-    if (!trimmed && !(images && images.length > 0)) return false;
+    const fileList = files && files.length > 0 ? files : undefined;
+    if (!trimmed && !(images && images.length > 0) && !fileList) return false;
     if (get().rpcStatus !== "ready") {
       get().pushToast("Pi is not ready yet", "warning");
       return false;
     }
     if (get().compacting) {
-      set((state) => ({ queuedPrompts: [...state.queuedPrompts, { text: trimmed, images }] }));
+      set((state) => ({ queuedPrompts: [...state.queuedPrompts, { text: trimmed, images, files: fileList }] }));
       return true;
     }
     set({ composerBusySending: true });
     try {
-      const command: Record<string, any> = { type: "prompt", message: trimmed };
+      const command: Record<string, any> = { type: "prompt", message: formatPromptWithAttachments(trimmed, fileList) };
       if (images?.length) command.images = images;
       if (get().busy) command.streamingBehavior = get().queueMode;
       const result = await rpcCommand<{ disposition?: string }>(command);
@@ -505,7 +523,7 @@ export const useApp = create<AppState>((set, get) => ({
       if (/compaction is in progress/i.test(message)) {
         set((state) => ({
           compacting: true,
-          queuedPrompts: [...state.queuedPrompts, { text: trimmed, images }],
+          queuedPrompts: [...state.queuedPrompts, { text: trimmed, images, files: fileList }],
         }));
         return true;
       }
@@ -546,7 +564,9 @@ export const useApp = create<AppState>((set, get) => ({
       set({
         ...(state?.thinkingLevel ? { thinkingLevel: state.thinkingLevel } : {}),
         ...(levels?.levels ? { availableThinking: levels.levels } : {}),
+        ...(typeof state?.autoCompactionEnabled === "boolean" ? { autoCompactionEnabled: state.autoCompactionEnabled } : {}),
       });
+      void get().loadCompactionSettings(true);
       void get().refreshStats();
       get().pushToast(`Model: ${model?.provider ? `${model.provider}/` : ""}${model?.id || modelId}`, "info");
     } catch (error) {
@@ -702,7 +722,7 @@ export const useApp = create<AppState>((set, get) => ({
         return;
       }
       const item = pending[index];
-      const ok = await get().sendPrompt(item.text, item.images);
+      const ok = await get().sendPrompt(item.text, item.images, item.files);
       if (!ok) {
         if (get().compacting) {
           set((state) => ({ queuedPrompts: [...pending.slice(index), ...state.queuedPrompts] }));
@@ -721,6 +741,122 @@ export const useApp = create<AppState>((set, get) => ({
       set({ stats: attachContextFallback(stats, get().messages, get().model) });
     } catch {
       // stats are optional
+    }
+  },
+
+  loadCompactionSettings: async (silent = false) => {
+    const model = get().model;
+    if (!model?.provider || !model?.id) {
+      set({ compactionSettings: null, compactionLoading: false });
+      return null;
+    }
+    set({ compactionLoading: true });
+    try {
+      const result = await window.piDesktop.settings.compaction.get({
+        provider: model.provider,
+        modelId: model.id,
+        contextWindow: Number(model.contextWindow) || 0,
+      });
+      set({
+        compactionSettings: result,
+        autoCompactionEnabled: result.enabled,
+        compactionLoading: false,
+      });
+      return result;
+    } catch (error) {
+      set({ compactionLoading: false });
+      if (!silent) {
+        const message = error instanceof Error ? error.message : String(error);
+        get().pushToast(`Compaction settings failed: ${message}`, "error");
+      }
+      return null;
+    }
+  },
+
+  setAutoCompaction: async (enabled) => {
+    if (get().rpcStatus !== "ready") return;
+    const previous = get().autoCompactionEnabled;
+    set((state) => ({
+      autoCompactionEnabled: enabled,
+      compactionSettings: state.compactionSettings
+        ? {
+            ...state.compactionSettings,
+            enabled,
+            globals: { ...state.compactionSettings.globals, enabled },
+          }
+        : null,
+    }));
+    try {
+      await rpcCommand({ type: "set_auto_compaction", enabled });
+      const loaded = await get().loadCompactionSettings(true);
+      if (!loaded) set({ autoCompactionEnabled: enabled });
+    } catch (error) {
+      set({ autoCompactionEnabled: previous });
+      void get().loadCompactionSettings(true);
+      get().pushToast(`Auto-compaction update failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  updateCompactionSettings: async (input) => {
+    const model = get().model;
+    if (!model?.provider || !model?.id) {
+      get().pushToast("No active model — compaction settings are unavailable", "warning");
+      return false;
+    }
+    if (get().compactionSaving) return false;
+    if (!get().compactionSettings) {
+      const loaded = await get().loadCompactionSettings(true);
+      if (!loaded) return false;
+    }
+    const reset = Boolean(input.reset);
+    const previous = get().compactionSettings;
+    set({ compactionSaving: true });
+    try {
+      const result = await window.piDesktop.settings.compaction.set({
+        provider: model.provider,
+        modelId: model.id,
+        contextWindow: Number(model.contextWindow) || 0,
+        ...(reset ? { reset: true } : { limit: input.limit, keepRecentTokens: input.keepRecentTokens }),
+      });
+      set({
+        compactionSettings: result,
+        autoCompactionEnabled: result.enabled,
+        compactionSaving: false,
+      });
+      get().pushToast(reset ? "Reset compaction override for this model" : "Compaction settings saved for this model", "info");
+      await get().flushContextReload();
+      return true;
+    } catch (error) {
+      set({ compactionSaving: false, compactionSettings: previous });
+      get().pushToast(error instanceof Error ? error.message : String(error), "error");
+      return false;
+    }
+  },
+
+  flushContextReload: async () => {
+    const state = get();
+    if (state.rpcStatus !== "ready") {
+      pendingContextReload = true;
+      return;
+    }
+    if (state.busy || state.compacting) {
+      pendingContextReload = true;
+      return;
+    }
+    const hasCommand = state.commands.some((cmd) => cmd.name === "nook-context-reload");
+    if (!hasCommand) {
+      pendingContextReload = false;
+      state.pushToast("Context settings saved — restart or reload Pi to apply", "info");
+      return;
+    }
+    pendingContextReload = false;
+    try {
+      await rpcCommand({ type: "prompt", message: "/nook-context-reload" });
+    } catch (error) {
+      get().pushToast(
+        `Context settings saved, but reload failed: ${error instanceof Error ? error.message : String(error)}`,
+        "warning",
+      );
     }
   },
 
@@ -1212,6 +1348,7 @@ export const useApp = create<AppState>((set, get) => ({
       case "agent_settled": {
         const messages = state.messages.map((m) => (m.role === "assistant" && m.streaming ? { ...m, streaming: false } : m));
         set({ busy: false, messages, queues: { steering: [], followUp: [] } });
+        if (pendingContextReload) void get().flushContextReload();
         void get().refreshStats();
         void get().refreshSessions();
         void get().refreshGitQuick(true);
@@ -1276,6 +1413,7 @@ export const useApp = create<AppState>((set, get) => ({
       }
       case "compaction_end": {
         set({ compacting: false });
+        if (pendingContextReload) void get().flushContextReload();
         if (record.aborted) get().pushToast("Compaction aborted", "warning");
         else if (record.errorMessage) get().pushToast(compactionErrorText(String(record.errorMessage)), "error");
         else get().pushToast("Context compacted", "info");
@@ -1673,9 +1811,17 @@ async function hydrateFromRpc(
     todoItems: fromMessages.todo,
     swarmModeActive: branchSwarmActive,
     busy: Boolean(stateData?.isStreaming),
+    autoCompactionEnabled:
+      typeof stateData?.autoCompactionEnabled === "boolean" ? stateData.autoCompactionEnabled : get().autoCompactionEnabled,
     rpcStatus: "ready",
     rpcError: null,
   });
+  if (model?.provider && model?.id) {
+    void get().loadCompactionSettings(true);
+  }
+  if (pendingContextReload && !get().busy && !get().compacting) {
+    void get().flushContextReload();
+  }
   if (activePath) {
     void window.piDesktop.rpc.rekey(activePath).catch(() => undefined);
   }

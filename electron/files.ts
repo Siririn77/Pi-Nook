@@ -1,0 +1,364 @@
+import { existsSync, mkdirSync, openSync, closeSync, readSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
+
+export const MAX_TEXT_CHARS = 200_000;
+export const MAX_TEXT_BYTES = 512 * 1024;
+export const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+export const MAX_STAGE_BYTES = 25 * 1024 * 1024;
+const MAX_LIST_FILES = 5000;
+const MAX_LIST_DEPTH = 8;
+const LIST_CACHE_MS = 2500;
+const STAGE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const IGNORE_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "dist-electron",
+  "vendor",
+  "release",
+  ".next",
+  "coverage",
+  ".cache",
+  ".venv",
+  "venv",
+  "target",
+  "__pycache__",
+  ".turbo",
+  ".parcel-cache",
+]);
+
+const TEXT_EXTENSIONS = new Set([
+  ".txt", ".md", ".markdown", ".mdx", ".rst", ".adoc", ".csv", ".tsv", ".log", ".ini", ".cfg", ".conf", ".env",
+  ".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml", ".xml", ".html", ".htm", ".css", ".scss", ".sass", ".less",
+  ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro",
+  ".py", ".pyi", ".rb", ".php", ".go", ".rs", ".java", ".kt", ".kts", ".scala", ".groovy", ".swift", ".m", ".mm",
+  ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".cs", ".fs", ".fsx", ".vb", ".lua", ".pl", ".pm", ".r", ".jl",
+  ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".sql", ".graphql", ".gql", ".proto", ".dockerfile",
+  ".gitignore", ".gitattributes", ".editorconfig", ".npmrc", ".prettierrc", ".eslintrc", ".babelrc", ".lock",
+  ".svg", ".gitmodules", ".tex", ".bib", ".org", ".nix", ".tf", ".hcl", ".ex", ".exs", ".erl", ".hrl",
+  ".clj", ".cljs", ".edn", ".elm", ".dart", ".zig", ".nim", ".v", ".sol",
+]);
+
+const BINARY_EXTENSIONS = new Set([
+  ".pdf", ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".jar", ".war", ".class", ".wasm", ".o",
+  ".a", ".so", ".dylib", ".dll", ".exe", ".msi", ".dmg", ".iso", ".img", ".bin", ".dat", ".db", ".sqlite", ".sqlite3",
+  ".mp3", ".wav", ".flac", ".ogg", ".oga", ".m4a", ".aac", ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm",
+  ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".rtf", ".epub",
+  ".ttf", ".otf", ".woff", ".woff2", ".eot", ".ico", ".icns",
+]);
+
+const IMAGE_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp",
+};
+
+const MIME_BY_EXT: Record<string, string> = {
+  ...IMAGE_MIME,
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".markdown": "text/markdown",
+  ".json": "application/json",
+  ".jsonc": "application/json",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".cjs": "text/javascript",
+  ".jsx": "text/javascript",
+  ".ts": "text/typescript",
+  ".tsx": "text/typescript",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".css": "text/css",
+  ".scss": "text/x-scss",
+  ".xml": "application/xml",
+  ".yaml": "application/yaml",
+  ".yml": "application/yaml",
+  ".toml": "application/toml",
+  ".py": "text/x-python",
+  ".sh": "text/x-shellscript",
+  ".bash": "text/x-shellscript",
+  ".zsh": "text/x-shellscript",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".wasm": "application/wasm",
+};
+
+export interface WorkspaceFileList {
+  files: string[];
+  truncated: boolean;
+}
+
+export interface WorkspaceFileReadResult {
+  path: string;
+  relativePath: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  kind: "image" | "text" | "binary";
+  text?: string;
+  data?: string;
+  preview?: string;
+  truncated?: boolean;
+}
+
+export interface StagedAttachment {
+  path: string;
+  name: string;
+  size: number;
+  mimeType: string;
+}
+
+const listCache = new Map<string, { at: number; result: WorkspaceFileList }>();
+
+export function mimeForName(name: string, fallback = "application/octet-stream"): string {
+  const ext = path.extname(name).toLowerCase();
+  return MIME_BY_EXT[ext] || fallback;
+}
+
+function isImageExtension(ext: string): boolean {
+  return ext in IMAGE_MIME;
+}
+
+function isTextExtension(ext: string): boolean {
+  if (TEXT_EXTENSIONS.has(ext)) return true;
+  const base = path.basename(ext);
+  return base.length > 0 && TEXT_EXTENSIONS.has(base);
+}
+
+function isBinaryExtension(ext: string): boolean {
+  return BINARY_EXTENSIONS.has(ext);
+}
+
+function assertDirectory(dir: string): string {
+  const resolved = path.resolve(String(dir || ""));
+  if (!resolved || !existsSync(resolved) || !statSync(resolved).isDirectory()) {
+    throw new Error("Workspace directory not found");
+  }
+  return resolved;
+}
+
+function resolveInsideWorkspace(rootReal: string, relPath: string): string {
+  const raw = String(relPath || "").trim();
+  if (!raw) throw new Error("File path is required");
+  if (raw.includes("\0")) throw new Error("Invalid file path");
+  if (path.isAbsolute(raw)) throw new Error("Only workspace-relative paths are allowed");
+  const candidate = path.resolve(rootReal, raw);
+  if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${path.sep}`)) {
+    throw new Error("File is outside the workspace");
+  }
+  if (!existsSync(candidate)) throw new Error("File not found");
+  let real: string;
+  try {
+    real = realpathSync(candidate);
+  } catch {
+    throw new Error("File not found");
+  }
+  if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) {
+    throw new Error("File is outside the workspace");
+  }
+  return real;
+}
+
+function hasBinaryPrefix(file: string): boolean {
+  let fd = -1;
+  try {
+    fd = openSync(file, "r");
+    const buffer = Buffer.allocUnsafe(8192);
+    const bytes = readSync(fd, buffer, 0, buffer.length, 0);
+    for (let index = 0; index < bytes; index++) {
+      if (buffer[index] === 0) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function readTextHead(file: string, size: number): { text: string; truncated: boolean } {
+  let fd = -1;
+  try {
+    fd = openSync(file, "r");
+    const limit = Math.min(size, MAX_TEXT_BYTES);
+    const buffer = Buffer.allocUnsafe(limit);
+    const bytes = readSync(fd, buffer, 0, limit, 0);
+    let text = buffer.subarray(0, bytes).toString("utf8");
+    if (text.length > MAX_TEXT_CHARS) {
+      text = text.slice(0, MAX_TEXT_CHARS);
+      return { text, truncated: true };
+    }
+    return { text, truncated: size > bytes };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export function listWorkspaceFiles(cwd: string): WorkspaceFileList {
+  const root = assertDirectory(cwd);
+  const cached = listCache.get(root);
+  if (cached && Date.now() - cached.at < LIST_CACHE_MS) return cached.result;
+  const files: string[] = [];
+  let truncated = false;
+  const walk = (dir: string, relativeDir: string, depth: number) => {
+    if (depth > MAX_LIST_DEPTH || truncated) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (files.length >= MAX_LIST_FILES) {
+        truncated = true;
+        return;
+      }
+      const name = entry.name;
+      const relative = relativeDir ? `${relativeDir}/${name}` : name;
+      if (entry.isDirectory()) {
+        if (IGNORE_DIRS.has(name)) continue;
+        walk(path.join(dir, name), relative, depth + 1);
+        continue;
+      }
+      if (entry.isFile()) {
+        files.push(relative);
+      }
+    }
+  };
+  walk(root, "", 0);
+  const result = { files, truncated };
+  listCache.set(root, { at: Date.now(), result });
+  return result;
+}
+
+export function readWorkspaceFile(cwd: string, relPath: string): WorkspaceFileReadResult {
+  const root = assertDirectory(cwd);
+  const rootReal = realpathSync(root);
+  const file = resolveInsideWorkspace(rootReal, relPath);
+  const st = statSync(file);
+  if (!st.isFile()) throw new Error("Not a file");
+  const relativePath = path.relative(rootReal, file).split(path.sep).join("/");
+  const name = path.basename(file);
+  const ext = path.extname(name).toLowerCase();
+  const size = st.size;
+  const mimeType = mimeForName(name);
+
+  if (isImageExtension(ext)) {
+    if (size > MAX_IMAGE_BYTES) throw new Error(`Image is too large (max ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB)`);
+    const data = readFileSafe(file).toString("base64");
+    return {
+      path: file,
+      relativePath,
+      name,
+      size,
+      mimeType,
+      kind: "image",
+      data,
+      preview: `data:${mimeType};base64,${data}`,
+    };
+  }
+
+  const binary = isBinaryExtension(ext) || (!isTextExtension(ext) && hasBinaryPrefix(file));
+  if (binary) {
+    return { path: file, relativePath, name, size, mimeType, kind: "binary" };
+  }
+  if (size > MAX_STAGE_BYTES) {
+    // Still return a path note; do not load a huge file into the prompt.
+    return { path: file, relativePath, name, size, mimeType, kind: "binary" };
+  }
+  const { text, truncated } = readTextHead(file, size);
+  return { path: file, relativePath, name, size, mimeType, kind: "text", text, truncated };
+}
+
+function readFileSafe(file: string): Buffer {
+  let fd = -1;
+  try {
+    fd = openSync(file, "r");
+    const size = statSync(file).size;
+    const buffer = Buffer.allocUnsafe(size);
+    const bytes = readSync(fd, buffer, 0, size, 0);
+    return buffer.subarray(0, bytes);
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function cleanupStaged(dir: string): void {
+  try {
+    const now = Date.now();
+    for (const name of readdirSync(dir)) {
+      const file = path.join(dir, name);
+      try {
+        const st = statSync(file);
+        if (st.isFile() && now - st.mtimeMs > STAGE_MAX_AGE_MS) unlinkSync(file);
+      } catch {
+        // ignore individual cleanup failures
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function stageAttachment(
+  agentDir: string,
+  payload: { name?: string; mimeType?: string; dataBase64?: string },
+): StagedAttachment {
+  const rawName = String(payload?.name || "attachment");
+  const safeName = rawName
+    .replace(/\\/g, "/")
+    .split("/")
+    .pop()
+    ?.replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 120) || "attachment";
+  const mimeType = String(payload?.mimeType || mimeForName(safeName));
+  const base64 = String(payload?.dataBase64 || "");
+  if (!base64) throw new Error("File content is required");
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(base64, "base64");
+  } catch {
+    throw new Error("Invalid file content");
+  }
+  if (!buffer.length) throw new Error("File is empty");
+  if (buffer.length > MAX_STAGE_BYTES) {
+    throw new Error(`File is too large (max ${Math.round(MAX_STAGE_BYTES / 1024 / 1024)} MB)`);
+  }
+  const dir = path.join(path.resolve(agentDir), "attachments");
+  mkdirSync(dir, { recursive: true });
+  cleanupStaged(dir);
+  const unique = `${Date.now()}-${randomBytes(4).toString("hex")}-${safeName}`;
+  const target = path.join(dir, unique);
+  const tmp = `${target}.tmp-${process.pid}`;
+  writeFileSync(tmp, buffer, { mode: 0o600 });
+  renameSync(tmp, target);
+  return { path: target, name: rawName, size: buffer.length, mimeType };
+}

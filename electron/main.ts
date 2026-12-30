@@ -22,6 +22,8 @@ import { ensurePiNookAgentDir, importSessionsFromPi, legacyPiAgentDir, legacyPiS
 import { getGitCommit, getGitFileDiff, getGitInfo, getGitQuick } from "./git.ts";
 import { SwarmRuntime } from "./swarm.ts";
 import { TerminalManager } from "./terminal.ts";
+import { listWorkspaceFiles, readWorkspaceFile, stageAttachment } from "./files.ts";
+import { applyCompactionSettings, getCompactionSettings } from "./compaction.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -477,6 +479,38 @@ function registerIpc(): void {
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];
   });
+
+  ipcMain.handle("files:list", (_event, payload: { cwd?: string }) => listWorkspaceFiles(String(payload?.cwd || "")));
+  ipcMain.handle("files:read", (_event, payload: { cwd?: string; path?: string }) =>
+    readWorkspaceFile(String(payload?.cwd || ""), String(payload?.path || "")),
+  );
+  ipcMain.handle(
+    "files:stage",
+    (_event, payload: { name?: string; mimeType?: string; dataBase64?: string }) =>
+      stageAttachment(getAgentDir(), {
+        name: typeof payload?.name === "string" ? payload.name : undefined,
+        mimeType: typeof payload?.mimeType === "string" ? payload.mimeType : undefined,
+        dataBase64: typeof payload?.dataBase64 === "string" ? payload.dataBase64 : undefined,
+      }),
+  );
+
+  ipcMain.handle("settings:compaction:get", (_event, payload: { provider?: string; modelId?: string; contextWindow?: number }) =>
+    getCompactionSettings(getAgentDir(), payload || {}),
+  );
+  ipcMain.handle(
+    "settings:compaction:set",
+    (
+      _event,
+      payload: {
+        provider?: string;
+        modelId?: string;
+        contextWindow?: number;
+        limit?: number;
+        keepRecentTokens?: number;
+        reset?: boolean;
+      },
+    ) => applyCompactionSettings(getAgentDir(), payload || {}),
+  );
 
   ipcMain.handle("memory:list", () => listMemory(getAgentDir()));
   ipcMain.handle("memory:read", (_event, name: string) => readMemory(getAgentDir(), String(name)));

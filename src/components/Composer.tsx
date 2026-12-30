@@ -6,52 +6,59 @@ import {
   IconChevronDown,
   IconCommand,
   IconCpu,
+  IconFile,
+  IconFileText,
   IconFolder,
   IconGitBranch,
   IconListCheck,
   IconMap,
   IconEye,
-  IconPhoto,
+  IconPaperclip,
   IconPlayerStop,
   IconRotateClockwise,
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import { basenameOf } from "../lib/format";
+import type { PromptAttachment, PromptImageAttachment } from "../types";
+import { basenameOf, formatBytes } from "../lib/format";
+import {
+  MAX_ATTACHMENTS,
+  MAX_TEXT_TOTAL_CHARS,
+  attachmentFromWorkspaceRead,
+  extractMentionTokens,
+  filterWorkspaceFiles,
+  findMentionContext,
+  formatMentionText,
+  readBrowserFileAsAttachment,
+  type MentionContext,
+} from "../lib/attachments";
 import { ContextRing } from "./ContextRing";
 import { MoreMenu } from "./MoreMenu";
+import { NookCompanion } from "./NookCompanion";
 import { Spinner } from "./Spinner";
 
-interface Attachment {
-  id: string;
-  data: string;
-  mimeType: string;
-  preview: string;
-  name: string;
+type ComposerAttachment = PromptImageAttachment | PromptAttachment;
+
+function clampTextBudget(files: PromptAttachment[]): PromptAttachment[] {
+  let remaining = MAX_TEXT_TOTAL_CHARS;
+  return files.map((file) => {
+    if (file.kind !== "text") return file;
+    const text = file.text || "";
+    if (remaining <= 0) return { ...file, text: "", truncated: true };
+    if (text.length > remaining) {
+      const slice = text.slice(0, remaining);
+      remaining = 0;
+      return { ...file, text: slice, truncated: true };
+    }
+    remaining -= text.length;
+    return file;
+  });
 }
 
-let attachCounter = 1;
-
-async function fileToAttachment(file: File): Promise<Attachment | null> {
-  if (!file.type.startsWith("image/")) return null;
-  if (file.size > 12 * 1024 * 1024) return null;
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-  const comma = dataUrl.indexOf(",");
-  const meta = dataUrl.slice(0, comma);
-  const mimeType = /data:([^;]+);/.exec(meta)?.[1] || file.type || "image/png";
-  const data = dataUrl.slice(comma + 1);
-  return {
-    id: `att-${attachCounter++}`,
-    data,
-    mimeType,
-    preview: dataUrl,
-    name: file.name || "pasted-image",
-  };
+function queuedLabel(item: { text: string; files?: PromptAttachment[] }): string {
+  if (item.text) return item.text;
+  if (item.files && item.files.length > 0) return item.files.map((file) => file.name).join(", ");
+  return "Image attachment";
 }
 
 export function Composer() {
@@ -80,18 +87,26 @@ export function Composer() {
   const compactSession = useApp((s) => s.compactSession);
 
   const [text, setText] = useState("");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [mention, setMention] = useState<MentionContext | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previousSessionRef = useRef<string | null>(activeSessionPath);
   const patchSeqRef = useRef(0);
+  const sendingRef = useRef(false);
+  const filesCacheRef = useRef<{ cwd: string; at: number; files: string[] }>({ cwd: "", at: 0, files: [] });
+  const listEpochRef = useRef(0);
 
   useEffect(() => {
     if (composerPatch && composerPatch.seq !== patchSeqRef.current) {
       patchSeqRef.current = composerPatch.seq;
       setText(composerPatch.text);
+      setMention(null);
       requestAnimationFrame(() => {
         const el = textareaRef.current;
         if (el) {
@@ -107,8 +122,17 @@ export function Composer() {
       previousSessionRef.current = activeSessionPath;
       setText("");
       setAttachments([]);
+      setMention(null);
+      setMentionIndex(0);
     }
   }, [activeSessionPath]);
+
+  useEffect(() => {
+    filesCacheRef.current = { cwd: "", at: 0, files: [] };
+    setWorkspaceFiles([]);
+    setMention(null);
+    setMentionIndex(0);
+  }, [cwd]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -116,6 +140,40 @@ export function Composer() {
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [text]);
+
+  const mentionActive = mention !== null;
+
+  useEffect(() => {
+    if (!mentionActive || !cwd) return;
+    const cache = filesCacheRef.current;
+    if (cache.cwd === cwd && Date.now() - cache.at < 5000) {
+      setWorkspaceFiles(cache.files);
+      setFilesLoading(false);
+      return;
+    }
+    const epoch = ++listEpochRef.current;
+    setFilesLoading(true);
+    window.piDesktop.files
+      .list(cwd)
+      .then((result) => {
+        if (epoch !== listEpochRef.current) return;
+        const files = Array.isArray(result?.files) ? result.files : [];
+        filesCacheRef.current = { cwd, at: Date.now(), files };
+        setWorkspaceFiles(files);
+      })
+      .catch(() => {
+        if (epoch !== listEpochRef.current) return;
+        filesCacheRef.current = { cwd, at: Date.now(), files: [] };
+        setWorkspaceFiles([]);
+      })
+      .finally(() => {
+        if (epoch === listEpochRef.current) setFilesLoading(false);
+      });
+  }, [mentionActive, cwd]);
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mention?.start, mention?.query]);
 
   const slashQuery = useMemo(() => {
     if (!text.startsWith("/")) return null;
@@ -129,6 +187,13 @@ export function Composer() {
     return commands.filter((cmd) => cmd.name.toLowerCase().includes(slashQuery)).slice(0, 8);
   }, [commands, slashQuery]);
 
+  const mentionMatches = useMemo(() => {
+    if (!mention) return [];
+    return filterWorkspaceFiles(workspaceFiles, mention.query, 12);
+  }, [mention, workspaceFiles]);
+
+  const activeMentionIndex = mentionMatches.length > 0 ? Math.min(mentionIndex, mentionMatches.length - 1) : 0;
+
   const todoDone = todoItems.filter((item) => item.status === "done").length;
   const workspaceName = basenameOf(cwd);
   const gitBranch = gitInfo?.isRepo ? (gitInfo.detached ? "HEAD" : gitInfo.branch) : "Git";
@@ -137,29 +202,119 @@ export function Composer() {
     ? `Git · ${gitBranch}${gitDirty ? ` · ${gitInfo.changedCount} changed file${gitInfo.changedCount === 1 ? "" : "s"}` : " · working tree clean"}`
     : "Open git repository";
 
+  const syncMention = (value: string, caret: number) => {
+    const next = findMentionContext(value, caret);
+    setMention(next);
+    if (!next) setMentionIndex(0);
+  };
+
   const addFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
-    const next: Attachment[] = [];
-    for (const file of list) {
-      const att = await fileToAttachment(file);
-      if (att) next.push(att);
+    if (list.length === 0) return;
+    const available = MAX_ATTACHMENTS - attachments.length;
+    if (available <= 0) {
+      useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+      return;
     }
-    if (next.length) {
-      setAttachments((prev) => [...prev, ...next].slice(0, 6));
-    } else if (list.length) {
-      useApp.getState().pushToast("Only images can be attached", "warning");
+    const next: ComposerAttachment[] = [];
+    const errors: string[] = [];
+    for (const file of list) {
+      if (next.length >= available) {
+        useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+        break;
+      }
+      const result = await readBrowserFileAsAttachment(file);
+      if (result.error) {
+        errors.push(result.error);
+        continue;
+      }
+      if (result.image) next.push(result.image);
+      else if (result.file) next.push(result.file);
+    }
+    for (const error of errors.slice(0, 3)) useApp.getState().pushToast(error, "error");
+    if (errors.length > 3) useApp.getState().pushToast(`${errors.length - 3} more file(s) could not be attached`, "warning");
+    if (next.length > 0) {
+      setAttachments((prev) => {
+        const combined = [...prev, ...next].slice(0, MAX_ATTACHMENTS);
+        const filesOnly = combined.filter((item): item is PromptAttachment => item.kind !== "image");
+        const budgeted = clampTextBudget(filesOnly);
+        let fileIndex = 0;
+        return combined.map((item) => (item.kind === "image" ? item : budgeted[fileIndex++]));
+      });
     }
   };
 
+  const chooseMention = (filePath: string) => {
+    if (!mention) return;
+    const insert = `${formatMentionText(filePath)} `;
+    const next = `${text.slice(0, mention.start)}${insert}${text.slice(mention.end)}`;
+    setText(next);
+    setMention(null);
+    setMentionIndex(0);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.length, next.length);
+    });
+  };
+
   const handleSend = async () => {
-    if (composerBusySending || rpcStatus !== "ready") return;
+    if (composerBusySending || rpcStatus !== "ready" || sendingRef.current) return;
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
-    const images = attachments.map((att) => ({ type: "image" as const, data: att.data, mimeType: att.mimeType }));
-    const ok = await sendPrompt(trimmed, images);
-    if (ok) {
-      setText("");
-      setAttachments([]);
+    sendingRef.current = true;
+    try {
+      const images: { type: "image"; data: string; mimeType: string }[] = [];
+      const files: PromptAttachment[] = [];
+      let total = 0;
+      for (const att of attachments) {
+        if (att.kind === "image") {
+          images.push({ type: "image", data: att.data, mimeType: att.mimeType });
+        } else {
+          files.push(att);
+        }
+        total++;
+      }
+
+      const tokens = extractMentionTokens(trimmed);
+      for (const token of tokens) {
+        if (total >= MAX_ATTACHMENTS) {
+          useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments — @${token} skipped`, "warning");
+          break;
+        }
+        const already =
+          files.some((file) => file.relativePath === token || file.path === token || file.name === token) ||
+          attachments.some((att) => att.kind === "image" && att.name === token);
+        if (already) continue;
+        try {
+          const result = await window.piDesktop.files.read({ cwd, path: token });
+          const resolved = attachmentFromWorkspaceRead(result);
+          if (resolved.image) {
+            images.push({ type: "image", data: resolved.image.data, mimeType: resolved.image.mimeType });
+            total++;
+          } else if (resolved.file) {
+            files.push(resolved.file);
+            total++;
+          } else if (resolved.error) {
+            useApp.getState().pushToast(`@${token}: ${resolved.error}`, "warning");
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          useApp.getState().pushToast(`Could not attach @${token}: ${message}`, "warning");
+        }
+      }
+
+      const budgeted = clampTextBudget(files);
+      const ok = await sendPrompt(trimmed, images.length > 0 ? images : undefined, budgeted.length > 0 ? budgeted : undefined);
+      if (ok) {
+        setText("");
+        setAttachments([]);
+        setMention(null);
+        setMentionIndex(0);
+      }
+    } finally {
+      sendingRef.current = false;
     }
   };
 
@@ -176,14 +331,15 @@ export function Composer() {
 
   return (
     <div className="composer-wrap">
+      <NookCompanion />
       {(queuedPrompts.length > 0 || queues.steering.length > 0 || queues.followUp.length > 0) && (
         <div className="queue-bar">
           {queuedPrompts.length > 0 && (
             <div className="queue-group queue-group-queued">
               <span className="queue-label">Queued</span>
               {queuedPrompts.map((item, idx) => (
-                <span key={idx} className="queue-chip" title={item.text || "Image attachment"}>
-                  {item.text || "Image attachment"}
+                <span key={idx} className="queue-chip" title={queuedLabel(item)}>
+                  {queuedLabel(item)}
                 </span>
               ))}
             </div>
@@ -237,6 +393,7 @@ export function Composer() {
                 type="button"
                 onClick={() => {
                   setText(`/${cmd.name} `);
+                  setMention(null);
                   textareaRef.current?.focus();
                 }}
               >
@@ -247,22 +404,79 @@ export function Composer() {
           </div>
         )}
 
+        {mention && (
+          <div className="mention-popover" role="listbox" aria-label="Workspace files">
+            <div className="mention-popover-head">Workspace files</div>
+            {filesLoading && workspaceFiles.length === 0 ? (
+              <div className="mention-empty">Loading files…</div>
+            ) : mentionMatches.length === 0 ? (
+              <div className="mention-empty">No matching files</div>
+            ) : (
+              mentionMatches.map((file, idx) => {
+                const slash = file.lastIndexOf("/");
+                const base = slash >= 0 ? file.slice(slash + 1) : file;
+                const dir = slash >= 0 ? file.slice(0, slash + 1) : "";
+                return (
+                  <button
+                    key={file}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === activeMentionIndex}
+                    className={`mention-item ${idx === activeMentionIndex ? "is-active" : ""}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setMentionIndex(idx)}
+                    onClick={() => chooseMention(file)}
+                    title={file}
+                  >
+                    <IconFile size={14} />
+                    <span className="mention-item-path">
+                      {dir && <span className="mention-item-dir">{dir}</span>}
+                      <span className="mention-item-name">{base}</span>
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
+
         {attachments.length > 0 && (
           <div className="composer-attachments">
-            {attachments.map((att) => (
-              <div key={att.id} className="attachment-chip" title={att.name}>
-                <img src={att.preview} alt={att.name} />
-                <button
-                  type="button"
-                  className="attachment-remove"
-                  onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
-                  aria-label="Remove attachment"
-                  disabled={disabled}
+            {attachments.map((att) =>
+              att.kind === "image" ? (
+                <div key={att.id} className="attachment-chip" title={`${att.name} · image`}>
+                  <img src={att.preview} alt={att.name} />
+                  <button
+                    type="button"
+                    className="attachment-remove"
+                    onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
+                    aria-label="Remove attachment"
+                    disabled={disabled}
+                  >
+                    <IconX size={11} />
+                  </button>
+                </div>
+              ) : (
+                <div
+                  key={att.id}
+                  className="attachment-chip attachment-chip-file"
+                  title={`${att.name} · ${att.kind === "text" ? "text" : "file"} · ${formatBytes(att.size)}`}
                 >
-                  <IconX size={11} />
-                </button>
-              </div>
-            ))}
+                  <IconFileText size={15} />
+                  <span className="attachment-file-name">{att.name}</span>
+                  {att.truncated && <span className="attachment-file-tag">truncated</span>}
+                  <button
+                    type="button"
+                    className="attachment-remove"
+                    onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
+                    aria-label="Remove attachment"
+                    disabled={disabled}
+                  >
+                    <IconX size={11} />
+                  </button>
+                </div>
+              ),
+            )}
           </div>
         )}
 
@@ -282,22 +496,60 @@ export function Composer() {
                   ? queueMode === "steer"
                     ? "Steer the current run…"
                     : "Queue a follow-up…"
-                  : "Ask anything…"
+                  : "Ask anything… (@ files, / commands)"
           }
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const value = e.target.value;
+            setText(value);
+            syncMention(value, e.target.selectionStart ?? value.length);
+          }}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            setFocused(false);
+            setMention(null);
+          }}
+          onClick={(e) => {
+            const el = e.currentTarget;
+            syncMention(el.value, el.selectionStart ?? el.value.length);
+          }}
+          onSelect={(e) => {
+            const el = e.currentTarget;
+            if (document.activeElement !== el) return;
+            if (el.selectionStart === el.selectionEnd) syncMention(el.value, el.selectionStart ?? 0);
+          }}
           onPaste={(e) => {
             const files = e.clipboardData?.files;
             if (files?.length) {
-              const images = Array.from(files).filter((f) => f.type.startsWith("image/"));
-              if (images.length) {
-                e.preventDefault();
-                void addFiles(images);
-              }
+              e.preventDefault();
+              void addFiles(files);
             }
           }}
           onKeyDown={(e) => {
+            if (mention) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                if (mentionMatches.length > 0) setMentionIndex((index) => (index + 1) % mentionMatches.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                if (mentionMatches.length > 0) {
+                  setMentionIndex((index) => (index - 1 + mentionMatches.length) % mentionMatches.length);
+                }
+                return;
+              }
+              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (mentionMatches.length > 0) chooseMention(mentionMatches[activeMentionIndex]);
+                else setMention(null);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMention(null);
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void handleSend();
@@ -451,7 +703,6 @@ export function Composer() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
               multiple
               hidden
               onChange={(e) => {
@@ -463,16 +714,17 @@ export function Composer() {
               type="button"
               className="composer-icon-btn"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach image"
+              title="Attach files (images, text, any file — max 8)"
               disabled={disabled}
             >
-              <IconPhoto size={17} />
+              <IconPaperclip size={17} />
             </button>
             <button
               type="button"
               className="composer-icon-btn"
               onClick={() => {
                 if (!text.startsWith("/")) setText(`/${text}`);
+                setMention(null);
                 textareaRef.current?.focus();
               }}
               title="Slash commands"
@@ -543,6 +795,9 @@ export function Composer() {
               <span className="hint-sep">·</span>
               <kbd>/</kbd>
               <span>Commands</span>
+              <span className="hint-sep">·</span>
+              <kbd>@</kbd>
+              <span>Files</span>
             </>
           )}
         </span>

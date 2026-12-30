@@ -19,6 +19,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, formatBytes, formatCost, formatNumber, formatTime, homeShorten } from "../lib/format";
+import { effectiveContextBudget } from "../lib/context";
 import { Markdown } from "./chat/Markdown";
 import { Spinner } from "./Spinner";
 import type { MemoryFileInfo, TodoItem } from "../types";
@@ -266,12 +267,221 @@ export function MemoryPanel() {
   );
 }
 
+function CompactionSection() {
+  const model = useApp((s) => s.model);
+  const stats = useApp((s) => s.stats);
+  const rpcStatus = useApp((s) => s.rpcStatus);
+  const autoCompactionEnabled = useApp((s) => s.autoCompactionEnabled);
+  const compactionSettings = useApp((s) => s.compactionSettings);
+  const compactionLoading = useApp((s) => s.compactionLoading);
+  const compactionSaving = useApp((s) => s.compactionSaving);
+  const loadCompactionSettings = useApp((s) => s.loadCompactionSettings);
+  const setAutoCompaction = useApp((s) => s.setAutoCompaction);
+  const updateCompactionSettings = useApp((s) => s.updateCompactionSettings);
+  const [limitText, setLimitText] = useState("");
+  const [keepText, setKeepText] = useState("");
+
+  useEffect(() => {
+    void loadCompactionSettings();
+  }, [loadCompactionSettings, model?.provider, model?.id, model?.contextWindow]);
+
+  useEffect(() => {
+    if (!compactionSettings) return;
+    setLimitText(String(compactionSettings.limit || ""));
+    setKeepText(String(compactionSettings.keepRecentTokens));
+  }, [compactionSettings?.modelKey, compactionSettings?.limit, compactionSettings?.keepRecentTokens]);
+
+  const window = Math.max(0, Number(model?.contextWindow || compactionSettings?.contextWindow || 0));
+  if (!compactionSettings) {
+    return (
+      <section className="context-section compaction-section">
+        <div className="context-section-title">Compaction</div>
+        <div className="context-empty">
+          {compactionLoading ? "Loading compaction settings…" : "Compaction settings are unavailable."}
+        </div>
+        {!compactionLoading && (
+          <div className="compaction-actions">
+            <span className="compaction-status">Could not read Pi settings</span>
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => void loadCompactionSettings()}>
+              <IconRefresh size={13} /> Retry
+            </button>
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  const limitValue = Number(limitText);
+  const keepValue = Number(keepText);
+  const limitValid = Number.isSafeInteger(limitValue) && limitValue > 1024;
+  const keepValid = Number.isSafeInteger(keepValue) && keepValue >= 0;
+  let validationError = "";
+  if (!window || window <= 2048) {
+    validationError = "Context window is too small to configure compaction.";
+  } else if (!limitValid) {
+    validationError = "Context limit must be an integer greater than 1024 tokens.";
+  } else if (limitValue > window - 1024) {
+    validationError = `Context limit must be at most ${formatNumber(window - 1024)} tokens (1024 reserve is required).`;
+  } else if (!keepValid) {
+    validationError = "Keep recent must be a non-negative integer.";
+  } else if (!(keepValue < limitValue - 1024)) {
+    validationError = `Keep recent must be less than ${formatNumber(Math.max(0, limitValue - 1024))} tokens.`;
+  }
+
+  const dirty = limitValue !== compactionSettings.limit || keepValue !== compactionSettings.keepRecentTokens;
+  const hasOverride = Boolean(compactionSettings.hasOverride);
+  const minLimit = Math.min(2048, Math.max(1025, window - 1024));
+  const maxLimit = Math.max(minLimit, window - 1024);
+  const rangeValue = Math.min(maxLimit, Math.max(minLimit, Number.isFinite(limitValue) && limitValue > 0 ? limitValue : compactionSettings.limit));
+  const displayLimit = limitValid ? limitValue : compactionSettings.limit;
+  const limitPct = window > 0 ? Math.max(0, Math.min(100, (Math.min(displayLimit, window) / window) * 100)) : 0;
+  const tokens = stats?.contextUsage?.tokens ?? null;
+  const usagePct = tokens != null && window > 0 ? Math.max(0, Math.min(100, (tokens / window) * 100)) : 0;
+  const usageOfLimit = tokens != null && displayLimit > 0 ? (tokens / displayLimit) * 100 : null;
+  const highUsage = usageOfLimit != null && usageOfLimit >= 85;
+  const applyDisabled = Boolean(validationError) || !dirty || compactionSaving || rpcStatus !== "ready";
+
+  const handleApply = async () => {
+    if (applyDisabled) return;
+    await updateCompactionSettings({ limit: limitValue, keepRecentTokens: keepValue });
+  };
+
+  return (
+    <section className="context-section compaction-section">
+      <div className="compaction-head">
+        <div className="context-section-title">Compaction</div>
+        <div className="compaction-auto">
+          <span className="compaction-auto-label">Auto-compaction</span>
+          <span className="compaction-auto-state">{autoCompactionEnabled ? "On" : "Off"}</span>
+          <button
+            type="button"
+            className={`toggle ${autoCompactionEnabled ? "is-on" : ""}`}
+            onClick={() => void setAutoCompaction(!autoCompactionEnabled)}
+            aria-label="Auto-compaction"
+            aria-pressed={autoCompactionEnabled}
+            title={autoCompactionEnabled ? "Auto-compaction is on — click to turn it off" : "Auto-compaction is off — click to turn it on"}
+            disabled={rpcStatus !== "ready" || compactionSaving}
+          >
+            <span />
+          </button>
+        </div>
+      </div>
+
+      {!autoCompactionEnabled && (
+        <div className="compaction-warning">
+          <IconAlertTriangle size={14} />
+          <span>Auto-compaction is off — context will grow until you compact manually.</span>
+        </div>
+      )}
+
+      <div className="compaction-bar-wrap">
+        <div
+          className="compaction-bar"
+          role="img"
+          aria-label={`Context ${tokens != null ? formatNumber(tokens) : "0"} of ${formatNumber(window)} window; compaction limit ${formatNumber(displayLimit)}`}
+        >
+          <div className={`compaction-bar-usage ${highUsage ? "is-high" : ""}`} style={{ width: `${usagePct}%` }} />
+          <div className="compaction-bar-limit-zone" style={{ left: `${limitPct}%` }} />
+          <input
+            type="range"
+            className="compaction-range"
+            min={minLimit}
+            max={maxLimit}
+            step={1}
+            value={rangeValue}
+            onChange={(e) => setLimitText(e.target.value)}
+            aria-label="Context compaction limit"
+            title={`Drag to set the compaction limit (${formatNumber(rangeValue)} tokens)`}
+            disabled={Boolean(validationError && !limitValid) || compactionSaving}
+          />
+        </div>
+        <div className="compaction-scale">
+          <span>0</span>
+          <span>Limit {formatNumber(displayLimit)}</span>
+          <span>Window {formatNumber(window)}</span>
+        </div>
+      </div>
+
+      <div className="compaction-fields">
+        <label className="compaction-field">
+          <span className="compaction-field-label">Context limit</span>
+          <input
+            className="text-input compaction-input"
+            type="number"
+            inputMode="numeric"
+            value={limitText}
+            onChange={(e) => setLimitText(e.target.value)}
+            disabled={compactionSaving || rpcStatus !== "ready"}
+            aria-label="Context limit in tokens"
+          />
+          <span className="compaction-field-hint">Compacts when context exceeds this budget</span>
+        </label>
+        <label className="compaction-field">
+          <span className="compaction-field-label">Keep recent</span>
+          <input
+            className="text-input compaction-input"
+            type="number"
+            inputMode="numeric"
+            value={keepText}
+            onChange={(e) => setKeepText(e.target.value)}
+            disabled={compactionSaving || rpcStatus !== "ready"}
+            aria-label="Recent tokens kept unsummarized"
+          />
+          <span className="compaction-field-hint">Recent tokens kept out of the summary</span>
+        </label>
+      </div>
+
+      {validationError && (
+        <div className="compaction-error" role="alert">
+          <IconAlertTriangle size={14} />
+          <span>{validationError}</span>
+        </div>
+      )}
+
+      <div className="compaction-actions">
+        <span className="compaction-status">
+          {hasOverride ? "Saved for this model" : "Uses global defaults"}
+        </span>
+        <div className="compaction-buttons">
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            onClick={() => void updateCompactionSettings({ reset: true })}
+            disabled={!hasOverride || compactionSaving || rpcStatus !== "ready"}
+            title="Remove the model override and use global compaction defaults"
+          >
+            Reset
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-small"
+            onClick={() => void handleApply()}
+            disabled={applyDisabled}
+            title={validationError || (dirty ? "Save and apply compaction settings" : "No changes to apply")}
+          >
+            {compactionSaving ? <Spinner size={13} /> : <IconDeviceFloppy size={13} />}
+            Apply
+          </button>
+        </div>
+      </div>
+
+      <div className="compaction-note">
+        Limit = window − reserve ({formatNumber(compactionSettings.reserveTokens)} reserved).
+        Global defaults: reserve {formatNumber(compactionSettings.globals.reserveTokens)}, keep recent {" "}
+        {formatNumber(compactionSettings.globals.keepRecentTokens)}.
+      </div>
+    </section>
+  );
+}
+
 export function ContextPanel() {
   const appInfo = useApp((s) => s.appInfo);
   const cwd = useApp((s) => s.cwd);
   const model = useApp((s) => s.model);
   const thinkingLevel = useApp((s) => s.thinkingLevel);
   const stats = useApp((s) => s.stats);
+  const compactionSettings = useApp((s) => s.compactionSettings);
+  const autoCompactionEnabled = useApp((s) => s.autoCompactionEnabled);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const activeSessionId = useApp((s) => s.activeSessionId);
   const sessionName = useApp((s) => s.sessionName);
@@ -298,8 +508,17 @@ export function ContextPanel() {
 
   const usage = stats?.contextUsage;
   const estimated = Boolean(usage?.estimated);
-  const percent = usage?.percent != null ? Math.max(0, Math.min(100, usage.percent)) : 0;
-  const remaining = usage && usage.tokens != null ? Math.max(0, usage.contextWindow - usage.tokens) : null;
+  const budget = effectiveContextBudget(model, compactionSettings, usage?.contextWindow);
+  const limit = budget.limit || budget.window;
+  const tokens = usage && typeof usage.tokens === "number" && Number.isFinite(usage.tokens) ? usage.tokens : null;
+  const rawPercent =
+    tokens != null && limit > 0
+      ? (tokens / limit) * 100
+      : typeof usage?.percent === "number" && Number.isFinite(usage.percent)
+        ? usage.percent
+        : null;
+  const percent = rawPercent != null ? Math.max(0, Math.min(100, rawPercent)) : 0;
+  const remaining = tokens != null && limit > 0 ? Math.max(0, limit - tokens) : null;
   const home = appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
 
   return (
@@ -362,18 +581,24 @@ export function ContextPanel() {
         <div className="context-usage">
           <div className="context-usage-head">
             <span>
-              {usage
-                ? `${estimated ? "≈ " : ""}${usage.tokens != null ? formatNumber(usage.tokens) : "—"} / ${formatNumber(usage.contextWindow)}`
+              {usage || limit > 0
+                ? `${estimated ? "≈ " : ""}${tokens != null ? formatNumber(tokens) : "—"} / ${formatNumber(limit)}`
                 : "No usage yet"}
             </span>
-            <span>{usage?.percent != null ? `${usage.percent.toFixed(1)}%` : "—"}</span>
+            <span>{rawPercent != null ? `${rawPercent.toFixed(1)}%` : "—"}</span>
           </div>
           <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${percent}%`, opacity: estimated ? 0.78 : 1 }} />
+            <div
+              className={`progress-fill ${rawPercent != null && rawPercent >= 85 ? "is-high" : ""}`}
+              style={{ width: `${percent}%`, opacity: estimated ? 0.78 : 1 }}
+            />
           </div>
           <div className="context-usage-note">
             {estimated ? "Estimated from messages · switches to provider usage after the next response" : "Live provider usage"}
-            {remaining != null ? ` · ${formatNumber(remaining)} tokens left` : ""}
+            {remaining != null ? ` · ${formatNumber(remaining)} tokens left before compaction` : ""}
+            {budget.hasSettings && budget.window > 0
+              ? ` · limit ${formatNumber(limit)} of ${formatNumber(budget.window)} model window${autoCompactionEnabled ? "" : " · auto-compaction off"}`
+              : ""}
           </div>
         </div>
         <div className="context-stats-grid">
@@ -400,6 +625,8 @@ export function ContextPanel() {
           <span>cache {formatNumber(stats?.tokens?.cacheRead ?? 0)}</span>
         </div>
       </section>
+
+      <CompactionSection />
 
       <section className="context-section">
         <div className="context-section-title">

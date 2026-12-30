@@ -401,6 +401,76 @@ export interface TerminalExitEvent {
   signal?: number;
 }
 
+export interface WorkspaceFileList {
+  files: string[];
+  truncated: boolean;
+}
+
+export interface WorkspaceFileReadResult {
+  path: string;
+  relativePath: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  kind: "image" | "text" | "binary";
+  text?: string;
+  data?: string;
+  preview?: string;
+  truncated?: boolean;
+}
+
+export interface StagedAttachment {
+  path: string;
+  name: string;
+  size: number;
+  mimeType: string;
+}
+
+export interface PromptAttachment {
+  id?: string;
+  kind: "text" | "binary";
+  name: string;
+  mimeType: string;
+  size: number;
+  path?: string;
+  relativePath?: string;
+  text?: string;
+  truncated?: boolean;
+}
+
+export interface PromptImageAttachment {
+  id?: string;
+  kind: "image";
+  name: string;
+  mimeType: string;
+  size: number;
+  data: string;
+  preview: string;
+}
+
+export interface CompactionSettingsResult {
+  modelKey: string | null;
+  provider: string;
+  modelId: string;
+  contextWindow: number;
+  enabled: boolean;
+  reserveTokens: number;
+  keepRecentTokens: number;
+  limit: number;
+  hasOverride: boolean;
+  override: { reserveTokens?: number; keepRecentTokens?: number } | null;
+  globals: {
+    enabled: boolean;
+    reserveTokens: number;
+    keepRecentTokens: number;
+  };
+  defaults: {
+    enabled: boolean;
+    reserveTokens: number;
+    keepRecentTokens: number;
+  };
+}
+
 declare global {
   interface Window {
     piDesktop: {
@@ -424,6 +494,24 @@ declare global {
       };
       dialog: {
         chooseDirectory: () => Promise<string | null>;
+      };
+      files: {
+        list: (cwd: string) => Promise<WorkspaceFileList>;
+        read: (payload: { cwd: string; path: string }) => Promise<WorkspaceFileReadResult>;
+        stage: (payload: { name: string; mimeType: string; dataBase64: string }) => Promise<StagedAttachment>;
+      };
+      settings: {
+        compaction: {
+          get: (payload: { provider: string; modelId: string; contextWindow: number }) => Promise<CompactionSettingsResult>;
+          set: (payload: {
+            provider: string;
+            modelId: string;
+            contextWindow: number;
+            limit?: number;
+            keepRecentTokens?: number;
+            reset?: boolean;
+          }) => Promise<CompactionSettingsResult>;
+        };
       };
       memory: {
         list: () => Promise<MemoryFileInfo[]>;

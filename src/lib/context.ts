@@ -1,4 +1,4 @@
-import type { ModelInfo, SessionStats, UIMessage } from "../types";
+import type { CompactionSettingsResult, ModelInfo, SessionStats, UIMessage } from "../types";
 
 export interface ContextMeter {
   tokens: number | null;
@@ -6,6 +6,15 @@ export interface ContextMeter {
   percent: number | null;
   estimated: boolean;
   available: boolean;
+}
+
+export interface ContextBudget {
+  window: number;
+  limit: number;
+  reserveTokens: number;
+  autoCompaction: boolean;
+  hasSettings: boolean;
+  modelKey: string | null;
 }
 
 const ESTIMATED_IMAGE_CHARS = 4800;
@@ -39,6 +48,38 @@ export function estimateMessageTokens(messages: UIMessage[]): number {
     if (typeof message.output === "string") chars += message.output.length;
   }
   return Math.ceil(chars / 4);
+}
+
+export function effectiveContextBudget(
+  model: ModelInfo | null | undefined,
+  settings: CompactionSettingsResult | null | undefined,
+  windowOverride?: number,
+): ContextBudget {
+  const window = Math.max(0, Number(model?.contextWindow || settings?.contextWindow || windowOverride || 0));
+  const modelKey = model?.provider && model?.id ? `${model.provider}/${model.id}` : settings?.modelKey || null;
+  const matchesModel = Boolean(
+    settings &&
+      settings.limit > 0 &&
+      (!modelKey || !settings.modelKey || settings.modelKey === modelKey),
+  );
+  if (matchesModel && settings) {
+    return {
+      window,
+      limit: Math.max(0, settings.limit),
+      reserveTokens: settings.reserveTokens,
+      autoCompaction: settings.enabled,
+      hasSettings: true,
+      modelKey,
+    };
+  }
+  return {
+    window,
+    limit: window,
+    reserveTokens: 0,
+    autoCompaction: settings?.enabled ?? true,
+    hasSettings: false,
+    modelKey,
+  };
 }
 
 /**

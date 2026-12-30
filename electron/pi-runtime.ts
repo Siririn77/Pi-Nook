@@ -77,7 +77,7 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       : path.join(options.projectRoot, "vendor", "packages", "pi-ollama-cloud");
 
     const extensions: string[] = [];
-    for (const filename of ["plan.ts", "todo.ts", "memory.ts", "init.ts", "project-context.ts", "swarm.ts"]) {
+    for (const filename of ["plan.ts", "todo.ts", "memory.ts", "init.ts", "project-context.ts", "swarm.ts", "context.ts"]) {
       const bundledFile = path.join(bundledExtensionsRoot, filename);
       if (existsSync(bundledFile) && !hasUserExtension(options.agentDir, options.cwd, filename)) {
         extensions.push(bundledFile);

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400" role="img" aria-labelledby="title-03-work-type">
+  <title id="title-03-work-type">Nook — Work · Type</title>
+  <desc>Nook flat state: Work · Type. Nocturne palette. Transparent background (tile removed).</desc>
+  <defs>
+    <linearGradient id="palBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c4a7ff"/><stop offset=".5" stop-color="#8fb4ff"/><stop offset="1" stop-color="#6fd3d0"/>
+    </linearGradient>
+    <linearGradient id="palScreen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#173466"/><stop offset="1" stop-color="#071329"/>
+    </linearGradient>
+    <linearGradient id="palGlass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eaf2ff" stop-opacity=".3"/><stop offset="1" stop-color="#6fd3d0" stop-opacity=".1"/>
+    </linearGradient>
+    <filter id="palShadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="8" stdDeviation="6" flood-color="#020611" flood-opacity=".55"/>
+    </filter>
+    <filter id="palGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="0" stdDeviation="10" flood-color="#8fb4ff" flood-opacity=".28"/>
+    </filter>
+    <g id="palNook">
+      <rect x="0" y="0" width="160" height="160" rx="54" fill="url(#palBody)" filter="url(#palGlow)"/>
+      <path d="M52 18 Q80 9 108 18 L108 25 Q80 16 52 25 Z" fill="#eaf2ff" opacity=".28"/>
+      <rect x="45" y="49" width="22" height="40" rx="11" fill="#eaf2ff"/>
+      <rect x="93" y="49" width="22" height="40" rx="11" fill="#eaf2ff"/>
+      <g transform="translate(168,3)" fill="#6fd3d0">
+        <rect x="0" y="0" width="7.5" height="7.5" rx="2"/><rect x="10" y="0" width="7.5" height="7.5" rx="2"/><rect x="20" y="0" width="7.5" height="7.5" rx="2"/>
+        <rect x="0" y="10" width="7.5" height="7.5" rx="2"/><rect x="10" y="10" width="7.5" height="7.5" rx="2"/><rect x="20" y="10" width="7.5" height="7.5" rx="2"/>
+      </g>
+    </g>
+</defs>
+<rect x="20" y="238" width="360" height="10" rx="5" fill="#1a3260"/>
+
+          <use href="#palNook" transform="translate(28,76)"/>
+
+          <!-- minimal laptop: screen, two bars, base, three keys -->
+          <g transform="translate(196,104)" filter="url(#palShadow)">
+            <rect x="0" y="0" width="172" height="104" rx="14" fill="#0e2348" stroke="#8fb4ff" stroke-width="3"/>
+            <rect x="9" y="9" width="154" height="86" rx="7" fill="url(#palScreen)"/>
+            <rect x="24" y="34" width="112" height="10" rx="5" fill="#c4a7ff"/>
+            <rect x="24" y="56" width="84" height="10" rx="5" fill="#8fb4ff"/>
+            <rect x="-10" y="104" width="192" height="32" rx="10" fill="#8fb4ff"/>
+            <rect x="-4" y="110" width="180" height="24" rx="4" fill="#081b3e"/>
+            <g fill="#eaf2ff" opacity=".78">
+              <rect x="24" y="117" width="44" height="9" rx="4"/><rect x="78" y="117" width="44" height="9" rx="4"/><rect x="132" y="117" width="44" height="9" rx="4"/>
+            </g>
+          </g>
+
+          <!-- both hands on the keyboard -->
+          <rect x="214" y="206" width="42" height="42" rx="13" fill="#c4a7ff" transform="rotate(-4 235 227)"/>
+          <rect x="264" y="206" width="42" height="42" rx="13" fill="#6fd3d0" transform="rotate(4 285 227)"/>
+</svg>

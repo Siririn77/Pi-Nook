@@ -30,6 +30,25 @@ const api = {
   dialog: {
     chooseDirectory: () => ipcRenderer.invoke("dialog:choose-directory"),
   },
+  files: {
+    list: (cwd: string) => ipcRenderer.invoke("files:list", { cwd }),
+    read: (payload: { cwd: string; path: string }) => ipcRenderer.invoke("files:read", payload),
+    stage: (payload: { name: string; mimeType: string; dataBase64: string }) => ipcRenderer.invoke("files:stage", payload),
+  },
+  settings: {
+    compaction: {
+      get: (payload: { provider: string; modelId: string; contextWindow: number }) =>
+        ipcRenderer.invoke("settings:compaction:get", payload),
+      set: (payload: {
+        provider: string;
+        modelId: string;
+        contextWindow: number;
+        limit?: number;
+        keepRecentTokens?: number;
+        reset?: boolean;
+      }) => ipcRenderer.invoke("settings:compaction:set", payload),
+    },
+  },
   memory: {
     list: () => ipcRenderer.invoke("memory:list"),
     read: (name: string) => ipcRenderer.invoke("memory:read", name),

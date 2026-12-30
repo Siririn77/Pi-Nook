@@ -3,10 +3,12 @@ import {
   IconAlertTriangle,
   IconCheck,
   IconCopy,
+  IconFileText,
   IconTerminal2,
 } from "@tabler/icons-react";
 import type { ToolExecution, UIMessage } from "../../types";
 import { contentImages, contentTextBlocks, contentToText } from "../../lib/messages";
+import { parsePromptAttachments } from "../../lib/attachments";
 import { LogoMark } from "../LogoMark";
 import { Markdown } from "./Markdown";
 import { ThinkingBlock } from "./ThinkingBlock";
@@ -38,12 +40,25 @@ function CopyButton({ text }: { text: string }) {
 }
 
 function UserMessage({ message }: { message: UIMessage }) {
-  const text = contentTextBlocks(message.content);
+  const rawText = contentTextBlocks(message.content);
+  const parsed = parsePromptAttachments(rawText);
+  const text = parsed.text;
   const images = contentImages(message.content);
   return (
     <div className="message-row message-user">
       <div className="user-bubble">
         {text && <div className="user-text">{text}</div>}
+        {parsed.attachments.length > 0 && (
+          <div className="user-files">
+            {parsed.attachments.map((att, idx) => (
+              <span key={`${att.path}-${idx}`} className="user-file-chip" title={`${att.path} · ${att.mimeType}`}>
+                <IconFileText size={13} />
+                <span className="user-file-name">{att.name}</span>
+                {att.truncated && <span className="user-file-note">truncated</span>}
+              </span>
+            ))}
+          </div>
+        )}
         {images.length > 0 && (
           <div className="user-images">
             {images.map((image, idx) => (
@@ -52,7 +67,7 @@ function UserMessage({ message }: { message: UIMessage }) {
           </div>
         )}
         <div className="user-actions">
-          <CopyButton text={text || "[image]"} />
+          <CopyButton text={text || (parsed.attachments.length > 0 ? parsed.attachments.map((att) => att.path).join(", ") : "[image]")} />
         </div>
       </div>
     </div>
