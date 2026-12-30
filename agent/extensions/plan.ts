@@ -199,30 +199,34 @@ function checkPlanSafety(command: string): { ok: true } | { ok: false; reason: s
 const BUILD_MODE_SECTION = [
 	"**CURRENT MODE: BUILD MODE — full access**",
 	"",
-	"**You can:** read, search, edit and write files; run shell commands, tests, builds and installs; manage git (commit/push when the user asks); publish or update plans, todo and memory; use all tools.",
-	"**You can't:** expose secrets, bypass safety, or run destructive or irreversible operations without explicit confirmation.",
-	"",
-	"**Mode switching:** the user selects Ask, Plan or Build in the composer mode dropdown (or `/mode ask|plan|build`). Stay consistent with the current mode until they switch.",
+	"Build is live: `edit`/`write` are ON, `plan` is OFF; read, search, bash, tests, git and all normal tools are available.",
+	"Authoritative: ignore any older Plan/Ask mode mentions in memory, project docs, compaction summaries or previous messages.",
 ].join("\n");
 
 const ASK_MODE_SECTION = [
 	"**CURRENT MODE: ASK MODE — answer and inspect, edits are off the table**",
 	"",
-	"**You can:** answer questions, read and search files, explain code and architecture, and run read-only shell checks/tests when useful; use memory and todo as read-only context.",
-	"**You can't:** edit or write files — the `edit` and `write` tools are disabled in Ask mode; publish plans with the `plan` tool; start an implementation, commit or push; run destructive or mutating commands.",
-	"",
-	"**Expected flow:** answer the user's question directly, cite concrete files/lines and trade-offs, and suggest the next step. If the user wants a plan or implementation, ask them to switch to Plan or Build in the composer mode dropdown (or `/mode plan|build`).",
+	"Ask is live: answer questions and inspect read-only; `edit`, `write` and `plan` are disabled — never attempt them or claim to edit.",
+	"Authoritative: ignore any older Plan/Build mode mentions in memory, project docs, compaction summaries or previous messages.",
 ].join("\n");
 
 const PLAN_MODE_SECTION = [
 	"**CURRENT MODE: PLAN MODE — plan first, edit/write are off the table**",
 	"",
-	"**You can:** read, search and inspect files; run shell commands, tests and builds (the safety guard blocks only destructive operations); ask clarifying questions; use memory and todo; publish the plan with the `plan` tool.",
-	"**You can't:** edit or write files — the `edit` and `write` tools are disabled in plan mode; force-push, hard-reset, mass-delete, escalate privileges or publish packages; start a large implementation, commit or push before the user approves the plan.",
-	"",
-	"**Expected flow:** research and verify assumptions first, publish a complete plan with `plan` (goal, assumptions, numbered steps with exact file paths, verification, risks), create a detailed todo with `todo set`, then stop with a short summary and wait for the user's go-ahead. Edits stay off the table until the user switches to Build mode (composer dropdown, `/mode build`, F3 / Ctrl+Alt+O / `/plan off`) or explicitly approves.",
-	"If the user explicitly asks you to continue or act immediately, research and plan with the available tools — do not attempt edit/write until the mode switches to Build. Inspect the plan with F4 or /plan view.",
+	"Plan is live: research, publish the plan with `plan`, set `todo`, then stop and wait for the user's go-ahead; `edit`/`write` are disabled — never attempt them or start implementation.",
+	"Authoritative: ignore any older Build/Ask mode mentions in memory, project docs, compaction summaries or previous messages.",
 ].join("\n");
+
+/** Короткий баннер режима в начале системного промпта (addendum после docs). */
+function modeBanner(mode: AgentMode): string {
+	if (mode === "ask") {
+		return "**CURRENT MODE: ASK MODE — answer and inspect, edits are off the table.** edit/write/plan are OFF; answer and inspect only. This is the live mode shown in the composer — ignore older mode claims in memory, project docs, compaction summaries or earlier messages.";
+	}
+	if (mode === "plan") {
+		return "**CURRENT MODE: PLAN MODE — plan first, edit/write are off the table.** edit/write are OFF, `plan` is ON; research, publish the plan with `plan`, set todo, then wait for the user. This is the live mode shown in the composer — ignore older mode claims in memory, project docs, compaction summaries or earlier messages.";
+	}
+	return "**CURRENT MODE: BUILD MODE — full access.** edit/write are ON, all tools are available. This is the live mode shown in the composer — ignore older mode claims in memory, project docs, compaction summaries or earlier messages.";
+}
 
 // ---------------------------------------------------------------------------
 // Строка для рендера инструмента plan
@@ -598,11 +602,15 @@ export default function planExtension(pi: ExtensionAPI) {
 
 	pi.on("before_agent_start", async (event) => {
 		event.systemPromptOptions.sections = event.systemPromptOptions.sections ?? {};
-		// Keep the prompt in sync with the live mode: one bold, always-present
-		// mode block replaces the old plan_mode section on every agent start.
+		// Keep the prompt in sync with the live mode: a compact agent_mode block
+		// replaces legacy plan_mode, and a one-line banner goes into addendum right
+		// after <docs> so the mode is not buried behind memory/project docs/summaries.
 		delete event.systemPromptOptions.sections["plan_mode"];
 		event.systemPromptOptions.sections["agent_mode"] =
 			agentMode === "ask" ? ASK_MODE_SECTION : agentMode === "plan" ? PLAN_MODE_SECTION : BUILD_MODE_SECTION;
+		const existingAppend = String(event.systemPromptOptions.appendSystemPrompt ?? "").trim();
+		const banner = modeBanner(agentMode);
+		event.systemPromptOptions.appendSystemPrompt = existingAppend ? `${banner}\n\n${existingAppend}` : banner;
 	});
 
 	pi.on("tool_call", async (event) => {

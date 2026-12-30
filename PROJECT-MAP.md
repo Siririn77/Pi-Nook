@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T07:59:14.659Z.
+> Сгенерировано командой `/init` в 2026-12-30T08:43:50.400Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (68 файлов, 26710 строк), CSS (4 файлов, 10498 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 1957 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
+- Языки: TypeScript (68 файлов, 26718 строк), CSS (4 файлов, 10498 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 1957 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,7 +19,7 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 68 | 26710 |
+| TypeScript | 68 | 26718 |
 | CSS | 4 | 10498 |
 | JavaScript | 6 | 2092 |
 | Markdown | 6 | 1957 |
@@ -99,7 +99,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **104** · прочитано текстовых: **91** · исходных: **75** · строк: **41775** · элементов: **989**.
+Файлов: **104** · прочитано текстовых: **91** · исходных: **75** · строк: **41783** · элементов: **990**.
 
 ```text
 pi-nook/
@@ -119,7 +119,7 @@ pi-nook/
 │       ├── context.ts — TypeScript · 34 LOC
 │       ├── init.ts — TypeScript · 132 LOC
 │       ├── memory.ts — TypeScript · 745 LOC
-│       ├── plan.ts — TypeScript · 768 LOC
+│       ├── plan.ts — TypeScript · 776 LOC
 │       ├── project-context.ts — TypeScript · 136 LOC
 │       ├── swarm.ts — TypeScript · 716 LOC
 │       └── todo.ts — TypeScript · 1110 LOC
@@ -303,9 +303,9 @@ _TypeScript · 745 LOC · source · 37 элементов_
 - **Внешние импорты:** `node:fs`, `node:os`, `node:path`, `@earendil-works/pi-coding-agent`, `typebox`
 
 #### `agent/extensions/plan.ts`
-_TypeScript · 768 LOC · source · 31 элементов_
+_TypeScript · 776 LOC · source · 32 элементов_
 
-- **Элементы:** `function normalizeAgentMode`, `function setPlanFlag`, `function plural`, `function formatTime`, `function formatDuration`, `function plainTitle`, `function titleFromMarkdown`, `function stripTitleHeading`, `function countSteps`, `function checkPlanSafety`, `function planLine`, `function planExtension`, `class PlanLine`, `interface PlanStateEntry`, `interface PlanSnapshot`, `interface SafetyRule`, `type AgentMode`, `const STATE_TYPE`, `const PLAN_TOOL_NAME`, `const PLAN_BLOCKED_TOOLS`, `const PLAN_FLAG`, `const agentMode`, `const planActive`, `const plan`, `const title`, `const updatedAt`, `const toolsBefore`, `const DESTRUCTIVE_RULES`, `const BUILD_MODE_SECTION`, `const ASK_MODE_SECTION`, `const PLAN_MODE_SECTION`
+- **Элементы:** `function normalizeAgentMode`, `function setPlanFlag`, `function plural`, `function formatTime`, `function formatDuration`, `function plainTitle`, `function titleFromMarkdown`, `function stripTitleHeading`, `function countSteps`, `function checkPlanSafety`, `function modeBanner`, `function planLine`, `function planExtension`, `class PlanLine`, `interface PlanStateEntry`, `interface PlanSnapshot`, `interface SafetyRule`, `type AgentMode`, `const STATE_TYPE`, `const PLAN_TOOL_NAME`, `const PLAN_BLOCKED_TOOLS`, `const PLAN_FLAG`, `const agentMode`, `const planActive`, `const plan`, `const title`, `const updatedAt`, `const toolsBefore`, `const DESTRUCTIVE_RULES`, `const BUILD_MODE_SECTION`, `const ASK_MODE_SECTION`, `const PLAN_MODE_SECTION`
 - **Исходящие связи:** → `agent/extensions/ui/kit.ts` (import), → `agent/extensions/ui/bridge.ts` (import)
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`, `typebox`
 
