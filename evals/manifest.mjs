@@ -39,6 +39,7 @@ export const cases = [
   { name: "recall", file: "cases/recall.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "rewind", file: "cases/rewind.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "browser", file: "cases/browser.mjs", suite: "ui", timeoutMs: 240_000 },
+  { name: "integrations-ui", file: "cases/integrations-ui.mjs", suite: "ui", timeoutMs: 180_000 },
 ];
 
 export const suites = ["unit", "runtime", "ui"];

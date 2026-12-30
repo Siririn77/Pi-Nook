@@ -333,8 +333,6 @@ try {
   const errors = app.consoleEvents.filter((entry) => entry.type === "exception" || entry.type === "error");
   ok(errors.length === 0, "no renderer errors during browser flow: " + JSON.stringify(errors.slice(0, 3)));
   console.log("BROWSER_UI_OK");
-  if (finish()) process.exit(0);
-  process.exit(1);
 } catch (error) {
   console.error("BROWSER_EVAL_FAILED", error);
   try {
@@ -342,11 +340,11 @@ try {
   } catch {}
   console.error("LOGS_TAIL", logs.join("").slice(-4000));
   ok(false, "unexpected error: " + (error?.stack || error));
-  if (finish()) process.exit(0);
-  process.exit(1);
 } finally {
   if (app) await app.stop();
   if (server) await server.close();
   if (mock) await mock.close();
   temp.cleanup();
 }
+if (finish()) process.exit(0);
+process.exit(1);

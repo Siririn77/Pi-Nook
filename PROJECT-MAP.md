@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T13:21:25.018Z.
+> Сгенерировано командой `/init` в 2026-12-30T13:47:06.523Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (96 файлов, 42996 строк), CSS (4 файлов, 13246 строк), JavaScript (52 файлов, 10571 строк), Markdown (7 файлов, 2708 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 82 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
+- Языки: TypeScript (96 файлов, 42996 строк), CSS (4 файлов, 13246 строк), JavaScript (53 файлов, 11005 строк), Markdown (7 файлов, 2838 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 82 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -21,8 +21,8 @@
 | --- | --- | --- |
 | TypeScript | 96 | 42996 |
 | CSS | 4 | 13246 |
-| JavaScript | 52 | 10571 |
-| Markdown | 7 | 2708 |
+| JavaScript | 53 | 11005 |
+| Markdown | 7 | 2838 |
 | HTML | 1 | 329 |
 | JSON | 3 | 82 |
 | YAML | 2 | 73 |
@@ -33,7 +33,7 @@
 
 ### Манифесты
 
-- **`package.json`** — npm · pi-nook@0.2.9
+- **`package.json`** — npm · pi-nook@0.2.10
 
 ## 3. Команды и точки входа
 
@@ -108,7 +108,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **180** · прочитано текстовых: **167** · исходных: **149** · строк: **70086** · элементов: **2213**.
+Файлов: **181** · прочитано текстовых: **168** · исходных: **150** · строк: **70650** · элементов: **2222**.
 
 ```text
 pi-nook/
@@ -186,7 +186,7 @@ pi-nook/
 │   │   ├── attachments-lib.mjs — JavaScript · 37 LOC
 │   │   ├── attachments.mjs — JavaScript · 294 LOC
 │   │   ├── browser-extension.mjs — JavaScript · 159 LOC
-│   │   ├── browser.mjs — JavaScript · 352 LOC
+│   │   ├── browser.mjs — JavaScript · 350 LOC
 │   │   ├── chat-control.mjs — JavaScript · 98 LOC
 │   │   ├── checkpoints.mjs — JavaScript · 202 LOC
 │   │   ├── compaction-lib.mjs — JavaScript · 48 LOC
@@ -194,6 +194,7 @@ pi-nook/
 │   │   ├── compaction.mjs — JavaScript · 320 LOC
 │   │   ├── composer-ui.mjs — JavaScript · 304 LOC
 │   │   ├── files.mjs — JavaScript · 43 LOC
+│   │   ├── integrations-ui.mjs — JavaScript · 435 LOC
 │   │   ├── lsp.mjs — JavaScript · 377 LOC
 │   │   ├── mcp.mjs — JavaScript · 279 LOC
 │   │   ├── memory-db.mjs — JavaScript · 146 LOC
@@ -228,7 +229,7 @@ pi-nook/
 │   │   ├── mock-provider.mjs — JavaScript · 144 LOC
 │   │   ├── paths.mjs — JavaScript · 7 LOC
 │   │   └── temp.mjs — JavaScript · 57 LOC
-│   ├── manifest.mjs — JavaScript · 44 LOC
+│   ├── manifest.mjs — JavaScript · 45 LOC
 │   ├── README.md — Markdown · 46 LOC · docs
 │   └── run.mjs — JavaScript · 255 LOC
 ├── scripts/
@@ -308,9 +309,9 @@ pi-nook/
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 62 LOC · config
-├── PROJECT-MAP.md — Markdown · 1691 LOC · docs
+├── PROJECT-MAP.md — Markdown · 1815 LOC · docs
 ├── README.md — Markdown · 225 LOC · docs
-├── ROADMAP.md — Markdown · 350 LOC · docs
+├── ROADMAP.md — Markdown · 356 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 88 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -346,7 +347,7 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 1691 LOC · docs_
+_Markdown · 1815 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
@@ -357,7 +358,7 @@ _Markdown · 225 LOC · docs_
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 350 LOC · docs_
+_Markdown · 356 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -782,7 +783,7 @@ _TypeScript · 286 LOC · source · 22 элементов_
 ### `evals/`
 
 #### `evals/manifest.mjs`
-_JavaScript · 44 LOC · source · 2 элементов_
+_JavaScript · 45 LOC · source · 2 элементов_
 
 - **Элементы:** `const cases`, `const suites`
 - **Входящие ссылки:** ← `evals/run.mjs` (import)
@@ -822,7 +823,7 @@ _JavaScript · 159 LOC · source · 5 элементов_
 - **Внешние импорты:** `node:http`
 
 #### `evals/cases/browser.mjs`
-_JavaScript · 352 LOC · source · 8 элементов_
+_JavaScript · 350 LOC · source · 8 элементов_
 
 - **Элементы:** `function bridge`, `function setInput`, `function browserState`, `const temp`, `const logs`, `const mock`, `const app`, `const server`
 - **Внешние импорты:** `node:fs`, `node:path`
@@ -871,6 +872,12 @@ _JavaScript · 43 LOC · source · 13 элементов_
 - **Элементы:** `const mod`, `const root`, `const agent`, `const fail`, `const ok`, `const list`, `const text`, `const bin`, `const img`, `const blocked`, `const absBlocked`, `const missing`, `const staged`
 - **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
 - **Внешние импорты:** `node:fs`, `node:path`, `node:url`
+
+#### `evals/cases/integrations-ui.mjs`
+_JavaScript · 435 LOC · source · 9 элементов_
+
+- **Элементы:** `function send`, `function handle`, `function publish`, `const temp`, `const logs`, `const mock`, `const app`, `const buf`, `const buffer`
+- **Внешние импорты:** `node:fs`, `node:path`
 
 #### `evals/cases/lsp.mjs`
 _JavaScript · 377 LOC · source · 16 элементов_
@@ -1533,7 +1540,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **568** · внутренних разрешённых: **214** · внешних пакетов: **44** · неразрешённых: **23**.
+Всего связей: **570** · внутренних разрешённых: **214** · внешних пакетов: **44** · неразрешённых: **23**.
 
 ### Неразрешённые внутренние ссылки
 

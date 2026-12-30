@@ -1,7 +1,7 @@
 # ROADMAP.md — Pi Nook: планы и backlog
 
 > Рабочая карта развития Pi Nook. Здесь собрано всё, что уже сделано, что запланировано следующим этапом и что лежит в backlog «на потом».
-> Актуальный baseline репозитория: последние завершённые этапы — терминал Bash, бренд (версия в titlebar), фикс More-меню, Nook companion, вложения/@-меншны, контроль компактификации, режимы Ask/Plan/Build и дропдауны Mode/Agent (Sole Agent/Swarm), компактный Composer в духе Claude Desktop/Codex, @-выбор изображений со ссылкой в тексте, смена настроек агента во время компактификации без влияния на неё, Todo-лента над чатом, гибридный `<runtime_state/>` в начале системного промпта с recommended-not-forced конвенциями делегирования Swarm, индексная память SQLite/FTS5, откат/редактирование сообщений, evals-инфраструктура с perf-гейтом и Total Recall, встроенный браузер + Nocturne Search + Vision QA (v0.2.6), полный каталог инструментов в системном промпте (v0.2.7), файловые shadow-чекпоинты/Rewind и Swarm review/apply с safety-снапшотами (v0.2.8), MCP-слой с project trust и UI, read-only LSP с диагностиками и мостом к агенту, менеджмент Skills (v0.2.9); ветка `main`, remote `git@github.com:Siririn77/Pi-Nook.git`.
+> Актуальный baseline репозитория: последние завершённые этапы — терминал Bash, бренд (версия в titlebar), фикс More-меню, Nook companion, вложения/@-меншны, контроль компактификации, режимы Ask/Plan/Build и дропдауны Mode/Agent (Sole Agent/Swarm), компактный Composer в духе Claude Desktop/Codex, @-выбор изображений со ссылкой в тексте, смена настроек агента во время компактификации без влияния на неё, Todo-лента над чатом, гибридный `<runtime_state/>` в начале системного промпта с recommended-not-forced конвенциями делегирования Swarm, индексная память SQLite/FTS5, откат/редактирование сообщений, evals-инфраструктура с perf-гейтом и Total Recall, встроенный браузер + Nocturne Search + Vision QA (v0.2.6), полный каталог инструментов в системном промпте (v0.2.7), файловые shadow-чекпоинты/Rewind и Swarm review/apply с safety-снапшотами (v0.2.8), MCP-слой с project trust и UI, read-only LSP с диагностиками и мостом к агенту, менеджмент Skills (v0.2.9), финальная приёмка Part A/B и UI-eval интеграций (v0.2.10); ветка `main`, remote `git@github.com:Siririn77/Pi-Nook.git`.
 >
 > Связанные документы: [AGENTS.md](AGENTS.md) (правила и инварианты), [PROJECT-MAP.md](PROJECT-MAP.md) (автокарта репозитория, обновляется `/init`), [README.md](README.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
@@ -151,9 +151,15 @@
 - ✅ **Сборка/esbuild**: banner `createRequire(import.meta.url)` для ESM main/worker (CJS `cross-spawn` из `@earendil-works/pi-mcp` требует Node builtins).
 - ✅ **Проверено**: `evals/cases/mcp.mjs` (`MCP_OK`: mock stdio + HTTP, имена tools, маскирование секретов и `mcp.log`, trust-гейт, toggle сохраняет конфиг, probe error без утечек, extension); `evals/cases/lsp.mjs` (`LSP_OK`: trust, missing hint, auto-detect, diagnostics, `applyEdit` blocked, кэш, hover/definition/references/documentSymbol/workspaceSymbol, whitelist, path-guard, crash/missing, timeout, project trust, summary, bridge auth/роуты, extension tool + hook + формат 1-based); `evals/cases/skills.mjs` (`SKILLS_OK`: frontmatter, user/agents/project/package/settings источники, invalid/skip/symlink/oversize, кэш, trust, конфликт имён, readSkill path-guard, enable/disable в settings.json, package read-only, revoke trust); `typecheck`, `build`, `eval:unit` 20/20, `eval:ui` (todo-strip flake прошёл отдельно 1/1), `PI_NOOK_SMOKE_CLEAN=1 rpc-smoke`, `perf:smoke` `ok:true`; `cmp` зеркал `mcp-control.ts`/`lsp.ts` в `~/.pi/agent/extensions/`; `PROJECT-MAP.md` обновлён.
 
+### 1.18. Финальная приёмка Part A/B + UI-eval интеграций (готово, v0.2.10)
+- ✅ **UI-eval интеграций (`evals/cases/integrations-ui.mjs`)**: изолированный Electron+CDP+temp agentDir/workspace с mock MCP stdio (global `demo` + project `projsrv`), mock LSP (global `mock` + project `projmock`) и skills (user `ui-skill` + project `proj-skill`). Проверяет: MCP modal (connected-статус, tools `mcp__demo__echo|ping`, маскирование env-секрета и `mcp.log` → `••••`, trust-баннер, project server как Needs trust), toggle сервера с записью `enabled:false` в `mcp.json` и reconnect, Skills modal (описания, trust-баннер, скрытие untrusted project skill, preview `SKILL.md`, disable/enable через `-<path>` в `settings.json`), реальный write-tool → LSP hook → `lsp:changed` → тихий `.topbar-diagnostics` chip → Diagnostics modal (файл, ошибки/варнинги, серверы Available/Needs trust, trust-баннер), Trust project из Diagnostics (разблокирует project LSP/MCP/skills), повторное открытие MCP/Skills после trust (projsrv connected, proj-skill виден, project-секрет не утекает), Command Palette и Settings → Integrations; console errors 0.
+- ✅ **Eval cleanup**: `evals/cases/browser.mjs` больше не вызывает `process.exit()` внутри try/catch (это обходило `finally` и оставляло Electron и temp-профили); cleanup теперь выполняется всегда, leftover-процессов после прогона нет.
+- ✅ **Финальный прогон**: `npm run typecheck`; `npm run build` (banner createRequire для CJS cross-spawn через `@earendil-works/pi-mcp`); `npm run eval` — **36/36 passed** (20 unit, 1 runtime, 15 ui, 153.8s); `PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs` — clean; `npm run smoke:terminal` — ok:true, leftoverProcesses `[]`, console errors 0; `npm run perf:smoke` — ok:true (attempt 1, idle renderer 0% / GPU 0.6% / main 0%, 0 running animations, stream p95 6.2ms / max 24.3ms, autoscroll gap 0, console errors 0); TUI geo-проверки `/tmp/test_overlays.mjs` (1913 checks) и `/tmp/test_plan_todo.mjs` (1872 checks) — OK.
+- ✅ **Документация**: `AGENTS.md` (архитектура, IPC, инварианты, evals), `README.md` (v0.2.10), `ROADMAP.md`, `evals/README.md`, `PROJECT-MAP.md` перегенерирован; `THIRD_PARTY_NOTICES.md` актуален; память `mem-169`.
+
 ---
 
-## 2. Part B — MCP + LSP + Skills + Evals (MCP/LSP/Skills готовы в v0.2.9; финальная приёмка — Фаза 8)
+## 2. Part B — MCP + LSP + Skills + Evals ✅ (MCP/LSP/Skills — v0.2.9, финальная приёмка — v0.2.10)
 
 Порядок работ: сначала инфраструктура и evals, затем MCP, LSP, Skills. После каждого блока — обязательные evals/проверки и отчёт.
 
@@ -219,7 +225,7 @@
 - [x] UI показывает источники и статусы; reload подхватывает изменения.
 - [x] Evals с temp-директориями (валидный/битый SKILL.md, symlink/escape, лимиты), `typecheck`/`build`/`rpc-smoke`/`perf-smoke`.
 
-### 10. Evals и финальная приёмка 🚧 (инфраструктура evals готова в v0.2.4; финальная приёмка — Фаза 8)
+### 10. Evals и финальная приёмка ✅ (инфраструктура — v0.2.4; финальная приёмка — v0.2.10)
 
 **Цель.** Детерминированная регрессионная защита для всех новых функций: без платных API-вызовов, на mock-провайдере и temp-репозиториях.
 
@@ -234,7 +240,7 @@
 - Формат отчёта: `evals/reports/<timestamp>.json` + markdown pass/fail; ненулевой exit code при падении; краткий вывод в консоль.
 - Evals обязательны после реализации каждого блока (MCP/LSP/Skills) и перед финальным «готово».
 
-**Финальная приёмка Part B.**
+**Финальная приёмка Part B (выполнено в v0.2.10, см. 1.18).**
 1. `npm run typecheck`.
 2. `npm run build` (отдельным шагом — не параллелить с тестами).
 3. `PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs`.
