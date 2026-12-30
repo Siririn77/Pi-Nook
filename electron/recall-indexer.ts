@@ -15,8 +15,9 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-export const RECALL_SCHEMA_VERSION = 1;
+export const RECALL_SCHEMA_VERSION = 2;
 export const MAX_RECALL_ENTRY_CHARS = 12_000;
+export const MAX_RECALL_ARGS_CHARS = 4_000;
 export const RECALL_HIGHLIGHT_OPEN = "⟦";
 export const RECALL_HIGHLIGHT_CLOSE = "⟧";
 
@@ -29,6 +30,10 @@ export interface RecallMessageRow {
   toolName: string | null;
   toolCallId: string | null;
   cwd: string | null;
+  kind: string;
+  toolArgs: string | null;
+  checkpointId: string | null;
+  customType: string | null;
 }
 
 export interface RecallSearchResult {
@@ -42,8 +47,31 @@ export interface RecallSearchResult {
   text: string;
   toolName: string | null;
   toolCallId: string | null;
+  kind: string;
+  toolArgs: string | null;
+  checkpointId: string | null;
+  customType: string | null;
   snippet: string;
   score: number;
+}
+
+export interface RecallSearchOptions {
+  query: string;
+  workspace?: string | null;
+  role?: string | null;
+  tool?: string | null;
+  sessionPath?: string | null;
+  from?: string | null;
+  to?: string | null;
+  kind?: string | null;
+  cursor?: string | number | null;
+  limit?: number;
+}
+
+export interface RecallSearchPage {
+  results: RecallSearchResult[];
+  nextCursor: string | null;
+  total: number;
 }
 
 export interface RecallStats {
@@ -113,6 +141,23 @@ function textFromContent(content: unknown): string {
   return parts.join("\n").trim();
 }
 
+function baseRow(partial: Partial<RecallMessageRow> & { sessionPath: string; entryId: string; role: string; text: string; cwd: string | null }): RecallMessageRow {
+  return {
+    sessionPath: partial.sessionPath,
+    entryId: partial.entryId,
+    role: partial.role,
+    timestamp: partial.timestamp ?? null,
+    text: partial.text,
+    toolName: partial.toolName ?? null,
+    toolCallId: partial.toolCallId ?? null,
+    cwd: partial.cwd ?? null,
+    kind: partial.kind ?? partial.role,
+    toolArgs: partial.toolArgs ?? null,
+    checkpointId: partial.checkpointId ?? null,
+    customType: partial.customType ?? null,
+  };
+}
+
 function toolCallRows(entry: any, sessionPath: string, cwd: string | null): RecallMessageRow[] {
   const content = entry?.message?.content;
   if (!Array.isArray(content)) return [];
@@ -134,16 +179,20 @@ function toolCallRows(entry: any, sessionPath: string, cwd: string | null): Reca
     }
     const callId = typeof block.id === "string" && block.id ? block.id : null;
     const entryId = `${entry.id}:tool:${callId || index}`;
-    rows.push({
-      sessionPath,
-      entryId,
-      role: "toolCall",
-      timestamp,
-      text: truncateText(`${name} ${argsText}`),
-      toolName: name,
-      toolCallId: callId,
-      cwd,
-    });
+    rows.push(
+      baseRow({
+        sessionPath,
+        entryId,
+        role: "toolCall",
+        timestamp,
+        text: truncateText(`${name} ${argsText}`),
+        toolName: name,
+        toolCallId: callId,
+        cwd,
+        kind: "tool_call",
+        toolArgs: truncateText(argsText, MAX_RECALL_ARGS_CHARS),
+      }),
+    );
     index += 1;
   }
   return rows;
@@ -153,30 +202,51 @@ export function extractRecallRows(entry: any, sessionPath: string, cwd: string |
   if (!entry || typeof entry !== "object") return [];
   if (entry.type === "compaction" && typeof entry.summary === "string" && entry.summary.trim()) {
     return [
-      {
+      baseRow({
         sessionPath,
         entryId: String(entry.id || `compaction:${entry.timestamp || Date.now()}`),
         role: "summary",
         timestamp: toIsoTimestamp(entry.timestamp),
         text: truncateText(entry.summary),
-        toolName: null,
-        toolCallId: null,
         cwd,
-      },
+        kind: "compaction",
+      }),
     ];
   }
   if (entry.type === "branch_summary" && typeof entry.summary === "string" && entry.summary.trim()) {
     return [
-      {
+      baseRow({
         sessionPath,
         entryId: String(entry.id || `branch:${entry.timestamp || Date.now()}`),
         role: "summary",
         timestamp: toIsoTimestamp(entry.timestamp),
         text: truncateText(entry.summary),
-        toolName: null,
-        toolCallId: null,
         cwd,
-      },
+        kind: "branch_summary",
+      }),
+    ];
+  }
+  if (entry.type === "custom" && typeof entry.customType === "string" && entry.customType.trim()) {
+    let dataText = "";
+    try {
+      dataText = typeof entry.data === "string" ? entry.data : JSON.stringify(entry.data ?? {});
+    } catch {
+      dataText = String(entry.data ?? "");
+    }
+    const text = truncateText(`${entry.customType} ${dataText}`.trim());
+    if (!text) return [];
+    return [
+      baseRow({
+        sessionPath,
+        entryId: String(entry.id || `custom:${entry.customType}:${entry.timestamp || Date.now()}`),
+        role: "custom",
+        timestamp: toIsoTimestamp(entry.timestamp),
+        text,
+        cwd,
+        kind: "custom",
+        toolArgs: truncateText(dataText, MAX_RECALL_ARGS_CHARS),
+        customType: entry.customType,
+      }),
     ];
   }
   if (entry.type !== "message") return [];
@@ -189,22 +259,26 @@ export function extractRecallRows(entry: any, sessionPath: string, cwd: string |
   if (role === "user") {
     const text = truncateText(textFromContent(message.content));
     if (!text) return [];
-    return [{ sessionPath, entryId, role: "user", timestamp, text, toolName: null, toolCallId: null, cwd }];
+    return [baseRow({ sessionPath, entryId, role: "user", timestamp, text, cwd, kind: "user" })];
   }
   if (role === "assistant") {
     const rows: RecallMessageRow[] = [];
     const text = truncateText(textFromContent(message.content));
-    if (text) {
-      rows.push({ sessionPath, entryId, role: "assistant", timestamp, text, toolName: null, toolCallId: null, cwd });
-    }
+    if (text) rows.push(baseRow({ sessionPath, entryId, role: "assistant", timestamp, text, cwd, kind: "assistant" }));
     rows.push(...toolCallRows(entry, sessionPath, cwd));
     return rows;
   }
   if (role === "toolResult") {
     const text = truncateText(textFromContent(message.content));
     if (!text) return [];
+    let detailsText: string | null = null;
+    if (message.details && typeof message.details === "object") {
+      try {
+        detailsText = truncateText(JSON.stringify(message.details), MAX_RECALL_ARGS_CHARS);
+      } catch {}
+    }
     return [
-      {
+      baseRow({
         sessionPath,
         entryId,
         role: "toolResult",
@@ -213,7 +287,9 @@ export function extractRecallRows(entry: any, sessionPath: string, cwd: string |
         toolName: typeof message.toolName === "string" ? message.toolName : null,
         toolCallId: typeof message.toolCallId === "string" ? message.toolCallId : null,
         cwd,
-      },
+        kind: "tool_result",
+        toolArgs: detailsText,
+      }),
     ];
   }
   if (role === "bashExecution") {
@@ -222,7 +298,7 @@ export function extractRecallRows(entry: any, sessionPath: string, cwd: string |
     const text = truncateText([command, output].filter(Boolean).join("\n"));
     if (!text) return [];
     return [
-      {
+      baseRow({
         sessionPath,
         entryId,
         role: "bashExecution",
@@ -231,13 +307,14 @@ export function extractRecallRows(entry: any, sessionPath: string, cwd: string |
         toolName: "bash",
         toolCallId: null,
         cwd,
-      },
+        kind: "bash",
+      }),
     ];
   }
   if (role === "compactionSummary" || role === "branchSummary") {
     const summary = truncateText(String(message.summary || textFromContent(message.content) || ""));
     if (!summary) return [];
-    return [{ sessionPath, entryId, role: "summary", timestamp, text: summary, toolName: null, toolCallId: null, cwd }];
+    return [baseRow({ sessionPath, entryId, role: "summary", timestamp, text: summary, cwd, kind: "summary" })];
   }
   return [];
 }
@@ -278,11 +355,39 @@ export function ensureRecallSchema(db: DatabaseSync): void {
       tool_name TEXT,
       tool_call_id TEXT,
       cwd TEXT,
+      kind TEXT,
+      tool_args TEXT,
+      checkpoint_id TEXT,
+      custom_type TEXT,
       UNIQUE(session_path, entry_id)
     );
+  `);
+  const storedVersion = Number((db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as any)?.value || 0);
+  const existingColumns = new Set(
+    (db.prepare("PRAGMA table_info(messages)").all() as any[]).map((row) => String(row?.name || "")),
+  );
+  for (const [name, type] of [
+    ["kind", "TEXT"],
+    ["tool_args", "TEXT"],
+    ["checkpoint_id", "TEXT"],
+    ["custom_type", "TEXT"],
+  ] as const) {
+    if (!existingColumns.has(name)) db.exec(`ALTER TABLE messages ADD COLUMN ${name} ${type};`);
+  }
+  if (storedVersion > 0 && storedVersion < RECALL_SCHEMA_VERSION) {
+    // Schema v1 rows lack structured fields; rebuild once from JSONL sources.
+    // Drop the old FTS table/triggers first so deleting rows cannot corrupt the
+    // external-content index on a database that never had FTS rows.
+    db.exec(
+      "DROP TRIGGER IF EXISTS messages_ai; DROP TRIGGER IF EXISTS messages_ad; DROP TRIGGER IF EXISTS messages_au; DROP TABLE IF EXISTS messages_fts; DELETE FROM messages; DELETE FROM sessions;",
+    );
+  }
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_recall_messages_session ON messages(session_path);
     CREATE INDEX IF NOT EXISTS idx_recall_messages_role ON messages(role);
     CREATE INDEX IF NOT EXISTS idx_recall_messages_cwd ON messages(cwd);
+    CREATE INDEX IF NOT EXISTS idx_recall_messages_tool ON messages(tool_name);
+    CREATE INDEX IF NOT EXISTS idx_recall_messages_kind ON messages(kind);
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
       text,
       content='messages',
@@ -300,7 +405,7 @@ export function ensureRecallSchema(db: DatabaseSync): void {
       INSERT INTO messages_fts(rowid, text) VALUES (new.id, new.text);
     END;
   `);
-  db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)").run(String(RECALL_SCHEMA_VERSION));
+  db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)").run(String(RECALL_SCHEMA_VERSION));
 }
 
 export function openRecallDb(dbPath: string): DatabaseSync {
@@ -330,7 +435,7 @@ function walkSessionFiles(root: string): string[] {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name === "swarm" || entry.name.startsWith(".")) continue;
+        if (entry.name.startsWith(".")) continue;
         visit(full, depth + 1);
       } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
         files.push(full);
@@ -344,8 +449,8 @@ function walkSessionFiles(root: string): string[] {
 function insertRows(db: DatabaseSync, rows: RecallMessageRow[]): number {
   if (rows.length === 0) return 0;
   const stmt = db.prepare(
-    `INSERT OR IGNORE INTO messages(session_path, entry_id, role, timestamp, text, tool_name, tool_call_id, cwd)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO messages(session_path, entry_id, role, timestamp, text, tool_name, tool_call_id, cwd, kind, tool_args, checkpoint_id, custom_type)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   let inserted = 0;
   for (const row of rows) {
@@ -358,6 +463,10 @@ function insertRows(db: DatabaseSync, rows: RecallMessageRow[]): number {
       row.toolName,
       row.toolCallId,
       row.cwd,
+      row.kind,
+      row.toolArgs,
+      row.checkpointId,
+      row.customType,
     );
     if (Number(result?.changes || 0) > 0) inserted += 1;
   }
@@ -643,64 +752,253 @@ export function buildRecallFtsQuery(query: string): string {
     .join(" AND ");
 }
 
-export function searchRecall(
-  db: DatabaseSync,
-  options: { query: string; workspace?: string | null; role?: string | null; limit?: number },
-): RecallSearchResult[] {
-  const match = buildRecallFtsQuery(options.query);
-  if (!match) return [];
-  const limit = Math.max(1, Math.min(100, Number(options.limit) || 50));
-  const clauses: string[] = ["messages_fts MATCH ?"];
-  const params: any[] = [match];
-  if (options.workspace) {
-    clauses.push("m.cwd = ?");
-    params.push(String(options.workspace));
-  }
-  if (options.role) {
-    if (options.role === "tool") {
-      clauses.push("m.role IN ('toolCall', 'toolResult', 'bashExecution')");
-    } else {
-      clauses.push("m.role = ?");
-      params.push(String(options.role));
-    }
-  }
-  params.push(limit);
-  const rows = db
-    .prepare(
-      `SELECT m.session_path AS sessionPath,
-              COALESCE(s.session_id, '') AS sessionId,
-              COALESCE(s.title, '') AS sessionTitle,
-              COALESCE(m.cwd, s.cwd) AS cwd,
-              m.entry_id AS entryId,
-              m.role AS role,
-              m.timestamp AS timestamp,
-              substr(m.text, 1, 4000) AS text,
-              m.tool_name AS toolName,
-              m.tool_call_id AS toolCallId,
-              snippet(messages_fts, 0, '${RECALL_HIGHLIGHT_OPEN}', '${RECALL_HIGHLIGHT_CLOSE}', '…', 16) AS snippet,
-              bm25(messages_fts) AS score
-       FROM messages_fts
-       JOIN messages m ON m.id = messages_fts.rowid
-       LEFT JOIN sessions s ON s.session_path = m.session_path
-       WHERE ${clauses.join(" AND ")}
-       ORDER BY bm25(messages_fts)
-       LIMIT ?`,
-    )
-    .all(...params) as any[];
-  return rows.map((row) => ({
+function parseRecallCursor(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.max(0, Math.floor(raw));
+  const text = String(raw ?? "").trim();
+  if (!text) return 0;
+  const match = /^(?:offset:)?(\d+)$/.exec(text);
+  return match ? Math.max(0, Number(match[1]) || 0) : 0;
+}
+
+function kindForRole(role: string): string {
+  if (role === "toolCall") return "tool_call";
+  if (role === "toolResult") return "tool_result";
+  if (role === "bashExecution") return "bash";
+  if (role === "custom") return "custom";
+  if (role === "summary") return "summary";
+  return role || "message";
+}
+
+function resultFromRow(row: any, withScore: boolean): RecallSearchResult {
+  const role = String(row.role || "message");
+  return {
     sessionPath: String(row.sessionPath || ""),
     sessionId: String(row.sessionId || ""),
     sessionTitle: String(row.sessionTitle || "") || cleanInline(path.basename(String(row.sessionPath || ""), ".jsonl"), 80) || "Untitled chat",
     cwd: row.cwd ? String(row.cwd) : null,
     entryId: String(row.entryId || ""),
-    role: String(row.role || "message"),
+    role,
     timestamp: row.timestamp ? String(row.timestamp) : null,
     text: String(row.text || ""),
     toolName: row.toolName ? String(row.toolName) : null,
     toolCallId: row.toolCallId ? String(row.toolCallId) : null,
+    kind: row.kind ? String(row.kind) : kindForRole(role),
+    toolArgs: row.toolArgs ? String(row.toolArgs) : null,
+    checkpointId: row.checkpointId ? String(row.checkpointId) : null,
+    customType: row.customType ? String(row.customType) : null,
     snippet: String(row.snippet || ""),
-    score: Number(row.score || 0),
-  }));
+    score: withScore ? Number(row.score || 0) : 0,
+  };
+}
+
+export function searchRecallPage(db: DatabaseSync, options: RecallSearchOptions): RecallSearchPage {
+  const query = String(options.query || "").trim();
+  const match = buildRecallFtsQuery(query);
+  const workspace = options.workspace ? String(options.workspace) : "";
+  const role = options.role ? String(options.role).trim().toLowerCase() : "";
+  const tool = options.tool ? String(options.tool).trim() : "";
+  const sessionPath = options.sessionPath ? path.resolve(String(options.sessionPath)) : "";
+  const from = options.from ? String(options.from).trim() : "";
+  const to = options.to ? String(options.to).trim() : "";
+  const kind = options.kind ? String(options.kind).trim().toLowerCase() : "";
+  const hasStructured = Boolean(workspace || role || tool || sessionPath || from || to || kind);
+  if (!match && !hasStructured) return { results: [], nextCursor: null, total: 0 };
+  const limit = Math.max(1, Math.min(500, Math.floor(Number(options.limit) || 50)));
+  const offset = parseRecallCursor(options.cursor);
+  const clauses: string[] = [];
+  const params: any[] = [];
+  if (match) {
+    clauses.push("messages_fts MATCH ?");
+    params.push(match);
+  }
+  if (workspace) {
+    clauses.push("COALESCE(m.cwd, s.cwd) = ?");
+    params.push(workspace);
+  }
+  if (role) {
+    if (role === "tool") {
+      clauses.push("m.role IN ('toolCall', 'toolResult', 'bashExecution')");
+    } else if (role === "summary") {
+      clauses.push("m.role = 'summary'");
+    } else {
+      clauses.push("m.role = ?");
+      params.push(role === "custom" ? "custom" : role);
+    }
+  }
+  if (tool) {
+    clauses.push("m.tool_name = ?");
+    params.push(tool);
+  }
+  if (sessionPath) {
+    clauses.push("m.session_path = ?");
+    params.push(sessionPath);
+  }
+  if (kind) {
+    clauses.push("COALESCE(m.kind, '') = ?");
+    params.push(kind);
+  }
+  if (from) {
+    clauses.push("m.timestamp IS NOT NULL AND m.timestamp >= ?");
+    params.push(from);
+  }
+  if (to) {
+    clauses.push("m.timestamp IS NOT NULL AND m.timestamp <= ?");
+    params.push(to);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  let rows: any[];
+  let total = 0;
+  if (match) {
+    const fromSql = `FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid LEFT JOIN sessions s ON s.session_path = m.session_path ${where}`;
+    total = Number((db.prepare(`SELECT COUNT(*) AS count ${fromSql}`).get(...params) as any)?.count || 0);
+    rows = db
+      .prepare(
+        `SELECT m.session_path AS sessionPath,
+                COALESCE(s.session_id, '') AS sessionId,
+                COALESCE(s.title, '') AS sessionTitle,
+                COALESCE(m.cwd, s.cwd) AS cwd,
+                m.entry_id AS entryId,
+                m.role AS role,
+                m.timestamp AS timestamp,
+                substr(m.text, 1, 4000) AS text,
+                m.tool_name AS toolName,
+                m.tool_call_id AS toolCallId,
+                m.kind AS kind,
+                m.tool_args AS toolArgs,
+                m.checkpoint_id AS checkpointId,
+                m.custom_type AS customType,
+                snippet(messages_fts, 0, '${RECALL_HIGHLIGHT_OPEN}', '${RECALL_HIGHLIGHT_CLOSE}', '…', 16) AS snippet,
+                bm25(messages_fts) AS score
+         ${fromSql}
+         ORDER BY bm25(messages_fts), m.id
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as any[];
+  } else {
+    const fromSql = `FROM messages m LEFT JOIN sessions s ON s.session_path = m.session_path ${where}`;
+    total = Number((db.prepare(`SELECT COUNT(*) AS count ${fromSql}`).get(...params) as any)?.count || 0);
+    rows = db
+      .prepare(
+        `SELECT m.session_path AS sessionPath,
+                COALESCE(s.session_id, '') AS sessionId,
+                COALESCE(s.title, '') AS sessionTitle,
+                COALESCE(m.cwd, s.cwd) AS cwd,
+                m.entry_id AS entryId,
+                m.role AS role,
+                m.timestamp AS timestamp,
+                substr(m.text, 1, 4000) AS text,
+                m.tool_name AS toolName,
+                m.tool_call_id AS toolCallId,
+                m.kind AS kind,
+                m.tool_args AS toolArgs,
+                m.checkpoint_id AS checkpointId,
+                m.custom_type AS customType,
+                substr(m.text, 1, 4000) AS snippet,
+                0 AS score
+         ${fromSql}
+         ORDER BY m.timestamp DESC, m.id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as any[];
+  }
+  const results = rows.map((row) => resultFromRow(row, Boolean(match)));
+  const nextOffset = offset + results.length;
+  return {
+    results,
+    nextCursor: nextOffset < total ? `offset:${nextOffset}` : null,
+    total,
+  };
+}
+
+export function searchRecall(db: DatabaseSync, options: RecallSearchOptions): RecallSearchResult[] {
+  return searchRecallPage(db, options).results;
+}
+
+export function redactSensitiveText(value: unknown): string {
+  let text = String(value ?? "");
+  if (!text) return text;
+  text = text.replace(/\b(Bearer\s+)[A-Za-z0-9._~+\/=-]{6,}/gi, "$1••••");
+  text = text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/g, "••••");
+  text = text.replace(/\/\/([^\/\s:@]+):([^\/\s@]+)@/g, "//••••@");
+  text = text.replace(
+    /(["']?(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?key)?|password|passwd|token|authorization)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)/gi,
+    "$1••••",
+  );
+  return text;
+}
+
+export function redactRecallResult(result: RecallSearchResult): RecallSearchResult {
+  return {
+    ...result,
+    text: redactSensitiveText(result.text),
+    snippet: redactSensitiveText(result.snippet),
+    toolArgs: result.toolArgs == null ? null : redactSensitiveText(result.toolArgs),
+  };
+}
+
+function recallExportRoleLabel(result: RecallSearchResult): string {
+  if (result.customType) return `custom:${result.customType}`;
+  if (result.toolName) return result.toolName;
+  if (result.role === "toolCall") return "tool call";
+  if (result.role === "toolResult") return "tool output";
+  if (result.role === "bashExecution") return "bash";
+  if (result.role === "summary") return "summary";
+  return result.role;
+}
+
+export function buildRecallExport(
+  results: RecallSearchResult[],
+  options: { format: string; query?: string; filters?: Record<string, unknown>; exportedAt?: string },
+): string {
+  const format = options.format === "json" ? "json" : "md";
+  const exportedAt = options.exportedAt || new Date().toISOString();
+  const query = String(options.query || "").trim();
+  const filters = options.filters || {};
+  const redacted = results.map(redactRecallResult);
+  if (format === "json") {
+    return `${JSON.stringify(
+      {
+        version: 1,
+        exportedAt,
+        redacted: true,
+        query,
+        filters,
+        count: redacted.length,
+        results: redacted,
+      },
+      null,
+      2,
+    )}\n`;
+  }
+  const lines: string[] = [
+    "# Recall trail",
+    "",
+    `- Exported: ${exportedAt}`,
+    `- Query: ${query || "(filters only)"}`,
+    `- Results: ${redacted.length}`,
+    "- Redacted: secrets and tokens are masked",
+  ];
+  const filterEntries = Object.entries(filters).filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "");
+  if (filterEntries.length) lines.push(`- Filters: ${filterEntries.map(([key, value]) => `${key}=${String(value)}`).join(" · ")}`);
+  lines.push("");
+  for (const result of redacted) {
+    lines.push(`## ${result.sessionTitle || "Untitled chat"} · ${recallExportRoleLabel(result)}`);
+    lines.push("");
+    const meta: string[] = [];
+    if (result.timestamp) meta.push(`Time: ${result.timestamp}`);
+    if (result.cwd) meta.push(`Workspace: ${result.cwd}`);
+    if (result.sessionPath) meta.push(`Session: ${result.sessionPath}`);
+    if (result.toolName) meta.push(`Tool: ${result.toolName}`);
+    if (result.checkpointId) meta.push(`Checkpoint: ${result.checkpointId}`);
+    if (result.toolArgs) meta.push(`Args: ${result.toolArgs}`);
+    if (meta.length) lines.push(meta.map((item) => `- ${item}`).join("\n"));
+    lines.push("");
+    lines.push(result.text || "");
+    lines.push("");
+    lines.push("---");
+    lines.push("");
+  }
+  return `${lines.join("\n").trimEnd()}\n`;
 }
 
 export function clearRecallIndex(db: DatabaseSync): void {

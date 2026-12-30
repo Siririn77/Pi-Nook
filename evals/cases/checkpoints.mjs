@@ -99,6 +99,43 @@ try {
   assert(rest2.safety.id !== rest1.safety.id, "second restore creates another safety snapshot");
   assert(existsSync(path.join(checkpointsDir, "tmp")) || true, "sidecar dir exists");
 
+  // Pairwise comparison between two checkpoints (A ↔ B) inside one repo.
+  const pair = await service.getCheckpointPairDiff(cp0.id, cp1.id);
+  assert(pair.fromId === cp0.id && pair.toId === cp1.id, "pair diff carries from/to ids");
+  assert(pair.diff.includes("+two") && pair.diff.includes("+new-file") && pair.truncated === false, "pair diff shows A → B changes");
+  const pairReverse = await service.getCheckpointPairDiff(cp1.id, cp0.id);
+  assert(pairReverse.diff.includes("-two") && pairReverse.diff.includes("-new-file"), "pair diff reverse direction B → A");
+
+  // Per-file restore: validates paths before snapshotting, touches only selected files.
+  writeFileSync(path.join(repo, "tracked.txt"), "four\n");
+  const countBeforePartial = (await service.listCheckpoints({ cwd: repo })).length;
+  let traversalBlocked = false;
+  try {
+    await service.restoreCheckpoint(cp1.id, { sessionId: "sess-1", files: ["../outside.txt"] });
+  } catch {
+    traversalBlocked = true;
+  }
+  assert(traversalBlocked, "per-file restore rejects traversal path");
+  assert((await service.listCheckpoints({ cwd: repo })).length === countBeforePartial, "invalid path fails fast before creating safety snapshot");
+  let tooManyBlocked = false;
+  try {
+    await service.restoreCheckpoint(cp1.id, { sessionId: "sess-1", files: Array.from({ length: 501 }, (_, i) => `f${i}.txt`) });
+  } catch {
+    tooManyBlocked = true;
+  }
+  assert(tooManyBlocked, "per-file restore caps selection at 500 files");
+  const partial = await service.restoreCheckpoint(cp1.id, { sessionId: "sess-1", files: ["tracked.txt"], label: "Restore selected" });
+  assert(partial.mode === "files" && JSON.stringify(partial.files) === JSON.stringify(["tracked.txt"]), "partial restore reports mode and selected files");
+  assert(JSON.stringify(partial.restoredFiles) === JSON.stringify(["tracked.txt"]) && partial.deletedFiles.length === 0, "partial restore only restores selected file");
+  assert(readFileSync(path.join(repo, "tracked.txt"), "utf8") === "two\n", "selected file restored to checkpoint state");
+  assert(readFileSync(path.join(repo, "extra.txt"), "utf8") === "extra\n", "unselected file remains untouched");
+  assert(readFileSync(path.join(repo, "new.txt"), "utf8") === "new-file\n", "other unselected file remains untouched");
+  assert(partial.safety.restoredFromId === cp1.id && partial.safety.restoredFromLabel === cp1.label, "safety snapshot records restore source");
+  assert(JSON.stringify(partial.safety.restoredFiles) === JSON.stringify(["tracked.txt"]), "safety snapshot records selected files");
+  const removed = await service.restoreCheckpoint(cp1.id, { sessionId: "sess-1", files: ["extra.txt"] });
+  assert(removed.mode === "files" && JSON.stringify(removed.deletedFiles) === JSON.stringify(["extra.txt"]), "partial restore removes selected path absent from snapshot: " + JSON.stringify(removed.deletedFiles));
+  assert(!existsSync(path.join(repo, "extra.txt")) && readFileSync(path.join(repo, "tracked.txt"), "utf8") === "two\n", "only the selected missing path is removed");
+
   // Delete checkpoint removes record and hidden ref.
   assert(await service.deleteCheckpoint(cp0.id), "delete checkpoint");
   const afterDelete = await service.listCheckpoints({ cwd: repo });
@@ -122,6 +159,13 @@ try {
   writeFileSync(path.join(repoEmpty, "first.txt"), "first\n");
   const cpEmpty = await service.createCheckpoint({ cwd: repoEmpty, sessionId: "sess-empty", toolName: "write", label: "Before write: first.txt" });
   assert(cpEmpty.parentCommit === null && cpEmpty.files.some((f) => f.path === "first.txt" && f.status === "A"), "empty repo root checkpoint works");
+  let crossRepoError = "";
+  try {
+    await service.getCheckpointPairDiff(cp1.id, cpEmpty.id);
+  } catch (error) {
+    crossRepoError = error instanceof Error ? error.message : String(error);
+  }
+  assert(/different repositories/i.test(crossRepoError), "pair diff rejects checkpoints from different repositories: " + crossRepoError);
   writeFileSync(path.join(repoEmpty, "first.txt"), "changed\n");
   await service.restoreCheckpoint(cpEmpty.id, { sessionId: "sess-empty" });
   assert(readFileSync(path.join(repoEmpty, "first.txt"), "utf8") === "first\n", "empty repo restore works");

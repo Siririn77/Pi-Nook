@@ -68,8 +68,42 @@ const api = {
     },
   },
   recall: {
-    search: (payload: { query: string; workspace?: string; role?: string; limit?: number }) =>
-      ipcRenderer.invoke("recall:search", payload),
+    search: (payload: {
+      query: string;
+      workspace?: string | null;
+      role?: string | null;
+      tool?: string | null;
+      sessionPath?: string | null;
+      from?: string | null;
+      to?: string | null;
+      kind?: string | null;
+      cursor?: string | number | null;
+      limit?: number;
+    }) => ipcRenderer.invoke("recall:search", payload),
+    searchPage: (payload: {
+      query: string;
+      workspace?: string | null;
+      role?: string | null;
+      tool?: string | null;
+      sessionPath?: string | null;
+      from?: string | null;
+      to?: string | null;
+      kind?: string | null;
+      cursor?: string | number | null;
+      limit?: number;
+    }) => ipcRenderer.invoke("recall:search-page", payload),
+    export: (payload: {
+      format?: "json" | "md";
+      query?: string;
+      workspace?: string | null;
+      role?: string | null;
+      tool?: string | null;
+      sessionPath?: string | null;
+      from?: string | null;
+      to?: string | null;
+      kind?: string | null;
+      limit?: number;
+    }) => ipcRenderer.invoke("recall:export", payload),
     stats: () => ipcRenderer.invoke("recall:stats"),
     reindex: () => ipcRenderer.invoke("recall:reindex"),
     onProgress: (callback: (progress: any) => void) => {
@@ -129,13 +163,19 @@ const api = {
   checkpoints: {
     list: (payload?: { cwd?: string; sessionId?: string }) => ipcRenderer.invoke("checkpoints:list", payload || {}),
     diff: (id: string) => ipcRenderer.invoke("checkpoints:diff", id),
-    restore: (payload: { id: string; sessionId?: string; label?: string }) => ipcRenderer.invoke("checkpoints:restore", payload),
+    diffPair: (payload: { fromId: string; toId: string }) => ipcRenderer.invoke("checkpoints:diff-pair", payload),
+    restore: (payload: { id: string; sessionId?: string; label?: string; files?: string[] }) => ipcRenderer.invoke("checkpoints:restore", payload),
     delete: (id: string) => ipcRenderer.invoke("checkpoints:delete", id),
     onChanged: (callback: () => void) => {
       const listener = () => callback();
       ipcRenderer.on("checkpoints:changed", listener);
       return () => ipcRenderer.removeListener("checkpoints:changed", listener);
     },
+  },
+  flight: {
+    timeline: (payload: { sessionPath: string; cursor?: string | number | null; limit?: number; filter?: string | null }) =>
+      ipcRenderer.invoke("flight:timeline", payload),
+    event: (payload: { sessionPath: string; eventId: string }) => ipcRenderer.invoke("flight:event", payload),
   },
   mcp: {
     state: (payload?: { cwd?: string; refresh?: boolean }) => ipcRenderer.invoke("mcp:state", payload || {}),

@@ -44,7 +44,7 @@ import {
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 
-export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "mcp" | "diagnostics" | "skills";
+export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "flight" | "mcp" | "diagnostics" | "skills";
 export interface ModalState {
   kind: ModalKind;
   payload?: any;
@@ -336,7 +336,7 @@ export interface AppState {
   clearPendingEdit: () => void;
   jumpToRecallResult: (target: RecallJumpTarget) => Promise<void>;
   openRewindAtMessage: (message: UIMessage) => Promise<void>;
-  restoreCheckpoint: (checkpointId: string) => Promise<RestoreCheckpointResult | null>;
+  restoreCheckpoint: (checkpointId: string, files?: string[]) => Promise<RestoreCheckpointResult | null>;
   deleteCheckpoint: (checkpointId: string) => Promise<boolean>;
   handleRpcRecord: (record: RpcRecord) => void;
   handleRpcExit: (info: any) => void;
@@ -1738,15 +1738,17 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  restoreCheckpoint: async (checkpointId) => {
+  restoreCheckpoint: async (checkpointId, files) => {
     try {
       const result = await window.piDesktop.checkpoints.restore({
         id: checkpointId,
         sessionId: get().activeSessionId || undefined,
+        files: Array.isArray(files) && files.length ? files : undefined,
       });
-      const count = result.restoredFiles.length;
+      const count = result.restoredFiles.length + result.deletedFiles.length;
+      const scope = result.mode === "files" && result.files?.length ? `selected file${result.files.length === 1 ? "" : "s"}` : `files`;
       get().pushToast(
-        `Restored files to "${result.restored.label}" (${count} file${count === 1 ? "" : "s"}) · safety snapshot saved`,
+        `Restored ${scope} to "${result.restored.label}" (${count} file${count === 1 ? "" : "s"}) · safety snapshot saved`,
         "info",
       );
       await get().refreshGit(true);

@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
 
 const assert = (cond, message) => {
@@ -46,8 +47,11 @@ try {
     },
     { type: "compaction", id: "c1", parentId: "a2", timestamp: "2026-01-01T00:00:05.000Z", summary: "Compacted summary about quartz beacon and branch history" },
     { type: "message", id: "u2", parentId: "c1", timestamp: "2026-01-01T00:00:06.000Z", message: { role: "user", content: [{ type: "text", text: "Thanks, remember the amethyst fallback" }] } },
-    { type: "session_info", id: "si1", parentId: "u2", timestamp: "2026-01-01T00:00:07.000Z", name: "Beacon investigation" },
-    { type: "message", id: "custom-noop", parentId: "si1", message: { role: "system", content: "should not index" } },
+    { type: "custom", id: "cn1", parentId: "u2", timestamp: "2026-01-01T00:00:06.500Z", customType: "nook-note", data: { note: "Quartz custom marker with token sk-abcdefghijk123456" } },
+    { type: "session_info", id: "si1", parentId: "cn1", timestamp: "2026-01-01T00:00:07.000Z", name: "Beacon investigation" },
+    { type: "branch_summary", id: "bs1", parentId: "si1", timestamp: "2026-01-01T00:00:08.000Z", summary: "Branch summary about the quartz branch" },
+    { type: "message", id: "bash1", parentId: "bs1", timestamp: "2026-01-01T00:00:09.000Z", message: { role: "bashExecution", command: "echo quartz-bash", output: "quartz-bash-output", exitCode: 0 } },
+    { type: "message", id: "custom-noop", parentId: "bash1", message: { role: "system", content: "should not index" } },
   ];
   writeFileSync(sessionFile, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
   const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
@@ -56,7 +60,13 @@ try {
   const db = recall.openRecallDb(dbPath);
   const progress = [];
   const stats1 = recall.scanRecall(db, { sessionRoot, dbPath, onProgress: (p) => progress.push(p) });
-  assert(stats1.sessions === 1 && stats1.messages === 7, "initial scan rows: " + JSON.stringify(stats1));
+  assert(stats1.sessions === 1 && stats1.messages === 10, "initial scan rows: " + JSON.stringify(stats1));
+  const cols = (db.prepare("PRAGMA table_info(messages)").all() || []).map((row) => String(row?.name || ""));
+  for (const col of ["kind", "tool_args", "checkpoint_id", "custom_type"]) {
+    assert(cols.includes(col), "schema v2 has messages." + col);
+  }
+  const schemaVersion = String((db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() || {})?.value || "");
+  assert(schemaVersion === "2" && recall.RECALL_SCHEMA_VERSION === 2, "schema version is 2: " + schemaVersion);
   assert(progress.some((p) => p.phase === "done"), "progress done emitted");
   const quartz = recall.searchRecall(db, { query: "quartz", limit: 20 });
   assert(quartz.length >= 3, "quartz hits user, tool result, assistant, summary: " + quartz.length);
@@ -74,6 +84,87 @@ try {
   assert(!recall.buildRecallFtsQuery('foo "bar" (baz) OR NOT').includes(" OR "), "FTS special chars are escaped");
   assert(recall.searchRecall(db, { query: "   ", limit: 20 }).length === 0, "empty query returns nothing");
 
+  // Structured fields: tool calls carry kind/toolArgs, custom entries and summaries are indexed.
+  const toolCallPage = recall.searchRecallPage(db, { query: "beacon.config", kind: "tool_call", limit: 10 });
+  assert(toolCallPage.results.length === 1, "kind=tool_call narrows to the tool call row: " + toolCallPage.results.length);
+  const toolCallRow = toolCallPage.results[0];
+  assert(toolCallRow.kind === "tool_call" && toolCallRow.role === "toolCall" && toolCallRow.toolName === "read", "tool call row carries kind/role/tool");
+  assert(toolCallRow.entryId.includes(":tool:call-1") && String(toolCallRow.toolArgs || "").includes("beacon.config"), "tool call row carries entryId and toolArgs: " + toolCallRow.entryId + " / " + toolCallRow.toolArgs);
+  const customPage = recall.searchRecallPage(db, { query: "", kind: "custom", limit: 10 });
+  assert(customPage.results.length === 1, "empty query + kind=custom returns custom rows: " + customPage.results.length);
+  const customRow = customPage.results[0];
+  assert(customRow.kind === "custom" && customRow.role === "custom" && customRow.customType === "nook-note", "custom row carries customType");
+  assert(String(customRow.toolArgs || "").includes("Quartz custom marker"), "custom row keeps JSON data in toolArgs");
+  const branchPage = recall.searchRecallPage(db, { query: "", kind: "branch_summary", limit: 10 });
+  assert(branchPage.results.length === 1 && branchPage.results[0].role === "summary" && branchPage.results[0].kind === "branch_summary", "branch_summary entry indexed as kind=branch_summary");
+  const compactionPage = recall.searchRecallPage(db, { query: "", kind: "compaction", limit: 10 });
+  assert(compactionPage.results.length === 1 && compactionPage.results[0].kind === "compaction", "compaction entry indexed as kind=compaction");
+  const bashPage = recall.searchRecallPage(db, { query: "", kind: "bash", limit: 10 });
+  assert(bashPage.results.length === 1 && bashPage.results[0].role === "bashExecution" && bashPage.results[0].toolName === "bash", "bashExecution row indexed as kind=bash");
+  const readToolPage = recall.searchRecallPage(db, { query: "", tool: "read", limit: 10 });
+  assert(readToolPage.results.length === 2 && readToolPage.results.every((r) => r.toolName === "read"), "tool filter matches call and result rows: " + readToolPage.results.length);
+  const sessionFiltered = recall.searchRecallPage(db, { query: "", sessionPath: sessionFile, kind: "custom", limit: 10 });
+  assert(sessionFiltered.results.length === 1 && sessionFiltered.results[0].kind === "custom", "sessionPath filter works");
+  assert(recall.searchRecallPage(db, { query: "", sessionPath: path.join(ws, "other.jsonl"), kind: "custom", limit: 10 }).results.length === 0, "sessionPath filter excludes other sessions");
+  const workspaceCustom = recall.searchRecallPage(db, { query: "", workspace: "/tmp/proj", kind: "custom", limit: 10 });
+  assert(workspaceCustom.results.length === 1 && recall.searchRecallPage(db, { query: "", workspace: "/tmp/other", kind: "custom", limit: 10 }).results.length === 0, "workspace + kind filters combine");
+  const timeFiltered = recall.searchRecallPage(db, { query: "", from: "2026-01-01T00:00:03.000Z", to: "2026-01-01T00:00:03.000Z", limit: 10 });
+  assert(timeFiltered.results.length === 1 && timeFiltered.results[0].timestamp === "2026-01-01T00:00:03.000Z", "from/to filter narrows by timestamp: " + JSON.stringify(timeFiltered.results.map((r) => r.timestamp)));
+
+  // Cursor pagination over FTS results.
+  const pageIds = [];
+  let pageCursor = null;
+  let pageTotal = 0;
+  let pageLoops = 0;
+  do {
+    const page = recall.searchRecallPage(db, { query: "quartz", limit: 2, cursor: pageCursor });
+    pageTotal = page.total;
+    pageIds.push(...page.results.map((r) => `${r.sessionPath}:${r.entryId}`));
+    pageCursor = page.nextCursor;
+    pageLoops += 1;
+  } while (pageCursor && pageLoops < 20);
+  assert(pageLoops > 1 && pageIds.length === pageTotal && new Set(pageIds).size === pageIds.length, "cursor pagination walks all FTS hits exactly once: " + pageIds.length + "/" + pageTotal + " pages=" + pageLoops);
+  const firstPage = recall.searchRecallPage(db, { query: "quartz", limit: 2 });
+  assert(firstPage.results.length === 2 && firstPage.results.length < firstPage.total && firstPage.nextCursor === "offset:2", "first page has nextCursor offset:2");
+
+  // Redaction and export (JSON/Markdown).
+  const secretText = recall.redactSensitiveText(
+    "Authorization: Bearer abcdef123456 api_key=supersecret password: hunter2 https://user:pass@example.com sk-abcdefghijk123456 ghp_abcdefgh12345678",
+  );
+  assert(secretText.includes("••••"), "redaction masks with bullets");
+  for (const leaked of ["abcdef123456", "supersecret", "hunter2", "user:pass", "sk-abcdefghijk123456", "ghp_abcdefgh12345678"]) {
+    assert(!secretText.includes(leaked), "redaction hides " + leaked + ": " + secretText);
+  }
+  const redactedRow = recall.redactRecallResult(customRow);
+  assert(redactedRow.text.includes("••••") && !redactedRow.text.includes("abcdefghijk123456") && !redactedRow.toolArgs.includes("abcdefghijk123456"), "redactRecallResult masks text and toolArgs");
+  const exportJson = recall.buildRecallExport([customRow], { format: "json", query: "quartz", filters: { kind: "custom" }, exportedAt: "2026-01-01T00:00:00.000Z" });
+  assert(!exportJson.includes("abcdefghijk123456") && exportJson.includes("••••"), "JSON export is redacted");
+  const parsedExport = JSON.parse(exportJson);
+  assert(parsedExport.redacted === true && parsedExport.count === 1 && parsedExport.results[0].customType === "nook-note" && parsedExport.filters.kind === "custom", "JSON export metadata");
+  const exportMd = recall.buildRecallExport([customRow], { format: "md", query: "quartz", filters: { kind: "custom" }, exportedAt: "2026-01-01T00:00:00.000Z" });
+  assert(exportMd.startsWith("# Recall trail") && exportMd.includes("Redacted") && exportMd.includes("nook-note") && !exportMd.includes("abcdefghijk123456"), "Markdown export is redacted and structured");
+
+  // Schema v1 database is rebuilt automatically on open.
+  const legacyDbPath = path.join(root, "legacy-recall.db");
+  const legacy = new DatabaseSync(legacyDbPath);
+  legacy.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE sessions (session_path TEXT PRIMARY KEY, session_id TEXT, title TEXT, cwd TEXT, created_at TEXT, updated_at TEXT, mtime_ms REAL DEFAULT 0, size INTEGER DEFAULT 0, offset INTEGER DEFAULT 0, tail TEXT DEFAULT '', indexed_at INTEGER);
+    CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_path TEXT NOT NULL, entry_id TEXT NOT NULL, role TEXT NOT NULL, timestamp TEXT, text TEXT NOT NULL, tool_name TEXT, tool_call_id TEXT, cwd TEXT, UNIQUE(session_path, entry_id));
+    INSERT INTO meta(key, value) VALUES('schema_version', '1');
+    INSERT INTO sessions(session_path, session_id, title, cwd) VALUES('/old.jsonl', 'old', 'Old', '/tmp/proj');
+    INSERT INTO messages(session_path, entry_id, role, text) VALUES('/old.jsonl', 'old-1', 'user', 'stale v1 row');
+  `);
+  legacy.close();
+  const upgraded = recall.openRecallDb(legacyDbPath);
+  const upgradedCols = (upgraded.prepare("PRAGMA table_info(messages)").all() || []).map((row) => String(row?.name || ""));
+  assert(upgradedCols.includes("kind") && upgradedCols.includes("custom_type"), "v1 db gains v2 columns on open");
+  assert(Number((upgraded.prepare("SELECT COUNT(*) AS count FROM messages").get() || {}).count || 0) === 0, "v1 rows cleared for rebuild");
+  assert(String((upgraded.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() || {}).value || "") === "2", "v1 db meta upgraded to 2");
+  const upgradedStats = recall.scanRecall(upgraded, { sessionRoot, dbPath: legacyDbPath });
+  assert(upgradedStats.messages === 10, "rebuilt v2 index has structured rows: " + upgradedStats.messages);
+  recall.closeRecallDb(upgraded);
+
   // Incremental append only reads new bytes; no duplicates on rescan.
   appendFileSync(
     sessionFile,
@@ -86,12 +177,12 @@ try {
     }) + "\n",
   );
   const stats2 = recall.scanRecall(db, { sessionRoot, dbPath });
-  assert(stats2.messages === 8, "incremental append indexed: " + stats2.messages);
+  assert(stats2.messages === 11, "incremental append indexed: " + stats2.messages);
   assert(recall.searchRecall(db, { query: "emerald", limit: 10 }).length === 1, "appended message searchable");
   const stats3 = recall.scanRecall(db, { sessionRoot, dbPath });
-  assert(stats3.messages === 8, "rescan without changes adds no duplicates");
+  assert(stats3.messages === 11, "rescan without changes adds no duplicates");
   const stats4 = recall.scanRecall(db, { sessionRoot, dbPath, full: true });
-  assert(stats4.messages === 8, "full reindex rebuilds rows: " + stats4.messages);
+  assert(stats4.messages === 11, "full reindex rebuilds rows: " + stats4.messages);
   recall.closeRecallDb(db);
 
   const db2 = recall.openRecallDb(dbPath);

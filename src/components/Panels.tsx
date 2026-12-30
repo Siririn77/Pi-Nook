@@ -153,6 +153,8 @@ export function TodoPanel() {
 
 export function MemoryPanel() {
   const pushToast = useApp((s) => s.pushToast);
+  const modal = useApp((s) => s.modal);
+  const linkedFactId = modal?.kind === "memory" && typeof modal.payload?.factId === "string" ? modal.payload.factId : null;
   const [tab, setTab] = useState<"facts" | "docs">("facts");
   const [indexInfo, setIndexInfo] = useState<MemoryIndexInfo | null>(null);
   const [docs, setDocs] = useState<MemoryFileInfo[]>([]);
@@ -301,6 +303,13 @@ export function MemoryPanel() {
     if (factDirty && !window.confirm("Discard unsaved fact changes?")) return;
     void loadFact(id);
   };
+
+  useEffect(() => {
+    if (!linkedFactId) return;
+    setTab("facts");
+    void loadFact(linkedFactId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedFactId]);
 
   const startNewFact = () => {
     if (factDirty && !window.confirm("Discard unsaved fact changes?")) return;

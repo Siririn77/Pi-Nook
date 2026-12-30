@@ -8,7 +8,7 @@ import {
   shell,
   session,
 } from "electron";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,7 @@ import { BrowserBridge } from "./browser-bridge.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
+import { FlightRecorder } from "./flight-recorder.ts";
 import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
 import { SkillsService } from "./skills.ts";
@@ -70,6 +71,14 @@ let lspService: LspService | null = null;
 let lspBridge: LspBridge | null = null;
 let skillsService: SkillsService | null = null;
 let mediaService: RemoteImageService | null = null;
+
+function getFlightRecorder(): FlightRecorder {
+  return new FlightRecorder({
+    sessionRoot: resolveSessionRoot(getAgentDir()),
+    checkpoints,
+    log: (message) => process.stderr.write(`[flight] ${message}\n`),
+  });
+}
 
 const checkpoints = new CheckpointService({
   onChange: () => sendToRenderer("checkpoints:changed"),
@@ -523,10 +532,14 @@ function registerIpc(): void {
     }),
   );
   ipcMain.handle("checkpoints:diff", (_event, id: string) => checkpoints.getCheckpointDiff(String(id || "")));
-  ipcMain.handle("checkpoints:restore", (_event, payload: { id?: string; sessionId?: string; label?: string }) =>
+  ipcMain.handle("checkpoints:diff-pair", (_event, payload: { fromId?: string; toId?: string }) =>
+    checkpoints.getCheckpointPairDiff(String(payload?.fromId || ""), String(payload?.toId || "")),
+  );
+  ipcMain.handle("checkpoints:restore", (_event, payload: { id?: string; sessionId?: string; label?: string; files?: string[] }) =>
     checkpoints.restoreCheckpoint(String(payload?.id || ""), {
       sessionId: typeof payload?.sessionId === "string" && payload.sessionId ? payload.sessionId : undefined,
       label: typeof payload?.label === "string" && payload.label ? payload.label : undefined,
+      files: Array.isArray(payload?.files) ? payload.files.map(String) : undefined,
     }),
   );
   ipcMain.handle("checkpoints:delete", (_event, id: string) => checkpoints.deleteCheckpoint(String(id || "")));
@@ -705,15 +718,67 @@ function registerIpc(): void {
   );
   ipcMain.handle("memory:facts:delete", (_event, id: string) => deleteMemoryFact(getAgentDir(), String(id)));
 
-  ipcMain.handle("recall:search", (_event, payload: { query?: string; workspace?: string; role?: string; limit?: number }) =>
-    recall ? recall.search({ query: String(payload?.query || ""), workspace: payload?.workspace || null, role: payload?.role || null, limit: payload?.limit }) : [],
+  const recallOptions = (payload: any = {}) => ({
+    query: String(payload?.query || ""),
+    workspace: payload?.workspace ? String(payload.workspace) : null,
+    role: payload?.role ? String(payload.role) : null,
+    tool: payload?.tool ? String(payload.tool) : null,
+    sessionPath: payload?.sessionPath ? String(payload.sessionPath) : null,
+    from: payload?.from ? String(payload.from) : null,
+    to: payload?.to ? String(payload.to) : null,
+    kind: payload?.kind ? String(payload.kind) : null,
+    cursor: payload?.cursor,
+    limit: payload?.limit,
+  });
+  ipcMain.handle("recall:search", async (_event, payload: any = {}) => (recall ? await recall.search(recallOptions(payload)) : []));
+  ipcMain.handle("recall:search-page", async (_event, payload: any = {}) =>
+    recall ? await recall.searchPage(recallOptions(payload)) : { results: [], nextCursor: null, total: 0 },
   );
+  ipcMain.handle("recall:export", async (_event, payload: any = {}) => {
+    if (!recall) throw new Error("Recall is not available");
+    const format = payload?.format === "json" ? "json" : "md";
+    const exported = await recall.exportTrail({ ...recallOptions(payload), format, limit: payload?.limit || 500 });
+    const evalSaveDir = process.env.PI_NOOK_EVAL_SAVE_DIR;
+    if (evalSaveDir) {
+      mkdirSync(evalSaveDir, { recursive: true });
+      const evalPath = path.join(evalSaveDir, exported.defaultName);
+      writeFileSync(evalPath, exported.content, "utf8");
+      return { canceled: false, filePath: evalPath, count: exported.count, format: exported.format };
+    }
+    const options = {
+      title: "Export Recall trail",
+      defaultPath: exported.defaultName,
+      filters:
+        format === "json"
+          ? [{ name: "JSON", extensions: ["json"] }]
+          : [{ name: "Markdown", extensions: ["md"] }],
+    };
+    const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return { canceled: true };
+    writeFileSync(result.filePath, exported.content, "utf8");
+    return { canceled: false, filePath: result.filePath, count: exported.count, format: exported.format };
+  });
   ipcMain.handle("recall:stats", () =>
     recall
       ? recall.stats()
       : { sessions: 0, messages: 0, dbBytes: 0, dbPath: "", indexedAt: null, indexing: false, progress: null },
   );
   ipcMain.handle("recall:reindex", () => (recall ? recall.reindex() : { started: false }));
+
+  ipcMain.handle("flight:timeline", async (_event, payload: any = {}) =>
+    await getFlightRecorder().timeline({
+      sessionPath: String(payload?.sessionPath || ""),
+      cursor: payload?.cursor ?? null,
+      limit: payload?.limit,
+      filter: payload?.filter ?? "all",
+    }),
+  );
+  ipcMain.handle("flight:event", async (_event, payload: any = {}) =>
+    await getFlightRecorder().event({
+      sessionPath: String(payload?.sessionPath || ""),
+      eventId: String(payload?.eventId || ""),
+    }),
+  );
 
   ipcMain.handle("browser:state", () => {
     if (browserManager) return browserManager.getState();
@@ -940,6 +1005,7 @@ app.whenReady().then(async () => {
     recall = new RecallService({
       agentDir,
       sessionRoot: resolveSessionRoot(agentDir),
+      checkpoints,
       onProgress: (progress) => sendToRenderer("recall:index-progress", progress),
       log: (message) => process.stderr.write(`[recall] ${message}\n`),
     });

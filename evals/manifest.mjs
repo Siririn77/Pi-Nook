@@ -19,6 +19,7 @@ export const cases = [
   { name: "stream-lib", file: "cases/stream-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "frame-lib", file: "cases/frame-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "recall-indexer", file: "cases/recall-indexer.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "flight-recorder", file: "cases/flight-recorder.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "scrape", file: "cases/scrape.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "search", file: "cases/search.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "browser-extension", file: "cases/browser-extension.mjs", suite: "unit", timeoutMs: 60_000 },
@@ -47,6 +48,7 @@ export const cases = [
   { name: "sidebar-working", file: "cases/sidebar-working.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "recall", file: "cases/recall.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "rewind", file: "cases/rewind.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "flight-recorder-ui", file: "cases/flight-recorder-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "browser", file: "cases/browser.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "integrations-ui", file: "cases/integrations-ui.mjs", suite: "ui", timeoutMs: 180_000 },
 ];

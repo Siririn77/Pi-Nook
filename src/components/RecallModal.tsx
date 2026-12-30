@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  IconBraces,
   IconBrain,
+  IconDownload,
   IconFileText,
   IconMessage2,
   IconRefresh,
@@ -82,6 +84,8 @@ export function RecallModal() {
   const setModal = useApp((s) => s.setModal);
   const jumpToRecallResult = useApp((s) => s.jumpToRecallResult);
   const appInfo = useApp((s) => s.appInfo);
+  const activeSessionPath = useApp((s) => s.activeSessionPath);
+  const cwd = useApp((s) => s.cwd);
   const initialQuery = typeof modal?.payload?.query === "string" ? modal.payload.query : "";
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<Tab>("all");
@@ -91,9 +95,31 @@ export function RecallModal() {
   const [stats, setStats] = useState<RecallStats | null>(null);
   const [progress, setProgress] = useState<RecallProgress | null>(null);
   const [selected, setSelected] = useState(0);
+  const [roleFilter, setRoleFilter] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [toolFilter, setToolFilter] = useState("");
+  const [fromFilter, setFromFilter] = useState("");
+  const [toFilter, setToFilter] = useState("");
+  const [onlyChat, setOnlyChat] = useState(false);
+  const [onlyWorkspace, setOnlyWorkspace] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestSeq = useRef(0);
   const home = appInfo?.homeDir || "";
+  const q = query.trim();
+  const effectiveSessionPath = onlyChat ? activeSessionPath || "" : "";
+  const effectiveWorkspace = onlyWorkspace ? cwd || "" : "";
+  const fromIso = fromFilter ? `${fromFilter}T00:00:00.000Z` : "";
+  const toIso = toFilter ? `${toFilter}T23:59:59.999Z` : "";
+  const hasFilters = Boolean(
+    roleFilter || kindFilter || toolFilter.trim() || fromIso || toIso || effectiveSessionPath || effectiveWorkspace,
+  );
+  const shouldSearch = Boolean(q) || hasFilters;
 
   const close = () => setModal(null);
 
@@ -147,39 +173,69 @@ export function RecallModal() {
   }, []);
 
   useEffect(() => {
-    const q = query.trim();
     const seq = ++requestSeq.current;
-    if (!q) {
+    const chatActive = tab !== "facts" && shouldSearch;
+    const factsActive = tab !== "chats" && Boolean(q);
+    if (!chatActive && !factsActive) {
       setChats([]);
       setFacts([]);
+      setTotal(0);
+      setNextCursor(null);
       setLoading(false);
+      setLoadingMore(false);
       return;
     }
     setLoading(true);
     const timer = window.setTimeout(async () => {
       try {
-        const [chatResults, factResults] = await Promise.all([
-          tab !== "facts" ? window.piDesktop.recall.search({ query: q, limit: 50 }) : Promise.resolve([]),
-          tab !== "chats" ? window.piDesktop.memory.facts.search(q, 20) : Promise.resolve([]),
+        const [page, factResults] = await Promise.all([
+          chatActive
+            ? window.piDesktop.recall.searchPage({
+                query: q,
+                workspace: effectiveWorkspace || null,
+                role: roleFilter || null,
+                tool: toolFilter.trim() || null,
+                sessionPath: effectiveSessionPath || null,
+                from: fromIso || null,
+                to: toIso || null,
+                kind: kindFilter || null,
+                limit: 50,
+              })
+            : Promise.resolve(null),
+          factsActive ? window.piDesktop.memory.facts.search(q, 20) : Promise.resolve([]),
         ]);
         if (seq !== requestSeq.current) return;
-        setChats(Array.isArray(chatResults) ? chatResults : []);
+        setChats(Array.isArray(page?.results) ? page.results : []);
+        setNextCursor(page?.nextCursor || null);
+        setTotal(page?.total || 0);
         setFacts(Array.isArray(factResults) ? factResults : []);
       } catch {
         if (seq === requestSeq.current) {
           setChats([]);
           setFacts([]);
+          setTotal(0);
+          setNextCursor(null);
         }
       } finally {
         if (seq === requestSeq.current) setLoading(false);
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [query, tab]);
+  }, [query, tab, roleFilter, kindFilter, toolFilter, fromFilter, toFilter, onlyChat, onlyWorkspace, activeSessionPath, cwd]);
 
   useEffect(() => {
     setSelected(0);
-  }, [query, tab]);
+  }, [query, tab, roleFilter, kindFilter, toolFilter, fromFilter, toFilter, onlyChat, onlyWorkspace]);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest(".recall-export-wrap")) setExportOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [exportOpen]);
 
   const groups = useMemo<ChatGroup[]>(() => {
     if (tab === "facts") return [];
@@ -281,6 +337,62 @@ export function RecallModal() {
     } catch {}
   };
 
+  const filterPayload = () => ({
+    query: q,
+    workspace: effectiveWorkspace || null,
+    role: roleFilter || null,
+    tool: toolFilter.trim() || null,
+    sessionPath: effectiveSessionPath || null,
+    from: fromIso || null,
+    to: toIso || null,
+    kind: kindFilter || null,
+  });
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const seq = requestSeq.current;
+    setLoadingMore(true);
+    try {
+      const page = await window.piDesktop.recall.searchPage({ ...filterPayload(), cursor: nextCursor, limit: 50 });
+      if (seq !== requestSeq.current) return;
+      setChats((prev) => {
+        const seen = new Set(prev.map((item) => `${item.sessionPath}:${item.entryId}`));
+        return [...prev, ...page.results.filter((item) => !seen.has(`${item.sessionPath}:${item.entryId}`))];
+      });
+      setNextCursor(page.nextCursor || null);
+      setTotal(page.total || 0);
+    } catch {
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const exportTrail = async (format: "json" | "md") => {
+    setExportOpen(false);
+    if (exporting) return;
+    setExporting(true);
+    setExportStatus(null);
+    try {
+      const result = await window.piDesktop.recall.export({ ...filterPayload(), format, limit: 500 });
+      if (result?.canceled) setExportStatus("Export canceled");
+      else setExportStatus(`Exported ${result.count ?? 0} event${result.count === 1 ? "" : "s"} to ${result.filePath || "file"}`);
+    } catch (err) {
+      setExportStatus(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const clearFilters = () => {
+    setRoleFilter("");
+    setKindFilter("");
+    setToolFilter("");
+    setFromFilter("");
+    setToFilter("");
+    setOnlyChat(false);
+    setOnlyWorkspace(false);
+  };
+
   const indexedText = stats
     ? `${stats.sessions} chat${stats.sessions === 1 ? "" : "s"} · ${stats.messages.toLocaleString()} indexed message${stats.messages === 1 ? "" : "s"}`
     : "Loading index…";
@@ -328,6 +440,30 @@ export function RecallModal() {
               aria-label="Search all chats and memory"
             />
           </div>
+          <div className="recall-export-wrap">
+            <button
+              type="button"
+              className="recall-reindex-btn recall-export-btn"
+              onClick={() => setExportOpen((value) => !value)}
+              disabled={exporting || !shouldSearch}
+              title="Export trail (JSON or Markdown)"
+              aria-label="Export recall trail"
+              aria-haspopup="menu"
+              aria-expanded={exportOpen}
+            >
+              <IconDownload size={14} />
+            </button>
+            {exportOpen && (
+              <div className="recall-export-menu" role="menu" aria-label="Export format">
+                <button type="button" role="menuitem" className="recall-export-item" onClick={() => void exportTrail("md")}>
+                  <IconFileText size={14} /> Markdown (.md)
+                </button>
+                <button type="button" role="menuitem" className="recall-export-item" onClick={() => void exportTrail("json")}>
+                  <IconBraces size={14} /> JSON (.json)
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             className="recall-reindex-btn"
@@ -342,7 +478,95 @@ export function RecallModal() {
           <span className={`recall-index-status ${stats?.indexing || (progress && progress.phase !== "done") ? "is-indexing" : ""}`}>
             {progressText}
           </span>
+          {exportStatus && <span className="recall-export-status">{exportStatus}</span>}
           <span className="recall-shortcut-hint">Ctrl/Cmd+Shift+F · ↑↓ Enter · Esc</span>
+        </div>
+        <div className="recall-filter-row" role="group" aria-label="Recall filters">
+          <select
+            className="recall-filter-select"
+            value={roleFilter}
+            onChange={(event) => setRoleFilter(event.target.value)}
+            aria-label="Filter by role"
+            data-recall-filter="role"
+          >
+            <option value="">Any role</option>
+            <option value="user">user</option>
+            <option value="assistant">assistant</option>
+            <option value="tool">tools</option>
+            <option value="toolCall">tool call</option>
+            <option value="toolResult">tool output</option>
+            <option value="bashExecution">bash</option>
+            <option value="summary">summary</option>
+          </select>
+          <select
+            className="recall-filter-select"
+            value={kindFilter}
+            onChange={(event) => setKindFilter(event.target.value)}
+            aria-label="Filter by kind"
+            data-recall-filter="kind"
+          >
+            <option value="">Any kind</option>
+            <option value="tool_call">tool_call</option>
+            <option value="tool_result">tool_result</option>
+            <option value="compaction">compaction</option>
+            <option value="branch_summary">branch_summary</option>
+            <option value="custom">custom</option>
+            <option value="summary">summary</option>
+          </select>
+          <input
+            className="recall-filter-input"
+            value={toolFilter}
+            onChange={(event) => setToolFilter(event.target.value)}
+            placeholder="Tool (bash, edit…)"
+            aria-label="Filter by tool name"
+            spellCheck={false}
+            data-recall-filter="tool"
+          />
+          <input
+            type="date"
+            className="recall-filter-input recall-filter-date"
+            value={fromFilter}
+            onChange={(event) => setFromFilter(event.target.value)}
+            aria-label="From date"
+            title="From date (UTC)"
+            data-recall-filter="from"
+          />
+          <input
+            type="date"
+            className="recall-filter-input recall-filter-date"
+            value={toFilter}
+            onChange={(event) => setToFilter(event.target.value)}
+            aria-label="To date"
+            title="To date (UTC)"
+            data-recall-filter="to"
+          />
+          <button
+            type="button"
+            className={`recall-filter-toggle ${onlyChat ? "is-active" : ""}`}
+            aria-pressed={onlyChat}
+            disabled={!activeSessionPath}
+            onClick={() => setOnlyChat((value) => !value)}
+            title={activeSessionPath ? "Only results from the active chat" : "No active chat"}
+            data-recall-filter="chat"
+          >
+            This chat
+          </button>
+          <button
+            type="button"
+            className={`recall-filter-toggle ${onlyWorkspace ? "is-active" : ""}`}
+            aria-pressed={onlyWorkspace}
+            disabled={!cwd}
+            onClick={() => setOnlyWorkspace((value) => !value)}
+            title={cwd || "No workspace"}
+            data-recall-filter="workspace"
+          >
+            This workspace
+          </button>
+          {hasFilters && (
+            <button type="button" className="recall-filter-clear" onClick={clearFilters}>
+              Clear filters
+            </button>
+          )}
         </div>
 
         <div className="recall-tabs" role="tablist" aria-label="Recall scope">
@@ -362,7 +586,7 @@ export function RecallModal() {
             className={`recall-tab ${tab === "chats" ? "is-active" : ""}`}
             onClick={() => setTab("chats")}
           >
-            Chats{query.trim() && tab !== "facts" ? ` · ${chatCount}` : ""}
+            Chats{shouldSearch && tab !== "facts" ? ` · ${total || chatCount}` : ""}
           </button>
           <button
             type="button"
@@ -371,23 +595,23 @@ export function RecallModal() {
             className={`recall-tab ${tab === "facts" ? "is-active" : ""}`}
             onClick={() => setTab("facts")}
           >
-            Facts{query.trim() && tab !== "chats" ? ` · ${facts.length}` : ""}
+            Facts{q && tab !== "chats" ? ` · ${facts.length}` : ""}
           </button>
         </div>
 
         <div className="modal-scroll recall-results">
-          {!query.trim() && (
+          {!shouldSearch && (
             <div className="recall-empty">
               <IconSearch size={26} />
               <div className="recall-empty-title">Search everything you and Pi have worked through</div>
               <div className="recall-empty-sub">
-                Every branch of every chat — including rolled-back turns and tool output — plus long-term memory facts.
+                Every branch of every chat — including rolled-back turns and tool output — plus long-term memory facts. Narrow results with role, kind, tool, date, chat or workspace filters.
               </div>
             </div>
           )}
-          {query.trim() && loading && flatItems.length === 0 && <div className="modal-empty">Searching…</div>}
-          {query.trim() && !loading && flatItems.length === 0 && (
-            <div className="modal-empty">No matches for “{query.trim()}”.</div>
+          {shouldSearch && loading && flatItems.length === 0 && <div className="modal-empty">Searching…</div>}
+          {shouldSearch && !loading && flatItems.length === 0 && (
+            <div className="modal-empty">{q ? `No matches for “${q}”.` : "No matches for the current filters."}</div>
           )}
 
           {tab !== "facts" &&
@@ -420,6 +644,20 @@ export function RecallModal() {
                       <div className="recall-snippet">
                         <HighlightedText text={result.snippet} open={HIGHLIGHT_OPEN} close={HIGHLIGHT_CLOSE} />
                       </div>
+                      {(result.checkpointId || (result.kind && (result.kind === "custom" || result.kind !== result.role))) && (
+                        <div className="recall-result-flags">
+                          {result.checkpointId && <span className="recall-flag is-checkpoint">checkpoint</span>}
+                          {result.kind &&
+                            (result.kind === "custom" || result.kind !== result.role) &&
+                            result.kind !== "tool_call" &&
+                            result.kind !== "tool_result" && (
+                              <span className="recall-flag">
+                                {result.kind === "custom" ? result.customType || result.kind : result.kind}
+                              </span>
+                            )}
+                        </div>
+                      )}
+                      {result.toolArgs && <div className="recall-args">{result.toolArgs}</div>}
                     </button>
                   );
                 })}
@@ -468,6 +706,12 @@ export function RecallModal() {
                 );
               })}
             </section>
+          )}
+
+          {tab !== "facts" && nextCursor && (
+            <button type="button" className="recall-load-more" onClick={() => void loadMore()} disabled={loadingMore}>
+              {loadingMore ? "Loading…" : `Load more · ${chats.length} of ${total}`}
+            </button>
           )}
         </div>
       </div>

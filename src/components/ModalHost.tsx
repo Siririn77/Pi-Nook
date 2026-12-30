@@ -42,6 +42,7 @@ import { SwarmPanel } from "./SwarmPanel";
 import { RecallModal } from "./RecallModal";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { RewindModal } from "./RewindModal";
+import { FlightRecorderModal } from "./FlightRecorderModal";
 import { McpPanel } from "./McpPanel";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { SkillsPanel } from "./SkillsPanel";
@@ -606,6 +607,7 @@ function CommandPalette() {
       { id: "context", label: "Open context", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setModal({ kind: "context" }) },
       { id: "git", label: "Open git repository", hint: "Ctrl+5", icon: <IconGitBranch size={16} />, run: () => app.setModal({ kind: "git" }) },
       { id: "rewind", label: "Open file checkpoints (Rewind)", hint: "Ctrl+6", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "rewind" }) },
+      { id: "flight", label: "Open Flight Recorder", hint: "Ctrl+7", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "flight" }) },
       { id: "mcp", label: "Open MCP servers", hint: "", icon: <IconServer size={16} />, run: () => app.setModal({ kind: "mcp" }) },
       { id: "diagnostics", label: "Open LSP diagnostics", hint: "", icon: <IconStethoscope size={16} />, run: () => app.setModal({ kind: "diagnostics" }) },
       { id: "skills", label: "Open skills", hint: "", icon: <IconBook2 size={16} />, run: () => app.setModal({ kind: "skills" }) },
@@ -872,6 +874,8 @@ export function ModalHost() {
       return <RecallModal />;
     case "rewind":
       return <RewindModal />;
+    case "flight":
+      return <FlightRecorderModal />;
     case "plan":
     case "todo":
     case "memory":

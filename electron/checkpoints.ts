@@ -48,6 +48,9 @@ export interface CheckpointInfo {
   deletions: number;
   fileCount: number;
   deduped?: boolean;
+  restoredFromId?: string;
+  restoredFromLabel?: string;
+  restoredFiles?: string[];
 }
 
 export interface CreateCheckpointInput {
@@ -60,6 +63,9 @@ export interface CreateCheckpointInput {
   label?: string;
   /** Internal: skip the short-window dedupe (used for safety snapshots). */
   dedupe?: boolean;
+  restoredFromId?: string;
+  restoredFromLabel?: string;
+  restoredFiles?: string[];
 }
 
 export interface CheckpointDiff {
@@ -70,11 +76,21 @@ export interface CheckpointDiff {
   files: CheckpointFileStat[];
 }
 
+export interface CheckpointPairDiff {
+  fromId: string;
+  toId: string;
+  diff: string;
+  binary: boolean;
+  truncated: boolean;
+}
+
 export interface RestoreCheckpointResult {
   restored: CheckpointInfo;
   safety: CheckpointInfo;
   restoredFiles: string[];
   deletedFiles: string[];
+  mode?: "full" | "files";
+  files?: string[];
 }
 
 export interface CheckpointServiceOptions {
@@ -462,6 +478,9 @@ export class CheckpointService {
           additions,
           deletions,
           fileCount: files.length,
+          restoredFromId: input.restoredFromId ? String(input.restoredFromId).slice(0, 128) : undefined,
+          restoredFromLabel: input.restoredFromLabel ? String(input.restoredFromLabel).slice(0, 160) : undefined,
+          restoredFiles: Array.isArray(input.restoredFiles) && input.restoredFiles.length ? input.restoredFiles.map((item) => String(item).slice(0, 1024)).slice(0, 500) : undefined,
         };
         state.checkpoints.push(checkpoint);
         if (state.checkpoints.length > this.maxPerRepo) {
@@ -519,13 +538,52 @@ export class CheckpointService {
     return { checkpointId: checkpoint.id, diff, binary, truncated, files: checkpoint.files || [] };
   }
 
-  async restoreCheckpoint(id: string, options: { sessionId?: string; cwd?: string; label?: string } = {}): Promise<RestoreCheckpointResult> {
+  async getCheckpointPairDiff(fromId: string, toId: string): Promise<CheckpointPairDiff> {
+    const fromFound = await this.findCheckpointAcrossRepos(String(fromId || ""));
+    const toFound = await this.findCheckpointAcrossRepos(String(toId || ""));
+    if (!fromFound) throw new Error(`Checkpoint not found: ${fromId}`);
+    if (!toFound) throw new Error(`Checkpoint not found: ${toId}`);
+    if (path.resolve(fromFound.repoRoot) !== path.resolve(toFound.repoRoot)) {
+      throw new Error("Checkpoints belong to different repositories");
+    }
+    const resolved = await resolveGitRepoRoot(fromFound.repoRoot);
+    if (!resolved.ok) throw new Error("error" in resolved ? resolved.error : "Not a git repository");
+    const diffResult = await runGitCheckpoint(
+      resolved.root,
+      ["--no-pager", "diff", "--no-color", "--no-ext-diff", "--unified=3", fromFound.checkpoint.commit, toFound.checkpoint.commit, "--"],
+      { maxBuffer: 32 * 1024 * 1024 },
+    );
+    let diff = diffResult.stdout || "";
+    const binary = /Binary files .* differ/.test(diff);
+    const truncated = diff.length > MAX_DIFF_CHARS;
+    if (truncated) diff = diff.slice(0, MAX_DIFF_CHARS);
+    return { fromId: fromFound.checkpoint.id, toId: toFound.checkpoint.id, diff, binary, truncated };
+  }
+
+  async restoreCheckpoint(id: string, options: { sessionId?: string; cwd?: string; label?: string; files?: string[] } = {}): Promise<RestoreCheckpointResult> {
     const found = await this.findCheckpointAcrossRepos(id);
     if (!found) throw new Error(`Checkpoint not found: ${id}`);
     const checkpoint = found.checkpoint;
     const resolved = await resolveGitRepoRoot(found.repoRoot);
     if (!resolved.ok) throw new Error("error" in resolved ? resolved.error : "Not a git repository");
     const root = resolved.root;
+    const requestedRaw = Array.isArray(options.files) ? options.files : [];
+    const partialRequested = requestedRaw.length > 0;
+    const selectedFiles: string[] = [];
+    if (partialRequested) {
+      if (requestedRaw.length > 500) throw new Error("Too many files selected for restore (max 500)");
+      const seen = new Set<string>();
+      for (const raw of requestedRaw) {
+        const clean = String(raw || "").replace(/\\/g, "/").trim();
+        if (!clean) continue;
+        resolveInsideRoot(root, clean); // throws on absolute / traversal paths before any snapshot
+        if (!seen.has(clean)) {
+          seen.add(clean);
+          selectedFiles.push(clean);
+        }
+      }
+      selectedFiles.sort();
+    }
     return await this.withRepoLock(root, async () => {
       let safety: CheckpointInfo;
       try {
@@ -535,6 +593,9 @@ export class CheckpointService {
           label: options.label || `Safety snapshot before restoring ${checkpoint.label}`,
           toolName: "restore",
           dedupe: false,
+          restoredFromId: checkpoint.id,
+          restoredFromLabel: checkpoint.label,
+          restoredFiles: partialRequested ? selectedFiles : undefined,
         });
       } catch (error) {
         throw new Error(`Safety snapshot failed; nothing was restored: ${error instanceof Error ? error.message : String(error)}`);
@@ -548,15 +609,24 @@ export class CheckpointService {
         if (!currentList.ok) throw new Error(currentList.stderr.trim() || "cannot list current files");
         const currentFiles = [...new Set(currentList.stdout.split("\0").filter(Boolean))];
 
+        const readTree = await runGitCheckpoint(root, ["read-tree", checkpoint.commit], { env: { GIT_INDEX_FILE: indexPath } });
+        if (!readTree.ok) throw new Error(readTree.stderr.trim() || "git read-tree failed during restore");
+
+        const restoreTargets = partialRequested ? selectedFiles : [...snapshotFiles];
+        const restoreSet = new Set(restoreTargets);
         const deletedFiles: string[] = [];
-        for (const relative of currentFiles) {
-          if (snapshotFiles.has(relative)) continue;
+        const removedTargets = partialRequested
+          ? restoreTargets.filter((relative) => !snapshotFiles.has(relative))
+          : currentFiles.filter((relative) => !snapshotFiles.has(relative));
+        for (const relative of removedTargets) {
+          if (partialRequested && !restoreSet.has(relative)) continue;
           let absolute: string;
           try {
             absolute = resolveInsideRoot(root, relative);
           } catch {
             continue;
           }
+          if (!existsSync(absolute)) continue;
           try {
             const stat = lstatSync(absolute);
             if (stat.isDirectory()) {
@@ -577,10 +647,21 @@ export class CheckpointService {
           } catch {}
         }
 
-        const readTree = await runGitCheckpoint(root, ["read-tree", checkpoint.commit], { env: { GIT_INDEX_FILE: indexPath } });
-        if (!readTree.ok) throw new Error(readTree.stderr.trim() || "git read-tree failed during restore");
-        const checkout = await runGitCheckpoint(root, ["checkout-index", "-a", "-f"], { env: { GIT_INDEX_FILE: indexPath } });
-        if (!checkout.ok) throw new Error(checkout.stderr.trim() || "git checkout-index failed during restore");
+        const restoredFiles: string[] = [];
+        if (partialRequested) {
+          for (const relative of restoreTargets) {
+            if (!snapshotFiles.has(relative)) continue;
+            const absolute = resolveInsideRoot(root, relative);
+            mkdirSync(path.dirname(absolute), { recursive: true });
+            const checkout = await runGitCheckpoint(root, ["checkout-index", "-f", "--", relative], { env: { GIT_INDEX_FILE: indexPath } });
+            if (!checkout.ok) throw new Error(checkout.stderr.trim() || `git checkout-index failed for ${relative}`);
+            restoredFiles.push(relative);
+          }
+        } else {
+          const checkout = await runGitCheckpoint(root, ["checkout-index", "-a", "-f"], { env: { GIT_INDEX_FILE: indexPath } });
+          if (!checkout.ok) throw new Error(checkout.stderr.trim() || "git checkout-index failed during restore");
+          restoredFiles.push(...snapshotFiles);
+        }
 
         // Reset the real index to HEAD (or empty) so restored files appear as
         // ordinary unstaged/untracked changes without touching history.
@@ -594,8 +675,10 @@ export class CheckpointService {
         return {
           restored: checkpoint,
           safety,
-          restoredFiles: [...snapshotFiles].sort(),
+          restoredFiles: restoredFiles.sort(),
           deletedFiles: deletedFiles.sort(),
+          mode: partialRequested ? "files" : "full",
+          files: partialRequested ? selectedFiles : undefined,
         };
       } finally {
         this.removeTempIndex(indexPath);

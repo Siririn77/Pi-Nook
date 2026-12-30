@@ -28,6 +28,7 @@ export type ShortcutId =
   | "panel4"
   | "panel5"
   | "panel6"
+  | "panel7"
   | "send"
   | "newline"
   | "escape";
@@ -87,6 +88,7 @@ export const KEYMAP: ShortcutDef[] = [
   { id: "panel4", keys: "Ctrl/Cmd + 4", label: "Open context", match: panel(4) },
   { id: "panel5", keys: "Ctrl/Cmd + 5", label: "Open git", match: panel(5) },
   { id: "panel6", keys: "Ctrl/Cmd + 6", label: "Open file checkpoints (Rewind)", match: panel(6) },
+  { id: "panel7", keys: "Ctrl/Cmd + 7", label: "Open Flight Recorder", match: panel(7) },
   { id: "send", keys: "Enter", label: "Send message" },
   { id: "newline", keys: "Shift + Enter", label: "New line in composer" },
   { id: "escape", keys: "Esc", label: "Stop run / close dialog" },

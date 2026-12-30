@@ -160,6 +160,119 @@ try {
   console.log("MESSAGE_SELECTED:", JSON.stringify(openedSelected));
   ok(openedSelected.includes("app.txt"), "restore-from-message opens Rewind preselected on matching checkpoint");
 
+  // Prev/Next step-through moves the selection.
+  const stepBefore = await app.evaluate(`(() => {
+    const modal = document.querySelector('.rewind-modal');
+    const before = modal?.querySelector('.rewind-item.is-selected')?.innerText.replace(/\\s+/g, ' ').trim() || '';
+    const next = modal?.querySelector('[aria-label="Next checkpoint"]');
+    const prev = modal?.querySelector('[aria-label="Previous checkpoint"]');
+    const btn = next && !next.disabled ? next : prev && !prev.disabled ? prev : null;
+    btn?.click();
+    return { before, clicked: Boolean(btn) };
+  })()`);
+  await sleep(300);
+  const stepAfter = await app.evaluate(`document.querySelector('.rewind-item.is-selected')?.innerText.replace(/\\s+/g, ' ').trim() || ''`);
+  ok(stepBefore.clicked && stepAfter && stepAfter !== stepBefore.before, "Prev/Next step-through moves selection: " + JSON.stringify({ before: stepBefore.before.slice(0, 40), after: stepAfter.slice(0, 40) }));
+
+  // Compare two checkpoints (A ↔ B) from the timeline.
+  await app.evaluate(`(() => {
+    const modal = document.querySelector('.rewind-modal');
+    const writeItem = Array.from(modal?.querySelectorAll('.rewind-item') || []).find((el) => { const label = el.querySelector('.rewind-item-label')?.textContent || ''; return /^Before write/i.test(label) && /app\\.txt/i.test(label); });
+    writeItem?.click();
+  })()`);
+  await sleep(300);
+  await app.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('.rewind-detail-actions .btn')).find((el) => /Compare/i.test(el.innerText));
+    btn?.click();
+  })()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.rewind-compare-bar'))`), 4000);
+  ok(true, "Compare toggle opens compare bar");
+  await app.evaluate(`(() => {
+    const modal = document.querySelector('.rewind-modal');
+    const safety = Array.from(modal?.querySelectorAll('.rewind-item') || []).find((el) => /Safety snapshot before restoring/i.test(el.innerText));
+    safety?.click();
+  })()`);
+  await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const modal = document.querySelector('.rewind-modal');
+        const bar = modal?.querySelector('.rewind-compare-bar')?.innerText.replace(/\\s+/g, ' ') || '';
+        const diff = modal?.querySelector('.rewind-diff-scroll')?.innerText.replace(/\\s+/g, ' ') || '';
+        const hasDiff = Boolean(modal?.querySelector('.rewind-diff-scroll .git-diff-line.is-add, .rewind-diff-scroll .git-diff-line.is-del')) || /identical/i.test(diff);
+        return /B ·/.test(bar) && hasDiff ? { bar, diff } : null;
+      })()`),
+    8000,
+    120,
+  );
+  const compareInfo = await app.evaluate(`(() => {
+    const modal = document.querySelector('.rewind-modal');
+    return {
+      bar: modal?.querySelector('.rewind-compare-bar')?.innerText.replace(/\\s+/g, ' ') || '',
+      diff: modal?.querySelector('.rewind-diff-scroll')?.innerText.replace(/\\s+/g, ' ') || '',
+      heading: modal?.querySelector('.rewind-diff-block .rewind-section-label')?.innerText.replace(/\\s+/g, ' ') || '',
+      pillB: modal?.querySelector('.rewind-item.is-compare-b .rewind-compare-pill')?.textContent || '',
+    };
+  })()`);
+  console.log("COMPARE:", JSON.stringify({ bar: compareInfo.bar.slice(0, 160), heading: compareInfo.heading.slice(0, 160) }));
+  ok(compareInfo.bar.includes("Comparing") && compareInfo.bar.includes("B ·"), "compare bar labels A and B");
+  ok(compareInfo.pillB === "B" && /Changes from A/i.test(compareInfo.heading), "compare diff heading and B pill visible");
+  ok(/one|three|app\.txt/i.test(compareInfo.diff), "pair diff renders checkpoint contents: " + compareInfo.diff.slice(0, 200));
+  await app.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('.rewind-compare-bar .btn')).find((el) => /Exit compare/i.test(el.innerText));
+    btn?.click();
+  })()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.rewind-compare-bar')`), 4000);
+  ok(true, "Exit compare restores workspace diff mode");
+
+  // Per-file restore: only the selected file is replaced, safety snapshot records it.
+  await app.evaluate(`(() => {
+    const modal = document.querySelector('.rewind-modal');
+    const writeItem = Array.from(modal?.querySelectorAll('.rewind-item') || []).find((el) => { const label = el.querySelector('.rewind-item-label')?.textContent || ''; return /^Safety snapshot/i.test(label) && /app\\.txt/i.test(label); });
+    writeItem?.click();
+  })()`);
+  await sleep(300);
+  writeFileSync(path.join(workspace, "app.txt"), "four\n");
+  writeFileSync(path.join(workspace, "keep-me.txt"), "keep\n");
+  const partialControls = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const modal = document.querySelector('.rewind-modal');
+        const label = Array.from(modal?.querySelectorAll('.rewind-file-check') || []).find((el) => /app\.txt/i.test(el.textContent || ''));
+        if (!label) return null;
+        const input = label.querySelector('input[type="checkbox"]');
+        if (input && !input.checked) input.click();
+        return { count: modal?.querySelectorAll('.rewind-file-check input:checked').length || 0 };
+      })()`),
+    6000,
+    120,
+  );
+  ok(partialControls.count === 1, "file checkbox selects a single file for restore: " + JSON.stringify(partialControls));
+  await waitFor(() => app.evaluate(`Array.from(document.querySelectorAll('.rewind-detail-actions .btn')).map((el) => el.innerText).join(' ').includes('Restore selected (1)')`), 4000);
+  await app.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('.rewind-detail-actions .btn')).find((el) => /Restore selected/i.test(el.innerText));
+    btn?.click();
+  })()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.rewind-confirm'))`), 4000);
+  const partialConfirm = await app.evaluate(`document.querySelector('.rewind-confirm')?.innerText.replace(/\\s+/g, ' ') || ''`);
+  ok(/1 selected file/i.test(partialConfirm) && /Only the selected files/i.test(partialConfirm), "partial restore confirmation explains selected-files scope: " + partialConfirm.slice(0, 140));
+  await app.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('.rewind-confirm .btn')).find((el) => /Restore 1 file/i.test(el.innerText) && !el.disabled);
+    btn?.click();
+  })()`);
+  await waitForFile(path.join(workspace, "app.txt"), "three\n");
+  ok(readFileSync(path.join(workspace, "keep-me.txt"), "utf8") === "keep\n", "per-file restore leaves unselected files untouched");
+  const afterPartial = await app.evaluate(`window.piDesktop.checkpoints.list({ cwd: ${JSON.stringify(workspace)} })`);
+  const partialSafety = afterPartial.find((cp) => cp.toolName === "restore" && Array.isArray(cp.restoredFiles) && cp.restoredFiles.includes("app.txt"));
+  ok(Boolean(partialSafety) && Boolean(partialSafety.restoredFromId), "safety snapshot records restoredFromId and restoredFiles");
+  await waitFor(() => app.evaluate(`Boolean(Array.from(document.querySelectorAll('.rewind-item')).find((el) => /safety/i.test(el.innerText)))`), 4000);
+  await app.evaluate(`(() => {
+    const modal = document.querySelector('.rewind-modal');
+    const safety = Array.from(modal?.querySelectorAll('.rewind-item') || []).find((el) => /Safety snapshot before restoring/i.test(el.innerText));
+    safety?.click();
+  })()`);
+  const restoredNote = await waitFor(() => app.evaluate(`document.querySelector('.rewind-restored-note')?.innerText || ''`), 4000, 100);
+  ok(/Safety snapshot before restoring/i.test(restoredNote), "detail shows restored-from note on safety snapshot: " + restoredNote.slice(0, 100));
+
   // Delete checkpoint from the modal (does not touch workspace files).
   const beforeDelete = await app.evaluate(`window.piDesktop.checkpoints.list({ cwd: ${JSON.stringify(workspace)} })`);
   const selectedId = await app.evaluate(`window.piDesktop.checkpoints.list({ cwd: ${JSON.stringify(workspace)} }).then((list) => list.find((cp) => cp.toolName === 'write')?.id || '')`);
@@ -179,7 +292,7 @@ try {
       const list = await app.evaluate(`window.piDesktop.checkpoints.list({ cwd: ${JSON.stringify(workspace)} })`);
       return list.length < beforeDelete.length;
     }, 6000, 150);
-    ok(readFileSync(path.join(workspace, "app.txt"), "utf8") === "one\n", "deleting checkpoint leaves files untouched");
+    ok(readFileSync(path.join(workspace, "app.txt"), "utf8") === "three\n", "deleting checkpoint leaves files untouched");
   }
 
   const errors = app.consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error");

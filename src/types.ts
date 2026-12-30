@@ -284,6 +284,9 @@ export interface CheckpointInfo {
   deletions: number;
   fileCount: number;
   deduped?: boolean;
+  restoredFromId?: string;
+  restoredFromLabel?: string;
+  restoredFiles?: string[];
 }
 
 export interface CheckpointDiff {
@@ -294,11 +297,21 @@ export interface CheckpointDiff {
   files: CheckpointFileStat[];
 }
 
+export interface CheckpointPairDiff {
+  fromId: string;
+  toId: string;
+  diff: string;
+  binary: boolean;
+  truncated: boolean;
+}
+
 export interface RestoreCheckpointResult {
   restored: CheckpointInfo;
   safety: CheckpointInfo;
   restoredFiles: string[];
   deletedFiles: string[];
+  mode?: "full" | "files";
+  files?: string[];
 }
 
 export interface WorktreeDiffResult {
@@ -599,8 +612,106 @@ export interface RecallSearchResult {
   text: string;
   toolName: string | null;
   toolCallId: string | null;
+  kind: string;
+  toolArgs: string | null;
+  checkpointId: string | null;
+  customType: string | null;
   snippet: string;
   score: number;
+}
+
+export interface RecallSearchPayload {
+  query: string;
+  workspace?: string | null;
+  role?: string | null;
+  tool?: string | null;
+  sessionPath?: string | null;
+  from?: string | null;
+  to?: string | null;
+  kind?: string | null;
+  cursor?: string | number | null;
+  limit?: number;
+}
+
+export interface RecallSearchPage {
+  results: RecallSearchResult[];
+  nextCursor: string | null;
+  total: number;
+}
+
+export interface RecallExportResult {
+  canceled: boolean;
+  filePath?: string;
+  count?: number;
+  format?: "json" | "md";
+}
+
+export type FlightEventKind =
+  | "message"
+  | "tool_call"
+  | "tool_result"
+  | "checkpoint"
+  | "plan"
+  | "todo"
+  | "mode"
+  | "swarm"
+  | "compaction"
+  | "model"
+  | "thinking"
+  | "custom";
+
+export type FlightEventGroup = "messages" | "tools" | "files" | "state";
+
+export interface FlightEventSummary {
+  id: string;
+  sessionPath: string;
+  entryId: string | null;
+  parentId: string | null;
+  ts: number;
+  timestamp: string;
+  kind: FlightEventKind;
+  group: FlightEventGroup;
+  role: string;
+  title: string;
+  summary: string;
+  toolName?: string | null;
+  toolCallId?: string | null;
+  checkpointId?: string | null;
+  status?: string | null;
+  customType?: string | null;
+}
+
+export interface FlightEventDetailData {
+  text?: string;
+  args?: string;
+  result?: string;
+  details?: string;
+  customData?: string;
+  plan?: string;
+  todo?: Array<{ id?: string; title?: string; status?: string; details?: string; report?: string }>;
+  mode?: string;
+  checkpoint?: CheckpointInfo | null;
+}
+
+export interface FlightEventDetailResult {
+  event: FlightEventSummary;
+  detail: FlightEventDetailData;
+}
+
+export interface FlightTimelineResult {
+  sessionPath: string;
+  sessionId: string | null;
+  title: string;
+  cwd: string | null;
+  leafId: string | null;
+  events: FlightEventSummary[];
+  nextCursor: string | null;
+  total: number;
+  filteredTotal: number;
+  filter: string;
+  limit: number;
+  checkpointsLinked: number;
+  branchEntries: number;
 }
 
 export interface RecallStats {
@@ -1014,10 +1125,16 @@ declare global {
         };
       };
       recall: {
-        search: (payload: { query: string; workspace?: string; role?: string; limit?: number }) => Promise<RecallSearchResult[]>;
+        search: (payload: RecallSearchPayload) => Promise<RecallSearchResult[]>;
+        searchPage: (payload: RecallSearchPayload) => Promise<RecallSearchPage>;
+        export: (payload: Omit<RecallSearchPayload, "cursor"> & { format?: "json" | "md"; query?: string }) => Promise<RecallExportResult>;
         stats: () => Promise<RecallStats>;
         reindex: () => Promise<{ started: boolean }>;
         onProgress: (callback: (progress: RecallProgress) => void) => () => void;
+      };
+      flight: {
+        timeline: (payload: { sessionPath: string; cursor?: string | number | null; limit?: number; filter?: string | null }) => Promise<FlightTimelineResult>;
+        event: (payload: { sessionPath: string; eventId: string }) => Promise<FlightEventDetailResult | null>;
       };
       browser: {
         state: () => Promise<BrowserState>;
@@ -1059,7 +1176,8 @@ declare global {
       checkpoints: {
         list: (payload?: { cwd?: string; sessionId?: string }) => Promise<CheckpointInfo[]>;
         diff: (id: string) => Promise<CheckpointDiff>;
-        restore: (payload: { id: string; sessionId?: string; label?: string }) => Promise<RestoreCheckpointResult>;
+        diffPair: (payload: { fromId: string; toId: string }) => Promise<CheckpointPairDiff>;
+        restore: (payload: { id: string; sessionId?: string; label?: string; files?: string[] }) => Promise<RestoreCheckpointResult>;
         delete: (id: string) => Promise<boolean>;
         onChanged: (callback: () => void) => () => void;
       };

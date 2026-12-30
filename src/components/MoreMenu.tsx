@@ -223,6 +223,18 @@ export function MoreMenu({
             role="menuitem"
             onClick={() => {
               close();
+              setModal({ kind: "flight" });
+            }}
+          >
+            <IconHistory size={14} /> Flight Recorder
+            <span className="menu-shortcut">Ctrl 7</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
               setModal({ kind: "swarm" });
             }}
           >

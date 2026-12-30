@@ -15,7 +15,7 @@ import { Toasts } from "./components/Toasts";
 const TerminalPanel = React.lazy(() => import("./components/TerminalPanel"));
 const BrowserPanel = React.lazy(() => import("./components/BrowserPanel").then((module) => ({ default: module.BrowserPanel })));
 
-const PANEL_KEYS = ["plan", "todo", "memory", "context", "git", "rewind"] as const;
+const PANEL_KEYS = ["plan", "todo", "memory", "context", "git", "rewind", "flight"] as const;
 
 export default function App() {
   const booted = useApp((s) => s.boot);

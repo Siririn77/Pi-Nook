@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   EVAL_CDP_PORT,
@@ -76,8 +76,39 @@ try {
         },
       },
       { type: "session_info", id: "info-b", parentId: leafIdB, timestamp: "2026-02-07T00:00:01.000Z", name: "Zephyr hunt" },
+      { type: "custom", id: "custom-b", parentId: "info-b", timestamp: "2026-02-07T00:00:03.000Z", customType: "nook-note", data: { note: "dragonfruit custom note" } },
     ],
   });
+
+  const paginationId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const paginationFile = path.join(path.dirname(sessionA.file), `2026-02-09T00-00-00-000Z_${paginationId}.jsonl`);
+  const paginationLines = [
+    { type: "session", version: 3, id: paginationId, timestamp: "2026-02-09T00:00:00.000Z", cwd: temp.workspace },
+  ];
+  let pgParent = null;
+  for (let i = 0; i < 30; i++) {
+    const userId = `pg-u-${i}`;
+    const assistantId = `pg-a-${i}`;
+    const uTs = new Date(Date.UTC(2026, 1, 9, 0, 0, i * 2 + 1)).toISOString();
+    const aTs = new Date(Date.UTC(2026, 1, 9, 0, 0, i * 2 + 2)).toISOString();
+    paginationLines.push({
+      type: "message",
+      id: userId,
+      parentId: pgParent,
+      timestamp: uTs,
+      message: { role: "user", content: [{ type: "text", text: `pagetoken question ${i}` }] },
+    });
+    paginationLines.push({
+      type: "message",
+      id: assistantId,
+      parentId: userId,
+      timestamp: aTs,
+      message: { role: "assistant", content: [{ type: "text", text: `pagetoken answer ${i}` }] },
+    });
+    pgParent = assistantId;
+  }
+  writeFileSync(paginationFile, paginationLines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+  const exportDir = path.join(temp.tmp, "recall-export");
 
   // Legacy memory file migrates into a SQLite fact on first memory access.
   const memDir = path.join(temp.agentDir, "memory");
@@ -93,7 +124,7 @@ try {
   writePrefs(temp.xdg, { sessionPath: sessionA.file, workspace: temp.workspace });
 
   app = await launchElectron({
-    env: temp.env,
+    env: { ...temp.env, PI_NOOK_EVAL_SAVE_DIR: exportDir },
     cdpPort: EVAL_CDP_PORT,
     extraArgs: [`--user-data-dir=${temp.profile}`],
     logBuffer: logs,
@@ -213,6 +244,72 @@ try {
     count: document.querySelectorAll('.recall-result').length,
   }))()`);
   ok(abandoned.count >= 1 && /dragonfruit/i.test(abandoned.text), "messages from abandoned branches are indexed and searchable");
+
+  // Structured filters: workspace/chat scope, role, kind + clear.
+  await typeRecallQuery("zephyr quartz");
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
+  await app.evaluate(`document.querySelector('[data-recall-filter="workspace"]').click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-empty'))`), 8000);
+  const workspaceFiltered = await app.evaluate(`(() => ({ text: document.querySelector('.modal-empty')?.textContent || '', cleared: Boolean(document.querySelector('.recall-filter-clear')) }))()`);
+  ok(/No matches/i.test(workspaceFiltered.text) && workspaceFiltered.cleared, "This workspace filter excludes other workspaces: " + JSON.stringify(workspaceFiltered));
+  await app.evaluate(`document.querySelector('.recall-filter-clear').click()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
+  await app.evaluate(`(() => {
+    const select = document.querySelector('[data-recall-filter="role"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, 'assistant');
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length === 1 && [...document.querySelectorAll('.recall-result .recall-role')].every((el) => el.textContent.trim() === 'assistant')`), 8000);
+  ok(true, "role filter narrows results to assistant");
+  await app.evaluate(`document.querySelector('.recall-filter-clear').click()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
+  await app.evaluate(`document.querySelector('[data-recall-filter="chat"]').click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-empty'))`), 8000);
+  ok(true, "This chat filter excludes results from other chats");
+  await app.evaluate(`document.querySelector('.recall-filter-clear').click()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
+  await typeRecallQuery("dragonfruit");
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
+  await app.evaluate(`(() => {
+    const select = document.querySelector('[data-recall-filter="kind"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, 'custom');
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length === 1 && (document.querySelector('.recall-result .recall-flag')?.textContent || '') === 'nook-note'`), 8000);
+  ok(true, "kind filter shows the custom entry with a customType badge");
+  await app.evaluate(`document.querySelector('.recall-filter-clear').click()`);
+  await sleep(250);
+
+  // Cursor pagination: first page 50 of 60, then Load more appends the rest.
+  await typeRecallQuery("pagetoken");
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length === 50 && Boolean(document.querySelector('.recall-load-more'))`), 10000);
+  const pageInfo = await app.evaluate(`(() => ({ text: document.querySelector('.recall-load-more')?.textContent || '', count: document.querySelectorAll('.recall-result').length }))()`);
+  ok(pageInfo.count === 50 && /of 60/.test(pageInfo.text), "first page shows 50 of 60 results: " + JSON.stringify(pageInfo));
+  await app.evaluate(`document.querySelector('.recall-load-more').click()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length === 60 && !document.querySelector('.recall-load-more')`), 8000);
+  ok(true, "Load more appends remaining results");
+
+  // Export trail (Markdown) through save dialog hook; redaction marker present.
+  await typeRecallQuery("zephyr quartz");
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
+  await app.evaluate(`document.querySelector('.recall-export-btn').click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.recall-export-menu'))`), 4000);
+  const exportItems = await app.evaluate(`[...document.querySelectorAll('.recall-export-menu .recall-export-item')].map((el) => el.textContent.trim())`);
+  ok(exportItems.length === 2 && exportItems.some((item) => /Markdown/.test(item)) && exportItems.some((item) => /JSON/.test(item)), "export menu offers Markdown and JSON");
+  await app.evaluate(`[...document.querySelectorAll('.recall-export-menu .recall-export-item')].find((el) => /Markdown/.test(el.textContent)).click()`);
+  await waitFor(() => app.evaluate(`/Exported/i.test(document.querySelector('.recall-export-status')?.textContent || '')`), 8000);
+  const exportedFile = await waitFor(() => {
+    try {
+      const files = readdirSync(exportDir).filter((name) => name.endsWith(".md"));
+      return files.length ? path.join(exportDir, files[0]) : null;
+    } catch {
+      return null;
+    }
+  }, 6000, 100);
+  const exportedText = readFileSync(exportedFile, "utf8");
+  ok(exportedText.startsWith("# Recall trail") && /zephyr/i.test(exportedText) && /Redacted/i.test(exportedText), "Markdown export written with redaction note");
 
   // Click a result: switches session and highlights the message.
   await typeRecallQuery("zephyr quartz");

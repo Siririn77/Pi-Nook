@@ -7,26 +7,23 @@ import { Worker } from "node:worker_threads";
 import { existsSync, readdirSync, watch } from "node:fs";
 import path from "node:path";
 import {
+  buildRecallExport,
   closeRecallDb,
   openRecallDb,
   recallDbPath,
   recallStats,
-  searchRecall,
+  searchRecallPage,
   type RecallProgress,
+  type RecallSearchOptions,
+  type RecallSearchPage,
   type RecallSearchResult,
   type RecallStats,
 } from "./recall-indexer.ts";
 
-export interface RecallSearchOptions {
-  query: string;
-  workspace?: string | null;
-  role?: string | null;
-  limit?: number;
-}
-
 interface RecallServiceOptions {
   agentDir: string;
   sessionRoot: string;
+  checkpoints?: { listCheckpoints: (options?: { cwd?: string; sessionId?: string }) => Promise<any[]> };
   onProgress?: (progress: RecallProgress & { indexing?: boolean }) => void;
   log?: (message: string) => void;
 }
@@ -55,7 +52,7 @@ function watchSessionRoot(root: string, onChange: () => void): () => void {
     watchDir(root);
     try {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (entry.isDirectory() && entry.name !== "swarm") {
+        if (entry.isDirectory() && !entry.name.startsWith(".")) {
           const dir = path.join(root, entry.name);
           watchedDirs.add(dir);
           watchDir(dir);
@@ -67,7 +64,7 @@ function watchSessionRoot(root: string, onChange: () => void): () => void {
     if (!existsSync(root)) return;
     try {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name === "swarm") continue;
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
         const dir = path.join(root, entry.name);
         if (watchedDirs.has(dir)) continue;
         watchedDirs.add(dir);
@@ -93,6 +90,7 @@ export class RecallService {
   private readonly dbPath: string;
   private readonly onProgress?: (progress: RecallProgress & { indexing?: boolean }) => void;
   private readonly log?: (message: string) => void;
+  private readonly checkpoints?: { listCheckpoints: (options?: { cwd?: string; sessionId?: string }) => Promise<any[]> };
   private db: any = null;
   private worker: Worker | null = null;
   private stopWatch: (() => void) | null = null;
@@ -106,6 +104,7 @@ export class RecallService {
     this.dbPath = recallDbPath(options.agentDir);
     this.onProgress = options.onProgress;
     this.log = options.log;
+    this.checkpoints = options.checkpoints;
   }
 
   private ensureDb(): any {
@@ -195,18 +194,82 @@ export class RecallService {
     }
   }
 
-  search(options: RecallSearchOptions): RecallSearchResult[] {
+  private async checkpointMap(): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    if (!this.checkpoints) return map;
     try {
-      return searchRecall(this.ensureDb(), {
+      const list = await this.checkpoints.listCheckpoints();
+      for (const checkpoint of Array.isArray(list) ? list : []) {
+        if (checkpoint?.toolCallId && checkpoint?.id && !map.has(checkpoint.toolCallId)) map.set(String(checkpoint.toolCallId), String(checkpoint.id));
+      }
+    } catch {}
+    return map;
+  }
+
+  private async enrichResults(results: RecallSearchResult[]): Promise<RecallSearchResult[]> {
+    if (!results.length) return results;
+    const map = await this.checkpointMap();
+    if (!map.size) return results;
+    return results.map((result) => {
+      if (result.checkpointId || !result.toolCallId) return result;
+      const checkpointId = map.get(result.toolCallId);
+      return checkpointId ? { ...result, checkpointId } : result;
+    });
+  }
+
+  async searchPage(options: RecallSearchOptions): Promise<RecallSearchPage> {
+    try {
+      const page = searchRecallPage(this.ensureDb(), {
         query: String(options?.query || ""),
         workspace: options?.workspace || null,
         role: options?.role || null,
+        tool: options?.tool || null,
+        sessionPath: options?.sessionPath || null,
+        from: options?.from || null,
+        to: options?.to || null,
+        kind: options?.kind || null,
+        cursor: options?.cursor,
         limit: options?.limit,
       });
+      return { ...page, results: await this.enrichResults(page.results) };
     } catch (error) {
       this.log?.(`recall search failed: ${error instanceof Error ? error.message : String(error)}`);
-      return [];
+      return { results: [], nextCursor: null, total: 0 };
     }
+  }
+
+  async search(options: RecallSearchOptions): Promise<RecallSearchResult[]> {
+    const page = await this.searchPage(options);
+    return page.results;
+  }
+
+  async exportTrail(options: RecallSearchOptions & { format?: string }): Promise<{
+    content: string;
+    format: "json" | "md";
+    extension: string;
+    defaultName: string;
+    count: number;
+  }> {
+    const format = options?.format === "json" ? "json" : "md";
+    const page = await this.searchPage({ ...options, limit: Math.max(1, Math.min(500, Number(options?.limit) || 500)) });
+    const filters: Record<string, unknown> = {};
+    for (const key of ["workspace", "role", "tool", "sessionPath", "from", "to", "kind"] as const) {
+      const value = options?.[key];
+      if (value !== null && value !== undefined && String(value).trim() !== "") filters[key] = value;
+    }
+    const content = buildRecallExport(page.results, {
+      format,
+      query: String(options?.query || ""),
+      filters,
+    });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    return {
+      content,
+      format,
+      extension: format === "json" ? "json" : "md",
+      defaultName: `pi-nook-recall-${stamp}.${format === "json" ? "json" : "md"}`,
+      count: page.results.length,
+    };
   }
 
   stats(): RecallStats & { indexing: boolean; progress: RecallProgress | null } {
