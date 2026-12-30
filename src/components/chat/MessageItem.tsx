@@ -1,10 +1,13 @@
 import React, { useState } from "react";
 import {
   IconAlertTriangle,
+  IconArrowBackUp,
   IconCheck,
   IconCopy,
   IconFileText,
+  IconPencil,
   IconPhoto,
+  IconRefresh,
   IconTerminal2,
 } from "@tabler/icons-react";
 import type { ToolExecution, UIMessage } from "../../types";
@@ -20,6 +23,11 @@ interface MessageItemProps {
   toolResults: Record<string, UIMessage>;
   toolExec: Record<string, ToolExecution>;
   onOpenPlan: () => void;
+  ordinal?: number;
+  actionsDisabledReason?: string | null;
+  onEditMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
+  onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
+  onRetryMessage?: (message: UIMessage) => Promise<boolean>;
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -79,11 +87,25 @@ function renderUserText(text: string): React.ReactNode {
   return nodes.length > 0 ? nodes : text;
 }
 
-function UserMessage({ message }: { message: UIMessage }) {
+function UserMessage({
+  message,
+  ordinal = 0,
+  actionsDisabledReason = null,
+  onEditMessage,
+  onRollbackMessage,
+}: {
+  message: UIMessage;
+  ordinal?: number;
+  actionsDisabledReason?: string | null;
+  onEditMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
+  onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
+}) {
   const rawText = contentTextBlocks(message.content);
   const parsed = parsePromptAttachments(rawText);
   const text = parsed.text;
   const images = contentImages(message.content);
+  const disabled = Boolean(actionsDisabledReason) || ordinal < 1;
+  const disabledTitle = actionsDisabledReason || "Stop the current run to edit messages";
   return (
     <div className="message-row message-user">
       <div className="user-bubble">
@@ -107,6 +129,32 @@ function UserMessage({ message }: { message: UIMessage }) {
           </div>
         )}
         <div className="user-actions">
+          {ordinal > 0 && onEditMessage && (
+            <button
+              type="button"
+              className="message-action-btn"
+              disabled={disabled}
+              title={disabled ? disabledTitle : "Edit message"}
+              aria-label="Edit message"
+              onClick={() => void onEditMessage(message, ordinal)}
+            >
+              <IconPencil size={13} />
+              <span>Edit</span>
+            </button>
+          )}
+          {ordinal > 0 && onRollbackMessage && (
+            <button
+              type="button"
+              className="message-action-btn"
+              disabled={disabled}
+              title={disabled ? disabledTitle : "Roll back to before this message"}
+              aria-label="Roll back message"
+              onClick={() => void onRollbackMessage(message, ordinal)}
+            >
+              <IconArrowBackUp size={13} />
+              <span>Rollback</span>
+            </button>
+          )}
           <CopyButton text={text || (parsed.attachments.length > 0 ? parsed.attachments.map((att) => att.path).join(", ") : "[image]")} />
         </div>
       </div>
@@ -119,11 +167,19 @@ function AssistantMessage({
   toolResults,
   toolExec,
   onOpenPlan,
+  ordinal = 0,
+  actionsDisabledReason = null,
+  onRollbackMessage,
+  onRetryMessage,
 }: {
   message: UIMessage;
   toolResults: Record<string, UIMessage>;
   toolExec: Record<string, ToolExecution>;
   onOpenPlan: () => void;
+  ordinal?: number;
+  actionsDisabledReason?: string | null;
+  onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
+  onRetryMessage?: (message: UIMessage) => Promise<boolean>;
 }) {
   const blocks = Array.isArray(message.content) ? message.content : [];
   const isError =
@@ -219,6 +275,32 @@ function AssistantMessage({
       </div>
       {!message.streaming && (finalText || blocks.length > 0) && (
         <div className="assistant-actions">
+          {ordinal > 0 && onRetryMessage && (
+            <button
+              type="button"
+              className="message-action-btn"
+              disabled={Boolean(actionsDisabledReason)}
+              title={actionsDisabledReason || "Retry this turn"}
+              aria-label="Retry response"
+              onClick={() => void onRetryMessage(message)}
+            >
+              <IconRefresh size={13} />
+              <span>Retry</span>
+            </button>
+          )}
+          {ordinal > 0 && onRollbackMessage && (
+            <button
+              type="button"
+              className="message-action-btn"
+              disabled={Boolean(actionsDisabledReason)}
+              title={actionsDisabledReason || "Roll back this turn"}
+              aria-label="Roll back turn"
+              onClick={() => void onRollbackMessage(message, ordinal)}
+            >
+              <IconArrowBackUp size={13} />
+              <span>Rollback</span>
+            </button>
+          )}
           <CopyButton text={finalText || ""} />
         </div>
       )}
@@ -276,7 +358,17 @@ function NoticeMessage({ message }: { message: UIMessage }) {
 
 function MessageItemInner(props: MessageItemProps) {
   const { message } = props;
-  if (message.role === "user") return <UserMessage message={message} />;
+  if (message.role === "user") {
+    return (
+      <UserMessage
+        message={message}
+        ordinal={props.ordinal}
+        actionsDisabledReason={props.actionsDisabledReason}
+        onEditMessage={props.onEditMessage}
+        onRollbackMessage={props.onRollbackMessage}
+      />
+    );
+  }
   if (message.role === "assistant") return <AssistantMessage {...props} />;
   if (["compactionSummary", "branchSummary", "bashExecution", "custom"].includes(message.role)) {
     return <NoticeMessage message={message} />;
@@ -287,6 +379,11 @@ function MessageItemInner(props: MessageItemProps) {
 function sameMessageItemProps(prev: MessageItemProps, next: MessageItemProps): boolean {
   if (prev.message !== next.message) return false;
   if (prev.onOpenPlan !== next.onOpenPlan) return false;
+  if (prev.ordinal !== next.ordinal) return false;
+  if (prev.actionsDisabledReason !== next.actionsDisabledReason) return false;
+  if (prev.onEditMessage !== next.onEditMessage) return false;
+  if (prev.onRollbackMessage !== next.onRollbackMessage) return false;
+  if (prev.onRetryMessage !== next.onRetryMessage) return false;
   if (prev.toolExec === next.toolExec && prev.toolResults === next.toolResults) return true;
   if (next.message.role !== "assistant") return true;
   const blocks = Array.isArray(next.message.content) ? next.message.content : [];

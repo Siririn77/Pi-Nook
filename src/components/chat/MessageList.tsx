@@ -10,8 +10,12 @@ export function MessageList() {
   const messages = useApp((s) => s.messages);
   const toolExec = useApp((s) => s.toolExec);
   const busy = useApp((s) => s.busy);
+  const compacting = useApp((s) => s.compacting);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const setModal = useApp((s) => s.setModal);
+  const editMessage = useApp((s) => s.editMessage);
+  const rollbackMessage = useApp((s) => s.rollbackMessage);
+  const retryMessage = useApp((s) => s.retryMessage);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -21,6 +25,7 @@ export function MessageList() {
   const toolResultsRef = useRef<Record<string, any>>({});
   const [showJump, setShowJump] = useState(false);
   const lastUserKeyRef = useRef<string | null>(null);
+  const prevMessageCountRef = useRef(messages.length);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const toolResults = useMemo(() => {
@@ -51,6 +56,29 @@ export function MessageList() {
   const hiddenCount = Math.max(0, visible.length - visibleCount);
   const shown = hiddenCount > 0 ? visible.slice(hiddenCount) : visible;
 
+  const ordinals = useMemo(() => {
+    const map: Record<string, number> = {};
+    let userOrdinal = 0;
+    let assistantOrdinal = 0;
+    for (let i = visible.length - 1; i >= 0; i--) {
+      const item = visible[i];
+      if (item.role === "user") {
+        userOrdinal += 1;
+        map[item.key] = userOrdinal;
+      } else if (item.role === "assistant") {
+        assistantOrdinal += 1;
+        map[item.key] = assistantOrdinal;
+      }
+    }
+    return map;
+  }, [visible]);
+
+  const actionsDisabledReason = compacting
+    ? "Compacting context — wait for it to finish"
+    : busy
+      ? "Stop the current run to edit messages"
+      : null;
+
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = scrollRef.current;
     if (!el) return;
@@ -71,6 +99,14 @@ export function MessageList() {
       el.scrollTo({ top: el.scrollHeight, behavior: "instant" as ScrollBehavior });
     });
   }, []);
+
+  useEffect(() => {
+    if (messages.length < prevMessageCountRef.current) {
+      atBottomRef.current = true;
+      scheduleScroll();
+    }
+    prevMessageCountRef.current = messages.length;
+  }, [messages.length, scheduleScroll]);
 
   useEffect(() => {
     const last = visible[visible.length - 1];
@@ -146,6 +182,11 @@ export function MessageList() {
                   toolResults={toolResults}
                   toolExec={toolExec}
                   onOpenPlan={openPlan}
+                  ordinal={ordinals[message.key] ?? 0}
+                  actionsDisabledReason={actionsDisabledReason}
+                  onEditMessage={editMessage}
+                  onRollbackMessage={rollbackMessage}
+                  onRetryMessage={retryMessage}
                 />
               ))}
             </>

@@ -4978,3 +4978,68 @@ html[data-reduced-motion="true"] .terminal-resize-handle::after {
     padding-bottom: 8px;
   }
 }
+
+/* ---------- Phase 2: message edit / rollback ---------- */
+
+.user-bubble:focus-within .user-actions,
+.message-assistant:focus-within .assistant-actions {
+  opacity: 1;
+}
+
+.message-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.message-action-btn:disabled:hover {
+  background: transparent;
+  color: var(--faint);
+}
+
+.message-action-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  color: var(--text);
+}
+
+.composer-edit-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 2px 6px;
+  padding: 6px 9px;
+  border: 1px solid rgba(143, 180, 255, 0.28);
+  border-radius: 10px;
+  background: rgba(143, 180, 255, 0.1);
+  color: var(--accent-strong);
+  font-size: 0.74rem;
+  line-height: 1.2;
+}
+
+.composer-edit-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.composer-edit-cancel {
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  transition: background 130ms var(--ease), color 130ms var(--ease);
+}
+
+.composer-edit-cancel:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.composer-edit-cancel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  color: var(--text);
+}

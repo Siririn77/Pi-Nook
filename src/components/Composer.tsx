@@ -10,6 +10,7 @@ import {
   IconMap,
   IconMessageCircleQuestion,
   IconPaperclip,
+  IconPencil,
   IconPhoto,
   IconPhotoPlus,
   IconPlayerStop,
@@ -160,6 +161,8 @@ export function Composer() {
   const stopAgent = useApp((s) => s.stopAgent);
   const commands = useApp((s) => s.commands);
   const composerPatch = useApp((s) => s.composerPatch);
+  const pendingEdit = useApp((s) => s.pendingEdit);
+  const clearPendingEdit = useApp((s) => s.clearPendingEdit);
   const rpcStatus = useApp((s) => s.rpcStatus);
   const planState = useApp((s) => s.planState);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
@@ -206,6 +209,22 @@ export function Composer() {
       });
     }
   }, [composerPatch]);
+
+  useEffect(() => {
+    if (!pendingEdit) return;
+    const images = pendingEdit.images || [];
+    setAttachments(
+      images.map((image, idx) => ({
+        id: `edit-image-${pendingEdit.ordinalFromEnd}-${idx}-${Date.now()}`,
+        kind: "image",
+        name: `image-${idx + 1}.${image.mimeType.split("/")[1] || "png"}`,
+        mimeType: image.mimeType,
+        size: Math.floor((image.data.length * 3) / 4),
+        data: image.data,
+        preview: `data:${image.mimeType};base64,${image.data}`,
+      })),
+    );
+  }, [pendingEdit]);
 
   useEffect(() => {
     if (previousSessionRef.current !== activeSessionPath) {
@@ -490,6 +509,7 @@ export function Composer() {
       const budgeted = clampTextBudget(files);
       const ok = await sendPrompt(trimmed, images.length > 0 ? images : undefined, budgeted.length > 0 ? budgeted : undefined);
       if (ok) {
+        if (pendingEdit) clearPendingEdit();
         setText("");
         setAttachments([]);
         setMention(null);
@@ -498,6 +518,15 @@ export function Composer() {
     } finally {
       sendingRef.current = false;
     }
+  };
+
+  const cancelEdit = () => {
+    if (pendingEdit) clearPendingEdit();
+    setText("");
+    setAttachments([]);
+    setMention(null);
+    setMentionIndex(0);
+    requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   const disabled = rpcStatus !== "ready";
@@ -565,6 +594,24 @@ export function Composer() {
           if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
         }}
       >
+        {pendingEdit && (
+          <div className="composer-edit-banner" role="status">
+            <span className="composer-edit-label">
+              <IconPencil size={13} />
+              <span>Editing message</span>
+            </span>
+            <button
+              type="button"
+              className="composer-edit-cancel"
+              onClick={cancelEdit}
+              title="Cancel edit (Esc)"
+              aria-label="Cancel edit"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
         {slashMatches.length > 0 && (
           <div className="slash-popover">
             <div className="slash-popover-head">Commands</div>
@@ -706,15 +753,17 @@ export function Composer() {
           spellCheck={false}
           disabled={disabled}
           placeholder={
-            disabled
-              ? "Pi is not connected…"
-              : compacting
-                ? "Compacting context… type to queue"
-                : busy
-                  ? queueMode === "steer"
-                    ? "Steer the current run…"
-                    : "Queue a follow-up…"
-                  : "Ask anything…"
+            pendingEdit
+              ? "Edit message…"
+              : disabled
+                ? "Pi is not connected…"
+                : compacting
+                  ? "Compacting context… type to queue"
+                  : busy
+                    ? queueMode === "steer"
+                      ? "Steer the current run…"
+                      : "Queue a follow-up…"
+                    : "Ask anything…"
           }
           onChange={(e) => {
             suppressMentionRef.current = false;
@@ -770,6 +819,11 @@ export function Composer() {
                 setMention(null);
                 return;
               }
+            }
+            if (e.key === "Escape" && pendingEdit) {
+              e.preventDefault();
+              cancelEdit();
+              return;
             }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();

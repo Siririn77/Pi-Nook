@@ -8,6 +8,7 @@ import type {
   MemoryFileInfo,
   MigrationResult,
   ModelInfo,
+  PendingEdit,
   PlanState,
   Prefs,
   PromptAttachment,
@@ -24,6 +25,7 @@ import type {
   UIMessage,
 } from "../types";
 import {
+  contentImages,
   contentTextBlocks,
   contentToText,
   nextKey,
@@ -32,7 +34,7 @@ import {
   uiMessageFromRaw,
 } from "../lib/messages";
 import { estimateMessageTokens } from "../lib/context";
-import { formatPromptWithAttachments } from "../lib/attachments";
+import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 
 type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm";
 
@@ -238,6 +240,7 @@ export interface AppState {
   swarmModeActive: boolean;
   modal: { kind: ModalKind; payload?: any } | null;
   composerPatch: { text: string; seq: number } | null;
+  pendingEdit: PendingEdit | null;
   queueMode: "steer" | "followUp";
   composerBusySending: boolean;
   terminalOpen: boolean;
@@ -290,6 +293,10 @@ export interface AppState {
   setTerminalHeight: (height: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   setComposerPatch: (text: string) => void;
+  editMessage: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
+  rollbackMessage: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
+  retryMessage: (message: UIMessage) => Promise<boolean>;
+  clearPendingEdit: () => void;
   handleRpcRecord: (record: RpcRecord) => void;
   handleRpcExit: (info: any) => void;
   appendRpcLog: (line: string) => void;
@@ -450,6 +457,7 @@ export const useApp = create<AppState>((set, get) => ({
   swarmModeActive: false,
   modal: null,
   composerPatch: null,
+  pendingEdit: null,
   queueMode: "steer",
   composerBusySending: false,
   terminalOpen: false,
@@ -570,6 +578,7 @@ export const useApp = create<AppState>((set, get) => ({
       dialogs: [],
       modal: null,
       composerPatch: null,
+      pendingEdit: null,
     });
 
     try {
@@ -1409,6 +1418,120 @@ export const useApp = create<AppState>((set, get) => ({
 
   setComposerPatch: (text) =>
     set((state) => ({ composerPatch: { text, seq: (state.composerPatch?.seq ?? 0) + 1 } })),
+
+  clearPendingEdit: () => set({ pendingEdit: null }),
+
+  editMessage: async (message, ordinalFromEnd) => {
+    if (get().rpcStatus !== "ready") return false;
+    if (get().busy) {
+      get().pushToast("Stop the current run to edit messages", "warning");
+      return false;
+    }
+    if (compactionBlocked(get)) return false;
+    const raw = contentTextBlocks(message.content);
+    const parsed = parsePromptAttachments(raw);
+    const images = contentImages(message.content).map((image) => ({ type: "image" as const, ...image }));
+    const beforeUsers = get().messages.filter((item) => item.role === "user").length;
+    try {
+      await rpcCommand({ type: "prompt", message: `/nook-message edit-user ${ordinalFromEnd}` });
+      await get().refreshMessages();
+      await get().refreshBranchState();
+      const afterUsers = get().messages.filter((item) => item.role === "user").length;
+      if (afterUsers >= beforeUsers) return false;
+      set({
+        pendingEdit: {
+          role: "user",
+          ordinalFromEnd,
+          text: parsed.text,
+          ...(images.length > 0 ? { images } : {}),
+        },
+      });
+      get().setComposerPatch(parsed.text);
+      return true;
+    } catch (error) {
+      get().pushToast(`Edit failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return false;
+    }
+  },
+
+  rollbackMessage: async (message, ordinalFromEnd) => {
+    if (get().rpcStatus !== "ready") return false;
+    if (get().busy) {
+      get().pushToast("Stop the current run to edit messages", "warning");
+      return false;
+    }
+    if (compactionBlocked(get)) return false;
+    const role = message.role === "assistant" ? "assistant" : "user";
+    const command = role === "assistant" ? "rollback-assistant" : "rollback-user";
+    const beforeMessages = get().messages;
+    const beforeUsers = beforeMessages.filter((item) => item.role === "user").length;
+    const beforeCount = beforeMessages.length;
+    try {
+      await rpcCommand({ type: "prompt", message: `/nook-message ${command} ${ordinalFromEnd}` });
+      await get().refreshMessages();
+      await get().refreshBranchState();
+      const afterMessages = get().messages;
+      const afterUsers = afterMessages.filter((item) => item.role === "user").length;
+      const afterCount = afterMessages.length;
+      if (role === "user" ? afterUsers >= beforeUsers : afterUsers >= beforeUsers && afterCount >= beforeCount) {
+        return false;
+      }
+      if (get().pendingEdit) {
+        set({ pendingEdit: null });
+        get().setComposerPatch("");
+      }
+      return true;
+    } catch (error) {
+      get().pushToast(`Rollback failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return false;
+    }
+  },
+
+  retryMessage: async (message) => {
+    if (get().rpcStatus !== "ready") return false;
+    if (get().busy) {
+      get().pushToast("Stop the current run to edit messages", "warning");
+      return false;
+    }
+    if (compactionBlocked(get)) return false;
+    const messages = get().messages;
+    const index = messages.findIndex((item) => item.key === message.key);
+    if (index < 0) return false;
+    let userIndex = -1;
+    for (let i = index - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        userIndex = i;
+        break;
+      }
+    }
+    if (userIndex < 0) {
+      get().pushToast("No previous user message to retry", "warning");
+      return false;
+    }
+    const userMessage = messages[userIndex];
+    let userOrdinalFromEnd = 0;
+    for (let i = userIndex; i < messages.length; i++) {
+      if (messages[i].role === "user") userOrdinalFromEnd += 1;
+    }
+    const raw = contentTextBlocks(userMessage.content);
+    const images = contentImages(userMessage.content).map((image) => ({ type: "image" as const, ...image }));
+    const beforeUsers = messages.filter((item) => item.role === "user").length;
+    try {
+      await rpcCommand({ type: "prompt", message: `/nook-message rollback-user ${userOrdinalFromEnd}` });
+      await get().refreshMessages();
+      await get().refreshBranchState();
+      const afterUsers = get().messages.filter((item) => item.role === "user").length;
+      if (afterUsers >= beforeUsers) return false;
+      if (get().pendingEdit) {
+        set({ pendingEdit: null });
+        get().setComposerPatch("");
+      }
+      return await get().sendPrompt(raw, images.length > 0 ? images : undefined);
+    } catch (error) {
+      get().pushToast(`Retry failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return false;
+    }
+  },
 
   handleRpcRecord: (record) => {
     if (record.type !== "message_update" && record.type !== "tool_execution_update") {

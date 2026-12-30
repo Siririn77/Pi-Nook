@@ -486,6 +486,13 @@ export interface PromptImageAttachment {
   relativePath?: string;
 }
 
+export interface PendingEdit {
+  role: "user";
+  ordinalFromEnd: number;
+  text: string;
+  images?: { type: "image"; data: string; mimeType: string }[];
+}
+
 export interface CompactionSettingsResult {
   modelKey: string | null;
   provider: string;
