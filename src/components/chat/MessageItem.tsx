@@ -28,6 +28,7 @@ interface MessageItemProps {
   onEditMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRetryMessage?: (message: UIMessage) => Promise<boolean>;
+  highlighted?: boolean;
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -93,12 +94,14 @@ function UserMessage({
   actionsDisabledReason = null,
   onEditMessage,
   onRollbackMessage,
+  highlighted = false,
 }: {
   message: UIMessage;
   ordinal?: number;
   actionsDisabledReason?: string | null;
   onEditMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
+  highlighted?: boolean;
 }) {
   const rawText = contentTextBlocks(message.content);
   const parsed = parsePromptAttachments(rawText);
@@ -107,7 +110,10 @@ function UserMessage({
   const disabled = Boolean(actionsDisabledReason) || ordinal < 1;
   const disabledTitle = actionsDisabledReason || "Stop the current run to edit messages";
   return (
-    <div className="message-row message-user">
+    <div
+      className={`message-row message-user ${highlighted ? "is-recall-highlight" : ""}`}
+      data-message-key={message.key}
+    >
       <div className="user-bubble">
         {text && <div className="user-text">{renderUserText(text)}</div>}
         {parsed.attachments.length > 0 && (
@@ -171,6 +177,7 @@ function AssistantMessage({
   actionsDisabledReason = null,
   onRollbackMessage,
   onRetryMessage,
+  highlighted = false,
 }: {
   message: UIMessage;
   toolResults: Record<string, UIMessage>;
@@ -180,6 +187,7 @@ function AssistantMessage({
   actionsDisabledReason?: string | null;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRetryMessage?: (message: UIMessage) => Promise<boolean>;
+  highlighted?: boolean;
 }) {
   const blocks = Array.isArray(message.content) ? message.content : [];
   const isError =
@@ -244,7 +252,10 @@ function AssistantMessage({
   }
 
   return (
-    <div className={`message-row message-assistant ${isError ? "is-error" : ""}`}>
+    <div
+      className={`message-row message-assistant ${isError ? "is-error" : ""} ${highlighted ? "is-recall-highlight" : ""}`}
+      data-message-key={message.key}
+    >
       <div className="assistant-head">
         <LogoMark size={20} active={Boolean(message.streaming)} />
         <span className="assistant-name">Pi Nook</span>
@@ -308,10 +319,11 @@ function AssistantMessage({
   );
 }
 
-function NoticeMessage({ message }: { message: UIMessage }) {
+function NoticeMessage({ message, highlighted = false }: { message: UIMessage; highlighted?: boolean }) {
+  const rowClass = `message-row message-notice ${highlighted ? "is-recall-highlight" : ""}`;
   if (message.role === "compactionSummary") {
     return (
-      <div className="message-row message-notice">
+      <div className={rowClass} data-message-key={message.key}>
         <div className="notice-card">
           <div className="notice-title">Context compacted</div>
           {message.summary && <Markdown compact>{String(message.summary)}</Markdown>}
@@ -321,7 +333,7 @@ function NoticeMessage({ message }: { message: UIMessage }) {
   }
   if (message.role === "branchSummary") {
     return (
-      <div className="message-row message-notice">
+      <div className={rowClass} data-message-key={message.key}>
         <div className="notice-card">
           <div className="notice-title">Branch summary</div>
           {message.summary && <Markdown compact>{String(message.summary)}</Markdown>}
@@ -331,7 +343,7 @@ function NoticeMessage({ message }: { message: UIMessage }) {
   }
   if (message.role === "bashExecution") {
     return (
-      <div className="message-row message-notice">
+      <div className={rowClass} data-message-key={message.key}>
         <div className="terminal-block">
           <div className="terminal-head">
             <IconTerminal2 size={14} />
@@ -345,7 +357,7 @@ function NoticeMessage({ message }: { message: UIMessage }) {
   if (message.role === "custom") {
     if (message.display === false) return null;
     return (
-      <div className="message-row message-notice">
+      <div className={rowClass} data-message-key={message.key}>
         <div className="notice-card">
           {message.customType && <div className="notice-title">{message.customType}</div>}
           <Markdown compact>{contentToText(message.content)}</Markdown>
@@ -366,12 +378,13 @@ function MessageItemInner(props: MessageItemProps) {
         actionsDisabledReason={props.actionsDisabledReason}
         onEditMessage={props.onEditMessage}
         onRollbackMessage={props.onRollbackMessage}
+        highlighted={props.highlighted}
       />
     );
   }
   if (message.role === "assistant") return <AssistantMessage {...props} />;
   if (["compactionSummary", "branchSummary", "bashExecution", "custom"].includes(message.role)) {
-    return <NoticeMessage message={message} />;
+    return <NoticeMessage message={message} highlighted={props.highlighted} />;
   }
   return null;
 }
@@ -384,6 +397,7 @@ function sameMessageItemProps(prev: MessageItemProps, next: MessageItemProps): b
   if (prev.onEditMessage !== next.onEditMessage) return false;
   if (prev.onRollbackMessage !== next.onRollbackMessage) return false;
   if (prev.onRetryMessage !== next.onRetryMessage) return false;
+  if (Boolean(prev.highlighted) !== Boolean(next.highlighted)) return false;
   if (prev.toolExec === next.toolExec && prev.toolResults === next.toolResults) return true;
   if (next.message.role !== "assistant") return true;
   const blocks = Array.isArray(next.message.content) ? next.message.content : [];

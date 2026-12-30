@@ -64,6 +64,17 @@ const api = {
       delete: (id: string) => ipcRenderer.invoke("memory:facts:delete", id),
     },
   },
+  recall: {
+    search: (payload: { query: string; workspace?: string; role?: string; limit?: number }) =>
+      ipcRenderer.invoke("recall:search", payload),
+    stats: () => ipcRenderer.invoke("recall:stats"),
+    reindex: () => ipcRenderer.invoke("recall:reindex"),
+    onProgress: (callback: (progress: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("recall:index-progress", listener);
+      return () => ipcRenderer.removeListener("recall:index-progress", listener);
+    },
+  },
   migration: {
     info: () => ipcRenderer.invoke("migration:info"),
     importSessions: () => ipcRenderer.invoke("migration:import-sessions"),

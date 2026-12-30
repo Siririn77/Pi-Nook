@@ -137,8 +137,16 @@ export function Sidebar() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && search.trim()) {
+                e.preventDefault();
+                setModal({ kind: "recall", payload: { query: search.trim() } });
+              }
+            }}
             placeholder="Search chats"
+            title="Filter chats — press Enter for global Recall search (Ctrl/Cmd+Shift+F)"
             spellCheck={false}
+            aria-label="Search chats"
           />
           {search && (
             <button className="icon-btn search-clear" onClick={() => setSearch("")} aria-label="Clear search">

@@ -5043,3 +5043,299 @@ html[data-reduced-motion="true"] .terminal-resize-handle::after {
   outline-offset: 1px;
   color: var(--text);
 }
+
+/* ---------- Phase 4: Total Recall ---------- */
+.recall-modal {
+  max-width: 980px;
+  height: min(78vh, 720px);
+  min-height: 460px;
+}
+.recall-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.recall-search-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 42px;
+  padding: 0 13px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--stage);
+  color: var(--faint);
+}
+.recall-search-box:focus-within {
+  border-color: rgba(143, 180, 255, 0.5);
+  color: var(--cobalt);
+}
+.recall-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+}
+.recall-input::placeholder {
+  color: var(--faint);
+}
+.recall-reindex-btn {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--stage);
+  color: var(--muted);
+  cursor: pointer;
+}
+.recall-reindex-btn:hover {
+  color: var(--text);
+  border-color: rgba(143, 180, 255, 0.4);
+  background: rgba(143, 180, 255, 0.08);
+}
+.recall-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 20px;
+  margin: 2px 2px 10px;
+  font-size: 0.7rem;
+  color: var(--faint);
+}
+.recall-index-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recall-index-status.is-indexing {
+  color: var(--cobalt);
+}
+.recall-shortcut-hint {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.recall-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 8px;
+}
+.recall-tab {
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 7px 12px 8px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+.recall-tab:hover {
+  color: var(--text);
+}
+.recall-tab.is-active {
+  color: var(--text);
+  border-bottom-color: var(--cobalt);
+}
+.recall-results {
+  padding-right: 2px;
+}
+.recall-group {
+  margin-bottom: 14px;
+}
+.recall-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 6px 6px;
+}
+.recall-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recall-group-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: none;
+  color: var(--faint);
+  font-size: 0.67rem;
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recall-result,
+.recall-fact {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  padding: 8px 10px;
+  margin-bottom: 3px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.recall-result:hover,
+.recall-fact:hover,
+.recall-result.is-selected,
+.recall-fact.is-selected {
+  background: rgba(143, 180, 255, 0.09);
+  border-color: rgba(143, 180, 255, 0.24);
+}
+.recall-result.is-selected,
+.recall-fact.is-selected {
+  background: rgba(143, 180, 255, 0.13);
+}
+.recall-result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.recall-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(143, 180, 255, 0.1);
+  color: var(--cobalt);
+  font-size: 0.64rem;
+  font-family: var(--font-mono);
+  letter-spacing: 0.01em;
+}
+.recall-role-user {
+  color: var(--lavender);
+  background: rgba(196, 167, 255, 0.12);
+}
+.recall-role-assistant {
+  color: var(--cobalt);
+}
+.recall-role-toolCall,
+.recall-role-toolResult,
+.recall-role-bashExecution {
+  color: var(--teal);
+  background: rgba(111, 211, 208, 0.12);
+}
+.recall-role-summary {
+  color: var(--amber);
+  background: rgba(232, 201, 138, 0.12);
+}
+.recall-role-fact {
+  color: var(--amber);
+  background: rgba(232, 201, 138, 0.12);
+}
+.recall-result-time {
+  margin-left: auto;
+  flex: none;
+  color: var(--faint);
+  font-size: 0.66rem;
+  font-family: var(--font-mono);
+}
+.recall-fact-title {
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recall-snippet {
+  color: var(--muted);
+  font-size: 0.77rem;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.recall-snippet-mark {
+  background: rgba(143, 180, 255, 0.24);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.recall-fact-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.recall-fact-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  color: var(--faint);
+  font-size: 0.62rem;
+  font-family: var(--font-mono);
+}
+.recall-empty {
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--muted);
+}
+.recall-empty-title {
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.recall-empty-sub {
+  max-width: 460px;
+  color: var(--faint);
+  font-size: 0.77rem;
+  line-height: 1.55;
+}
+.message-row.is-recall-highlight {
+  outline: 1px solid rgba(143, 180, 255, 0.55);
+  outline-offset: 4px;
+  border-radius: 12px;
+  background: rgba(143, 180, 255, 0.07);
+  transition: background-color 260ms ease, outline-color 260ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .recall-tab,
+  .message-row.is-recall-highlight {
+    transition: none;
+  }
+}

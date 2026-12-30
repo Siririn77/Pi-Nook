@@ -108,7 +108,10 @@ export default function App() {
         state.toggleTerminal();
         return;
       }
-      if (key === "r" && event.shiftKey) {
+      if (key === "f" && event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) state.setModal({ kind: "recall" });
+      } else if (key === "r" && event.shiftKey) {
         event.preventDefault();
         if (!event.repeat) void state.reloadApp();
       } else if (key === "n") {

@@ -8,6 +8,7 @@ import {
   IconMap,
   IconMessageCircleQuestion,
   IconGitBranch,
+  IconHistory,
   IconChevronDown,
   IconSitemap,
   IconTerminal2,
@@ -106,6 +107,14 @@ export function TopBar() {
           <IconGitBranch size={14} />
           <span className="topbar-git-label">{gitBranch}</span>
           {gitDirty && <span className="topbar-git-count">{gitInfo?.changedCount}</span>}
+        </button>
+        <button
+          className="icon-btn topbar-recall"
+          onClick={() => setModal({ kind: "recall" })}
+          title="Search all chats (Ctrl/Cmd+Shift+F)"
+          aria-label="Search all chats"
+        >
+          <IconHistory size={17} />
         </button>
         <button
           className={`topbar-quiet topbar-terminal ${terminalOpen ? "is-active" : ""}`}

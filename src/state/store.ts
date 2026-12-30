@@ -11,6 +11,8 @@ import type {
   PendingEdit,
   PlanState,
   Prefs,
+  RecallJump,
+  RecallJumpTarget,
   PromptAttachment,
   QueueState,
   RpcCommandItem,
@@ -36,7 +38,7 @@ import {
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 
-type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm";
+type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall";
 
 export interface AppSettings {
   notifications: boolean;
@@ -241,6 +243,7 @@ export interface AppState {
   modal: { kind: ModalKind; payload?: any } | null;
   composerPatch: { text: string; seq: number } | null;
   pendingEdit: PendingEdit | null;
+  recallJump: RecallJump | null;
   queueMode: "steer" | "followUp";
   composerBusySending: boolean;
   terminalOpen: boolean;
@@ -297,6 +300,7 @@ export interface AppState {
   rollbackMessage: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   retryMessage: (message: UIMessage) => Promise<boolean>;
   clearPendingEdit: () => void;
+  jumpToRecallResult: (target: RecallJumpTarget) => Promise<void>;
   handleRpcRecord: (record: RpcRecord) => void;
   handleRpcExit: (info: any) => void;
   appendRpcLog: (line: string) => void;
@@ -408,6 +412,7 @@ async function applyModelSwitch(
 }
 
 let compactionRunSeq = 0;
+let recallJumpSeq = 0;
 let pendingContextReload = false;
 
 export const useApp = create<AppState>((set, get) => ({
@@ -458,6 +463,7 @@ export const useApp = create<AppState>((set, get) => ({
   modal: null,
   composerPatch: null,
   pendingEdit: null,
+  recallJump: null,
   queueMode: "steer",
   composerBusySending: false,
   terminalOpen: false,
@@ -1420,6 +1426,22 @@ export const useApp = create<AppState>((set, get) => ({
     set((state) => ({ composerPatch: { text, seq: (state.composerPatch?.seq ?? 0) + 1 } })),
 
   clearPendingEdit: () => set({ pendingEdit: null }),
+
+  jumpToRecallResult: async (target) => {
+    recallJumpSeq += 1;
+    set({ recallJump: { ...target, seq: recallJumpSeq }, modal: null });
+    const state = get();
+    if (state.activeSessionPath === target.sessionPath) return;
+    const known = state.sessions.find((session) => session.path === target.sessionPath);
+    const cwd = known?.cwd || target.cwd || state.cwd;
+    await state.openSession({
+      path: target.sessionPath,
+      cwd,
+      id: known?.id || target.sessionId || undefined,
+      title: known?.title || target.sessionTitle || "Recall result",
+      name: known?.name ?? null,
+    });
+  },
 
   editMessage: async (message, ordinalFromEnd) => {
     if (get().rpcStatus !== "ready") return false;

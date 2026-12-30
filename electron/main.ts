@@ -35,6 +35,7 @@ import { SwarmRuntime } from "./swarm.ts";
 import { TerminalManager } from "./terminal.ts";
 import { listWorkspaceFiles, readWorkspaceFile, stageAttachment } from "./files.ts";
 import { applyCompactionSettings, getCompactionSettings } from "./compaction.ts";
+import { RecallService } from "./recall.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -49,6 +50,7 @@ let lastWorkingSig = "";
 let stopWatching: (() => void) | null = null;
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let quitting = false;
+let recall: RecallService | null = null;
 
 const swarm = new SwarmRuntime({
   getAgentDir: () => getAgentDir(),
@@ -552,6 +554,16 @@ function registerIpc(): void {
   );
   ipcMain.handle("memory:facts:delete", (_event, id: string) => deleteMemoryFact(getAgentDir(), String(id)));
 
+  ipcMain.handle("recall:search", (_event, payload: { query?: string; workspace?: string; role?: string; limit?: number }) =>
+    recall ? recall.search({ query: String(payload?.query || ""), workspace: payload?.workspace || null, role: payload?.role || null, limit: payload?.limit }) : [],
+  );
+  ipcMain.handle("recall:stats", () =>
+    recall
+      ? recall.stats()
+      : { sessions: 0, messages: 0, dbBytes: 0, dbPath: "", indexedAt: null, indexing: false, progress: null },
+  );
+  ipcMain.handle("recall:reindex", () => (recall ? recall.reindex() : { started: false }));
+
   ipcMain.handle("git:info", (_event, cwd: string) => getGitInfo(String(cwd || "")));
   ipcMain.handle("git:quick", (_event, cwd: string) => getGitQuick(String(cwd || "")));
   ipcMain.handle("git:diff", (_event, payload: { cwd?: string; path?: string; staged?: boolean; untracked?: boolean; origPath?: string }) =>
@@ -637,6 +649,17 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start swarm bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    recall = new RecallService({
+      agentDir,
+      sessionRoot: resolveSessionRoot(agentDir),
+      onProgress: (progress) => sendToRenderer("recall:index-progress", progress),
+      log: (message) => process.stderr.write(`[recall] ${message}\n`),
+    });
+    recall.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start recall indexer: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   registerIpc();
   createWindow();
   try {
@@ -657,6 +680,10 @@ app.on("before-quit", () => {
   if (stopWatching) {
     stopWatching();
     stopWatching = null;
+  }
+  if (recall) {
+    recall.stop();
+    recall = null;
   }
   const old = rpc;
   rpc = null;

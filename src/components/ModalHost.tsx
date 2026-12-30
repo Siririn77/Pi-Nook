@@ -8,6 +8,7 @@ import {
   IconFolder,
   IconFolderOpen,
   IconGitBranch,
+  IconHistory,
   IconInfoCircle,
   IconKeyboard,
   IconMap,
@@ -33,6 +34,7 @@ import { cleanLabel, homeShorten } from "../lib/format";
 import { PlanPanel, TodoPanel, MemoryPanel, ContextPanel } from "./Panels";
 import { GitPanel } from "./GitPanel";
 import { SwarmPanel } from "./SwarmPanel";
+import { RecallModal } from "./RecallModal";
 
 function ModalShell({
   title,
@@ -514,6 +516,7 @@ function CommandPalette() {
     const app = useApp.getState();
     const list = [
       { id: "new", label: "New chat", hint: "Ctrl+N", icon: <IconPlus size={16} />, run: () => void app.newChat(app.cwd) },
+      { id: "recall", label: "Search all chats (Recall)", hint: "Ctrl+Shift+F", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "recall" }) },
       { id: "workspace", label: "Open workspace folder…", hint: "", icon: <IconFolderOpen size={16} />, run: () => void app.chooseWorkspace() },
       { id: "sidebar", label: "Toggle sidebar", hint: "Ctrl+B", icon: <IconLayoutSidebarLeftCollapse size={16} />, run: () => app.setSidebarOpen(!app.sidebarOpen) },
       { id: "plan", label: app.planState.active ? "Exit plan mode" : "Enter plan mode", hint: "F3", icon: <IconMap size={16} />, run: () => void app.togglePlanMode() },
@@ -710,6 +713,8 @@ export function ModalHost() {
       return <AboutModal />;
     case "command":
       return <CommandPalette />;
+    case "recall":
+      return <RecallModal />;
     case "plan":
     case "todo":
     case "memory":

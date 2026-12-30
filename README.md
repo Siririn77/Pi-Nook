@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8FB4FF?style=flat-square" alt="MIT License" /></a>
   <a href="https://pi.dev"><img src="https://img.shields.io/badge/built%20on-Pi-C4A7FF?style=flat-square" alt="Built on Pi" /></a>
-  <img src="https://img.shields.io/badge/version-0.2.0-6FD3D0?style=flat-square" alt="Version 0.2.0" />
+  <img src="https://img.shields.io/badge/version-0.2.5-6FD3D0?style=flat-square" alt="Version 0.2.5" />
   <img src="https://img.shields.io/badge/Electron-45-8FB4FF?style=flat-square" alt="Electron 45" />
   <img src="https://img.shields.io/badge/React-19-C4A7FF?style=flat-square" alt="React 19" />
   <img src="https://img.shields.io/badge/platform-Linux-FF96A9?style=flat-square" alt="Linux" />
@@ -40,6 +40,7 @@
 - **Conversation-first** — markdown/GFM, syntax highlighting, quiet thinking notes, timeline tool rows, todo progress bars, streaming responses, queued steering/follow-ups, copy actions and a calm observatory-style empty state. The composer is one compact card in the spirit of Claude Desktop / Codex: attachment tray on top, a clean input, and a single action row (attach, Session menu, Mode, Agent, View plan · context ring, Model, Reasoning, Compact, More, Send). Ghost controls stay quiet until hovered; send is a compact gradient icon button. Metadata lives in the Session menu and the quiet top bar instead of a wall of chips.
 - **Ask / Plan / Build and Sole Agent / Swarm** — two dropdown chips in the composer control bar make the agent's operating mode explicit. **Ask** answers questions and inspects files while `edit`, `write` and the `plan` tool stay off the table; **Plan** is planning-first and can publish a plan with the `plan` tool while edits stay disabled; **Build** has full access. The system prompt always opens with one short pseudo-XML `runtime_state` block right after docs (inside `<addendum>`): `<runtime_state mode="..." edits="..." plan_tool="..." delegation="..."/>` plus an authoritative `runtime_note` that overrides stale mode/delegation mentions in memory, docs, compaction summaries and old messages — followed by a compact `CURRENT MODE` block (ASK / PLAN / BUILD). The note carries explicit `CURRENT MODE: BUILD/ASK/PLAN ...` and `CURRENT DELEGATION: SWARM MODE ... / SOLE AGENT — no delegation` lines, matching the `CURRENT MODE` style of the compact sections. `plan.ts` and `swarm.ts` share `agent/extensions/ui/runtime-state.ts`, so the block is emitted once and user `appendSystemPrompt` is preserved; every change updates active tools live. The agent dropdown switches between **Sole Agent** — one agent handles everything, and `subagent`/`swarm` calls are blocked with a clear reason — and **Swarm**, where delegation is **recommended, not forced**: the prompt explains when to delegate (2+ independent parallelizable workstreams, context-heavy side investigations, fresh-context review) and when not to, with orchestrator-worker conventions for self-contained briefs, roles/isolation, small DAGs, evidence and verification — solo work remains a valid choice. Both dropdowns support mouse and keyboard (↑/↓/Home/End/Enter/Esc), descriptions and checked state; `F3` still toggles Plan / Build and `/mode ask|plan|build` works from slash commands or TUI.
 - **Edit, rollback and retry messages** — hover any message for actions: user messages get `Edit`, `Rollback` and `Copy`; assistant messages get `Retry`, `Rollback` and `Copy`. Editing restores the prompt into the composer with an `Editing message` banner (and keeps image attachments as chips); `Esc` or `Cancel` clears it. Rollback uses Pi's native session tree (`navigateTree` + a persisted `nook-branch-point` entry), so old branches stay append-only in the session JSONL while the active leaf is saved immediately; `Retry` rolls back the preceding turn and resends the prompt (with attachments). Actions are disabled with a tooltip while a run is streaming or context is compacting. Bundled extension: `agent/extensions/chat-control.ts`.
+- **Total Recall** — search every chat you have ever had, across every branch (including rolled-back turns), tool outputs, compaction summaries and long-term memory facts. The local SQLite/FTS5 index lives in `<agentDir>/recall.db`, is built and updated in a background worker thread (incremental byte-offset reads, no session payloads over RPC) and watches the session folder for new or changed JSONL files. Open **Recall** from the quiet history icon in the top bar, More menu, Command Palette, by pressing `Enter` in the sidebar chat filter, or with `Ctrl/Cmd + Shift + F`; type a query (150 ms debounce) and browse results grouped by chat with highlighted snippets, role/tool badges, workspace and time. `All / Chats / Facts` tabs switch between chat history, chat-only results and memory facts. `↑/↓/Enter/Esc` navigate; opening a result switches to that session, scrolls the message into view and flashes a quiet highlight, with a timestamp/position fallback when compaction changed the branch. Rebuild the index manually from the modal if needed; the status line stays quiet while indexing.
 - **Tools that read well** — streaming bash terminals, edit diffs, write previews, read/grep/find/ls output, image attachments and lightboxes, compact todo rows and plan cards. Todo tool cards and grouped todo cards show only the task number, title and status (Done / In progress / Blocked / Pending) in one line — descriptions and completion reports stay in the Todo modal.
 - **Nook companion** — a quiet, mute companion living in the open gutter between the sidebar and the composer (centered on the control panel, `pointer-events: none`). Six transparent SVG states — Rest, Think, Work · Type, Work · Study, Work · Plan, Swarm — crossfade smoothly based only on real session activity (busy, compacting, active tool, running swarm), never on timers. No tile background; reduced-motion disables transitions; the companion hides itself when the gutter is too narrow.
 - **Attachments & @-mentions** — attach any file with the paperclip, drag & drop, or paste (up to 8). Images go to the model natively (≤12 MB); text and code are inlined into a hidden `<pi_nook_attachments>` block (≤200k chars / 512 KB per file, 400k total, marked `truncated`); binary files are staged under `<agentDir>/attachments/` (≤25 MB) with their path passed to the model. User bubbles show prompt text with inline `@mention` links (styled as link chips) plus file chips. Type `@` in the composer to open the picker: workspace images come first with a photo icon and `image` tag, followed by other files (ignores `node_modules`, `.git`, build dirs), and a permanent **Choose image…** row lets you pick any image from your computer. Paths with spaces work (`@my shot.png` or `@"my shot.png"`). Picking an image or file inserts an `@path` link into the message text and immediately attaches it as a thumbnail/file pill (deduplicated, max 8) without sending; manually typed `@path` mentions resolve on send and stay in the text and bubble, with errors shown as a toast without blocking the prompt.
@@ -100,13 +101,13 @@ pi-nook
 
 ```bash
 npm run dist
-# release/Pi-Nook-0.2.0-x86_64.AppImage
+# release/Pi-Nook-0.2.5-x86_64.AppImage
 ```
 
 Run it with `--no-sandbox` on systems where the Electron SUID sandbox helper is not configured. AppImages need `libfuse2`; if FUSE is unavailable, extract and run it:
 
 ```bash
-./Pi-Nook-0.2.0-x86_64.AppImage --appimage-extract
+./Pi-Nook-0.2.5-x86_64.AppImage --appimage-extract
 ./squashfs-root/AppRun --no-sandbox
 ```
 
@@ -124,7 +125,7 @@ On first launch the new directory is created and seeded once from the legacy Pi 
 
 ## Evals
 
-`npm run build && npm run eval` runs the isolated regression suite: unit checks for the embedded extensions and libs (`eval:unit`), SwarmRuntime subagent execution (`eval:runtime`), and Electron/CDP UI tests on a local mock provider (`eval:ui`). Every case gets a fresh temp XDG config, profile, workspace and CDP port, runs sequentially and writes JSON/Markdown reports to `evals/reports/` (`eval:report` prints the latest summary); failures exit non-zero. `scripts/perf-smoke.mjs` stays the strict performance gate, with a diagnostic retry on external system load without changing thresholds. See [evals/README.md](evals/README.md) and `.github/workflows/evals.yml`.
+`npm run build && npm run eval` runs the isolated regression suite: unit checks for the embedded extensions and libs (`eval:unit`), SwarmRuntime subagent execution (`eval:runtime`), and Electron/CDP UI tests on a local mock provider (`eval:ui`), including Total Recall (`recall-indexer`, `recall`). Every case gets a fresh temp XDG config, profile, workspace and CDP port, runs sequentially and writes JSON/Markdown reports to `evals/reports/` (`eval:report` prints the latest summary); failures exit non-zero. `scripts/perf-smoke.mjs` stays the strict performance gate, with a diagnostic retry on external system load without changing thresholds. See [evals/README.md](evals/README.md) and `.github/workflows/evals.yml`.
 
 ## Development
 
@@ -202,6 +203,7 @@ Run `/init` inside Pi Nook (or the TUI): the deterministic scanner regenerates `
 | `F2` | Open todo (modal) |
 | `F3` | Toggle Plan / Build mode (does not open the plan modal) |
 | `F4` | View plan (opens the plan modal) |
+| `Ctrl/Cmd + Shift + F` | Search all chats and memory (Total Recall) |
 | `F5` / `Ctrl/Cmd + Shift + R` | Reload Pi Nook |
 | `F6` | Open Swarm Mission Control |
 | `Ctrl/Cmd + \`` | Toggle terminal dock (tabs stay alive while hidden) |

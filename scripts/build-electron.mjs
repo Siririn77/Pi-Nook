@@ -17,6 +17,18 @@ const mainOptions = {
   logLevel: "info",
 };
 
+const workerOptions = {
+  entryPoints: [join(root, "electron/recall-worker.ts")],
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node22",
+  external: ["electron"],
+  outfile: join(root, "dist-electron/recall-worker.mjs"),
+  sourcemap: false,
+  logLevel: "info",
+};
+
 const preloadOptions = {
   entryPoints: [join(root, "electron/preload.ts")],
   bundle: true,
@@ -32,10 +44,12 @@ const preloadOptions = {
 if (watch) {
   const mainCtx = await context(mainOptions);
   const preloadCtx = await context(preloadOptions);
-  await Promise.all([mainCtx.watch(), preloadCtx.watch()]);
+  const workerCtx = await context(workerOptions);
+  await Promise.all([mainCtx.watch(), preloadCtx.watch(), workerCtx.watch()]);
   console.log("[electron] watching…");
 } else {
   await build(mainOptions);
   await build(preloadOptions);
-  console.log("[electron] built dist-electron/main.mjs + preload.cjs");
+  await build(workerOptions);
+  console.log("[electron] built dist-electron/main.mjs + preload.cjs + recall-worker.mjs");
 }

@@ -3,8 +3,106 @@ import { IconArrowDown, IconChevronUp } from "@tabler/icons-react";
 import { useApp } from "../../state/store";
 import { MessageItem } from "./MessageItem";
 import { EmptyState } from "./EmptyState";
+import { contentToText } from "../../lib/messages";
+import type { RecallJump, UIMessage } from "../../types";
 
 const PAGE_SIZE = 60;
+
+function normalizeMatch(value: unknown): string {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
+function messageSearchText(message: UIMessage): string {
+  const parts = [contentToText(message.content)];
+  if (message.summary) parts.push(String(message.summary));
+  if (message.command) parts.push(String(message.command));
+  if (message.output) parts.push(String(message.output));
+  if (Array.isArray(message.content)) {
+    for (const block of message.content as any[]) {
+      if (block && (block.type === "toolCall" || block.type === "toolResult")) {
+        try {
+          parts.push(JSON.stringify(block));
+        } catch {}
+      }
+    }
+  }
+  return normalizeMatch(parts.join(" "));
+}
+
+function findRecallTarget(
+  jump: RecallJump,
+  messages: UIMessage[],
+  visible: UIMessage[],
+): { key: string; index: number; fallback?: boolean } | null {
+  const fullNeedle = normalizeMatch(jump.text);
+  const needles = [fullNeedle.slice(0, 600), fullNeedle.slice(0, 160)].filter(Boolean);
+  const isTool = jump.role === "toolResult" || jump.role === "toolCall" || jump.role === "bashExecution";
+  if (jump.role === "toolResult" && jump.toolCallId) {
+    const resultMessage = messages.find((m) => m.role === "toolResult" && m.toolCallId === jump.toolCallId);
+    if (resultMessage) {
+      for (let i = visible.length - 1; i >= 0; i--) {
+        const m = visible[i];
+        if (m.role !== "assistant") continue;
+        try {
+          if (JSON.stringify(m.content || "").includes(jump.toolCallId)) return { key: m.key, index: i };
+        } catch {}
+      }
+    }
+  }
+  if (!isTool && (jump.role === "user" || jump.role === "assistant")) {
+    for (const needle of needles) {
+      for (let i = visible.length - 1; i >= 0; i--) {
+        const m = visible[i];
+        if (m.role !== jump.role) continue;
+        if (messageSearchText(m).includes(needle)) return { key: m.key, index: i };
+      }
+    }
+  }
+  for (const needle of needles) {
+    for (let i = visible.length - 1; i >= 0; i--) {
+      const m = visible[i];
+      if (messageSearchText(m).includes(needle)) return { key: m.key, index: i };
+    }
+  }
+  if (isTool && needles.length > 0) {
+    const argsNeedle = jump.toolName && fullNeedle.startsWith(jump.toolName)
+      ? fullNeedle.slice(jump.toolName.length).trim()
+      : fullNeedle;
+    for (let i = visible.length - 1; i >= 0; i--) {
+      const m = visible[i];
+      if (m.role !== "assistant") continue;
+      let raw = "";
+      try {
+        raw = normalizeMatch(JSON.stringify(m.content || ""));
+      } catch {}
+      if (!raw) continue;
+      if (argsNeedle && raw.includes(argsNeedle.slice(0, 120))) return { key: m.key, index: i };
+      if (jump.toolName && raw.includes(`"name":"${jump.toolName}"`)) return { key: m.key, index: i };
+    }
+  }
+  const targetMs = jump.timestamp ? new Date(jump.timestamp).getTime() : NaN;
+  if (Number.isFinite(targetMs)) {
+    let bestIndex = -1;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < visible.length; i++) {
+      const m = visible[i];
+      const roleOk =
+        jump.role === "user"
+          ? m.role === "user"
+          : jump.role === "assistant" || isTool || jump.role === "summary"
+            ? m.role === "assistant" || m.role === "user" || m.role === "compactionSummary"
+            : true;
+      if (!roleOk) continue;
+      const diff = Math.abs((m.timestamp || 0) - targetMs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIndex = i;
+      }
+    }
+    if (bestIndex >= 0) return { key: visible[bestIndex].key, index: bestIndex, fallback: true };
+  }
+  return null;
+}
 
 export function MessageList() {
   const messages = useApp((s) => s.messages);
@@ -16,6 +114,9 @@ export function MessageList() {
   const editMessage = useApp((s) => s.editMessage);
   const rollbackMessage = useApp((s) => s.rollbackMessage);
   const retryMessage = useApp((s) => s.retryMessage);
+  const recallJump = useApp((s) => s.recallJump);
+  const rpcStatus = useApp((s) => s.rpcStatus);
+  const pushToast = useApp((s) => s.pushToast);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -27,6 +128,9 @@ export function MessageList() {
   const lastUserKeyRef = useRef<string | null>(null);
   const prevMessageCountRef = useRef(messages.length);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+  const handledRecallSeqRef = useRef(0);
+  const highlightTimerRef = useRef<number | null>(null);
 
   const toolResults = useMemo(() => {
     const next: Record<string, any> = {};
@@ -78,6 +182,60 @@ export function MessageList() {
     : busy
       ? "Stop the current run to edit messages"
       : null;
+
+  useEffect(() => {
+    const jump = recallJump;
+    if (!jump) return;
+    if (jump.seq === handledRecallSeqRef.current) return;
+    if (activeSessionPath !== jump.sessionPath) return;
+    if (messages.length === 0 && rpcStatus !== "ready") return;
+    const target = messages.length > 0 ? findRecallTarget(jump, messages, visible) : null;
+    handledRecallSeqRef.current = jump.seq;
+    if (!target) {
+      if (rpcStatus === "ready") {
+        pushToast("Could not locate that message on the active branch — it may have been compacted or rolled back", "info");
+      }
+      return;
+    }
+    if (target.fallback) {
+      pushToast("Match is not on the active branch — showing the nearest message from that time", "info");
+    }
+    atBottomRef.current = false;
+    setShowJump(true);
+    const needed = visible.length - target.index;
+    if (needed > visibleCount) setVisibleCount(needed);
+    setHighlightedKey(target.key);
+    if (highlightTimerRef.current != null) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedKey(null);
+    }, 3600);
+    const scrollAttempt = (attempt: number) => {
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+      const node = scroller.querySelector(`[data-message-key="${target.key.replace(/"/g, '\\"')}"]`) as HTMLElement | null;
+      if (node) {
+        node.scrollIntoView({ block: "center" });
+        return;
+      }
+      if (attempt < 4) {
+        requestAnimationFrame(() => scrollAttempt(attempt + 1));
+      }
+    };
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => scrollAttempt(0));
+    });
+  }, [recallJump, activeSessionPath, messages, rpcStatus, visible, visibleCount, pushToast]);
+
+  useEffect(
+    () => () => {
+      if (highlightTimerRef.current != null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = scrollRef.current;
@@ -187,6 +345,7 @@ export function MessageList() {
                   onEditMessage={editMessage}
                   onRollbackMessage={rollbackMessage}
                   onRetryMessage={retryMessage}
+                  highlighted={highlightedKey === message.key}
                 />
               ))}
             </>

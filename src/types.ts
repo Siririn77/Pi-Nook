@@ -493,6 +493,59 @@ export interface PendingEdit {
   images?: { type: "image"; data: string; mimeType: string }[];
 }
 
+export interface RecallSearchResult {
+  sessionPath: string;
+  sessionId: string;
+  sessionTitle: string;
+  cwd: string | null;
+  entryId: string;
+  role: string;
+  timestamp: string | null;
+  text: string;
+  toolName: string | null;
+  toolCallId: string | null;
+  snippet: string;
+  score: number;
+}
+
+export interface RecallStats {
+  sessions: number;
+  messages: number;
+  dbBytes: number;
+  dbPath: string;
+  indexedAt: number | null;
+  indexing?: boolean;
+  progress?: RecallProgress | null;
+}
+
+export interface RecallProgress {
+  phase: "scanning" | "indexing" | "done" | "error";
+  current: number;
+  total: number;
+  file?: string;
+  sessions: number;
+  messages: number;
+  error?: string;
+  indexing?: boolean;
+}
+
+export interface RecallJumpTarget {
+  sessionPath: string;
+  entryId: string;
+  role: string;
+  text: string;
+  timestamp?: string | null;
+  toolName?: string | null;
+  toolCallId?: string | null;
+  sessionTitle?: string;
+  sessionId?: string;
+  cwd?: string | null;
+}
+
+export interface RecallJump extends RecallJumpTarget {
+  seq: number;
+}
+
 export interface CompactionSettingsResult {
   modelKey: string | null;
   provider: string;
@@ -571,6 +624,12 @@ declare global {
           update: (id: string, patch: { title?: string; body?: string; tags?: string[] | string }) => Promise<MemoryFact>;
           delete: (id: string) => Promise<boolean>;
         };
+      };
+      recall: {
+        search: (payload: { query: string; workspace?: string; role?: string; limit?: number }) => Promise<RecallSearchResult[]>;
+        stats: () => Promise<RecallStats>;
+        reindex: () => Promise<{ started: boolean }>;
+        onProgress: (callback: (progress: RecallProgress) => void) => () => void;
       };
       migration: {
         info: () => Promise<MigrationInfo>;

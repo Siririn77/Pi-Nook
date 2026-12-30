@@ -7,6 +7,7 @@ import {
   IconDownload,
   IconGitBranch,
   IconGitCommit,
+  IconHistory,
   IconInfoCircle,
   IconKeyboard,
   IconPencil,
@@ -139,6 +140,18 @@ export function MoreMenu({
             <IconDownload size={14} /> Export HTML
           </button>
           <div className="popover-divider" />
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
+              setModal({ kind: "recall" });
+            }}
+          >
+            <IconHistory size={14} /> Search all chats
+            <span className="menu-shortcut">Ctrl Shift F</span>
+          </button>
           <button
             type="button"
             className="menu-item"
