@@ -23,6 +23,7 @@ import { PiRpc } from "./pi-rpc.ts";
 import type { ResolvedPiRuntime } from "./pi-runtime.ts";
 import { CheckpointService } from "./checkpoints.ts";
 import { applyWorktreeChanges, getWorktreeDiff, type ApplyWorktreeResult, type WorktreeDiffResult } from "./swarm-apply.ts";
+import { generateSwarmNames, stableSwarmName } from "./swarm-names.ts";
 
 export type SwarmIsolation = "shared" | "readonly" | "worktree";
 export type SwarmAgentStatus =
@@ -81,10 +82,21 @@ export interface SwarmInterimSummary {
   text: string;
 }
 
+export interface SwarmFinalReport {
+  outcome: string;
+  changes: string[];
+  verification: string[];
+  evidence: string[];
+  risks: string[];
+  nextSteps: string[];
+  structured: boolean;
+}
+
 export interface SwarmAgentState {
   id: string;
   groupId: string;
   index: number;
+  displayName: string;
   task: string;
   role: string;
   model?: string;
@@ -129,6 +141,9 @@ export interface SwarmAgentState {
   extensionCount?: number;
   provisionalText?: string;
   interimSummaries?: SwarmInterimSummary[];
+  briefWarnings?: string[];
+  finalReport?: SwarmFinalReport;
+  reportWarnings?: string[];
 }
 
 export interface SwarmGroupState {
@@ -370,6 +385,120 @@ function parseModelSpec(spec: unknown): { provider?: string; model?: string } {
   return { model: raw };
 }
 
+function analyzeBrief(task: string): string[] {
+  const text = String(task ?? "").trim();
+  const warnings: string[] = [];
+  if (text.length < 120) {
+    warnings.push("brief is very short — add goal, context, exact paths, deliverable and verification");
+  }
+  const hasPath = /(?:^|[\s`'"(])(?:[\w.-]+\/)+[\w.-]+|\b[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|css|html|py|rs|go|sh|yml|yaml|sql|txt)\b/.test(text);
+  if (!hasPath) warnings.push("no exact paths or file anchors mentioned");
+  if (!/(?:deliverable|output format|return format|report format|expected output|format:)/i.test(text)) {
+    warnings.push("no deliverable / output format specified");
+  }
+  if (!/(?:verification|verify|definition of done|acceptance criteria|tests?|typecheck|build|checks?)/i.test(text)) {
+    warnings.push("no verification / definition of done specified");
+  }
+  if (!/(?:constraints?|non-?goals?|do not|don't|must not|out of scope|avoid|scope)/i.test(text)) {
+    warnings.push("no constraints or non-goals specified");
+  }
+  return warnings;
+}
+
+type ReportField = "outcome" | "changes" | "verification" | "evidence" | "risks" | "nextSteps";
+
+function reportFieldFor(label: string): ReportField {
+  const normalized = label.toLowerCase().replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+  if (normalized.startsWith("outcome")) return "outcome";
+  if (normalized.startsWith("change")) return "changes";
+  if (normalized.startsWith("verification")) return "verification";
+  if (normalized.startsWith("evidence")) return "evidence";
+  if (normalized.startsWith("risk") || normalized.startsWith("blocker")) return "risks";
+  return "nextSteps";
+}
+
+function extractFinalReport(output: string): SwarmFinalReport | undefined {
+  const text = String(output ?? "").trim();
+  if (!text) return undefined;
+  const fields: Record<ReportField, string[]> = {
+    outcome: [],
+    changes: [],
+    verification: [],
+    evidence: [],
+    risks: [],
+    nextSteps: [],
+  };
+  const headingRe = /^(?:#{1,6}\s*)?(?:\*\*)?(Outcome|Changes|Verification|Evidence|Risks?\s*(?:\/\s*Blockers?)?|Blockers?|Recommended\s+Next\s+Steps|Next\s+Steps)(?:\*\*)?\s*:?\s*(.*)$/i;
+  const finalRe = /^(?:#{1,6}\s*)?(?:\*\*)?Final\s+Report(?:\*\*)?\s*:?\s*$/i;
+  let current: ReportField | null = null;
+  let markers = 0;
+  const lines = text.slice(0, 40_000).split(/\r?\n/);
+  for (const rawLine of lines) {
+    let line = rawLine.trim();
+    if (!line) continue;
+    line = line.replace(/^[-*•]\s+/, "").replace(/^\d+[.)]\s+/, "").trim();
+    const finalMatch = finalRe.exec(line);
+    if (finalMatch) {
+      current = null;
+      markers += 1;
+      continue;
+    }
+    const heading = headingRe.exec(line);
+    if (heading) {
+      current = reportFieldFor(heading[1]);
+      markers += 1;
+      const rest = String(heading[2] || "").replace(/^[-*•]\s+/, "").trim();
+      if (rest) fields[current].push(rest);
+      continue;
+    }
+    if (current) fields[current].push(line);
+  }
+  const structured = markers >= 2;
+  const clean = (values: string[]) => values.map((value) => value.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (!structured) {
+    const firstLine = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || "";
+    return {
+      outcome: text.length > 2000 ? `${text.slice(0, 2000)}…` : firstLine.slice(0, 600),
+      changes: [],
+      verification: [],
+      evidence: [],
+      risks: [],
+      nextSteps: [],
+      structured: false,
+    };
+  }
+  return {
+    outcome: clean(fields.outcome).join(" "),
+    changes: clean(fields.changes),
+    verification: clean(fields.verification),
+    evidence: clean(fields.evidence),
+    risks: clean(fields.risks),
+    nextSteps: clean(fields.nextSteps),
+    structured: true,
+  };
+}
+
+function validateFinalReport(agent: InternalAgent, report: SwarmFinalReport | undefined, outputText: string): string[] {
+  if (agent.status !== "completed" && agent.status !== "recalled") return [];
+  const text = String(outputText ?? "").trim();
+  if (!text) return ["final report is empty"];
+  const warnings: string[] = [];
+  if (!report || !report.structured) {
+    warnings.push("final report is missing structured headings (Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps)");
+  } else {
+    if (!report.outcome) warnings.push("final report is missing Outcome");
+    if (!report.verification.length) warnings.push("final report is missing Verification (commands + results)");
+    if (!report.evidence.length) warnings.push("final report is missing Evidence (file:line / command output)");
+    if ((agent.role === "coder" || agent.role === "tester") && !report.changes.length) {
+      warnings.push(`final report is missing Changes for role ${agent.role}`);
+    }
+    if (!report.risks.length) warnings.push("final report is missing Risks / blockers");
+    if (!report.nextSteps.length) warnings.push("final report is missing Recommended next steps");
+  }
+  if (text.length < 100) warnings.push("final report is very short — add concrete findings, changes and verification");
+  return warnings;
+}
+
 function roleSystemPrompt(agent: InternalAgent): string {
   const policy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
   const readonly = policy.isolation === "readonly" || agent.isolation === "readonly";
@@ -378,6 +507,7 @@ function roleSystemPrompt(agent: InternalAgent): string {
   const lines = [
     "You are a Pi Nook swarm subagent working autonomously inside a delegated task.",
     "",
+    `Your display name: ${agent.displayName || stableSwarmName(`${agent.groupId}:${agent.id}`)} (agent id: ${agent.id})`,
     `Role: ${agent.role} — ${policy.description}`,
     `Isolation: ${agent.isolation}`,
     `Working directory: ${agent.effectiveCwd || agent.cwd}`,
@@ -386,9 +516,17 @@ function roleSystemPrompt(agent: InternalAgent): string {
     "Rules:",
     "- Work autonomously on the task; do not ask the user questions. Make reasonable assumptions and state them.",
     "- Do not spawn or delegate to other subagents; nested spawning is disabled.",
-    "- Write a short `Preliminary result:` update after each major milestone (or before a long-running command/exploration), not only at the end. Keep each update to 2–10 lines: what you found/did, files touched, and the next step. These interim updates are captured live and shown to the orchestrator if time runs out.",
+    "- Write a short `Preliminary result:` update after each major milestone, before any long-running command or exploration, and immediately when you receive a steer, recall or wrap-up request. Keep each update to 2–10 lines: what you found/did, files touched, verification so far, and the next step. These interim updates are captured live and shown to the orchestrator if time runs out.",
     "- If you receive a steer message asking to wrap up, recall or stop, stop exploring immediately and return the best partial result: what is done, what is missing, changed files and verification status.",
-    "- Keep the final answer concise but complete: findings, files changed, commands run, verification results, and any remaining risks.",
+    "",
+    "Final report contract — finish with a structured report using these headings (facts only, no fluff):",
+    "  Outcome: one-paragraph answer to the task.",
+    "  Changes: list every changed/created/deleted file as `path — what changed` (write `none` for read-only work).",
+    "  Verification: list each command you ran as `command` → pass/fail + one-line result.",
+    "  Evidence: list concrete proof as `file:line — finding` or command output.",
+    "  Risks / blockers: known risks, unresolved issues, or `none`.",
+    "  Recommended next steps: concrete follow-ups, or `none`.",
+    "The runtime parses this report and shows it to the orchestrator; missing sections produce non-blocking report warnings.",
   ];
   if (readonly) {
     lines.push("- This role is READ-ONLY: do not modify files (edit/write are disabled).");
@@ -405,8 +543,19 @@ function buildTaskPrompt(group: InternalGroup, agent: InternalAgent): string {
   const parts: string[] = [];
   parts.push(`Task: ${agent.task}`);
   parts.push("");
+  parts.push(`Subagent: ${agent.displayName || stableSwarmName(`${group.id}:${agent.id}`)} (${agent.id}) · role ${agent.role}`);
   parts.push(`Swarm group: ${group.title} (${group.id})`);
   parts.push(`Working directory: ${agent.effectiveCwd || agent.cwd}`);
+  if (agent.briefWarnings && agent.briefWarnings.length > 0) {
+    parts.push("");
+    parts.push("Brief warnings (non-blocking — the brief is missing some details; make reasonable assumptions, state them, and still deliver the full contract):");
+    for (const warning of agent.briefWarnings) parts.push(`- ${warning}`);
+  }
+  parts.push("");
+  parts.push("Execution contract:");
+  parts.push("- Work autonomously; do not ask the user questions.");
+  parts.push("- Write `Preliminary result:` updates after milestones, before long tool calls, and on steer/recall.");
+  parts.push("- Final answer: structured report with Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps.");
   const deps = agent.dependsOn
     .map((depId) => group.agents.find((candidate) => candidate.id === depId))
     .filter((dep): dep is InternalAgent => Boolean(dep));
@@ -417,7 +566,7 @@ function buildTaskPrompt(group: InternalGroup, agent: InternalAgent): string {
       const output = (dep.output || dep.lastText || "(no output)").trim();
       const clipped = output.length > 6000 ? `${output.slice(0, 6000)}\n...[truncated]` : output;
       parts.push("");
-      parts.push(`### ${dep.id} · ${dep.role} · ${dep.status}`);
+      parts.push(`### ${dep.displayName || stableSwarmName(`${group.id}:${dep.id}`)} [${dep.id}] · ${dep.role} · ${dep.status}`);
       parts.push(clipped);
     }
   }
@@ -527,6 +676,7 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean): SwarmAgen
     id: agent.id,
     groupId: agent.groupId,
     index: agent.index,
+    displayName: agent.displayName || stableSwarmName(`${agent.groupId}:${agent.id}`),
     task: agent.task,
     role: agent.role,
     model: agent.model,
@@ -571,6 +721,9 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean): SwarmAgen
     extensionCount: agent.extensionCount ?? 0,
     provisionalText: agent.provisionalText,
     interimSummaries: Array.isArray(agent.interimSummaries) ? agent.interimSummaries.slice(-8).map((item) => ({ ...item })) : undefined,
+    briefWarnings: Array.isArray(agent.briefWarnings) && agent.briefWarnings.length > 0 ? [...agent.briefWarnings] : undefined,
+    finalReport: agent.finalReport ? { ...agent.finalReport, changes: [...agent.finalReport.changes], verification: [...agent.finalReport.verification], evidence: [...agent.finalReport.evidence], risks: [...agent.finalReport.risks], nextSteps: [...agent.finalReport.nextSteps] } : undefined,
+    reportWarnings: Array.isArray(agent.reportWarnings) && agent.reportWarnings.length > 0 ? [...agent.reportWarnings] : undefined,
   };
 }
 
@@ -621,9 +774,11 @@ function buildSummaryText(group: SwarmGroupState): string {
   );
   for (const agent of group.agents) {
     lines.push("");
-    lines.push(`### [${agent.id}] ${agent.role} · ${agent.status}${agent.awaitingDecision ? " · awaiting decision" : ""}`);
+    const displayName = agent.displayName || stableSwarmName(`${group.id}:${agent.id}`);
+    lines.push(`### ${displayName} [${agent.id}] ${agent.role} · ${agent.status}${agent.awaitingDecision ? " · awaiting decision" : ""}`);
     if (agent.error) lines.push(`Error: ${agent.error}`);
     if (agent.changedFiles.length > 0) lines.push(`Changed files: ${agent.changedFiles.join(", ")}`);
+    if (agent.reportWarnings?.length) lines.push(`Report warnings: ${agent.reportWarnings.join("; ")}`);
     const output = (agent.provisionalText || agent.output || agent.lastText || "").trim();
     lines.push(output || "(no output)");
   }
@@ -1030,6 +1185,7 @@ export class SwarmRuntime {
       cwd: string;
       dependsOn: string[];
       timeoutMs: number;
+      briefWarnings: string[];
     }> = [];
 
     const defaultModel = parseModelSpec(request.model);
@@ -1098,6 +1254,7 @@ export class SwarmRuntime {
         cwd: taskCwd,
         dependsOn,
         timeoutMs,
+        briefWarnings: analyzeBrief(taskText),
       });
     }
 
@@ -1119,6 +1276,15 @@ export class SwarmRuntime {
       visited.add(id);
     };
     for (const task of normalizedTasks) visit(task.id);
+
+    this.loadHistory();
+    const usedNames = new Set<string>();
+    for (const existing of this.groups.values()) {
+      for (const existingAgent of existing.agents) {
+        if (existingAgent.displayName) usedNames.add(existingAgent.displayName);
+      }
+    }
+    const displayNames = generateSwarmNames(normalizedTasks.length, Math.random, usedNames);
 
     const groupId = `swarm-${randomUUID().slice(0, 8)}`;
     const now = Date.now();
@@ -1147,6 +1313,7 @@ export class SwarmRuntime {
         id: task.id,
         groupId,
         index,
+        displayName: displayNames[index] || stableSwarmName(`${groupId}:${task.id}`),
         task: task.task,
         role: task.role,
         model: task.model,
@@ -1173,6 +1340,7 @@ export class SwarmRuntime {
         extensionCount: 0,
         provisionalText: "",
         interimSummaries: [],
+        briefWarnings: task.briefWarnings,
         _timeoutMs: task.timeoutMs,
       })),
       _activeCount: 0,
@@ -1835,6 +2003,9 @@ export class SwarmRuntime {
         agent.endedAt = Date.now();
         agent.durationMs = Math.max(0, agent.endedAt - (agent.startedAt || agent.createdAt));
         agent.activity = status;
+        const reportText = (agent.output || agent.provisionalText || agent.lastText || "").trim();
+        agent.finalReport = extractFinalReport(reportText);
+        agent.reportWarnings = validateFinalReport(agent, agent.finalReport, reportText);
         agent._finished = true;
         agent._finishing = false;
         group._activeCount = Math.max(0, group._activeCount - 1);
@@ -2001,10 +2172,14 @@ export class SwarmRuntime {
         const agents: InternalAgent[] = (Array.isArray(raw.agents) ? raw.agents : []).map((item: any) => ({
           ...item,
           groupId: raw.id,
+          displayName: typeof item.displayName === "string" && item.displayName.trim() ? item.displayName : stableSwarmName(`${raw.id}:${item.id || "agent"}`),
           tools: Array.isArray(item.tools) ? item.tools : [],
           dependsOn: Array.isArray(item.dependsOn) ? item.dependsOn : [],
           changedFiles: Array.isArray(item.changedFiles) ? item.changedFiles : [],
           appliedFiles: Array.isArray(item.appliedFiles) ? item.appliedFiles : undefined,
+          briefWarnings: Array.isArray(item.briefWarnings) ? item.briefWarnings : undefined,
+          finalReport: item.finalReport && typeof item.finalReport === "object" ? item.finalReport : undefined,
+          reportWarnings: Array.isArray(item.reportWarnings) ? item.reportWarnings : undefined,
           tokens: {
             input: Number(item.tokens?.input) || 0,
             output: Number(item.tokens?.output) || 0,

@@ -56,10 +56,21 @@ interface SwarmUsage {
   total: number;
 }
 
+interface SwarmFinalReport {
+  outcome: string;
+  changes: string[];
+  verification: string[];
+  evidence: string[];
+  risks: string[];
+  nextSteps: string[];
+  structured: boolean;
+}
+
 interface SwarmAgentSnapshot {
   id: string;
   groupId?: string;
   index?: number;
+  displayName?: string;
   task?: string;
   role: string;
   model?: string;
@@ -86,8 +97,10 @@ interface SwarmAgentSnapshot {
   awaitingDecision?: boolean;
   extensionCount?: number;
   provisionalText?: string;
-  lastText?: string;
   interimSummaries?: Array<{ at: number; turns: number; text: string }>;
+  briefWarnings?: string[];
+  finalReport?: SwarmFinalReport;
+  reportWarnings?: string[];
 }
 
 interface SwarmGroupSnapshot {
@@ -141,35 +154,43 @@ function updateStatus(ctx: ExtensionContext): void {
 }
 
 /**
- * Delegation is recommended, not forced. Conventions below follow
- * orchestrator-worker practice (Anthropic multi-agent research, Anthropic
- * context engineering, Claude Code subagents) plus the shared-context
- * caution from Cognition's "Don't Build Multi-Agents".
+ * Delegation is the default in Swarm mode; the lead acts as orchestrator.
+ * Conventions below follow orchestrator-worker practice (Anthropic
+ * multi-agent research, Anthropic context engineering, Claude Code
+ * subagents) plus the shared-context caution from Cognition's
+ * "Don't Build Multi-Agents".
  */
 function swarmModeSection(): string {
   return [
-    "**CURRENT MODE: SWARM MODE — ON (subagents enabled) — delegation recommended, not mandatory**",
-    "Delegation is RECOMMENDED, not mandatory: delegate when it clearly improves speed, context isolation or verification; otherwise do the work yourself. You remain the lead — own the plan, decomposition, integration and final verification.",
-    "Tools: `subagent` (one focused task), `swarm` (DAG via dependsOn, concurrency up to 8, token/cost budgets), and `swarm_control` (status/extend/steer/recall/cancel for a running group).",
+    "**CURRENT MODE: SWARM MODE — ON (subagents enabled) — delegation is the DEFAULT; you are the lead orchestrator**",
+    "Delegation to subagents is the DEFAULT for most substantive work in Swarm mode (recommended, not mandatory only for tiny tasks): you are the lead/orchestrator, NOT the sole worker. Do NOT do heavy lifting yourself — broad exploration, large reads/searches, multi-file implementation, long test/build runs and independent verification belong to subagents. You own decomposition, detailed briefs, integration and final verification.",
+    "Tools: `subagent` (one focused task), `swarm` (DAG via dependsOn, concurrency up to 8, token/cost budgets), and `swarm_control` (status/extend/steer/recall/cancel for a running group). Each subagent gets a random fun display name like `Zippy Archibald`; use the name + id in updates, but address actions by `agentId`.",
     "",
-    "Delegation check — do this before your first substantive tool call:",
-    "- If the request has 2+ independent parts (two questions, separate files/areas, parallel implementation slices, a security review + a correctness review, or anything where fresh context helps), your FIRST substantive action is a `subagent` or `swarm` call — not solo reading, editing or bash first.",
-    "- Do not pre-solve or gather all the context yourself and then delegate leftovers: hand the subtasks to subagents with self-contained briefs immediately.",
-    "- Work solo only for tiny single-step/single-file/direct tasks (one arithmetic answer, one simple lookup, one trivial edit) or when one blocking context lookup must finish before the independent parts can be defined.",
+    "Delegation check — before your FIRST substantive tool call:",
+    "- Default to `subagent` or `swarm` for anything beyond a tiny task: 2+ independent parts (two questions, separate files/areas, parallel implementation slices, a security review + a correctness review, fresh-context research, large file reads/searches), or any work that would flood your context or modify multiple files. Delegate immediately — do not pre-solve or gather all the context yourself and then delegate leftovers.",
+    "- Work solo only for tiny single-step/single-file/direct tasks (one arithmetic answer, one simple lookup, one trivial edit) or one blocking context lookup that must finish before the independent parts can be defined. Do that lookup, then delegate the rest.",
     "",
     "When to delegate:",
-    "- 2+ independent, parallelizable workstreams (research across areas, separate files, isolated implementation slices).",
-    "- Independent reviews or fresh-context verification of code, diffs or plans.",
-    "- Side investigation that would flood your context with logs/search results — a subagent returns a condensed summary.",
+    "- Most substantive work is the default: research across areas, reading/analyzing large code or logs, implementation slices in separate files, test/build/verification runs, independent review with fresh context.",
+    "- Side investigation that would flood your context with logs/search results — a subagent returns a condensed structured report.",
     "When NOT to delegate:",
     "- Tiny single-step, single-file or direct-answer tasks — do it yourself.",
     "- One blocking context lookup that must finish before independent parts can be defined; do that lookup, then delegate the rest.",
     "",
-    "Conventions (orchestrator-worker best practice):",
-    "- Brief every task self-contained: goal, why/context, exact paths, constraints and non-goals, output format, definition of done. Share enough context so subtasks cannot make conflicting assumptions.",
-    "- Roles/isolation: researcher/reviewer readonly (no edit/write); tester bash without edit/write; coder edit/write/bash in an isolated worktree; shared only when explicitly safe. worktree changes are returned as changed files, not applied.",
+    "Orchestrator-worker conventions:",
+    "- Detailed Brief contract — every task MUST be self-contained and include these sections (no vague «do it well»):",
+    "  Goal: what must be achieved and why.",
+    "  Why / Context: relevant background, constraints, prior findings, links to files/commands.",
+    "  Scope & exact paths: files/directories/anchors to read or change; what is in scope and what is not.",
+    "  Constraints & non-goals: role/isolation, do-not-touch areas, allowed commands, style/API constraints.",
+    "  Deliverable & output format: exact output structure and where results should go.",
+    "  Verification / definition of done: exact commands and expected pass/fail signals.",
+    "  Evidence required: file:line references, changed files, command output.",
+    "  Risks / pitfalls: known traps, edge cases, likely failure modes.",
+    "  Role-specific brief details: coder — files to edit + tests to run; tester — commands + expected results; reviewer — diff/scope + review checklist; researcher — questions + evidence format.",
+    "- Roles/isolation: researcher/reviewer readonly (no edit/write); tester bash without edit/write; coder edit/write/bash in an isolated worktree; shared only when explicitly safe. Worktree changes are returned as changed files, not applied.",
     "- Keep the DAG small and purposeful (2–4 tasks typical, max 8); parallelize independent tasks; dependsOn only for real handoffs; pass compact outputs.",
-    "- Ask for evidence: findings with file:line, changed files, tests run, remaining risks. Read diffs/outputs yourself before accepting; never trust a summary blindly.",
+    "- Subagent Report contract — subagents write `Preliminary result:` updates after milestones, before long tool calls and on steer/recall, and finish with a structured report: Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps. Read the report, inspect provisional output and verify evidence yourself; never trust a summary blindly. Brief/report warnings are surfaced non-blocking in tool results and Mission Control — fix briefs next time and follow up when report sections are missing.",
     "",
     "Timeouts, preliminary results and decisions:",
     "- Default soft deadline is 900000 ms (15 min); max 3600000 ms (60 min). For broad codebase audits, multi-file research, or any task likely to take more than a few minutes, pass a generous timeoutMs (900000–1800000) and split huge work into narrower subagents; never use a 240000 ms timeout for a full-repository audit.",
@@ -190,12 +211,18 @@ function soleAgentSection(): string {
   return [
     "**CURRENT MODE: SOLE AGENT — no delegation**",
     "Work as a single agent and complete the task yourself. The `subagent`, `swarm` and `swarm_control` tools are hidden and blocked while Sole Agent is selected.",
-    "Delegation is never forced; if the work would clearly benefit from parallel research, isolated worktrees or independent review, tell the user they can switch to Swarm in the composer agent dropdown.",
+    "Swarm mode is the default delegation mode: in Swarm you delegate most substantive work to subagents as lead orchestrator. If the work would clearly benefit from parallel research, isolated worktrees or independent review, tell the user they can switch to Swarm in the composer agent dropdown.",
   ].join("\n");
 }
 
 function syncRuntimeDelegation(): void {
   setRuntimeDelegation(BRIDGE_AVAILABLE ? (swarmModeActive ? "swarm" : "sole") : "unavailable");
+}
+
+function agentLabel(agent: SwarmAgentSnapshot | undefined, fallbackId?: string): string {
+  const id = agent?.id || fallbackId || "";
+  const name = agent?.displayName || "";
+  return name ? `${name} [${id}]` : id;
 }
 
 function groupProgressText(group: SwarmGroupSnapshot): string {
@@ -211,7 +238,7 @@ function groupProgressText(group: SwarmGroupSnapshot): string {
     const activity = agent.activity && agent.activity !== agent.status ? ` · ${agent.activity}` : "";
     const usage = agent.tokens?.total ? ` · ${agent.tokens.total} tok` : "";
     const decision = agent.awaitingDecision ? " · NEEDS DECISION" : "";
-    lines.push(`  ${agent.id} [${agent.role}] ${agent.status}${decision}${activity}${usage}`);
+    lines.push(`  ${agentLabel(agent)} [${agent.role}] ${agent.status}${decision}${activity}${usage}`);
   }
   if (agents.length > 8) lines.push(`  … +${agents.length - 8} more`);
   return lines.join("\n");
@@ -220,6 +247,7 @@ function groupProgressText(group: SwarmGroupSnapshot): string {
 function compactAgents(group: SwarmGroupSnapshot): any[] {
   return (group.agents || []).map((agent) => ({
     id: agent.id,
+    displayName: agent.displayName,
     role: agent.role,
     status: agent.status,
     task: agent.task,
@@ -248,6 +276,9 @@ function compactAgents(group: SwarmGroupSnapshot): any[] {
     awaitingDecision: Boolean(agent.awaitingDecision),
     extensionCount: agent.extensionCount ?? 0,
     interimSummaries: Array.isArray(agent.interimSummaries) ? agent.interimSummaries.slice(-4) : undefined,
+    briefWarnings: Array.isArray(agent.briefWarnings) ? agent.briefWarnings : undefined,
+    finalReport: agent.finalReport,
+    reportWarnings: Array.isArray(agent.reportWarnings) ? agent.reportWarnings : undefined,
   }));
 }
 
@@ -256,18 +287,22 @@ function truncateText(text: string, max = MAX_OUTPUT_CHARS): string {
   return `${text.slice(0, max)}\n\n[Output truncated: ${text.length - max} chars omitted]`;
 }
 
+function reportWarningLine(agent: SwarmAgentSnapshot): string {
+  return agent.reportWarnings?.length ? `\n\nReport warnings: ${agent.reportWarnings.join("; ")}` : "";
+}
+
 function summarizeGroupForModel(group: SwarmGroupSnapshot, mode: "subagent" | "swarm"): string {
   const agents = Array.isArray(group.agents) ? group.agents : [];
   if (mode === "subagent" && agents.length === 1) {
     const agent = agents[0];
     const output = (agent.provisionalText || agent.output || agent.lastText || "").trim();
     if (agent.awaitingDecision) {
-      return truncateText(`Subagent ${agent.status} · awaiting decision (soft deadline reached; still running)\n\nProvisional result:\n${output || "(no output yet)"}`);
+      return truncateText(`Subagent ${agentLabel(agent)} ${agent.status} · awaiting decision (soft deadline reached; still running)\n\nProvisional result:\n${output || "(no output yet)"}`);
     }
-    if (agent.status === "completed") return truncateText(output || "(no output)");
-    if (agent.status === "recalled") return truncateText(`Subagent recalled (partial result retained):\n\n${output || "(no output)"}`);
+    if (agent.status === "completed") return truncateText(`${agentLabel(agent)} completed:\n\n${output || "(no output)"}${reportWarningLine(agent)}`);
+    if (agent.status === "recalled") return truncateText(`Subagent ${agentLabel(agent)} recalled (partial result retained):\n\n${output || "(no output)"}${reportWarningLine(agent)}`);
     const reason = agent.error || agent.errorMessage || output || `status ${agent.status}`;
-    return truncateText(`Subagent ${agent.status}: ${reason}`);
+    return truncateText(`Subagent ${agentLabel(agent)} ${agent.status}: ${reason}`);
   }
   const lines: string[] = [];
   const done = agents.filter((agent) => agent.status === "completed").length;
@@ -284,9 +319,11 @@ function summarizeGroupForModel(group: SwarmGroupSnapshot, mode: "subagent" | "s
   );
   let budget = MAX_OUTPUT_CHARS - lines[0].length;
   for (const agent of agents) {
-    const header = `\n\n### [${agent.id}] ${agent.role} · ${agent.status}${agent.awaitingDecision ? " · awaiting decision" : ""}${agent.changedFiles?.length ? ` · changed: ${agent.changedFiles.join(", ")}` : ""}`;
+    const header = `\n\n### ${agentLabel(agent)} ${agent.role} · ${agent.status}${agent.awaitingDecision ? " · awaiting decision" : ""}${agent.changedFiles?.length ? ` · changed: ${agent.changedFiles.join(", ")}` : ""}`;
     let body = "";
     if (agent.error) body += `Error: ${agent.error}\n`;
+    if (agent.briefWarnings?.length) body += `Brief warnings: ${agent.briefWarnings.join("; ")}\n`;
+    if (agent.reportWarnings?.length) body += `Report warnings: ${agent.reportWarnings.join("; ")}\n`;
     body += (agent.provisionalText || agent.output || agent.lastText || "(no output)").trim();
     const block = `${header}\n\n${body}`;
     if (block.length > budget) {
@@ -471,7 +508,8 @@ function spawnResultToControl(
 ) {
   const group = result.group;
   if (result.awaitingDecision) {
-    const text = `${action === "extend" ? "Extended" : "Steered"} — the subagent reached its soft deadline again and is still running; awaiting your decision.\nGroup: ${group.id}${result.timeoutAgentId ? `\nAgent: ${result.timeoutAgentId}` : ""}\n\n${summarizeGroupForModel(group, "swarm")}\n\nProvisional results are above. Decide with swarm_control: status | extend | steer | recall | cancel.`;
+    const agentLine = result.timeoutAgentId ? `\nAgent: ${agentLabel(group.agents?.find((candidate) => candidate.id === result.timeoutAgentId), result.timeoutAgentId)} (agentId: ${result.timeoutAgentId})` : "";
+    const text = `${action === "extend" ? "Extended" : "Steered"} — the subagent reached its soft deadline again and is still running; awaiting your decision.\nGroup: ${group.id}${agentLine}\n\n${summarizeGroupForModel(group, "swarm")}\n\nProvisional results are above. Decide with swarm_control: status | extend | steer | recall | cancel.`;
     return {
       content: [{ type: "text" as const, text }],
       details: {
@@ -500,7 +538,9 @@ function awaitingDecisionDetails(group: SwarmGroupSnapshot, mode: string, timeou
 
 function awaitingDecisionText(group: SwarmGroupSnapshot, mode: "subagent" | "swarm", timeoutAgentId?: string): string {
   const label = mode === "subagent" ? "Subagent" : "Swarm";
-  return `${label} reached its soft deadline and is still running — awaiting your decision.\nGroup: ${group.id}${timeoutAgentId ? `\nAgent: ${timeoutAgentId}` : ""}\n\n${summarizeGroupForModel(group, mode)}\n\nProvisional results are above. Call \`swarm_control\` with groupId "${group.id}"${timeoutAgentId ? ` and agentId "${timeoutAgentId}"` : ""}: action "status" (query anytime), "extend" (more time), "steer" (guidance), "recall" (stop and keep partial), or "cancel".`;
+  const timeoutAgent = timeoutAgentId ? group.agents?.find((candidate) => candidate.id === timeoutAgentId) : undefined;
+  const agentLine = timeoutAgentId ? `\nAgent: ${agentLabel(timeoutAgent, timeoutAgentId)} (agentId: ${timeoutAgentId})` : "";
+  return `${label} reached its soft deadline and is still running — awaiting your decision.\nGroup: ${group.id}${agentLine}\n\n${summarizeGroupForModel(group, mode)}\n\nProvisional results are above. Call \`swarm_control\` with groupId "${group.id}"${timeoutAgentId ? ` and agentId "${timeoutAgentId}"` : ""}: action "status" (query anytime), "extend" (more time), "steer" (guidance), "recall" (stop and keep partial), or "cancel".`;
 }
 
 function commonRequestFields(ctx: ExtensionContext): Record<string, unknown> {
@@ -563,7 +603,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     updateStatus(ctx);
     ctx.ui.notify(
       active
-        ? "swarm · Swarm on — delegation is recommended, not mandatory: delegate parallel, fresh-context or isolated work when it helps (use /swarm status to inspect, /swarm off to return to Sole Agent)."
+        ? "swarm · Swarm on — delegation is the DEFAULT for most substantive work: you lead/orchestrate, subagents do the heavy lifting (tiny single-step tasks stay solo). Use /swarm status to inspect, /swarm off to return to Sole Agent."
         : "swarm · Sole Agent on — delegation disabled; the agent works alone. Switch to Swarm in the composer agent dropdown to delegate.",
       "info",
     );
@@ -715,7 +755,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
   }
 
   const SubagentParams = Type.Object({
-    task: Type.String({ description: "Self-contained task for the subagent" }),
+    task: Type.String({ description: "Detailed self-contained brief for the subagent. Include: Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls. Vague one-line tasks get non-blocking briefWarnings." }),
     role: Type.Optional(
       Type.String({
         description:
@@ -735,7 +775,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
 
   const SwarmTaskParams = Type.Object({
     id: Type.Optional(Type.String({ description: "Task id (defaults to t1, t2, ...)" })),
-    task: Type.String({ description: "Self-contained task for this subagent" }),
+    task: Type.String({ description: "Detailed self-contained brief for this subagent. Include: Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls." }),
     role: Type.Optional(Type.String({ description: "Role: coder, researcher, reviewer, tester" })),
     model: Type.Optional(Type.String({ description: "Optional model override (id or provider/id)" })),
     thinking: Type.Optional(Type.String({ description: "Optional thinking level override" })),
@@ -750,7 +790,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     title: Type.Optional(Type.String({ description: "Short title for the swarm run" })),
     tasks: Type.Array(Type.Union([Type.String(), SwarmTaskParams]), {
       description:
-        "Tasks to run as isolated subagents: task objects ({ id?, task, role?, dependsOn?, ... }) or plain strings shorthand (equivalent to { task })",
+        "Tasks to run as isolated subagents: task objects ({ id?, task, role?, dependsOn?, ... }) with a detailed self-contained brief, or plain strings shorthand (equivalent to { task })",
     }),
     concurrency: Type.Optional(Type.Number({ description: "Max concurrent subagents (default 4, max 8)" })),
     maxDepth: Type.Optional(Type.Number({ description: "Max nesting depth (default 2; nested spawn disabled)" })),
@@ -766,19 +806,21 @@ export default function swarmExtension(pi: ExtensionAPI) {
     label: "Subagent",
     description: [
       "Delegate one focused, self-contained task to an isolated Pi subagent.",
-      "Delegation is recommended, not mandatory — apply the Delegation check: when the request has 2+ independent parts or needs fresh-context research/review, make subagent/swarm your FIRST substantive action before doing the subtasks yourself.",
-      "Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish before independent parts can be defined.",
+      "In Swarm mode delegation is the DEFAULT for most substantive work and you are the lead orchestrator: delegate heavy lifting (broad exploration, large reads/searches, implementation, long test/build runs, independent review) instead of doing it yourself. Delegation is recommended, not mandatory only in the narrow sense that tiny single-step/direct tasks and one blocking context lookup stay solo. Apply the Delegation check: for anything beyond a tiny task make subagent/swarm your FIRST substantive action — never pre-solve or gather everything solo first.",
+      "Write a detailed brief using the contract: Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls (plus role-specific details). Never send a vague 'do it well' task.",
+      "The subagent gets a fun random display name (e.g. Zippy Archibald) next to its stable id; use name + id in updates and address actions by agentId. Subagents write `Preliminary result:` updates after milestones and finish with a structured report (Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps).",
       "The subagent runs in its own Pi session with its own tools; coder/tester roles default to an isolated git worktree (changes are not applied to the workspace; only the changed-file list is returned).",
       "Use readonly roles (researcher/reviewer) for investigation and review; use coder for scoped implementation in a worktree.",
       "Soft deadline: a timeout never kills the subagent. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and the subagent keeps running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
     ].join(" "),
-    promptSnippet: "Delegate a focused task to an isolated subagent (first step for multi-part work)",
+    promptSnippet: "Delegate a focused task to an isolated subagent (default step for substantive work)",
     promptGuidelines: [
-      "Delegation is recommended, not mandatory, but the Delegation check applies: when the request has 2+ independent parts (separate files/areas, parallel questions, independent review, isolated implementation slices), call subagent or swarm as your FIRST substantive action — before reading, editing or running bash on those subtasks yourself.",
-      "Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish first; do not pre-solve independent parts solo and delegate leftovers.",
-      "Brief the subagent self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done.",
+      "In Swarm mode delegation is the DEFAULT for most substantive work: you are the lead orchestrator, not the sole worker. Delegate heavy lifting (broad reads/searches, large context gathering, multi-file edits, long test/build runs, independent verification) and do not pre-solve or gather everything solo first. Delegation is recommended, not mandatory only for tiny single-step/single-file/direct tasks or one blocking context lookup needed before defining independent parts.",
+      "Apply the Delegation check before your first substantive tool call: for anything beyond a tiny task (2+ independent parts, separate files/areas, parallel questions, independent review, isolated implementation slices, large reads/searches) call subagent or swarm as your FIRST substantive action — before reading, editing or running bash on those subtasks yourself.",
+      "Write a detailed self-contained brief for every task with the mandatory sections: Goal; Why/Context; Scope & exact paths (anchors); Constraints & non-goals; Deliverable & output format; Verification/definition of done (commands); Evidence required; Risks/pitfalls. Add role-specific details: coder — files + tests; tester — commands + expected results; reviewer — diff/scope + checklist; researcher — questions + evidence format. Never delegate a vague 'do it well' task; runtime surfaces non-blocking briefWarnings when sections are missing.",
+      "Require and read the subagent's structured report: Preliminary result: updates after milestones and a final report with Outcome, Changes, Verification, Evidence, Risks / blockers and Recommended next steps. Inspect reportWarnings, verify evidence (file:line, changed files, commands) yourself — a summary is not proof.",
+      "Subagents get fun random display names (adjective + western name) shown alongside their id. Use `Name [id]` in updates; tool actions still address `agentId`. Each subagent's display name is preserved in state/history.",
       "Use readonly roles (researcher/reviewer) when no files should change; coder/tester run in an isolated worktree by default (only changed files are returned, not applied).",
-      "Ask for evidence (file:line, changed files, checks run) and verify important results yourself; a subagent summary is not proof.",
       "Give large codebase tasks a generous timeoutMs (900000–1800000, default 900000); subagents write `Preliminary result:` updates after each milestone. Never treat awaiting_decision as failure — inspect provisional output and use swarm_control to status, extend, steer, recall (keep partial) or cancel.",
       "Nested spawning is disabled; subagents cannot spawn other subagents.",
     ],
@@ -869,20 +911,22 @@ export default function swarmExtension(pi: ExtensionAPI) {
     label: "Swarm",
     description: [
       "Run multiple isolated subagents with a dependency DAG (dependsOn), bounded concurrency (default 4, max 8), per-task timeouts and optional token/cost budgets.",
-      "Delegation is recommended, not mandatory — apply the Delegation check: for 2+ independent parallelizable tasks, separate files/areas, parallel implementation slices or independent review, call swarm as your FIRST substantive action before solving the parts yourself.",
-      "Tasks run in parallel when ready; dependency outputs are passed as context. Failures skip dependents; cancellation cascades.",
+      "In Swarm mode delegation is the DEFAULT for most substantive work and you are the lead orchestrator: use swarm for parallel research, implementation slices, long verification runs or any DAG with real handoffs; delegation is recommended, not mandatory only for tiny single-step/direct tasks and one blocking context lookup. Apply the Delegation check: make swarm/subagent your FIRST substantive action before solving the parts yourself.",
+      "Every task needs a detailed self-contained brief (Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls), not a vague one-liner. Tasks get fun display names + stable ids; subagents write Preliminary result updates and finish with structured reports (Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps).",
+      "Tasks run in parallel when ready; dependency outputs are passed as context (with agent display names). Failures skip dependents; cancellation cascades.",
       "Roles: researcher/reviewer (read-only), tester (bash without edit/write, worktree), coder (edit/write/bash, worktree default). Isolation: worktree/readonly/shared.",
       "Tasks may be objects ({ id?, task, role?, dependsOn?, ... }) or plain strings shorthand (equivalent to { task }).",
       "Soft deadline: a timeout never kills agents. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and agents keep running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
     ].join(" "),
-    promptSnippet: "Run a DAG of isolated subagents in parallel (first step for multi-part work)",
+    promptSnippet: "Run a DAG of isolated subagents in parallel (default step for substantive multi-part work)",
     promptGuidelines: [
-      "Use swarm when work splits into 2+ independent parallelizable tasks (research, implementation slices, independent reviews) or a small DAG with real handoffs. Delegation is recommended, not mandatory; apply the Delegation check: make swarm/subagent your first substantive action for multi-part work, before solo exploration or edits. Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish first.",
+      "In Swarm mode delegation is the DEFAULT for most substantive work: you are the lead orchestrator, not the sole worker. Use swarm when work splits into 2+ independent parallelizable tasks (research, implementation slices, long test/build runs, independent reviews) or a small DAG with real handoffs; do not pre-solve or do heavy lifting yourself. Delegation is recommended, not mandatory only for tiny single-step/single-file/direct tasks or one blocking context lookup needed before defining independent parts. Apply the Delegation check: make swarm/subagent your first substantive action for anything beyond a tiny task.",
       "Keep the DAG small and purposeful (2–4 tasks typical, max 8); dependsOn only when a task truly needs another task's output; parallelize independent tasks and pass compact outputs.",
-      "Brief every task self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done so parallel agents cannot make conflicting assumptions.",
+      "Write a detailed self-contained brief for every task with the mandatory sections: Goal; Why/Context; Scope & exact paths (anchors); Constraints & non-goals; Deliverable & output format; Verification/definition of done (commands); Evidence required; Risks/pitfalls — so parallel agents cannot make conflicting assumptions. Add role-specific details and never write a vague 'do it well' task; runtime surfaces briefWarnings when sections are missing.",
+      "Require and read each agent's structured report: Preliminary result: updates after milestones and a final report with Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps. Inspect reportWarnings and verify results yourself (diffs, tests, file:line evidence) — summaries are not proof.",
+      "Agents get fun random display names (adjective + western name) shown with their ids; refer to them by name + id in updates and address swarm_control actions by agentId.",
       "Respect role policies: researcher/reviewer read-only; tester/coder isolated worktree by default (changes returned as changed files, not applied); shared writes to the workspace and must be explicit.",
-      "Verify results yourself (diffs, tests, file:line evidence) — summaries are not proof. Nested spawning is disabled; budgets cancel the run when exceeded.",
-      "Use generous timeoutMs (900000–1800000 for broad codebase audits; default 900000); subagents write `Preliminary result:` updates after each milestone. On awaiting_decision, inspect provisional results and call swarm_control: status (query anytime), extend (more time, waits), steer (guidance, waits), recall (stop and keep partial), or cancel.",
+      "Nested spawning is disabled; budgets cancel the run when exceeded. Use generous timeoutMs (900000–1800000 for broad codebase audits; default 900000); subagents write `Preliminary result:` updates after each milestone. On awaiting_decision, inspect provisional results and call swarm_control: status (query anytime), extend (more time, waits), steer (guidance, waits), recall (stop and keep partial), or cancel.",
     ],
     parameters: SwarmParams,
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
@@ -966,7 +1010,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Inspect, extend, steer, recall or cancel a running Pi Nook swarm group and query provisional results at any time.",
       "Soft deadlines never kill subagents: on expiry the subagent tool returns awaiting_decision with provisionalText/interimSummaries and agents keep running; decide with swarm_control.",
       "Actions: status (query provisional/final results anytime, no side effects), extend (grant more time with extensionMs, default the agent's timeoutMs; waits for completion or the next timeout), steer (send message to a running agent; optional extensionMs; waits by default), recall (stop now and collect the best partial result — not a failure; worktree changes retained), cancel (hard-cancel group or agent).",
-      "Always pass groupId from the timeout/tool result; pass agentId for steer when multiple agents run (optional for extend/recall/cancel to target one agent).",
+      "Always pass groupId from the timeout/tool result; pass agentId for steer when multiple agents run (optional for extend/recall/cancel to target one agent). Subagents have fun display names (`Name [id]`); address actions by the stable agentId, never by display name.",
     ].join(" "),
     promptSnippet: "Inspect/extend/steer/recall/cancel a running swarm and query provisional results",
     promptGuidelines: [

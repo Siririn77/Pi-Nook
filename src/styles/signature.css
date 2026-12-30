@@ -9360,3 +9360,80 @@ html[data-reduced-motion="true"] .stream-word.is-new {
   color: var(--lavender);
   font-size: 0.68rem;
 }
+
+/* v0.2.18 Swarm contract: display names, warnings, structured reports */
+.swarm-agent-name {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.swarm-agent-id {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.swarm-agent-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--amber);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.swarm-report {
+  margin: 10px 0 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--panel-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.swarm-report-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.swarm-report-outcome {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.swarm-report-section {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.swarm-report-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.swarm-report-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.swarm-tool-preview .swarm-agent-name {
+  font-size: 11px;
+}
+
+.swarm-tool-agent-head .swarm-agent-name {
+  font-size: 12px;
+}

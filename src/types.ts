@@ -184,10 +184,21 @@ export interface SwarmInterimSummary {
   text: string;
 }
 
+export interface SwarmFinalReport {
+  outcome: string;
+  changes: string[];
+  verification: string[];
+  evidence: string[];
+  risks: string[];
+  nextSteps: string[];
+  structured: boolean;
+}
+
 export interface SwarmAgentState {
   id: string;
   groupId: string;
   index: number;
+  displayName?: string;
   task: string;
   role: string;
   model?: string;
@@ -232,6 +243,9 @@ export interface SwarmAgentState {
   extensionCount?: number;
   provisionalText?: string;
   interimSummaries?: SwarmInterimSummary[];
+  briefWarnings?: string[];
+  finalReport?: SwarmFinalReport;
+  reportWarnings?: string[];
 }
 
 export interface SwarmGroupState {

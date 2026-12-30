@@ -354,10 +354,10 @@ try {
   req = mockRequests[mockRequests.length - 1];
   console.log("SWARM_REQ", JSON.stringify({ hasSole: req.systemText.includes("SOLE AGENT"), hasSwarm: req.systemText.includes("SWARM MODE — ON") }));
   ok(req.systemText.includes("SWARM MODE — ON (subagents enabled)"), "Swarm prompt section sent to model");
-  ok(req.systemText.includes("CURRENT MODE: SWARM MODE — ON (subagents enabled) — delegation recommended, not mandatory"), "Swarm CURRENT MODE mention");
-  ok(req.systemText.includes("CURRENT DELEGATION: SWARM MODE — recommended, not mandatory"), "Swarm CURRENT DELEGATION mention in runtime note");
+  ok(req.systemText.includes("CURRENT MODE: SWARM MODE — ON (subagents enabled) — delegation is the DEFAULT; you are the lead orchestrator"), "Swarm CURRENT MODE mention");
+  ok(req.systemText.includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "Swarm CURRENT DELEGATION mention in runtime note");
   ok(req.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="swarm"/>'), "Swarm runtime_state sent to model");
-  ok(req.systemText.includes("recommended, not mandatory"), "Swarm prompt says delegation is recommended not mandatory");
+  ok(req.systemText.includes("delegation is the DEFAULT for most substantive work") && req.systemText.includes("recommended, not mandatory"), "Swarm prompt says delegation is the default (recommended, not mandatory for tiny tasks)");
   ok(req.systemText.includes("When to delegate:") && req.systemText.includes("When NOT to delegate:"), "Swarm conventions when/when-not sent");
   ok(req.systemText.includes("self-contained") && req.systemText.includes("file:line") && req.systemText.includes("2–4 tasks typical"), "Swarm brief/verification/DAG conventions sent");
   ok(req.systemText.includes("SWARM MODE — ON (subagents enabled)") && !/actively delegate/i.test(req.systemText), "Swarm prompt has no forced-delegation wording");

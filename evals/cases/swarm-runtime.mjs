@@ -115,7 +115,8 @@ const server = http.createServer((req, res) => {
     const userText = messages.filter((m) => m.role === "user").map((m) => typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")).join("\n");
     const tools = (payload.tools || []).map((t) => t.function?.name || t.name).filter(Boolean);
     const hasTool = messages.some((m) => m.role === "tool");
-    requests.push({ text: userText, tools, hasTool });
+    const systemText = messages.filter((m) => m.role === "system").map((m) => typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")).join("\n");
+    requests.push({ text: userText, systemText, tools, hasTool });
     active += 1;
     maxActive = Math.max(maxActive, active);
     if (/PARTIAL/.test(text)) {
@@ -136,7 +137,37 @@ const server = http.createServer((req, res) => {
       let usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 };
       if (/BUDGET/.test(text)) usage = { prompt_tokens: 4000, completion_tokens: 1000, total_tokens: 5000 };
       let reply = "OK_OUTPUT";
-      if (/TASK_A/.test(text)) reply = "A_OUTPUT";
+      if (/REPORT_OK/.test(text)) {
+        reply = [
+          "## Final report",
+          "Outcome: verified report extraction works",
+          "Changes:",
+          "- none — read-only research",
+          "Verification:",
+          "- `npm run eval:unit` → pass",
+          "Evidence:",
+          "- electron/swarm.ts:1 — report parser",
+          "Risks / blockers:",
+          "- none",
+          "Recommended next steps:",
+          "- none",
+        ].join("\n");
+      } else if (/REPORT_CODER/.test(text)) {
+        reply = [
+          "## Final report",
+          "Outcome: coder report without a Changes section",
+          "Verification:",
+          "- `npm test` → pass",
+          "Evidence:",
+          "- README.md:1 — checked",
+          "Risks / blockers:",
+          "- none",
+          "Recommended next steps:",
+          "- none",
+        ].join("\n");
+      } else if (/REPORT_BAD/.test(text)) {
+        reply = "I did the thing.";
+      } else if (/TASK_A/.test(text)) reply = "A_OUTPUT";
       else if (/TASK_B/.test(text)) reply = /A_OUTPUT/.test(text) ? "B_OUTPUT_SAW_A" : "B_OUTPUT_NO_A";
       else if (/SLOW/.test(text)) reply = "SLOW_OUTPUT";
       else if (/WRITE_MARKER/.test(text)) reply = "WRITE_DONE";
@@ -174,7 +205,28 @@ const runtime = new SwarmRuntime({
 });
 await runtime.start();
 const base = { cwd: workspace, provider: "mock", model: "mock-model", thinking: "off" };
+const briefA = [
+  "Goal: research TASK_A behaviour in electron/swarm.ts.",
+  "Why / Context: verify the orchestrator prompt contract and report wiring before changing anything.",
+  "Scope & exact paths: electron/swarm.ts, evals/cases/swarm-runtime.mjs.",
+  "Constraints & non-goals: read-only research; do not edit files and do not touch README.md.",
+  "Deliverable & output format: concise findings using the structured final report headings.",
+  "Verification / definition of done: cite evidence file:line and reference `npm run eval:unit`.",
+  "Evidence required: file:line anchors and command names.",
+  "Risks / pitfalls: stale line numbers and missing dependency context.",
+].join("\n");
+const briefB = [
+  "Goal: implement TASK_B using the TASK_A findings.",
+  "Why / Context: confirm dependency output is passed to dependent tasks.",
+  "Scope & exact paths: src/example.ts and electron/swarm.ts.",
+  "Constraints & non-goals: worktree isolation only; do not modify README.md.",
+  "Deliverable & output format: structured report with Outcome, Changes, Verification, Evidence, Risks, Next steps.",
+  "Verification / definition of done: run `npm test` and check the exit code.",
+  "Evidence required: file:line anchors and command output.",
+  "Risks / pitfalls: missing dependency context or stale paths.",
+].join("\n");
 const results = {};
+let runtime2;
 
 try {
   // HTTP auth + NDJSON bridge
@@ -190,7 +242,8 @@ try {
   });
   const spawnText = await spawnRes.text();
   const lines = spawnText.trim().split("\n").map((l) => JSON.parse(l));
-  results.bridge = { status: spawnRes.status, lines: lines.length, types: [...new Set(lines.map((l) => l.type))], resultStatus: lines.find((l) => l.type === "result")?.group?.status, resultOut: lines.find((l) => l.type === "result")?.group?.agents?.[0]?.output };
+  const singleGroup = lines.find((l) => l.type === "result")?.group;
+  results.bridge = { status: spawnRes.status, lines: lines.length, types: [...new Set(lines.map((l) => l.type))], resultStatus: singleGroup?.status, resultOut: singleGroup?.agents?.[0]?.output, displayName: singleGroup?.agents?.[0]?.displayName };
 
   // 2) DAG + roles + concurrency
   requests.length = 0;
@@ -200,8 +253,8 @@ try {
     title: "dag",
     concurrency: 2,
     tasks: [
-      { id: "a", task: "TASK_A", role: "researcher" },
-      { id: "b", task: "TASK_B", role: "coder", dependsOn: ["a"] },
+      { id: "a", task: briefA, role: "researcher" },
+      { id: "b", task: briefB, role: "coder", dependsOn: ["a"] },
       { id: "s1", task: "SLOW 1", role: "tester" },
       { id: "s2", task: "SLOW 2", role: "tester" },
       { id: "s3", task: "SLOW 3", role: "tester" },
@@ -213,7 +266,7 @@ try {
   const reqS = requests.filter((r) => /SLOW/.test(r.text));
   results.dag = {
     status: dag.status,
-    agents: dag.agents.map((a) => ({ id: a.id, role: a.role, isolation: a.isolation, status: a.status, output: a.output, tools: a.tools, provisional: a.provisionalText, summaries: a.interimSummaries?.length || 0 })),
+    agents: dag.agents.map((a) => ({ id: a.id, displayName: a.displayName, briefWarnings: a.briefWarnings, role: a.role, isolation: a.isolation, status: a.status, output: a.output, tools: a.tools, provisional: a.provisionalText, summaries: a.interimSummaries?.length || 0 })),
     maxActive,
     reqA: reqA?.tools,
     reqB: reqB?.tools,
@@ -233,6 +286,65 @@ try {
     worktreeGone: !existsSync(wr.agents[0].worktreePath || ""),
     originalHasMarker: existsSync(path.join(workspace, "marker.txt")),
     effectiveCwdIsWorktree: wr.agents[0].effectiveCwd !== workspace,
+  };
+
+  // 3b) names + brief warnings + structured final report extraction
+  const reportBrief = [
+    "Goal: verify the final report parsing contract.",
+    "Why / Context: the orchestrator needs structured reports with evidence.",
+    "Scope & exact paths: electron/swarm.ts, evals/cases/swarm-runtime.mjs.",
+    "Constraints & non-goals: read-only; do not edit files.",
+    "Deliverable & output format: structured final report headings.",
+    "Verification / definition of done: run `npm run eval:unit` and report pass/fail.",
+    "Evidence required: file:line anchors and command output.",
+    "Risks / pitfalls: parser may miss headings or bullets.",
+  ].join("\n");
+  requests.length = 0;
+  const reportOk = await runtime.run({ ...base, title: "report-ok", tasks: [{ id: "r", task: `${reportBrief}\nREPORT_OK`, role: "researcher" }] });
+  const reportOkAgent = reportOk.agents[0];
+  const reportOkReq = requests.find((r) => /REPORT_OK/.test(r.text));
+  requests.length = 0;
+  const reportBad = await runtime.run({ ...base, title: "report-bad", tasks: [{ id: "r", task: "REPORT_BAD", role: "researcher" }] });
+  const reportBadAgent = reportBad.agents[0];
+  const reportBadReq = requests.find((r) => /REPORT_BAD/.test(r.text));
+  requests.length = 0;
+  const reportCoder = await runtime.run({ ...base, title: "report-coder", tasks: [{ id: "c", task: `${reportBrief}\nREPORT_CODER`, role: "coder" }] });
+  const reportCoderAgent = reportCoder.agents[0];
+  results.contract = {
+    names: {
+      single: singleGroup?.agents?.[0]?.displayName,
+      dag: dag.agents.map((a) => a.displayName),
+      reportOk: reportOkAgent.displayName,
+      reportBad: reportBadAgent.displayName,
+      reportCoder: reportCoderAgent.displayName,
+    },
+    brief: {
+      detailed: dag.agents.find((a) => a.id === "a")?.briefWarnings || null,
+      short: dag.agents.find((a) => a.id === "s1")?.briefWarnings || null,
+      reportBad: reportBadAgent.briefWarnings || null,
+    },
+    reportOk: {
+      structured: reportOkAgent.finalReport?.structured,
+      outcome: reportOkAgent.finalReport?.outcome,
+      changes: reportOkAgent.finalReport?.changes,
+      verification: reportOkAgent.finalReport?.verification,
+      evidence: reportOkAgent.finalReport?.evidence,
+      risks: reportOkAgent.finalReport?.risks,
+      nextSteps: reportOkAgent.finalReport?.nextSteps,
+      warnings: reportOkAgent.reportWarnings || null,
+      promptHasContract: /Execution contract:/.test(reportOkReq?.text || ""),
+      promptHasSubagentName: /Subagent: .*\(r\)/.test(reportOkReq?.text || ""),
+      systemHasReportContract: /Final report contract/.test(reportOkReq?.systemText || "") && /Preliminary result:/.test(reportOkReq?.systemText || "") && /Outcome:/.test(reportOkReq?.systemText || "") && /display name/i.test(reportOkReq?.systemText || ""),
+    },
+    reportBad: {
+      structured: reportBadAgent.finalReport?.structured,
+      warnings: reportBadAgent.reportWarnings || null,
+      promptHasBriefWarning: /Brief warnings \(non-blocking/.test(reportBadReq?.text || ""),
+    },
+    reportCoder: {
+      structured: reportCoderAgent.finalReport?.structured,
+      warnings: reportCoderAgent.reportWarnings || null,
+    },
   };
 
   // 4) budget exceeded
@@ -322,10 +434,51 @@ try {
 
   results.events = { stateEvents, recordEvents };
   results.groups = runtime.listGroups().map((g) => ({ id: g.id, title: g.title, status: g.status, agents: g.agents.length }));
+
+  // 8) display names persist in history; legacy records get a deterministic fallback
+  const dagNames = dag.agents.map((a) => a.displayName);
+  const legacyId = "swarm-legacy-1";
+  await runtime.stop();
+  const historyFile = path.join(agentDir, "swarm-history.json");
+  const historyData = JSON.parse(readFileSync(historyFile, "utf8"));
+  historyData.groups.push({
+    id: legacyId,
+    title: "legacy",
+    cwd: workspace,
+    createdAt: Date.now() - 1000,
+    updatedAt: Date.now() - 1000,
+    status: "completed",
+    concurrency: 1,
+    maxDepth: 2,
+    depth: 0,
+    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    cost: 0,
+    agents: [{ id: "t1", role: "researcher", task: "legacy task", status: "completed", tools: [], dependsOn: [], changedFiles: [], tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0, turns: 0, toolCalls: 0, lastText: "", output: "legacy", depth: 1, createdAt: Date.now() - 1000, endedAt: Date.now() - 900, durationMs: 100, isolation: "readonly", cwd: workspace }],
+  });
+  writeFileSync(historyFile, JSON.stringify(historyData, null, 2));
+  runtime2 = new SwarmRuntime({
+    getAgentDir: () => agentDir,
+    resolveRuntime: (cwd, dir) => resolvePiRuntime({ projectRoot: root, packaged: false, resourcesPath: "", prefs: {}, agentDir: dir, cwd }),
+    checkpoints: new CheckpointService({ checkpointsDir: path.join(tmp, "checkpoints") }),
+    log: () => {},
+  });
+  await runtime2.start();
+  const restoredDag = runtime2.getGroup(dag.id);
+  const restoredLegacy = runtime2.getGroup(legacyId);
+  const legacyNameFirst = restoredLegacy?.agents?.[0]?.displayName;
+  const legacyNameSecond = runtime2.getGroup(legacyId)?.agents?.[0]?.displayName;
+  results.history = {
+    dagNamesPreserved: restoredDag?.agents.map((a) => a.displayName),
+    legacyName: legacyNameFirst,
+    legacyStable: legacyNameFirst === legacyNameSecond,
+  };
+  await runtime2.stop();
   console.log("HEALTH:", JSON.stringify(results.health));
   console.log("BRIDGE:", JSON.stringify(results.bridge));
   console.log("DAG_LINE:", JSON.stringify({ status: results.dag.status, maxActive: results.dag.maxActive, bSawA: results.dag.bSawA, reqA: results.dag.reqA, reqB: results.dag.reqB, reqS: results.dag.reqS, agents: results.dag.agents.map((a) => ({ id: a.id, role: a.role, iso: a.isolation, st: a.status, out: (a.output || "").slice(0, 30), tools: a.tools })), worktrees: results.dag.worktrees.map((w) => ({ id: w.id, changed: w.changed, gone: w.gone })) }));
   console.log("WORKTREE:", JSON.stringify(results.worktree));
+  console.log("CONTRACT:", JSON.stringify(results.contract));
+  console.log("HISTORY:", JSON.stringify(results.history));
   console.log("BUDGET:", JSON.stringify(results.budget));
 
   console.log("CANCEL:", JSON.stringify(results.cancel));
@@ -352,6 +505,29 @@ try {
   assert(results.worktree.status === "completed" && results.worktree.agentStatus === "completed", "worktree run completed");
   assert(results.worktree.worktreeGone === false && results.worktree.originalHasMarker === false, "changed worktree retained for review, main workspace untouched");
   assert(results.worktree.effectiveCwdIsWorktree === true && results.worktree.changedFiles.includes("marker.txt"), "worktree changed files detected");
+  const contract = results.contract;
+  const nameRe = /^[A-Z][a-z]+ [A-Z][a-z]+$/;
+  assert(nameRe.test(contract.names.single), "single agent gets fun display name: " + contract.names.single);
+  assert(contract.names.dag.every((n) => nameRe.test(n)), "every dag agent gets a display name: " + JSON.stringify(contract.names.dag));
+  assert(new Set(contract.names.dag).size === contract.names.dag.length, "dag display names unique within group");
+  assert(!contract.names.dag.includes(contract.names.single), "new group avoids active/recent display names");
+  assert(contract.brief.detailed === null || contract.brief.detailed.length === 0, "detailed brief has no briefWarnings: " + JSON.stringify(contract.brief.detailed));
+  assert(Array.isArray(contract.brief.short) && contract.brief.short.length >= 3, "short vague brief gets non-blocking briefWarnings: " + JSON.stringify(contract.brief.short));
+  assert(contract.brief.short.some((w) => /short/i.test(w)) && contract.brief.short.some((w) => /paths/i.test(w)), "briefWarnings name missing short/path content");
+  assert(contract.reportOk.structured === true, "structured report parsed");
+  assert(/verified report extraction works/.test(contract.reportOk.outcome || ""), "report outcome extracted: " + contract.reportOk.outcome);
+  assert(contract.reportOk.verification?.some((v) => /npm run eval:unit/.test(v)), "report verification extracted: " + JSON.stringify(contract.reportOk.verification));
+  assert(contract.reportOk.evidence?.some((v) => /electron\/swarm\.ts:1/.test(v)), "report evidence extracted: " + JSON.stringify(contract.reportOk.evidence));
+  assert(!contract.reportOk.warnings || contract.reportOk.warnings.length === 0, "complete structured report has no reportWarnings: " + JSON.stringify(contract.reportOk.warnings));
+  assert(contract.reportOk.promptHasContract && contract.reportOk.promptHasSubagentName, "task prompt includes name and execution contract");
+  assert(contract.reportOk.systemHasReportContract, "child system prompt includes report contract, preliminary result and display name");
+  assert(contract.reportBad.structured === false, "unstructured output detected");
+  assert(Array.isArray(contract.reportBad.warnings) && contract.reportBad.warnings.some((w) => /structured headings/i.test(w)), "missing structured report yields reportWarnings: " + JSON.stringify(contract.reportBad.warnings));
+  assert(contract.reportBad.promptHasBriefWarning, "child task prompt includes non-blocking brief warnings");
+  assert(contract.reportCoder.structured === true && contract.reportCoder.warnings?.some((w) => /missing Changes/i.test(w)), "coder report without Changes gets warning: " + JSON.stringify(contract.reportCoder.warnings));
+  assert(JSON.stringify(results.history.dagNamesPreserved) === JSON.stringify(contract.names.dag), "display names persist in swarm-history.json");
+  assert(nameRe.test(results.history.legacyName || ""), "legacy history record gets deterministic fallback displayName: " + results.history.legacyName);
+  assert(results.history.legacyStable === true, "legacy fallback name is stable across reads");
   assert(results.budget.status === "failed" && results.budget.agentStatus === "cancelled", "budget exceeded stops agent");
   assert(results.cancel.cancelOk === true && results.cancel.status === "cancelled", "cancel group");
   const soft = results.softTimeout;
@@ -381,6 +557,7 @@ try {
   assert(results.groups.length >= 6, "runtime keeps group snapshots");
   console.log("SWARM_RUNTIME_OK");
 } finally {
+  try { await runtime2?.stop(); } catch {}
   await runtime.stop();
   server.close();
   try { rmSync(tmp, { recursive: true, force: true }); } catch {}

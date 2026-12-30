@@ -425,7 +425,7 @@ try {
     const body = document.querySelector('.swarm-tool-body');
     if (!body) return null;
     return {
-      text: body.innerText.replace(/\\s+/g, ' ').slice(0, 500),
+      text: body.innerText.replace(/\\s+/g, ' ').slice(0, 2500),
       agents: body.querySelectorAll('.swarm-tool-agent').length,
       outputs: Array.from(body.querySelectorAll('.swarm-tool-agent-output')).map((el) => el.innerText),
       hasOpen: Boolean(body.querySelector('.swarm-tool-open')),

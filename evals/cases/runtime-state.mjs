@@ -65,7 +65,10 @@ async function promptText(mode, swarmOn, order = "plan-first") {
 
 const buildSwarm = await promptText("build", true);
 assert(buildSwarm.text.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="swarm"/>'), "build+swarm attrs");
-assert(buildSwarm.text.includes("CURRENT DELEGATION: SWARM MODE — recommended, not mandatory"), "swarm recommended not forced in runtime note");
+assert(buildSwarm.text.includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "swarm default delegation header in runtime note");
+assert(/delegation is the DEFAULT/i.test(buildSwarm.text), "runtime note says delegation is the default");
+assert(/lead orchestrator/i.test(buildSwarm.text), "runtime note names the lead orchestrator role");
+assert(/recommended, not mandatory/i.test(buildSwarm.text), "runtime note keeps recommended-not-mandatory nuance for tiny tasks");
 assert(buildSwarm.text.includes("CURRENT MODE: BUILD MODE — full access"), "build mode mentioned in runtime note");
 assert(buildSwarm.text.includes("ignore older mode/delegation claims"), "authoritative override line");
 const planSole = await promptText("plan", false, "swarm-first");
@@ -84,9 +87,14 @@ await plan.emit("before_agent_start", ev);
 await swarm.emit("before_agent_start", ev);
 const swarmSection = ev.systemPromptOptions.sections.swarm_mode;
 assert(swarmSection.includes("SWARM MODE — ON (subagents enabled)"), "swarm header kept");
-assert(swarmSection.includes("RECOMMENDED, not mandatory"), "delegation recommended not mandatory");
+assert(/delegation is the DEFAULT/i.test(swarmSection) && /recommended, not mandatory/i.test(swarmSection), "delegation is default (recommended, not mandatory for tiny tasks)");
+assert(/lead\/orchestrator|lead orchestrator/i.test(swarmSection), "lead is orchestrator, not sole worker");
+assert(/heavy lifting/i.test(swarmSection), "orchestrator does not do heavy lifting");
 assert(swarmSection.includes("When to delegate:") && swarmSection.includes("When NOT to delegate:"), "when/when-not rules");
 assert(swarmSection.includes("self-contained") && swarmSection.includes("definition of done"), "self-contained brief convention");
+assert(swarmSection.includes("Detailed Brief contract") && swarmSection.includes("Goal:") && swarmSection.includes("Why / Context:") && swarmSection.includes("Scope & exact paths:") && swarmSection.includes("Constraints & non-goals:") && swarmSection.includes("Deliverable & output format:") && swarmSection.includes("Evidence required:") && swarmSection.includes("Risks / pitfalls:"), "mandatory brief template sections");
+assert(swarmSection.includes("Report contract") && swarmSection.includes("Preliminary result:") && swarmSection.includes("Outcome, Changes, Verification, Evidence, Risks / blockers") && swarmSection.includes("Recommended next steps"), "subagent report contract");
+assert(swarmSection.includes("Zippy Archibald") && swarmSection.includes("agentId"), "display names documented and addressing stays by agentId");
 assert(swarmSection.includes("worktree") && swarmSection.includes("readonly") && swarmSection.includes("dependsOn"), "role/isolation/DAG conventions");
 assert(swarmSection.includes("file:line") && swarmSection.includes("never trust a summary blindly"), "verification convention");
 assert(swarmSection.includes("2–4 tasks typical"), "small DAG convention");
@@ -95,8 +103,11 @@ assert(!/actively delegate/i.test(swarmSection), "no forced delegation wording")
 // Tool guidelines communicate optional/recommended delegation.
 const subGuid = swarm.tools.subagent.promptGuidelines.join("\n");
 const swGuid = swarm.tools.swarm.promptGuidelines.join("\n");
-assert(subGuid.includes("recommended, not mandatory") && subGuid.includes("self-contained"), "subagent guidelines");
-assert(swGuid.includes("recommended, not mandatory") && swGuid.includes("2–4 tasks typical") && swGuid.includes("Verify results yourself"), "swarm guidelines");
+assert(subGuid.includes("recommended, not mandatory") && subGuid.includes("self-contained") && /delegation is the DEFAULT/i.test(subGuid), "subagent guidelines");
+assert(subGuid.includes("Goal;") && subGuid.includes("Risks/pitfalls") && subGuid.includes("Outcome, Changes, Verification, Evidence"), "subagent guideline brief + report sections");
+assert(subGuid.includes("display names") && subGuid.includes("agentId"), "subagent guideline names");
+assert(swGuid.includes("recommended, not mandatory") && swGuid.includes("2–4 tasks typical") && /verify results yourself/i.test(swGuid) && /delegation is the DEFAULT/i.test(swGuid), "swarm guidelines");
+assert(swGuid.includes("Goal;") && swGuid.includes("briefWarnings") && swGuid.includes("reportWarnings") && swGuid.includes("display names"), "swarm guidelines brief/report/names");
 
 // buildSystemPromptSections ordering: addendum immediately after docs and before custom sections.
 const built = sp.buildSystemPromptSections({

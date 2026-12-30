@@ -249,7 +249,7 @@ function SwarmAgentRow({
     void openSession({
       path: agent.sessionPath,
       cwd,
-      title: `${group.title} · ${agent.id}`,
+      title: `${group.title} · ${agent.displayName ? `${agent.displayName} [${agent.id}]` : agent.id}`,
       name: null,
       id: undefined,
     });
@@ -286,6 +286,7 @@ function SwarmAgentRow({
           <span className="swarm-agent-glyph">
             <StatusGlyph status={agent.status} />
           </span>
+          {agent.displayName && <span className="swarm-agent-name">{agent.displayName}</span>}
           <span className="swarm-role-chip">
             {roleIcon(agent.role)}
             {agent.role}
@@ -430,9 +431,32 @@ function SwarmAgentRow({
         <div className="swarm-agent-body">
           <div className="swarm-agent-details">
             <div className="swarm-detail-row">
+              <span className="swarm-detail-label">Subagent</span>
+              <span className="swarm-detail-value">
+                {agent.displayName ? `${agent.displayName} ` : ""}
+                <span className="swarm-mono">[{agent.id}]</span>
+              </span>
+            </div>
+            <div className="swarm-detail-row">
               <span className="swarm-detail-label">Task</span>
               <span className="swarm-detail-value">{agent.task}</span>
             </div>
+            {agent.briefWarnings && agent.briefWarnings.length > 0 && (
+              <div className="swarm-detail-row">
+                <span className="swarm-detail-label">Brief warnings</span>
+                <span className="swarm-detail-value swarm-agent-warnings">
+                  {agent.briefWarnings.map((warning) => <div key={warning}>{warning}</div>)}
+                </span>
+              </div>
+            )}
+            {agent.reportWarnings && agent.reportWarnings.length > 0 && (
+              <div className="swarm-detail-row">
+                <span className="swarm-detail-label">Report warnings</span>
+                <span className="swarm-detail-value swarm-agent-warnings">
+                  {agent.reportWarnings.map((warning) => <div key={warning}>{warning}</div>)}
+                </span>
+              </div>
+            )}
             {agent.timeoutMs != null && (
               <div className="swarm-detail-row">
                 <span className="swarm-detail-label">Soft deadline</span>
@@ -515,6 +539,31 @@ function SwarmAgentRow({
               </div>
             )}
           </div>
+
+          {agent.finalReport?.structured && (
+            <div className="swarm-report">
+              <div className="swarm-report-title">Final report</div>
+              {agent.finalReport.outcome && <div className="swarm-report-outcome">{agent.finalReport.outcome}</div>}
+              {[
+                ["Changes", agent.finalReport.changes],
+                ["Verification", agent.finalReport.verification],
+                ["Evidence", agent.finalReport.evidence],
+                ["Risks / blockers", agent.finalReport.risks],
+                ["Recommended next steps", agent.finalReport.nextSteps],
+              ]
+                .filter(([, values]) => Array.isArray(values) && values.length > 0)
+                .map(([label, values]) => (
+                  <div key={String(label)} className="swarm-report-section">
+                    <div className="swarm-report-label">{String(label)}</div>
+                    <ul className="swarm-report-list">
+                      {(values as string[]).map((value) => (
+                        <li key={value}>{value}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+            </div>
+          )}
 
           {agent.error && (
             <div className="swarm-agent-error">

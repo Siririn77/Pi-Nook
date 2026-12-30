@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T18:27:07.546Z.
+> Сгенерировано командой `/init` в 2026-12-30T18:40:13.756Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (111 файлов, 49104 строк), CSS (4 файлов, 15452 строк), JavaScript (65 файлов, 15397 строк), Markdown (7 файлов, 3157 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 84 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
+- Языки: TypeScript (112 файлов, 49730 строк), JavaScript (66 файлов, 15664 строк), CSS (4 файлов, 15529 строк), Markdown (7 файлов, 3212 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 84 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,10 +19,10 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 111 | 49104 |
-| CSS | 4 | 15452 |
-| JavaScript | 65 | 15397 |
-| Markdown | 7 | 3157 |
+| TypeScript | 112 | 49730 |
+| JavaScript | 66 | 15664 |
+| CSS | 4 | 15529 |
+| Markdown | 7 | 3212 |
 | HTML | 1 | 329 |
 | JSON | 3 | 84 |
 | YAML | 2 | 73 |
@@ -33,7 +33,7 @@
 
 ### Манифесты
 
-- **`package.json`** — npm · pi-nook@0.2.17
+- **`package.json`** — npm · pi-nook@0.2.18
 
 ## 3. Команды и точки входа
 
@@ -111,7 +111,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **202** · прочитано текстовых: **195** · исходных: **177** · строк: **83677** · элементов: **2598**.
+Файлов: **204** · прочитано текстовых: **197** · исходных: **179** · строк: **84702** · элементов: **2640**.
 
 ```text
 pi-nook/
@@ -144,7 +144,7 @@ pi-nook/
 │       ├── plan.ts — TypeScript · 775 LOC
 │       ├── project-context.ts — TypeScript · 136 LOC
 │       ├── rich-media.ts — TypeScript · 50 LOC
-│       ├── swarm.ts — TypeScript · 1146 LOC
+│       ├── swarm.ts — TypeScript · 1190 LOC
 │       ├── todo.ts — TypeScript · 1110 LOC
 │       └── tools-catalog.ts — TypeScript · 82 LOC
 ├── build/
@@ -185,7 +185,8 @@ pi-nook/
 │   ├── sessions.ts — TypeScript · 404 LOC
 │   ├── skills.ts — TypeScript · 856 LOC
 │   ├── swarm-apply.ts — TypeScript · 279 LOC
-│   ├── swarm.ts — TypeScript · 2234 LOC
+│   ├── swarm-names.ts — TypeScript · 332 LOC
+│   ├── swarm.ts — TypeScript · 2409 LOC
 │   └── terminal.ts — TypeScript · 286 LOC
 ├── evals/
 │   ├── cases/
@@ -220,7 +221,7 @@ pi-nook/
 │   │   ├── rewind.mjs — JavaScript · 312 LOC
 │   │   ├── rich-media-lib.mjs — JavaScript · 216 LOC
 │   │   ├── rich-media.mjs — JavaScript · 380 LOC
-│   │   ├── runtime-state.mjs — JavaScript · 121 LOC
+│   │   ├── runtime-state.mjs — JavaScript · 132 LOC
 │   │   ├── scrape.mjs — JavaScript · 73 LOC
 │   │   ├── search.mjs — JavaScript · 91 LOC
 │   │   ├── sidebar-working.mjs — JavaScript · 144 LOC
@@ -231,8 +232,9 @@ pi-nook/
 │   │   ├── swarm-apply.mjs — JavaScript · 166 LOC
 │   │   ├── swarm-contract.mjs — JavaScript · 283 LOC
 │   │   ├── swarm-delegation.mjs — JavaScript · 590 LOC
-│   │   ├── swarm-extension.mjs — JavaScript · 306 LOC
-│   │   ├── swarm-runtime.mjs — JavaScript · 387 LOC
+│   │   ├── swarm-extension.mjs — JavaScript · 309 LOC
+│   │   ├── swarm-names.mjs — JavaScript · 75 LOC
+│   │   ├── swarm-runtime.mjs — JavaScript · 564 LOC
 │   │   ├── swarm-ui.mjs — JavaScript · 574 LOC
 │   │   ├── todo-strip.mjs — JavaScript · 338 LOC
 │   │   └── tools-catalog.mjs — JavaScript · 82 LOC
@@ -246,7 +248,7 @@ pi-nook/
 │   │   ├── mock-provider.mjs — JavaScript · 144 LOC
 │   │   ├── paths.mjs — JavaScript · 7 LOC
 │   │   └── temp.mjs — JavaScript · 57 LOC
-│   ├── manifest.mjs — JavaScript · 56 LOC
+│   ├── manifest.mjs — JavaScript · 57 LOC
 │   ├── README.md — Markdown · 51 LOC · docs
 │   └── run.mjs — JavaScript · 255 LOC
 ├── scripts/
@@ -268,7 +270,7 @@ pi-nook/
 │   │   │   ├── MessageList.tsx — TypeScript · 390 LOC
 │   │   │   ├── PacedMarkdown.tsx — TypeScript · 23 LOC
 │   │   │   ├── ThinkingBlock.tsx — TypeScript · 111 LOC
-│   │   │   ├── ToolCard.tsx — TypeScript · 646 LOC
+│   │   │   ├── ToolCard.tsx — TypeScript · 658 LOC
 │   │   │   └── useBlockReveal.ts — TypeScript · 98 LOC
 │   │   ├── BrowserPanel.tsx — TypeScript · 847 LOC
 │   │   ├── BrowserSettingsSection.tsx — TypeScript · 376 LOC
@@ -295,7 +297,7 @@ pi-nook/
 │   │   ├── Sidebar.tsx — TypeScript · 420 LOC
 │   │   ├── SkillsPanel.tsx — TypeScript · 305 LOC
 │   │   ├── Spinner.tsx — TypeScript · 28 LOC
-│   │   ├── SwarmPanel.tsx — TypeScript · 1024 LOC
+│   │   ├── SwarmPanel.tsx — TypeScript · 1073 LOC
 │   │   ├── TerminalPanel.tsx — TypeScript · 285 LOC
 │   │   ├── TerminalSession.tsx — TypeScript · 372 LOC
 │   │   ├── TitleBar.tsx — TypeScript · 106 LOC
@@ -318,22 +320,22 @@ pi-nook/
 │   ├── styles/
 │   │   ├── app.css — CSS · 5855 LOC · style
 │   │   ├── base.css — CSS · 157 LOC · style
-│   │   ├── signature.css — CSS · 9362 LOC · style
+│   │   ├── signature.css — CSS · 9439 LOC · style
 │   │   └── tokens.css — CSS · 78 LOC · style
 │   ├── App.tsx — TypeScript · 210 LOC
 │   ├── main.tsx — TypeScript · 43 LOC
-│   ├── types.ts — TypeScript · 1246 LOC
+│   ├── types.ts — TypeScript · 1260 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
 ├── .gitignore — Other · 17 LOC · config
-├── AGENTS.md — Markdown · 201 LOC · docs
+├── AGENTS.md — Markdown · 202 LOC · docs
 ├── electron-builder.yml — YAML · 37 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 64 LOC · config
-├── PROJECT-MAP.md — Markdown · 1972 LOC · docs
+├── PROJECT-MAP.md — Markdown · 2016 LOC · docs
 ├── README.md — Markdown · 230 LOC · docs
-├── ROADMAP.md — Markdown · 480 LOC · docs
+├── ROADMAP.md — Markdown · 490 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 96 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -354,7 +356,7 @@ pi-nook/
 ### `./`
 
 #### `AGENTS.md`
-_Markdown · 201 LOC · docs_
+_Markdown · 202 LOC · docs_
 
 - **Исходящие связи:** → `relative/path.png` (markdown link, не найден), → `src` (markdown link, не найден)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
@@ -370,7 +372,7 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 1972 LOC · docs_
+_Markdown · 2016 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
@@ -381,7 +383,7 @@ _Markdown · 230 LOC · docs_
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 480 LOC · docs_
+_Markdown · 490 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -473,9 +475,9 @@ _TypeScript · 50 LOC · source · 3 элементов_
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`
 
 #### `agent/extensions/swarm.ts`
-_TypeScript · 1146 LOC · source · 38 элементов_
+_TypeScript · 1190 LOC · source · 41 элементов_
 
-- **Элементы:** `function reconstructMode`, `function updateStatus`, `function swarmModeSection`, `function soleAgentSection`, `function syncRuntimeDelegation`, `function groupProgressText`, `function compactAgents`, `function truncateText`, `function summarizeGroupForModel`, `function bridgeJson`, `function streamSwarmRequest`, `function spawnSwarm`, `function formatGroupStatusText`, `function controlDetails`, `function controlToolResult`, `function spawnResultToControl`, `function awaitingDecisionDetails`, `function awaitingDecisionText`, `function commonRequestFields`, `function failedResult`, `function cancelledResult`, `function swarmExtension`, `interface SwarmUsage`, `interface SwarmAgentSnapshot`, `interface SwarmGroupSnapshot`, `interface SpawnResult`, `type ProgressCallback`, `const BRIDGE_URL`, `const BRIDGE_TOKEN`, `const BRIDGE_DEPTH`, `const BRIDGE_AVAILABLE`, `const STATE_TYPE`, `const DEFAULT_CONCURRENCY`, `const MAX_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const MAX_OUTPUT_CHARS`, `const ROLE_DESCRIPTIONS`, `const swarmModeActive`
+- **Элементы:** `function reconstructMode`, `function updateStatus`, `function swarmModeSection`, `function soleAgentSection`, `function syncRuntimeDelegation`, `function agentLabel`, `function groupProgressText`, `function compactAgents`, `function truncateText`, `function reportWarningLine`, `function summarizeGroupForModel`, `function bridgeJson`, `function streamSwarmRequest`, `function spawnSwarm`, `function formatGroupStatusText`, `function controlDetails`, `function controlToolResult`, `function spawnResultToControl`, `function awaitingDecisionDetails`, `function awaitingDecisionText`, `function commonRequestFields`, `function failedResult`, `function cancelledResult`, `function swarmExtension`, `interface SwarmUsage`, `interface SwarmFinalReport`, `interface SwarmAgentSnapshot`, `interface SwarmGroupSnapshot`, `interface SpawnResult`, `type ProgressCallback`, `const BRIDGE_URL`, `const BRIDGE_TOKEN`, `const BRIDGE_DEPTH`, `const BRIDGE_AVAILABLE`, `const STATE_TYPE`, `const DEFAULT_CONCURRENCY`, `const MAX_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const MAX_OUTPUT_CHARS`, `const ROLE_DESCRIPTIONS`, `const swarmModeActive`
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, `typebox`
 
 #### `agent/extensions/todo.ts`
@@ -807,11 +809,17 @@ _TypeScript · 279 LOC · source · 13 элементов_
 - **Внешние импорты:** `node:fs`, `node:path`
 - **Входящие ссылки:** ← `electron/swarm.ts` (import)
 
-#### `electron/swarm.ts`
-_TypeScript · 2234 LOC · source · 54 элементов_
+#### `electron/swarm-names.ts`
+_TypeScript · 332 LOC · source · 11 элементов_
 
-- **Элементы:** `function emptyUsage`, `function num`, `function clamp`, `function normalizeRole`, `function normalizeIsolation`, `function resolveTools`, `function extractText`, `function countToolCalls`, `function parseModelSpec`, `function roleSystemPrompt`, `function buildTaskPrompt`, `function executeGit`, `function listChangedFiles`, `function createWorktree`, `function removeWorktree`, `function cloneUsage`, `function serializeAgent`, `function serializeGroup`, `function groupHasAwaitingDecision`, `function ndjsonHeaders`, `function buildSummaryText`, `function sendJson`, `function readJsonBody`, `class SwarmRuntime`, `interface SwarmUsage`, `interface SwarmAgentRequest`, `interface SwarmRunRequest`, `interface SwarmInterimSummary`, `interface SwarmAgentState`, `interface SwarmGroupState`, `interface InternalAgent`, `interface InternalGroup`, `interface RunningHandle`, `interface SwarmRuntimeOptions`, `interface RolePolicy`, `type SwarmIsolation`, `type SwarmAgentStatus`, `type SwarmGroupStatus`, `const MAX_TASKS`, `const MAX_CONCURRENCY`, `const DEFAULT_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const DEFAULT_TASK_TIMEOUT_MS`, `const MAX_TASK_TIMEOUT_MS`, `const MAX_OUTPUT_CHARS`, `const SNAPSHOT_OUTPUT_CHARS`, `const MAX_GROUPS`, `const MAX_BODY_BYTES`, `const READONLY_TOOLS`, `const WRITE_TOOLS`, `const VALID_TOOLS`, `const THINKING_LEVELS`, `const ROLE_POLICIES`, `const ROLE_ALIASES`
-- **Исходящие связи:** → `electron/pi-rpc.ts` (import), → `electron/pi-runtime.ts` (import), → `electron/checkpoints.ts` (import), → `electron/swarm-apply.ts` (import)
+- **Элементы:** `function roll`, `function pickIndex`, `function combinationAt`, `function randomCombination`, `function generateSwarmName`, `function generateSwarmNames`, `function stableSwarmName`, `type SwarmRng`, `const SWARM_ADJECTIVES`, `const SWARM_NAMES`, `const SWARM_NAME_POOL_SIZE`
+- **Входящие ссылки:** ← `electron/swarm.ts` (import)
+
+#### `electron/swarm.ts`
+_TypeScript · 2409 LOC · source · 60 элементов_
+
+- **Элементы:** `function emptyUsage`, `function num`, `function clamp`, `function normalizeRole`, `function normalizeIsolation`, `function resolveTools`, `function extractText`, `function countToolCalls`, `function parseModelSpec`, `function analyzeBrief`, `function reportFieldFor`, `function extractFinalReport`, `function validateFinalReport`, `function roleSystemPrompt`, `function buildTaskPrompt`, `function executeGit`, `function listChangedFiles`, `function createWorktree`, `function removeWorktree`, `function cloneUsage`, `function serializeAgent`, `function serializeGroup`, `function groupHasAwaitingDecision`, `function ndjsonHeaders`, `function buildSummaryText`, `function sendJson`, `function readJsonBody`, `class SwarmRuntime`, `interface SwarmUsage`, `interface SwarmAgentRequest`, `interface SwarmRunRequest`, `interface SwarmInterimSummary`, `interface SwarmFinalReport`, `interface SwarmAgentState`, `interface SwarmGroupState`, `interface InternalAgent`, `interface InternalGroup`, `interface RunningHandle`, `interface SwarmRuntimeOptions`, `interface RolePolicy`, `type SwarmIsolation`, `type SwarmAgentStatus`, `type SwarmGroupStatus`, `type ReportField`, `const MAX_TASKS`, `const MAX_CONCURRENCY`, `const DEFAULT_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const DEFAULT_TASK_TIMEOUT_MS`, `const MAX_TASK_TIMEOUT_MS`, `const MAX_OUTPUT_CHARS`, `const SNAPSHOT_OUTPUT_CHARS`, `const MAX_GROUPS`, `const MAX_BODY_BYTES`, `const READONLY_TOOLS`, `const WRITE_TOOLS`, `const VALID_TOOLS`, `const THINKING_LEVELS`, `const ROLE_POLICIES`, `const ROLE_ALIASES`
+- **Исходящие связи:** → `electron/pi-rpc.ts` (import), → `electron/pi-runtime.ts` (import), → `electron/checkpoints.ts` (import), → `electron/swarm-apply.ts` (import), → `electron/swarm-names.ts` (import)
 - **Внешние импорты:** `node:child_process`, `node:crypto`, `node:fs`, `node:http`, `node:path`
 - **Входящие ссылки:** ← `electron/main.ts` (import)
 
@@ -825,7 +833,7 @@ _TypeScript · 286 LOC · source · 22 элементов_
 ### `evals/`
 
 #### `evals/manifest.mjs`
-_JavaScript · 56 LOC · source · 2 элементов_
+_JavaScript · 57 LOC · source · 2 элементов_
 
 - **Элементы:** `const cases`, `const suites`
 - **Входящие ссылки:** ← `evals/run.mjs` (import)
@@ -1043,7 +1051,7 @@ _JavaScript · 380 LOC · source · 13 элементов_
 - **Внешние импорты:** `node:http`, `node:fs`, `node:path`
 
 #### `evals/cases/runtime-state.mjs`
-_JavaScript · 121 LOC · source · 21 элементов_
+_JavaScript · 132 LOC · source · 21 элементов_
 
 - **Элементы:** `function harness`, `function promptText`, `const jiti`, `const planMod`, `const planExtension`, `const swarmMod`, `const swarmExtension`, `const sp`, `const plan`, `const swarm`, `const assert`, `const buildSwarm`, `const planSole`, `const askSole`, `const buildSole`, `const ev`, `const swarmSection`, `const subGuid`, `const swGuid`, `const built`, `const keys`
 - **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
@@ -1111,16 +1119,22 @@ _JavaScript · 590 LOC · source · 21 элементов_
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:path`
 
 #### `evals/cases/swarm-extension.mjs`
-_JavaScript · 306 LOC · source · 25 элементов_
+_JavaScript · 309 LOC · source · 25 элементов_
 
 - **Элементы:** `const WITH`, `const server`, `const bridgeUrl`, `const bridgeToken`, `const spawnBodies`, `const cancelBodies`, `const extendBodies`, `const steerBodies`, `const recallBodies`, `const hangRes`, `const jiti`, `const mod`, `const ext`, `const hooks`, `const commands`, `const tools`, `const entries`, `const notices`, `const statuses`, `const activeTools`, `const pi`, `const ctx`, `const emit`, `const assert`, `const results`
 - **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (dynamic import, не найден)
 - **Внешние импорты:** `node:http`
 
-#### `evals/cases/swarm-runtime.mjs`
-_JavaScript · 387 LOC · source · 21 элементов_
+#### `evals/cases/swarm-names.mjs`
+_JavaScript · 75 LOC · source · 18 элементов_
 
-- **Элементы:** `function chunk`, `function sendText`, `function sendToolCall`, `function sendPartialSlow`, `const root`, `const sleep`, `const tmp`, `const agentDir`, `const workspace`, `const bundleDir`, `const requests`, `const active`, `const maxActive`, `const toolMode`, `const server`, `const mockPort`, `const stateEvents`, `const recordEvents`, `const runtime`, `const base`, `const results`
+- **Элементы:** `const assert`, `const jiti`, `const mod`, `const adjectives`, `const names`, `const poolSize`, `const makeRng`, `const single`, `const batchA`, `const batchB`, `const avoid`, `const batchC`, `const fullPool`, `const resetSingle`, `const resetBatch`, `const stableA`, `const stableB`, `const stableC`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
+
+#### `evals/cases/swarm-runtime.mjs`
+_JavaScript · 564 LOC · source · 24 элементов_
+
+- **Элементы:** `function chunk`, `function sendText`, `function sendToolCall`, `function sendPartialSlow`, `const root`, `const sleep`, `const tmp`, `const agentDir`, `const workspace`, `const bundleDir`, `const requests`, `const active`, `const maxActive`, `const toolMode`, `const server`, `const mockPort`, `const stateEvents`, `const recordEvents`, `const runtime`, `const base`, `const briefA`, `const briefB`, `const results`, `const runtime2`
 - **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
 - **Внешние импорты:** `node:http`, `node:child_process`, `node:fs`, `node:os`, `node:path`, `node:url`
 
@@ -1274,9 +1288,9 @@ _TypeScript · 43 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `index.html` (asset/ref)
 
 #### `src/types.ts`
-_TypeScript · 1246 LOC · source · 103 элементов_
+_TypeScript · 1260 LOC · source · 104 элементов_
 
-- **Элементы:** `interface AppInfo`, `interface MigrationResult`, `interface MigrationInfo`, `interface SessionInfo`, `interface GitFileChange`, `interface GitCommit`, `interface GitRemote`, `interface GitBranch`, `interface GitStash`, `interface GitInfo`, `interface GitQuickInfo`, `interface GitFileDiff`, `interface GitCommitDiff`, `interface SwarmUsage`, `interface SwarmInterimSummary`, `interface SwarmAgentState`, `interface SwarmGroupState`, `interface CheckpointFileStat`, `interface CheckpointInfo`, `interface CheckpointDiff`, `interface CheckpointPairDiff`, `interface RestoreCheckpointResult`, `interface WorktreeDiffResult`, `interface SwarmApplyResult`, `interface SwarmRecord`, `interface MemoryFileInfo`, `interface MemoryFactSummary`, `interface MemoryFact`, `interface MemorySearchResult`, `interface MemoryIndexInfo`, `interface Prefs`, `interface ToolExecution`, `interface UIMessage`, `interface TodoItem`, `interface PlanState`, `interface ExtensionDialog`, `interface ToastItem`, `interface StatusItem`, `interface ModelInfo`, `interface RpcCommandItem`, `interface QueueState`, `interface SessionStats`, `interface RpcRecord`, `interface TerminalSessionInfo`, `interface TerminalDataEvent`, `interface TerminalExitEvent`, `interface RemoteImageFetchResult`, `interface WorkspaceFileList`, `interface WorkspaceFileReadResult`, `interface StagedAttachment`, `interface PromptAttachment`, `interface PromptImageAttachment`, `interface PendingEdit`, `interface RecallSearchResult`, `interface RecallSearchPayload`, `interface RecallSearchPage`, `interface RecallExportResult`, `interface FlightEventSummary`, `interface FlightEventDetailData`, `interface FlightEventDetailResult`, `interface FlightTimelineResult`, `interface RecallStats`, `interface RecallProgress`, `interface RecallJumpTarget`, `interface RecallJump`, `interface BrowserSettings`, `interface BrowserTabInfo`, `interface BrowserBounds`, `interface BrowserState`, `interface BrowserHistoryEntry`, `interface BrowserFindResult`, `interface SearchResultItem`, `interface SearchAttempt`, `interface SearchQueryResult`, `interface PublicProviderInfo`, `interface PublicSearchConfig`, `interface ProviderTestResult`, `interface BrowserBridgeInfo`, `interface ScrapePageResult`, `interface CompactionSettingsResult`, `interface McpServerInfo`, `interface McpState`, `interface McpSetEnabledResult`, `interface LspServerInfo`, `interface LspDiagnosticRange`, `interface LspDiagnostic`, `interface LspFileDiagnostics`, `interface LspDiagnosticsSummary`, `interface LspFileCheckResult`, `interface SkillEntry`, `interface SkillSourceInfo`, `interface SkillsState`, `interface SkillFileResult`, `interface SkillSetEnabledResult`, `type SwarmIsolation`, `type SwarmAgentStatus`, `type SwarmGroupStatus`, `type AgentMode`, `type FlightEventKind`, `type FlightEventGroup`, `type McpScope`, `type McpTransportKind`, `type McpServerStatus`
+- **Элементы:** `interface AppInfo`, `interface MigrationResult`, `interface MigrationInfo`, `interface SessionInfo`, `interface GitFileChange`, `interface GitCommit`, `interface GitRemote`, `interface GitBranch`, `interface GitStash`, `interface GitInfo`, `interface GitQuickInfo`, `interface GitFileDiff`, `interface GitCommitDiff`, `interface SwarmUsage`, `interface SwarmInterimSummary`, `interface SwarmFinalReport`, `interface SwarmAgentState`, `interface SwarmGroupState`, `interface CheckpointFileStat`, `interface CheckpointInfo`, `interface CheckpointDiff`, `interface CheckpointPairDiff`, `interface RestoreCheckpointResult`, `interface WorktreeDiffResult`, `interface SwarmApplyResult`, `interface SwarmRecord`, `interface MemoryFileInfo`, `interface MemoryFactSummary`, `interface MemoryFact`, `interface MemorySearchResult`, `interface MemoryIndexInfo`, `interface Prefs`, `interface ToolExecution`, `interface UIMessage`, `interface TodoItem`, `interface PlanState`, `interface ExtensionDialog`, `interface ToastItem`, `interface StatusItem`, `interface ModelInfo`, `interface RpcCommandItem`, `interface QueueState`, `interface SessionStats`, `interface RpcRecord`, `interface TerminalSessionInfo`, `interface TerminalDataEvent`, `interface TerminalExitEvent`, `interface RemoteImageFetchResult`, `interface WorkspaceFileList`, `interface WorkspaceFileReadResult`, `interface StagedAttachment`, `interface PromptAttachment`, `interface PromptImageAttachment`, `interface PendingEdit`, `interface RecallSearchResult`, `interface RecallSearchPayload`, `interface RecallSearchPage`, `interface RecallExportResult`, `interface FlightEventSummary`, `interface FlightEventDetailData`, `interface FlightEventDetailResult`, `interface FlightTimelineResult`, `interface RecallStats`, `interface RecallProgress`, `interface RecallJumpTarget`, `interface RecallJump`, `interface BrowserSettings`, `interface BrowserTabInfo`, `interface BrowserBounds`, `interface BrowserState`, `interface BrowserHistoryEntry`, `interface BrowserFindResult`, `interface SearchResultItem`, `interface SearchAttempt`, `interface SearchQueryResult`, `interface PublicProviderInfo`, `interface PublicSearchConfig`, `interface ProviderTestResult`, `interface BrowserBridgeInfo`, `interface ScrapePageResult`, `interface CompactionSettingsResult`, `interface McpServerInfo`, `interface McpState`, `interface McpSetEnabledResult`, `interface LspServerInfo`, `interface LspDiagnosticRange`, `interface LspDiagnostic`, `interface LspFileDiagnostics`, `interface LspDiagnosticsSummary`, `interface LspFileCheckResult`, `interface SkillEntry`, `interface SkillSourceInfo`, `interface SkillsState`, `interface SkillFileResult`, `interface SkillSetEnabledResult`, `type SwarmIsolation`, `type SwarmAgentStatus`, `type SwarmGroupStatus`, `type AgentMode`, `type FlightEventKind`, `type FlightEventGroup`, `type McpScope`, `type McpTransportKind`, `type McpServerStatus`
 - **Входящие ссылки:** ← `src/components/BrowserSettingsSection.tsx` (import), ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/MessageList.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Composer.tsx` (import), ← `src/components/ExtensionDialogHost.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/RecallModal.tsx` (import), ← `src/components/RewindModal.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/SkillsPanel.tsx` (import), ← `src/components/SwarmPanel.tsx` (import), ← `src/components/TerminalSession.tsx` (import), ← `src/components/TodoStrip.tsx` (import), ← `src/lib/attachments.ts` (import), ← `src/lib/context.ts` (import), ← `src/lib/messages.ts` (import), ← `src/lib/nook.ts` (import)
 
 #### `src/vite-env.d.ts`
@@ -1482,7 +1496,7 @@ _TypeScript · 28 LOC · source · 1 элементов_
 - **Входящие ссылки:** ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Composer.tsx` (import), ← `src/components/DiagnosticsPanel.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/McpPanel.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/SkillsPanel.tsx` (import), ← `src/components/SwarmPanel.tsx` (import)
 
 #### `src/components/SwarmPanel.tsx`
-_TypeScript · 1024 LOC · source · 11 элементов_
+_TypeScript · 1073 LOC · source · 11 элементов_
 
 - **Элементы:** `function roleIcon`, `function StatusGlyph`, `function modelShort`, `function isAgentActive`, `function SwarmAgentRow`, `function SwarmGroupCard`, `function SwarmPanel`, `type SwarmFilter`, `const STATUS_LABEL`, `const ISOLATION_LABEL`, `const ROLE_GUIDE`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/types.ts` (import), → `src/components/Spinner.tsx` (import), → `src/components/GitPanel.tsx` (import)
@@ -1595,7 +1609,7 @@ _TypeScript · 111 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import)
 
 #### `src/components/chat/ToolCard.tsx`
-_TypeScript · 646 LOC · source · 16 элементов_
+_TypeScript · 658 LOC · source · 16 элементов_
 
 - **Элементы:** `function ToolIcon`, `function toolStatus`, `function SwarmAgentGlyph`, `function summarizeTodoGroup`, `function TodoGroupCardInner`, `function sameTodoGroupProps`, `function ToolCardInner`, `function sameToolCardProps`, `interface ToolCardProps`, `interface TodoGroupCardProps`, `const DiffView`, `const TODO_STATUS_LABEL`, `const TodoInline`, `const SWARM_AGENT_STATUS_LABEL`, `const TodoGroupCard`, `const ToolCard`
 - **Исходящие связи:** → `src/lib/format.ts` (import), → `src/lib/messages.ts` (import), → `src/types.ts` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/Spinner.tsx` (import), → `src/state/store.ts` (import)
@@ -1698,7 +1712,7 @@ _CSS · 157 LOC · style_
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/signature.css`
-_CSS · 9362 LOC · style_
+_CSS · 9439 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
@@ -1709,7 +1723,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **636** · внутренних разрешённых: **233** · внешних пакетов: **45** · неразрешённых: **32**.
+Всего связей: **638** · внутренних разрешённых: **234** · внешних пакетов: **45** · неразрешённых: **33**.
 
 ### Неразрешённые внутренние ссылки
 
@@ -1742,6 +1756,7 @@ _CSS · 78 LOC · style_
 - `evals/cases/swarm-apply.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/swarm-contract.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/swarm-extension.mjs` → `node_modules/jiti/lib/jiti.mjs` (dynamic import)
+- `evals/cases/swarm-names.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/swarm-runtime.mjs` → `node_modules/esbuild/lib/main.js` (import)
 - `evals/cases/tools-catalog.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `README.md` → `src` (markdown link)

@@ -33,7 +33,7 @@ if (WITH) {
             tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 },
             cost: 0.0001,
             agents: [{
-              id: "t1", groupId: "g-timeout", role: "coder", status: "running", awaitingDecision: true,
+              id: "t1", groupId: "g-timeout", displayName: "Zippy Archibald", role: "coder", status: "running", awaitingDecision: true,
               task: "Time out", timeoutMs: 1200, deadlineExceededAt: Date.now(), extensionCount: 0,
               provisionalText: "Preliminary result: partial findings", lastText: "Preliminary result: partial findings",
               output: "", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001,
@@ -52,9 +52,9 @@ if (WITH) {
           return g;
         }
         if (id === "g-live") {
-          return { id: "g-live", title: "Live", status: "running", agents: [{ id: "t1", role: "coder", status: "running" }] };
+          return { id: "g-live", title: "Live", status: "running", agents: [{ id: "t1", displayName: "Zippy Archibald", role: "coder", status: "running" }] };
         }
-        return { id, title: "Group", status: "completed", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001, agents: [{ id: "t1", role: "coder", status: "completed", output: "OUTPUT_t1", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001, changedFiles: [], dependsOn: [], tools: ["read"] }] };
+        return { id, title: "Group", status: "completed", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001, agents: [{ id: "t1", displayName: "Zippy Archibald", role: "coder", status: "completed", output: "OUTPUT_t1", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001, changedFiles: [], dependsOn: [], tools: ["read"] }] };
       };
       if (pathname === "/state") {
         res.writeHead(200, { "content-type": "application/json" });
@@ -113,7 +113,7 @@ if (WITH) {
         const isSwarm = Array.isArray(parsed.tasks) && parsed.tasks.length > 1;
         const failTask = parsed.tasks?.some((t) => t.task === "FAIL_TASK");
         const agents = (parsed.tasks || [{ id: "t1", task: "x" }]).map((t, i) => ({
-          id: t.id || `t${i + 1}`, groupId: "g-test", role: t.role || "coder", status: failTask ? "failed" : "completed",
+          id: t.id || `t${i + 1}`, groupId: "g-test", displayName: i === 0 ? "Zippy Archibald" : "Bouncy Barnaby", role: t.role || "coder", status: failTask ? "failed" : "completed",
           output: failTask ? "boom" : `OUTPUT_${t.id || i + 1}`, error: failTask ? "simulated failure" : undefined,
           tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001,
         }));
@@ -194,7 +194,8 @@ try {
     const section = ev1.systemPromptOptions.sections.swarm_mode;
     assert(section && section.includes("SWARM MODE — ON"), "mode section present");
     assert(section.includes("readonly") && section.includes("worktree") && section.includes("dependsOn"), "section guidance");
-    assert(section.includes("RECOMMENDED, not mandatory") && section.includes("When NOT to delegate:"), "delegation recommended not forced");
+    assert(/delegation is the DEFAULT/i.test(section) && /recommended, not mandatory/i.test(section) && section.includes("When NOT to delegate:"), "delegation default with recommended-not-forced nuance");
+    assert(section.includes("Detailed Brief contract") && section.includes("Goal:") && section.includes("Report contract") && section.includes("Zippy Archibald"), "brief/report/names contract in section");
     assert(section.includes("Timeouts, preliminary results and decisions:") && section.includes("Preliminary result:") && section.includes("swarm_control"), "timeout/provisional guidance in swarm section");
     assert(section.includes("900000") && section.includes("awaiting_decision"), "soft timeout defaults and decision protocol in section");
     assert(ev1.systemPromptOptions.appendSystemPrompt?.includes('delegation="swarm"'), "runtime_state swarm on");
@@ -214,14 +215,16 @@ try {
     assert(bodySub.cwd === "/tmp/ws" && bodySub.sessionId === "sess-1" && bodySub.sessionPath === "/tmp/sess.jsonl", "session metadata");
     assert(bodySub.provider === "mock" && bodySub.model === "mock-model" && bodySub.thinking === "max", "model/thinking inherited");
     assert(bodySub.tasks.length === 1 && bodySub.tasks[0].role === "researcher" && bodySub.tasks[0].task === "Do thing", "subagent payload");
-    assert(sub.content[0].text === "OUTPUT_t1", "subagent output");
+    assert(sub.content[0].text.includes("Zippy Archibald [t1]") && sub.content[0].text.includes("OUTPUT_t1"), "subagent output carries display name + id");
+    assert(sub.details.agents[0].displayName === "Zippy Archibald", "subagent details carry displayName");
     assert(sub.details.isError === false && sub.details.mode === "subagent", "subagent details");
     assert(updates.length >= 1, "onUpdate progress");
 
     // swarm tool success
     const sw = await tools.swarm.execute("call2", { title: "Two", tasks: [{ id: "a", task: "A", role: "researcher" }, { id: "b", task: "B", role: "coder", dependsOn: ["a"] }] }, undefined, () => {}, ctx);
     assert(sw.details.isError === false && sw.details.mode === "swarm", "swarm details");
-    assert(sw.content[0].text.includes("2/2 completed") && sw.content[0].text.includes("OUTPUT_a") && sw.content[0].text.includes("OUTPUT_b"), "swarm summary");
+    assert(sw.content[0].text.includes("2/2 completed") && sw.content[0].text.includes("Zippy Archibald [a]") && sw.content[0].text.includes("Bouncy Barnaby [b]") && sw.content[0].text.includes("OUTPUT_a") && sw.content[0].text.includes("OUTPUT_b"), "swarm summary with names");
+    assert(sw.details.agents[0].displayName === "Zippy Archibald" && sw.details.agents[1].displayName === "Bouncy Barnaby", "swarm details carry displayName");
     const bodySw = spawnBodies.at(-1);
     assert(bodySw.concurrency === 4 && bodySw.maxDepth === 2 && bodySw.tasks.length === 2 && bodySw.tasks[1].dependsOn[0] === "a", "swarm defaults");
 

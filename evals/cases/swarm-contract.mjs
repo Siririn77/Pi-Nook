@@ -156,7 +156,7 @@ for (const [mode, delegation, label] of order) {
   assert(prompt.match[3] === (mode === "plan" ? "on" : "off"), `${key}: plan_tool attr`);
   assert(prompt.match[4] === delegation, `${key}: delegation attr`);
   assert(runtimeNote.includes(mode === "ask" ? "CURRENT MODE: ASK MODE" : mode === "plan" ? "CURRENT MODE: PLAN MODE" : "CURRENT MODE: BUILD MODE"), `${key}: runtime mode summary`);
-  assert(runtimeNote.includes(delegation === "swarm" ? "CURRENT DELEGATION: SWARM MODE — recommended, not mandatory" : "CURRENT DELEGATION: SOLE AGENT — no delegation"), `${key}: runtime delegation summary`);
+  assert(runtimeNote.includes(delegation === "swarm" ? "CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)" : "CURRENT DELEGATION: SOLE AGENT — no delegation"), `${key}: runtime delegation summary`);
 
   // Prompt sections always agree with runtime state.
   const agentModeSection = section.agent_mode || "";

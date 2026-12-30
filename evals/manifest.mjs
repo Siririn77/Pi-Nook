@@ -9,6 +9,7 @@ export const cases = [
   { name: "modes-extension", file: "cases/modes-extension.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "plan-extension", file: "cases/plan-extension.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "runtime-state", file: "cases/runtime-state.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "swarm-names", file: "cases/swarm-names.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "swarm-extension", file: "cases/swarm-extension.mjs", suite: "unit", timeoutMs: 60_000, env: { WITH_BRIDGE: "1" } },
   { name: "swarm-contract", file: "cases/swarm-contract.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "attachments-lib", file: "cases/attachments-lib.mjs", suite: "unit", timeoutMs: 60_000 },

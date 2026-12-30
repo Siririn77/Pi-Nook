@@ -357,6 +357,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
       : [];
   const swarmItems = (swarmDetailsAgents.length > 0 ? swarmDetailsAgents : swarmRequestTasks).map((item: any, idx: number) => ({
     id: String(item?.id || `t${idx + 1}`),
+    displayName: typeof item?.displayName === "string" ? item.displayName : "",
     role: String(item?.role || "coder"),
     task: String(item?.task || ""),
     status: String(item?.status || (isError ? "failed" : status === "running" ? "queued" : "pending")),
@@ -367,6 +368,9 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
     activity: String(item?.activity || ""),
     error: String(item?.error || ""),
     changedFiles: Array.isArray(item?.changedFiles) ? item.changedFiles.map(String) : [],
+    briefWarnings: Array.isArray(item?.briefWarnings) ? item.briefWarnings.map(String) : [],
+    reportWarnings: Array.isArray(item?.reportWarnings) ? item.reportWarnings.map(String) : [],
+    finalReport: item?.finalReport && typeof item.finalReport === "object" ? item.finalReport : null,
   }));
   const planMarkdown = typeof details?.plan === "string" ? details.plan : typeof args?.plan === "string" ? args.plan : "";
   const planTitle = details?.title || args?.title || "Plan";
@@ -459,6 +463,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
               <span className="swarm-tool-agent-glyph">
                 <SwarmAgentGlyph status={item.status} />
               </span>
+              {item.displayName && <span className="swarm-agent-name">{item.displayName}</span>}
               <span className="swarm-role-chip">{item.role}</span>
               <span className="swarm-tool-line-task">{item.task || item.id}</span>
               {item.isolation && <span className={`swarm-iso-chip iso-${item.isolation}`}>{item.isolation}</span>}
@@ -524,6 +529,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
                         <span className="swarm-tool-agent-glyph">
                           <SwarmAgentGlyph status={item.status} />
                         </span>
+                        {item.displayName && <span className="swarm-agent-name">{item.displayName}</span>}
                         <span className="swarm-role-chip">{item.role}</span>
                         <span className="swarm-agent-id">{item.id}</span>
                         <span className="swarm-tool-agent-task">{item.task || "(no task)"}</span>
@@ -549,6 +555,12 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
                       )}
                       {item.changedFiles.length > 0 && (
                         <div className="swarm-tool-agent-files">Changed: {item.changedFiles.join(", ")}</div>
+                      )}
+                      {(item.briefWarnings.length > 0 || item.reportWarnings.length > 0) && (
+                        <div className="swarm-agent-warnings">
+                          {item.briefWarnings.map((warning: string) => <div key={`brief-${warning}`}>Brief: {warning}</div>)}
+                          {item.reportWarnings.map((warning: string) => <div key={`report-${warning}`}>Report: {warning}</div>)}
+                        </div>
                       )}
                     </div>
                   ))}
