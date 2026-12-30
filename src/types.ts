@@ -504,6 +504,17 @@ export interface TerminalExitEvent {
   signal?: number;
 }
 
+export interface RemoteImageFetchResult {
+  ok: boolean;
+  url: string;
+  finalUrl?: string;
+  mimeType?: string;
+  bytes?: number;
+  dataUrl?: string;
+  cached?: boolean;
+  error?: string;
+}
+
 export interface WorkspaceFileList {
   files: string[];
   truncated: boolean;
@@ -954,6 +965,9 @@ declare global {
         list: (cwd: string) => Promise<WorkspaceFileList>;
         read: (payload: { cwd: string; path: string }) => Promise<WorkspaceFileReadResult>;
         stage: (payload: { name: string; mimeType: string; dataBase64: string }) => Promise<StagedAttachment>;
+      };
+      media: {
+        fetchImage: (payload: { url: string }) => Promise<RemoteImageFetchResult>;
       };
       settings: {
         compaction: {

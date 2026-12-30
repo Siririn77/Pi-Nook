@@ -35,6 +35,9 @@ const api = {
     read: (payload: { cwd: string; path: string }) => ipcRenderer.invoke("files:read", payload),
     stage: (payload: { name: string; mimeType: string; dataBase64: string }) => ipcRenderer.invoke("files:stage", payload),
   },
+  media: {
+    fetchImage: (payload: { url: string }) => ipcRenderer.invoke("media:fetch-image", payload),
+  },
   settings: {
     compaction: {
       get: (payload: { provider: string; modelId: string; contextWindow: number }) =>

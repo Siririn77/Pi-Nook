@@ -86,3 +86,11 @@ Pi Nook uses `turndown` 7.2.5 to convert extracted HTML into Markdown.
 
 - Source: <https://github.com/mixmark-io/turndown>
 - License: MIT (Copyright (c) 2017 Dom Christie)
+
+## Mermaid
+
+Pi Nook uses **mermaid** 13.0.0 (and its modular `@mermaid-js/*` dependencies) to render
+```mermaid fenced diagrams in assistant messages locally in the renderer.
+
+- Source: <https://github.com/mermaid-js/mermaid>
+- License: MIT (Copyright (c) 2014-2026 Knut Sveidqvist)

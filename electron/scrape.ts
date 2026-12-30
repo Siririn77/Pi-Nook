@@ -236,7 +236,7 @@ interface RawFetchResult {
   truncated: boolean;
 }
 
-function requestPinned(
+export function requestPinned(
   validated: ValidatedScrapeUrl,
   method: string,
   options: { timeoutMs: number; maxBytes: number; headers?: Record<string, string> },

@@ -1,8 +1,11 @@
 import React, { useContext, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import hljs from "highlight.js";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
+import { isMermaidLanguage } from "../../lib/rich-media";
+import { MarkdownImage } from "../MarkdownImage";
+import { MermaidBlock } from "../MermaidBlock";
 
 function escapeHtml(value: string): string {
   return value
@@ -79,8 +82,28 @@ function codeText(children: React.ReactNode): string {
 const MarkdownStreamingContext = React.createContext(false);
 const remarkPlugins = [remarkGfm];
 
+function markdownUrlTransform(url: string, key: string, node?: any): string {
+  // Images are classified and resolved by MarkdownImage (SSRF guard, raster-only
+  // data URLs, workspace path-guard), so keep the raw src to report precise errors.
+  if (key === "src" && node?.tagName === "img") return String(url ?? "");
+  return defaultUrlTransform(url);
+}
+
+function MarkdownImageRenderer({ src, alt, title }: any) {
+  const streaming = useContext(MarkdownStreamingContext);
+  return (
+    <MarkdownImage
+      src={typeof src === "string" ? src : ""}
+      alt={typeof alt === "string" ? alt : ""}
+      title={typeof title === "string" ? title : ""}
+      streaming={streaming}
+    />
+  );
+}
+
 const markdownComponents = {
   pre: ({ children }: any) => <>{children}</>,
+  img: MarkdownImageRenderer,
   code: ({ className, children }: any) => {
     const streaming = useContext(MarkdownStreamingContext);
     const match = /language-([\w-]+)/.exec(className || "");
@@ -90,6 +113,9 @@ const markdownComponents = {
       return <code className="inline-code">{children}</code>;
     }
     const requested = match?.[1]?.toLowerCase();
+    if (isMermaidLanguage(requested)) {
+      return <MermaidBlock code={raw} streaming={streaming} />;
+    }
     const html = highlightCode(raw, requested, streaming);
     return <CodeBlock lang={requested || "text"} text={raw} html={html} />;
   },
@@ -123,7 +149,7 @@ export const Markdown = React.memo(function Markdown({
   return (
     <div className={`markdown ${compact ? "markdown-compact" : ""}`}>
       <MarkdownStreamingContext.Provider value={streaming}>
-        <ReactMarkdown remarkPlugins={remarkPlugins} components={markdownComponents as any}>
+        <ReactMarkdown remarkPlugins={remarkPlugins} urlTransform={markdownUrlTransform as any} components={markdownComponents as any}>
           {children || ""}
         </ReactMarkdown>
       </MarkdownStreamingContext.Provider>

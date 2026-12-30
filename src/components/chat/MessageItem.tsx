@@ -15,6 +15,7 @@ import type { ToolExecution, UIMessage } from "../../types";
 import { contentImages, contentTextBlocks, contentToText } from "../../lib/messages";
 import { isImagePath, parsePromptAttachments } from "../../lib/attachments";
 import { LogoMark } from "../LogoMark";
+import { MarkdownImage } from "../MarkdownImage";
 import { Markdown } from "./Markdown";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { TodoGroupCard, ToolCard } from "./ToolCard";
@@ -222,6 +223,12 @@ function AssistantMessage({
           {String(block.text || "")}
         </Markdown>,
       );
+      continue;
+    }
+    if (block.type === "image" && typeof block.data === "string") {
+      const mimeType = typeof block.mimeType === "string" && block.mimeType.startsWith("image/") ? block.mimeType : "image/png";
+      const src = block.data.startsWith("data:") ? block.data : `data:${mimeType};base64,${block.data}`;
+      renderedBlocks.push(<MarkdownImage key={`image-${idx}`} src={src} alt="Assistant image" />);
       continue;
     }
     if (block.type === "toolCall") {

@@ -40,6 +40,7 @@ import { BrowserManager, loadBrowserSettings, type BrowserBounds } from "./brows
 import { SearchService, getPublicSearchConfig, scrapeOptionsFromSearchConfig } from "./search.ts";
 import { BrowserBridge } from "./browser-bridge.ts";
 import { scrapePage } from "./scrape.ts";
+import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
@@ -68,6 +69,7 @@ let mcpService: McpService | null = null;
 let lspService: LspService | null = null;
 let lspBridge: LspBridge | null = null;
 let skillsService: SkillsService | null = null;
+let mediaService: RemoteImageService | null = null;
 
 const checkpoints = new CheckpointService({
   onChange: () => sendToRenderer("checkpoints:changed"),
@@ -627,6 +629,19 @@ function registerIpc(): void {
         dataBase64: typeof payload?.dataBase64 === "string" ? payload.dataBase64 : undefined,
       }),
   );
+
+  ipcMain.handle("media:fetch-image", async (_event, payload: { url?: string } = {}) => {
+    const url = String(payload?.url || "").trim();
+    if (!mediaService) mediaService = new RemoteImageService();
+    try {
+      const result = await mediaService.fetchImage(url, {
+        allowPrivateHosts: process.env.PI_NOOK_MEDIA_ALLOW_PRIVATE === "1",
+      });
+      return { ok: true, ...result };
+    } catch (error) {
+      return { ok: false, url, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
 
   ipcMain.handle("settings:compaction:get", (_event, payload: { provider?: string; modelId?: string; contextWindow?: number }) =>
     getCompactionSettings(getAgentDir(), payload || {}),
