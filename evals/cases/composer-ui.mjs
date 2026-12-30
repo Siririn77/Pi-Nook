@@ -223,11 +223,12 @@ try {
   })()`);
   console.log("CONTEXT_MENU", JSON.stringify(ctx));
   ok(ctx.role === "menu" && ctx.head === "Session", "context menu semantics");
-  ok(ctx.items.map((i) => i.label).join(",") === "Workspace,Git,Context,Todo,Memory", "context menu contains all session actions");
+  ok(ctx.items.map((i) => i.label).join(",") === "Workspace,Plan,Git,Context,Todo,Memory,Recall,Rewind,Swarm", "context menu contains all session actions");
   ok(ctx.menuBottom <= ctx.triggerTop - 4, "context menu opens upward");
   await shot("/tmp/pinook-composer-context-menu.png");
 
   const modalChecks = [
+    ["Plan", "Plan"],
     ["Git", "Git"],
     ["Context", "Context"],
     ["Todo", "Todo"],

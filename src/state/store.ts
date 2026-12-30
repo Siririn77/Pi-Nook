@@ -44,7 +44,11 @@ import {
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 
-type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "mcp" | "diagnostics" | "skills";
+export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "mcp" | "diagnostics" | "skills";
+export interface ModalState {
+  kind: ModalKind;
+  payload?: any;
+}
 
 export interface AppSettings {
   notifications: boolean;
@@ -253,7 +257,8 @@ export interface AppState {
   gitError: string | null;
   swarmGroups: SwarmGroupState[];
   swarmModeActive: boolean;
-  modal: { kind: ModalKind; payload?: any } | null;
+  modal: ModalState | null;
+  modalBack: ModalState[];
   composerPatch: { text: string; seq: number } | null;
   pendingEdit: PendingEdit | null;
   recallJump: RecallJump | null;
@@ -298,6 +303,8 @@ export interface AppState {
   pushToast: (message: string, type?: ToastItem["type"]) => void;
   dismissToast: (id: string) => void;
   setModal: (modal: AppState["modal"]) => void;
+  pushModal: (modal: ModalState) => void;
+  backModal: () => void;
   refreshGit: (silent?: boolean) => Promise<void>;
   refreshGitQuick: (silent?: boolean) => Promise<void>;
   refreshSwarm: () => Promise<void>;
@@ -498,6 +505,7 @@ export const useApp = create<AppState>((set, get) => ({
   swarmGroups: [],
   swarmModeActive: false,
   modal: null,
+  modalBack: [],
   composerPatch: null,
   pendingEdit: null,
   recallJump: null,
@@ -623,6 +631,7 @@ export const useApp = create<AppState>((set, get) => ({
       skillsState: null,
       dialogs: [],
       modal: null,
+      modalBack: [],
       composerPatch: null,
       pendingEdit: null,
     });
@@ -1307,7 +1316,20 @@ export const useApp = create<AppState>((set, get) => ({
 
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
 
-  setModal: (modal) => set({ modal }),
+  setModal: (modal) => set({ modal, modalBack: [] }),
+
+  pushModal: (modal) =>
+    set((state) => ({
+      modalBack: state.modal ? [...state.modalBack, { kind: state.modal.kind, payload: state.modal.payload }] : state.modalBack,
+      modal,
+    })),
+
+  backModal: () =>
+    set((state) => {
+      const previous = state.modalBack[state.modalBack.length - 1];
+      if (!previous) return { modal: null, modalBack: [] };
+      return { modal: previous, modalBack: state.modalBack.slice(0, -1) };
+    }),
 
   refreshGit: async (silent = false) => {
     const cwd = get().cwd;
@@ -1679,7 +1701,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   jumpToRecallResult: async (target) => {
     recallJumpSeq += 1;
-    set({ recallJump: { ...target, seq: recallJumpSeq }, modal: null });
+    set({ recallJump: { ...target, seq: recallJumpSeq }, modal: null, modalBack: [] });
     const state = get();
     if (state.activeSessionPath === target.sessionPath) return;
     const known = state.sessions.find((session) => session.path === target.sessionPath);

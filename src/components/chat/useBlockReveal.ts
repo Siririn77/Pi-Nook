@@ -72,7 +72,9 @@ export function useBlockReveal(target: string, active: boolean): BlockRevealStat
     const until = fadeUntilRef.current;
     if (pending || until > now) {
       clearSettleTimer();
-      const wait = Math.max(0, until - performance.now());
+      // Timer callbacks can fire a fraction of a millisecond before the fade
+      // deadline; add a small cushion so the next render always sees it passed.
+      const wait = Math.max(0, until - performance.now()) + 16;
       settleTimerRef.current = window.setTimeout(() => {
         settleTimerRef.current = null;
         setSettleTick((value) => value + 1);

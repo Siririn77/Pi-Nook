@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useState } from "react";
 import { IconRefresh, IconAlertTriangle } from "@tabler/icons-react";
 import { useApp } from "./state/store";
+import { matchShortcut } from "./lib/keymap";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -80,7 +81,6 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const state = useApp.getState();
-      const mod = event.ctrlKey || event.metaKey;
       const target = event.target as HTMLElement | null;
       const inField = target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable);
 
@@ -91,61 +91,72 @@ export default function App() {
         }
         return;
       }
-      if (!mod) {
-        if (event.key === "F1") {
+
+      const shortcut = matchShortcut(event);
+      if (!shortcut) return;
+
+      switch (shortcut) {
+        case "commandPalette":
+        case "commandPaletteF1":
           event.preventDefault();
           state.setModal({ kind: "command" });
-        } else if (event.key === "F2") {
+          break;
+        case "openTodoF2":
           event.preventDefault();
           state.setModal({ kind: "todo" });
-        } else if (event.key === "F3") {
+          break;
+        case "togglePlanModeF3":
           event.preventDefault();
           if (!event.repeat) void state.togglePlanMode();
-        } else if (event.key === "F4") {
+          break;
+        case "openPlanF4":
           event.preventDefault();
           state.setModal({ kind: "plan" });
-        } else if (event.key === "F5") {
+          break;
+        case "reloadF5":
           event.preventDefault();
           if (!event.repeat) void state.reloadApp();
-        } else if (event.key === "F6") {
+          break;
+        case "openSwarmF6":
           event.preventDefault();
           state.setModal({ kind: "swarm" });
+          break;
+        case "toggleTerminal":
+          event.preventDefault();
+          if (event.repeat || state.modal || state.dialogs.length > 0) return;
+          state.toggleTerminal();
+          break;
+        case "recall":
+          event.preventDefault();
+          if (!event.repeat) state.setModal({ kind: "recall" });
+          break;
+        case "toggleBrowser":
+          event.preventDefault();
+          if (!event.repeat) state.toggleBrowser();
+          break;
+        case "reloadShift":
+          event.preventDefault();
+          if (!event.repeat) void state.reloadApp();
+          break;
+        case "newChat":
+          event.preventDefault();
+          void state.newChat(state.cwd);
+          break;
+        case "toggleSidebar":
+          event.preventDefault();
+          state.setSidebarOpen(!state.sidebarOpen);
+          break;
+        case "settings":
+          event.preventDefault();
+          state.setModal({ kind: "settings" });
+          break;
+        default: {
+          if (shortcut.startsWith("panel")) {
+            event.preventDefault();
+            const tab = PANEL_KEYS[Number(shortcut.slice(5)) - 1];
+            if (tab) state.setModal({ kind: tab });
+          }
         }
-        return;
-      }
-
-      const key = event.key.toLowerCase();
-      if (event.code === "Backquote" && !event.shiftKey && !event.altKey) {
-        event.preventDefault();
-        if (event.repeat || state.modal || state.dialogs.length > 0) return;
-        state.toggleTerminal();
-        return;
-      }
-      if (key === "f" && event.shiftKey) {
-        event.preventDefault();
-        if (!event.repeat) state.setModal({ kind: "recall" });
-      } else if (key === "b" && event.shiftKey) {
-        event.preventDefault();
-        if (!event.repeat) state.toggleBrowser();
-      } else if (key === "r" && event.shiftKey) {
-        event.preventDefault();
-        if (!event.repeat) void state.reloadApp();
-      } else if (key === "n") {
-        event.preventDefault();
-        void state.newChat(state.cwd);
-      } else if (key === "b") {
-        event.preventDefault();
-        state.setSidebarOpen(!state.sidebarOpen);
-      } else if (key === "k") {
-        event.preventDefault();
-        state.setModal({ kind: "command" });
-      } else if (key === ",") {
-        event.preventDefault();
-        state.setModal({ kind: "settings" });
-      } else if (["1", "2", "3", "4", "5", "6"].includes(key) && !event.shiftKey && !event.altKey) {
-        event.preventDefault();
-        const tab = PANEL_KEYS[Number(key) - 1];
-        if (tab) state.setModal({ kind: tab });
       }
     };
     window.addEventListener("keydown", onKeyDown, true);

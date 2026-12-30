@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   IconBolt,
   IconBrain,
@@ -31,6 +31,7 @@ import {
   IconServer,
   IconStethoscope,
   IconBook2,
+  IconArrowLeft,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
@@ -44,6 +45,8 @@ import { RewindModal } from "./RewindModal";
 import { McpPanel } from "./McpPanel";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { SkillsPanel } from "./SkillsPanel";
+import { SHORTCUT_ROWS } from "../lib/keymap";
+import { matchesCommandQuery } from "../lib/commands";
 
 function ModalShell({
   title,
@@ -58,23 +61,79 @@ function ModalShell({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const titleId = useId();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const hasBack = useApp((s) => s.modalBack.length > 0);
+  const backModal = useApp((s) => s.backModal);
+
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || card.contains(document.activeElement)) return;
+    const first = card.querySelector<HTMLElement>(
+      'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])',
+    );
+    (first || card).focus();
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const card = cardRef.current;
+      if (!card) return;
+      const nodes = Array.from(
+        card.querySelectorAll<HTMLElement>(
+          'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.getClientRects().length > 0);
+      if (!nodes.length) {
+        e.preventDefault();
+        card.focus();
+        return;
+      }
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!card.contains(active) || active === first || active === card) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!card.contains(active) || active === last) {
+        e.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className={`modal-card modal-${size}`} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={cardRef}
+        className={`modal-card modal-${size}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-head">
-          <div>
-            <div className="modal-title">{title}</div>
-            {subtitle && <div className="modal-subtitle">{subtitle}</div>}
+          <div className="modal-head-main">
+            {hasBack && (
+              <button type="button" className="icon-btn modal-back-btn" onClick={backModal} aria-label="Back" title="Back">
+                <IconArrowLeft size={16} />
+              </button>
+            )}
+            <div>
+              <div className="modal-title" id={titleId}>{title}</div>
+              {subtitle && <div className="modal-subtitle">{subtitle}</div>}
+            </div>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close modal">
             <IconX size={17} />
@@ -85,7 +144,6 @@ function ModalShell({
     </div>
   );
 }
-
 function ModelPicker() {
   const models = useApp((s) => s.availableModels);
   const current = useApp((s) => s.model);
@@ -278,6 +336,7 @@ function SettingsModal() {
   const appInfo = useApp((s) => s.appInfo);
   const setModal = useApp((s) => s.setModal);
   const importPiSessions = useApp((s) => s.importPiSessions);
+  const pushModal = useApp((s) => s.pushModal);
   const home = appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
   const [migration, setMigration] = useState<any>(null);
   const [importing, setImporting] = useState(false);
@@ -396,7 +455,7 @@ function SettingsModal() {
               <div className="settings-label">MCP servers</div>
               <div className="settings-desc">Inspect stdio/HTTP servers, tools, trust and configuration.</div>
             </div>
-            <button className="btn btn-ghost btn-small" onClick={() => setModal({ kind: "mcp" })}>
+            <button className="btn btn-ghost btn-small" onClick={() => pushModal({ kind: "mcp" })}>
               <IconServer size={14} /> Open MCP
             </button>
           </div>
@@ -405,7 +464,7 @@ function SettingsModal() {
               <div className="settings-label">LSP diagnostics</div>
               <div className="settings-desc">Auto-detected language servers and read-only diagnostics.</div>
             </div>
-            <button className="btn btn-ghost btn-small" onClick={() => setModal({ kind: "diagnostics" })}>
+            <button className="btn btn-ghost btn-small" onClick={() => pushModal({ kind: "diagnostics" })}>
               <IconStethoscope size={14} /> Open diagnostics
             </button>
           </div>
@@ -414,7 +473,7 @@ function SettingsModal() {
               <div className="settings-label">Skills</div>
               <div className="settings-desc">Agent Skills from user, project, .agents and packages.</div>
             </div>
-            <button className="btn btn-ghost btn-small" onClick={() => setModal({ kind: "skills" })}>
+            <button className="btn btn-ghost btn-small" onClick={() => pushModal({ kind: "skills" })}>
               <IconBook2 size={14} /> Open skills
             </button>
           </div>
@@ -457,35 +516,13 @@ function SettingsModal() {
   );
 }
 
-const SHORTCUTS = [
-  ["Ctrl/Cmd + N", "New chat"],
-  ["Ctrl/Cmd + B", "Toggle sidebar"],
-  ["Ctrl/Cmd + K", "Command palette"],
-  ["F1", "Command palette"],
-  ["F2", "Open todo"],
-  ["F3", "Toggle Plan / Build mode"],
-  ["F4", "Open plan"],
-  ["F5", "Reload Pi Nook"],
-  ["F6", "Open Swarm Mission Control"],
-  ["Ctrl/Cmd + `", "Toggle terminal"],
-  ["Ctrl/Cmd + Shift + R", "Reload Pi Nook"],
-  ["Ctrl/Cmd + ,", "Settings"],
-  ["Enter", "Send message"],
-  ["Shift + Enter", "New line in composer"],
-  ["Esc", "Stop run / close dialog"],
-  ["Ctrl/Cmd + 1", "Open plan"],
-  ["Ctrl/Cmd + 2", "Open todo"],
-  ["Ctrl/Cmd + 3", "Open memory"],
-  ["Ctrl/Cmd + 4", "Open context"],
-  ["Ctrl/Cmd + 5", "Open git"],
-];
 
 function ShortcutsModal() {
   const setModal = useApp((s) => s.setModal);
   return (
     <ModalShell title="Keyboard shortcuts" size="medium" onClose={() => setModal(null)}>
       <div className="shortcuts-grid">
-        {SHORTCUTS.map(([keys, action]) => (
+        {SHORTCUT_ROWS.map(([keys, action]) => (
           <div key={keys} className="shortcut-row">
             <span className="shortcut-keys">{keys}</span>
             <span className="shortcut-action">{action}</span>
@@ -600,7 +637,7 @@ function CommandPalette() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? actions.filter((a) => `${a.label} ${a.id}`.toLowerCase().includes(q)) : actions;
+    return q ? actions.filter((a) => matchesCommandQuery(q, [a.label, a.id])) : actions;
   }, [actions, query]);
 
   useEffect(() => {
@@ -794,6 +831,25 @@ function SkillsModal() {
 
 export function ModalHost() {
   const modal = useApp((s) => s.modal);
+  const prevOpenRef = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const open = Boolean(modal);
+    if (open && !prevOpenRef.current) {
+      const active = document.activeElement;
+      openerRef.current =
+        active instanceof HTMLElement && !active.closest('[role="dialog"]') ? active : null;
+    } else if (!open && prevOpenRef.current) {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      window.requestAnimationFrame(() => {
+        if (opener?.isConnected) opener.focus();
+      });
+    }
+    prevOpenRef.current = open;
+  }, [modal]);
+
   if (!modal) return null;
   switch (modal.kind) {
     case "model":

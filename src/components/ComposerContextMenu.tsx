@@ -5,7 +5,11 @@ import {
   IconDatabase,
   IconFolder,
   IconGitBranch,
+  IconHistory,
   IconListCheck,
+  IconMap,
+  IconSearch,
+  IconSitemap,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf } from "../lib/format";
@@ -15,13 +19,24 @@ interface ComposerContextMenuProps {
   disabled?: boolean;
 }
 
+interface ContextMenuItem {
+  id: string;
+  label: string;
+  meta: string;
+  title: string;
+  icon: React.ReactNode;
+  action: () => void;
+}
+
 export function ComposerContextMenu({ disabled = false }: ComposerContextMenuProps) {
   const cwd = useApp((s) => s.cwd);
   const gitInfo = useApp((s) => s.gitInfo);
+  const planState = useApp((s) => s.planState);
   const todoItems = useApp((s) => s.todoItems);
   const stats = useApp((s) => s.stats);
   const model = useApp((s) => s.model);
   const compactionSettings = useApp((s) => s.compactionSettings);
+  const swarmGroups = useApp((s) => s.swarmGroups);
   const setModal = useApp((s) => s.setModal);
   const chooseWorkspace = useApp((s) => s.chooseWorkspace);
   const [open, setOpen] = useState(false);
@@ -35,6 +50,12 @@ export function ComposerContextMenu({ disabled = false }: ComposerContextMenuPro
   const gitMeta = gitDirty ? `${gitBranch} · ${gitInfo?.changedCount}` : gitBranch;
   const todoDone = todoItems.filter((item) => item.status === "done").length;
   const todoMeta = todoItems.length > 0 ? `${todoDone}/${todoItems.length}` : "Empty";
+  const planSteps = planState.plan
+    ? planState.plan.split("\n").filter((line) => /^\s*(?:\d+[.)]|[-*])\s+/.test(line)).length
+    : 0;
+  const planMeta = planState.plan ? `${planSteps} step${planSteps === 1 ? "" : "s"}` : planState.active ? "Active" : "None";
+  const runningSwarms = swarmGroups.filter((group) => group.status === "running").length;
+  const swarmMeta = runningSwarms > 0 ? `${runningSwarms} running` : "F6";
 
   const usage = stats?.contextUsage;
   const budget = effectiveContextBudget(model, compactionSettings, usage?.contextWindow);
@@ -46,6 +67,81 @@ export function ComposerContextMenu({ disabled = false }: ComposerContextMenuPro
         ? usage.percent
         : null;
   const contextMeta = rawPercent != null ? `${Math.round(Math.max(0, Math.min(100, rawPercent)))}%` : "Usage";
+
+  const items: ContextMenuItem[] = [
+    {
+      id: "workspace",
+      label: "Workspace",
+      meta: workspaceName,
+      title: `Change workspace · ${cwd}`,
+      icon: <IconFolder size={15} />,
+      action: () => void chooseWorkspace(),
+    },
+    {
+      id: "plan",
+      label: "Plan",
+      meta: planMeta,
+      title: "Open plan (F4 / Ctrl+1)",
+      icon: <IconMap size={15} />,
+      action: () => setModal({ kind: "plan" }),
+    },
+    {
+      id: "git",
+      label: "Git",
+      meta: gitMeta,
+      title: "Open Git repository (Ctrl+5)",
+      icon: <IconGitBranch size={15} />,
+      action: () => setModal({ kind: "git" }),
+    },
+    {
+      id: "context",
+      label: "Context",
+      meta: contextMeta,
+      title: "Context usage & compaction (Ctrl+4)",
+      icon: <IconDatabase size={15} />,
+      action: () => setModal({ kind: "context" }),
+    },
+    {
+      id: "todo",
+      label: "Todo",
+      meta: todoMeta,
+      title: "Open todo list (F2 / Ctrl+2)",
+      icon: <IconListCheck size={15} />,
+      action: () => setModal({ kind: "todo" }),
+    },
+    {
+      id: "memory",
+      label: "Memory",
+      meta: "Ctrl 3",
+      title: "Open memory (Ctrl+3)",
+      icon: <IconBrain size={15} />,
+      action: () => setModal({ kind: "memory" }),
+    },
+    {
+      id: "recall",
+      label: "Recall",
+      meta: "Search",
+      title: "Search all chats (Ctrl+Shift+F)",
+      icon: <IconSearch size={15} />,
+      action: () => setModal({ kind: "recall" }),
+    },
+    {
+      id: "rewind",
+      label: "Rewind",
+      meta: "Ctrl 6",
+      title: "Open file checkpoints (Ctrl+6)",
+      icon: <IconHistory size={15} />,
+      action: () => setModal({ kind: "rewind" }),
+    },
+    {
+      id: "swarm",
+      label: "Swarm",
+      meta: swarmMeta,
+      title: "Open Swarm Mission Control (F6)",
+      icon: <IconSitemap size={15} />,
+      action: () => setModal({ kind: "swarm" }),
+    },
+  ];
 
   useEffect(() => {
     if (disabled && open) setOpen(false);
@@ -80,6 +176,24 @@ export function ComposerContextMenu({ disabled = false }: ComposerContextMenuPro
     itemRefs.current[next]?.focus();
   };
 
+  const onItemKeyDown = (event: React.KeyboardEvent, index: number) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      focusItem(index + 1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      focusItem(index - 1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      focusItem(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      focusItem(items.length - 1);
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    }
+  };
+
   const run = (action: () => void) => {
     setOpen(false);
     action();
@@ -105,161 +219,24 @@ export function ComposerContextMenu({ disabled = false }: ComposerContextMenuPro
       {open && (
         <div className="dropdown-menu composer-context-menu" role="menu" aria-label="Session context">
           <div className="composer-context-head">Session</div>
-          <button
-            ref={(element) => {
-              itemRefs.current[0] = element;
-            }}
-            type="button"
-            className="context-menu-item"
-            role="menuitem"
-            onClick={() => run(() => void chooseWorkspace())}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                focusItem(1);
-              } else if (event.key === "ArrowUp") {
-                event.preventDefault();
-                focusItem(4);
-              } else if (event.key === "Home") {
-                event.preventDefault();
-                focusItem(0);
-              } else if (event.key === "End") {
-                event.preventDefault();
-                focusItem(4);
-              } else if (event.key === "Tab") {
-                setOpen(false);
-              }
-            }}
-            title={`Change workspace · ${cwd}`}
-          >
-            <IconFolder size={15} />
-            <span className="context-menu-label">Workspace</span>
-            <span className="context-menu-meta">{workspaceName}</span>
-          </button>
-          <button
-            ref={(element) => {
-              itemRefs.current[1] = element;
-            }}
-            type="button"
-            className="context-menu-item"
-            role="menuitem"
-            onClick={() => run(() => setModal({ kind: "git" }))}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                focusItem(2);
-              } else if (event.key === "ArrowUp") {
-                event.preventDefault();
-                focusItem(0);
-              } else if (event.key === "Home") {
-                event.preventDefault();
-                focusItem(0);
-              } else if (event.key === "End") {
-                event.preventDefault();
-                focusItem(4);
-              } else if (event.key === "Tab") {
-                setOpen(false);
-              }
-            }}
-            title="Open Git repository (Ctrl+5)"
-          >
-            <IconGitBranch size={15} />
-            <span className="context-menu-label">Git</span>
-            <span className="context-menu-meta">{gitMeta}</span>
-          </button>
-          <button
-            ref={(element) => {
-              itemRefs.current[2] = element;
-            }}
-            type="button"
-            className="context-menu-item"
-            role="menuitem"
-            onClick={() => run(() => setModal({ kind: "context" }))}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                focusItem(3);
-              } else if (event.key === "ArrowUp") {
-                event.preventDefault();
-                focusItem(1);
-              } else if (event.key === "Home") {
-                event.preventDefault();
-                focusItem(0);
-              } else if (event.key === "End") {
-                event.preventDefault();
-                focusItem(4);
-              } else if (event.key === "Tab") {
-                setOpen(false);
-              }
-            }}
-            title="Context usage & compaction (Ctrl+4)"
-          >
-            <IconDatabase size={15} />
-            <span className="context-menu-label">Context</span>
-            <span className="context-menu-meta">{contextMeta}</span>
-          </button>
-          <button
-            ref={(element) => {
-              itemRefs.current[3] = element;
-            }}
-            type="button"
-            className="context-menu-item"
-            role="menuitem"
-            onClick={() => run(() => setModal({ kind: "todo" }))}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                focusItem(4);
-              } else if (event.key === "ArrowUp") {
-                event.preventDefault();
-                focusItem(2);
-              } else if (event.key === "Home") {
-                event.preventDefault();
-                focusItem(0);
-              } else if (event.key === "End") {
-                event.preventDefault();
-                focusItem(4);
-              } else if (event.key === "Tab") {
-                setOpen(false);
-              }
-            }}
-            title="Open todo list (F2 / Ctrl+2)"
-          >
-            <IconListCheck size={15} />
-            <span className="context-menu-label">Todo</span>
-            <span className="context-menu-meta">{todoMeta}</span>
-          </button>
-          <button
-            ref={(element) => {
-              itemRefs.current[4] = element;
-            }}
-            type="button"
-            className="context-menu-item"
-            role="menuitem"
-            onClick={() => run(() => setModal({ kind: "memory" }))}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                focusItem(0);
-              } else if (event.key === "ArrowUp") {
-                event.preventDefault();
-                focusItem(3);
-              } else if (event.key === "Home") {
-                event.preventDefault();
-                focusItem(0);
-              } else if (event.key === "End") {
-                event.preventDefault();
-                focusItem(4);
-              } else if (event.key === "Tab") {
-                setOpen(false);
-              }
-            }}
-            title="Open memory (Ctrl+3)"
-          >
-            <IconBrain size={15} />
-            <span className="context-menu-label">Memory</span>
-            <span className="context-menu-meta">Ctrl 3</span>
-          </button>
+          {items.map((item, index) => (
+            <button
+              key={item.id}
+              ref={(element) => {
+                itemRefs.current[index] = element;
+              }}
+              type="button"
+              className="context-menu-item"
+              role="menuitem"
+              onClick={() => run(item.action)}
+              onKeyDown={(event) => onItemKeyDown(event, index)}
+              title={item.title}
+            >
+              {item.icon}
+              <span className="context-menu-label">{item.label}</span>
+              <span className="context-menu-meta">{item.meta}</span>
+            </button>
+          ))}
         </div>
       )}
     </div>

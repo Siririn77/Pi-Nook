@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { IconX, IconMinus, IconArrowsMaximize, IconCircleFilled, IconRefresh } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
-import { basenameOf, cleanLabel } from "../lib/format";
+import { cleanLabel } from "../lib/format";
 
 function formatElapsed(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -22,7 +22,6 @@ export function TitleBar() {
     return name;
   });
   const rpcStatus = useApp((s) => s.rpcStatus);
-  const cwd = useApp((s) => s.cwd);
   const appInfo = useApp((s) => s.appInfo);
   const reloadApp = useApp((s) => s.reloadApp);
   const [elapsed, setElapsed] = useState(0);
@@ -67,8 +66,6 @@ export function TitleBar() {
       <div className="titlebar-drag">
         <div className="titlebar-session">
           <span className="titlebar-session-title">{activeTitle}</span>
-          <span className="titlebar-sep">·</span>
-          <span className="titlebar-workspace">{basenameOf(cwd)}</span>
         </div>
       </div>
       <div className="titlebar-meta">
