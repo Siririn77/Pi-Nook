@@ -53,6 +53,16 @@ const api = {
     list: () => ipcRenderer.invoke("memory:list"),
     read: (name: string) => ipcRenderer.invoke("memory:read", name),
     write: (name: string, content: string) => ipcRenderer.invoke("memory:write", { name, content }),
+    index: () => ipcRenderer.invoke("memory:index"),
+    facts: {
+      list: (options?: { tag?: string; limit?: number }) => ipcRenderer.invoke("memory:facts:list", options),
+      get: (id: string) => ipcRenderer.invoke("memory:facts:get", id),
+      search: (query: string, limit?: number) => ipcRenderer.invoke("memory:facts:search", { query, limit }),
+      add: (payload: { title: string; body: string; tags?: string[] | string }) => ipcRenderer.invoke("memory:facts:add", payload),
+      update: (id: string, patch: { title?: string; body?: string; tags?: string[] | string }) =>
+        ipcRenderer.invoke("memory:facts:update", { id, ...patch }),
+      delete: (id: string) => ipcRenderer.invoke("memory:facts:delete", id),
+    },
   },
   migration: {
     info: () => ipcRenderer.invoke("migration:info"),

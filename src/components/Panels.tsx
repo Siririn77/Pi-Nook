@@ -16,13 +16,23 @@ import {
   IconFolderOpen,
   IconCoin,
   IconDatabase,
+  IconPlus,
+  IconTrash,
+  IconSearch,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, formatBytes, formatCost, formatNumber, formatTime, homeShorten } from "../lib/format";
 import { effectiveContextBudget } from "../lib/context";
 import { Markdown } from "./chat/Markdown";
 import { Spinner } from "./Spinner";
-import type { MemoryFileInfo, TodoItem } from "../types";
+import type {
+  MemoryFact,
+  MemoryFactSummary,
+  MemoryFileInfo,
+  MemoryIndexInfo,
+  MemorySearchResult,
+  TodoItem,
+} from "../types";
 
 export function PlanPanel() {
   const planState = useApp((s) => s.planState);
@@ -142,127 +152,502 @@ export function TodoPanel() {
 }
 
 export function MemoryPanel() {
-  const [files, setFiles] = useState<MemoryFileInfo[]>([]);
-  const [selected, setSelected] = useState<string>("soul.md");
-  const [content, setContent] = useState("");
-  const [savedContent, setSavedContent] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const pushToast = useApp((s) => s.pushToast);
-  const dirty = content !== savedContent;
+  const [tab, setTab] = useState<"facts" | "docs">("facts");
+  const [indexInfo, setIndexInfo] = useState<MemoryIndexInfo | null>(null);
+  const [docs, setDocs] = useState<MemoryFileInfo[]>([]);
 
-  const loadList = async (keepSelection = true) => {
+  // Facts state
+  const [facts, setFacts] = useState<MemoryFactSummary[]>([]);
+  const [searchResults, setSearchResults] = useState<MemorySearchResult[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<MemoryFact | null>(null);
+  const [isDraft, setIsDraft] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editBody, setEditBody] = useState("");
+  const [editTags, setEditTags] = useState("");
+  const [factLoading, setFactLoading] = useState(false);
+  const [factSaving, setFactSaving] = useState(false);
+  const [listLoading, setListLoading] = useState(false);
+
+  // Protected docs state
+  const [docName, setDocName] = useState("soul.md");
+  const [docContent, setDocContent] = useState("");
+  const [docSaved, setDocSaved] = useState("");
+  const [docLoading, setDocLoading] = useState(false);
+  const [docSaving, setDocSaving] = useState(false);
+
+  const factDirty = isDraft
+    ? Boolean(editTitle.trim() || editBody.trim() || editTags.trim())
+    : Boolean(
+        loaded &&
+          (editTitle !== loaded.title ||
+            editBody !== loaded.body ||
+            editTags !== loaded.tags.join(", ")),
+      );
+  const docDirty = docContent !== docSaved;
+
+  const refreshIndex = async () => {
     try {
-      const list = await window.piDesktop.memory.list();
-      setFiles(list);
-      if (!keepSelection || !list.some((f) => f.name === selected)) {
-        const first = list[0]?.name || "soul.md";
-        setSelected(first);
-        await loadFile(first);
-      }
+      const info = await window.piDesktop.memory.index();
+      setIndexInfo(info);
+      setDocs(info.docs || []);
+      return info;
     } catch (error) {
-      pushToast(`Memory list failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(`Memory index failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return null;
     }
   };
 
-  const loadFile = async (name: string) => {
-    setLoading(true);
+  const loadFacts = async (q: string) => {
+    setListLoading(true);
+    try {
+      if (q.trim()) {
+        const results = await window.piDesktop.memory.facts.search(q.trim(), 50);
+        setSearchResults(results);
+      } else {
+        const list = await window.piDesktop.memory.facts.list({ limit: 1000 });
+        setFacts(list);
+        setSearchResults(null);
+      }
+    } catch (error) {
+      pushToast(`Memory list failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    } finally {
+      setListLoading(false);
+    }
+  };
+
+  const loadDoc = async (name: string) => {
+    setDocLoading(true);
     try {
       const data = await window.piDesktop.memory.read(name);
-      setSelected(name);
-      setContent(data.content);
-      setSavedContent(data.content);
+      setDocName(name);
+      setDocContent(data.content || "");
+      setDocSaved(data.content || "");
     } catch (error) {
-      pushToast(`Memory read failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(`Document read failed: ${error instanceof Error ? error.message : String(error)}`, "error");
     } finally {
-      setLoading(false);
+      setDocLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadList(false);
+    void refreshIndex();
+    void loadFacts("");
+    void loadDoc("soul.md");
   }, []);
 
-  const selectFile = (name: string) => {
-    if (name === selected) return;
-    if (dirty && !window.confirm(`Discard unsaved changes in ${selected}?`)) return;
-    void loadFile(name);
+  useEffect(() => {
+    if (tab !== "facts") return;
+    const timer = window.setTimeout(() => {
+      void loadFacts(query);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [query, tab]);
+
+  const switchTab = (next: "facts" | "docs") => {
+    if (next === tab) return;
+    if (tab === "facts" && factDirty && !window.confirm("Discard unsaved fact changes?")) return;
+    if (tab === "docs" && docDirty && !window.confirm(`Discard unsaved changes in ${docName}?`)) return;
+    setTab(next);
   };
 
-  const save = async () => {
-    if (!dirty || saving) return;
-    setSaving(true);
+  const selectDoc = (name: string) => {
+    if (name === docName) return;
+    if (docDirty && !window.confirm(`Discard unsaved changes in ${docName}?`)) return;
+    void loadDoc(name);
+  };
+
+  const saveDoc = async () => {
+    if (!docDirty || docSaving) return;
+    setDocSaving(true);
     try {
-      const info = await window.piDesktop.memory.write(selected, content);
-      setSavedContent(content);
-      setFiles((prev) => prev.map((f) => (f.name === selected ? { ...f, size: info.size, mtime: info.mtime } : f)));
-      pushToast(`Saved ${selected}`, "info");
+      const info = await window.piDesktop.memory.write(docName, docContent);
+      setDocSaved(docContent);
+      setDocs((prev) => prev.map((doc) => (doc.name === docName ? { ...doc, ...info } : doc)));
+      await refreshIndex();
+      pushToast(`Saved ${docName}`, "info");
     } catch (error) {
       pushToast(`Save failed: ${error instanceof Error ? error.message : String(error)}`, "error");
     } finally {
-      setSaving(false);
+      setDocSaving(false);
     }
   };
 
-  const current = files.find((f) => f.name === selected);
-  return (
-    <div className="memory-panel">
+  const loadFact = async (id: string) => {
+    setFactLoading(true);
+    try {
+      const fact = await window.piDesktop.memory.facts.get(id);
+      if (!fact) {
+        pushToast(`Fact not found: ${id}`, "error");
+        return;
+      }
+      setSelectedId(fact.id);
+      setLoaded(fact);
+      setIsDraft(false);
+      setEditTitle(fact.title);
+      setEditBody(fact.body);
+      setEditTags(fact.tags.join(", "));
+    } catch (error) {
+      pushToast(`Fact read failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    } finally {
+      setFactLoading(false);
+    }
+  };
+
+  const selectFact = (id: string) => {
+    if (id === selectedId && !isDraft) return;
+    if (factDirty && !window.confirm("Discard unsaved fact changes?")) return;
+    void loadFact(id);
+  };
+
+  const startNewFact = () => {
+    if (factDirty && !window.confirm("Discard unsaved fact changes?")) return;
+    setSelectedId(null);
+    setLoaded(null);
+    setIsDraft(true);
+    setEditTitle("");
+    setEditBody("");
+    setEditTags("");
+  };
+
+  const cancelDraft = () => {
+    setSelectedId(null);
+    setLoaded(null);
+    setIsDraft(false);
+    setEditTitle("");
+    setEditBody("");
+    setEditTags("");
+  };
+
+  const saveFact = async () => {
+    if (factSaving) return;
+    const title = editTitle.trim();
+    if (!title) {
+      pushToast("Fact title is required", "warning");
+      return;
+    }
+    setFactSaving(true);
+    try {
+      const tags = editTags
+        .split(/[,\n]/g)
+        .map((tag) => tag.trim())
+        .filter(Boolean);
+      const fact = isDraft || !selectedId
+        ? await window.piDesktop.memory.facts.add({ title, body: editBody, tags })
+        : await window.piDesktop.memory.facts.update(selectedId, { title, body: editBody, tags });
+      setSelectedId(fact.id);
+      setLoaded(fact);
+      setIsDraft(false);
+      setEditTitle(fact.title);
+      setEditBody(fact.body);
+      setEditTags(fact.tags.join(", "));
+      await refreshIndex();
+      await loadFacts(query);
+      pushToast(`Saved ${fact.id}`, "info");
+    } catch (error) {
+      pushToast(`Save failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    } finally {
+      setFactSaving(false);
+    }
+  };
+
+  const deleteFact = async () => {
+    if (isDraft) {
+      cancelDraft();
+      return;
+    }
+    if (!selectedId) return;
+    if (!window.confirm(`Delete ${selectedId}?`)) return;
+    setFactSaving(true);
+    try {
+      await window.piDesktop.memory.facts.delete(selectedId);
+      pushToast(`Deleted ${selectedId}`, "info");
+      setSelectedId(null);
+      setLoaded(null);
+      setEditTitle("");
+      setEditBody("");
+      setEditTags("");
+      await refreshIndex();
+      await loadFacts(query);
+    } catch (error) {
+      pushToast(`Delete failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    } finally {
+      setFactSaving(false);
+    }
+  };
+
+  const renderSnippet = (snippet: string) => {
+    const parts = snippet.split(/(\[[^\]]+\])/g);
+    return parts.map((part, index) =>
+      part.startsWith("[") && part.endsWith("]") ? (
+        <mark key={index} className="memory-snippet-mark">
+          {part.slice(1, -1)}
+        </mark>
+      ) : (
+        <React.Fragment key={index}>{part}</React.Fragment>
+      ),
+    );
+  };
+
+  const docsTab = (
+    <div className="memory-docs">
       <div className="memory-toolbar">
         <select
           className="select-input"
-          value={selected}
-          onChange={(e) => selectFile(e.target.value)}
-          disabled={loading}
+          value={docName}
+          onChange={(e) => selectDoc(e.target.value)}
+          disabled={docLoading}
+          aria-label="Protected document"
         >
-          {files.map((file) => (
-            <option key={file.name} value={file.name}>
-              {file.name}
-              {file.kind === "agents" ? " · instructions" : ""}
+          {docs.map((doc) => (
+            <option key={doc.name} value={doc.name}>
+              {doc.name}
+              {doc.kind === "agents" ? " · instructions" : ""}
+              {!doc.exists ? " (missing)" : ""}
             </option>
           ))}
         </select>
-        <button className="icon-btn" title="Reload files" onClick={() => void loadList(true)}>
+        <button className="icon-btn" title="Reload memory" onClick={() => void refreshIndex()}>
           <IconRefresh size={15} />
         </button>
         <button
-          className={`btn btn-primary btn-small ${dirty ? "" : "is-muted"}`}
-          onClick={() => void save()}
-          disabled={!dirty || saving}
-          title="Save memory file"
+          className={`btn btn-primary btn-small ${docDirty ? "" : "is-muted"}`}
+          onClick={() => void saveDoc()}
+          disabled={!docDirty || docSaving}
+          title="Save document"
         >
-          {saving ? <Spinner size={14} /> : <IconDeviceFloppy size={14} />}
+          {docSaving ? <Spinner size={14} /> : <IconDeviceFloppy size={14} />}
           <span>Save</span>
         </button>
       </div>
       <div className="memory-meta">
         <span>
-          <IconFileText size={13} /> {selected}
+          <IconFileText size={13} /> {docName}
         </span>
-        {current && <span>{formatBytes(current.size)}</span>}
-        {dirty && <span className="memory-dirty">unsaved changes</span>}
+        {docs.find((doc) => doc.name === docName)?.exists ? (
+          <span>{formatBytes(docs.find((doc) => doc.name === docName)?.size || 0)}</span>
+        ) : (
+          <span>missing</span>
+        )}
+        {docDirty && <span className="memory-dirty">unsaved changes</span>}
       </div>
-      {current?.kind === "agents" ? (
+      {docName === "AGENTS.md" ? (
         <div className="memory-warning">
           <IconAlertTriangle size={14} />
           <span>Instructions &amp; learning protocol for every session. Applies from the next request.</span>
         </div>
-      ) : current?.core ? (
+      ) : docName === "soul.md" ? (
         <div className="memory-warning">
           <IconAlertTriangle size={14} />
-          <span>Core identity — edit gently. This file is injected first into every prompt.</span>
+          <span>Core identity — edit gently. It cannot be deleted or emptied and is injected first into every prompt.</span>
         </div>
-      ) : null}
+      ) : (
+        <div className="memory-warning">
+          <IconAlertTriangle size={14} />
+          <span>Protected user document — loaded in full into every prompt. Edit sparingly.</span>
+        </div>
+      )}
       <textarea
         className="memory-editor"
-        value={content}
-        onChange={(e) => setContent(e.target.value)}
+        value={docContent}
+        onChange={(e) => setDocContent(e.target.value)}
         spellCheck={false}
-        disabled={loading}
-        placeholder={loading ? "Loading…" : "Memory file is empty"}
+        disabled={docLoading}
+        placeholder={docLoading ? "Loading…" : "Document is empty"}
       />
       <div className="memory-hint">
-        Files in the Pi Nook agent memory folder are injected into the system prompt on every launch.
+        Protected documents are loaded in full. All other durable knowledge lives as facts in SQLite and is indexed by ID — Title.
       </div>
+    </div>
+  );
+
+  const factsList = searchResults !== null ? searchResults : facts;
+  const listEmpty = !listLoading && factsList.length === 0;
+
+  const factsTab = (
+    <div className="memory-facts-layout">
+      <div className="memory-facts-side">
+        <div className="memory-search-row">
+          <IconSearch size={14} />
+          <input
+            className="memory-search-input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search facts…"
+            aria-label="Search memory facts"
+          />
+          {listLoading && <Spinner size={13} />}
+        </div>
+        <div className="memory-index-meta">
+          {indexInfo ? (
+            <>
+              <span>{indexInfo.factCount} facts</span>
+              <span>index {formatBytes(indexInfo.indexBytes)}</span>
+            </>
+          ) : (
+            <span>loading…</span>
+          )}
+        </div>
+        <div className="memory-fact-list" role="listbox" aria-label="Memory facts">
+          {factsList.map((item) => {
+            const active = item.id === selectedId;
+            const tags = item.tags.slice(0, 3).join(", ");
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={`memory-fact-item ${active ? "is-active" : ""}`}
+                onClick={() => selectFact(item.id)}
+                title={item.title}
+              >
+                <span className="memory-fact-id">{item.id}</span>
+                <span className="memory-fact-title">{item.title}</span>
+                {"snippet" in item ? (
+                  <span className="memory-fact-snippet">{renderSnippet((item as MemorySearchResult).snippet)}</span>
+                ) : tags ? (
+                  <span className="memory-fact-tags">{tags}</span>
+                ) : null}
+              </button>
+            );
+          })}
+          {listEmpty && (
+            <div className="memory-empty compact">
+              <div>{query.trim() ? `No facts matched “${query.trim()}”` : "No facts yet"}</div>
+            </div>
+          )}
+        </div>
+        {indexInfo?.warning && (
+          <div className="memory-warning compact">
+            <IconAlertTriangle size={13} />
+            <span>{indexInfo.warning}</span>
+          </div>
+        )}
+        <div className="memory-side-footer">
+          <button className="btn btn-primary btn-small" onClick={startNewFact} title="Create a new fact">
+            <IconPlus size={14} />
+            <span>New fact</span>
+          </button>
+        </div>
+      </div>
+      <div className="memory-fact-editor">
+        {isDraft || loaded ? (
+          <>
+            <div className="memory-meta">
+              <span>
+                <IconDatabase size={13} /> {isDraft ? "new fact" : loaded?.id || selectedId}
+              </span>
+              {loaded?.updatedAt ? <span>Updated {formatTime(loaded.updatedAt)}</span> : null}
+              {factDirty && <span className="memory-dirty">unsaved changes</span>}
+            </div>
+            <input
+              className="memory-input memory-title-input"
+              value={editTitle}
+              maxLength={120}
+              onChange={(e) => setEditTitle(e.target.value)}
+              placeholder="Fact title (≤120 characters)"
+              aria-label="Fact title"
+              disabled={factLoading}
+            />
+            <input
+              className="memory-input"
+              value={editTags}
+              onChange={(e) => setEditTags(e.target.value)}
+              placeholder="tags (comma separated, e.g. preferences, ui)"
+              aria-label="Fact tags"
+              disabled={factLoading}
+            />
+            <textarea
+              className="memory-editor memory-fact-body"
+              value={editBody}
+              onChange={(e) => setEditBody(e.target.value)}
+              spellCheck={false}
+              placeholder="Fact body — full text loaded on demand by the memory tool"
+              disabled={factLoading}
+            />
+            <div className="memory-fact-actions">
+              <button
+                className={`btn btn-primary btn-small ${factDirty ? "" : "is-muted"}`}
+                onClick={() => void saveFact()}
+                disabled={!factDirty || factSaving || !editTitle.trim()}
+                title="Save fact"
+              >
+                {factSaving ? <Spinner size={14} /> : <IconDeviceFloppy size={14} />}
+                <span>Save</span>
+              </button>
+              <button
+                className="btn btn-small"
+                onClick={() => void deleteFact()}
+                disabled={factSaving}
+                title="Delete fact"
+              >
+                <IconTrash size={14} />
+                <span>Delete</span>
+              </button>
+              {isDraft && (
+                <button className="btn btn-small" onClick={cancelDraft} disabled={factSaving}>
+                  Cancel
+                </button>
+              )}
+            </div>
+            <div className="memory-hint">
+              Only ID — Title is injected into the prompt; the body is loaded on demand via the memory tool.
+            </div>
+          </>
+        ) : (
+          <div className="memory-empty">
+            <div className="memory-empty-icon">
+              <IconDatabase size={26} />
+            </div>
+            <div className="memory-empty-title">Select a fact or create a new one</div>
+            <p>Facts live in SQLite/FTS5. The prompt receives only a compact ID — Title index; bodies load with memory get/search.</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="memory-panel">
+      <div className="memory-tabs" role="tablist" aria-label="Memory sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "facts"}
+          className={`memory-tab ${tab === "facts" ? "is-active" : ""}`}
+          onClick={() => switchTab("facts")}
+        >
+          <IconDatabase size={14} />
+          <span>Facts</span>
+          {indexInfo ? <span className="memory-tab-count">{indexInfo.factCount}</span> : null}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "docs"}
+          className={`memory-tab ${tab === "docs" ? "is-active" : ""}`}
+          onClick={() => switchTab("docs")}
+        >
+          <IconFileText size={14} />
+          <span>Docs</span>
+        </button>
+        <div className="memory-tab-spacer" />
+        <button
+          className="icon-btn"
+          title="Reload memory"
+          onClick={() => {
+            void refreshIndex();
+            void loadFacts(query);
+            if (tab === "docs") void loadDoc(docName);
+          }}
+        >
+          <IconRefresh size={15} />
+        </button>
+      </div>
+      {tab === "facts" ? factsTab : docsTab}
     </div>
   );
 }

@@ -17,7 +17,18 @@ import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, getSessionBranchState, listSessions, watchSessions } from "./sessions.ts";
 import { loadPrefs, updatePrefs, type WindowBounds } from "./prefs.ts";
-import { listMemory, readMemory, writeMemory } from "./memory.ts";
+import {
+  addMemoryFact,
+  deleteMemoryFact,
+  getMemoryFact,
+  listMemory,
+  listMemoryFacts,
+  memoryIndexInfo,
+  readMemory,
+  searchMemoryFacts,
+  updateMemoryFact,
+  writeMemory,
+} from "./memory.ts";
 import { ensurePiNookAgentDir, importSessionsFromPi, legacyPiAgentDir, legacyPiSessionRoot, migrationInfo } from "./migration.ts";
 import { getGitCommit, getGitFileDiff, getGitInfo, getGitQuick } from "./git.ts";
 import { SwarmRuntime } from "./swarm.ts";
@@ -517,6 +528,29 @@ function registerIpc(): void {
   ipcMain.handle("memory:write", (_event, payload: { name: string; content: string }) =>
     writeMemory(getAgentDir(), String(payload?.name), String(payload?.content ?? "")),
   );
+  ipcMain.handle("memory:index", () => memoryIndexInfo(getAgentDir()));
+  ipcMain.handle("memory:facts:list", (_event, options?: { tag?: string; limit?: number }) =>
+    listMemoryFacts(getAgentDir(), options || {}),
+  );
+  ipcMain.handle("memory:facts:get", (_event, id: string) => getMemoryFact(getAgentDir(), String(id)));
+  ipcMain.handle("memory:facts:search", (_event, payload: { query: string; limit?: number }) =>
+    searchMemoryFacts(getAgentDir(), String(payload?.query ?? ""), Number(payload?.limit) || 20),
+  );
+  ipcMain.handle("memory:facts:add", (_event, payload: { title: string; body: string; tags?: string[] | string }) =>
+    addMemoryFact(getAgentDir(), {
+      title: String(payload?.title ?? ""),
+      body: String(payload?.body ?? ""),
+      tags: payload?.tags,
+    }),
+  );
+  ipcMain.handle("memory:facts:update", (_event, payload: { id: string; title?: string; body?: string; tags?: string[] | string }) =>
+    updateMemoryFact(getAgentDir(), String(payload?.id ?? ""), {
+      title: payload?.title,
+      body: payload?.body,
+      tags: payload?.tags,
+    }),
+  );
+  ipcMain.handle("memory:facts:delete", (_event, id: string) => deleteMemoryFact(getAgentDir(), String(id)));
 
   ipcMain.handle("git:info", (_event, cwd: string) => getGitInfo(String(cwd || "")));
   ipcMain.handle("git:quick", (_event, cwd: string) => getGitQuick(String(cwd || "")));

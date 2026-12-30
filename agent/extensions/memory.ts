@@ -1,35 +1,34 @@
 /**
- * memory — долговременная память pi-агента.
+ * memory — indexed long-term memory for the Pi agent.
  *
- * Все файлы `*.md` / `*.txt` из `~/.pi/agent/memory/` целиком впрыскиваются
- * в системный промпт при каждом запуске агента (`before_agent_start` →
- * `systemPromptOptions.sections["memory"]`). `soul.md` всегда идёт первым.
+ * Protected documents (soul.md, 01-user.md, AGENTS.md) stay as full files and
+ * are injected when relevant. Every other durable note is an atomic fact in
+ * SQLite/FTS5 (<agentDir>/memory/memory.db); the prompt only receives a
+ * compact `ID — Title` index, and bodies are loaded on demand with the memory
+ * tool. Legacy *.md/*.txt files are migrated once and archived under
+ * memory/archive/legacy-<timestamp>/.
  *
- * Инструмент `memory` позволяет агенту самому вести память и учиться:
- * list | read | write | append | delete.
+ * Tool actions:
+ *   list | get | search | add | update | delete   — facts
+ *   read | write                                 — protected docs
  *
- * Команды:
- *   /memory                 — меню памяти (просмотр, правка)
- *   /memory edit <file>     — редактировать файл
- *   /memory new <file>      — создать файл
- *   /memory agents          — редактировать ~/.pi/agent/AGENTS.md
- *   /memory review          — попросить агента провести ревизию памяти
- *   /memory list            — список файлов
- *   /memory path            — путь к каталогу памяти
+ * Commands:
+ *   /memory                 — TUI menu (docs + memory section preview)
+ *   /memory list            — facts/docs summary
+ *   /memory search <query>  — search facts
+ *   /memory review          — ask the agent to curate facts
+ *   /memory path            — paths, counts, index size
+ *   /memory agents          — edit AGENTS.md
+ *   /memory read <doc>      — show a protected document
+ *   /memory edit <doc>      — edit a protected document
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	Key,
-	Markdown,
-	matchesKey,
 	truncateToWidth,
-	visibleWidth,
 	type Component,
-	type MarkdownTheme,
 } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
@@ -39,71 +38,75 @@ import {
 } from "./ui/memory-menu.ts";
 import { refreshCockpit, updateBridge } from "./ui/bridge.ts";
 import { pluralEn } from "./ui/kit.ts";
-
-// ---------------------------------------------------------------------------
-// Константы и состояние файлов
-// ---------------------------------------------------------------------------
+import {
+	PROTECTED_DOCS,
+	addFact,
+	buildFactIndexText,
+	deleteFact,
+	getFact,
+	getMemoryIndexInfo,
+	initializeMemory,
+	listDocs,
+	listFacts,
+	memoryArchiveRoot,
+	memoryDbPath,
+	memoryDir as memoryDirFor,
+	readDoc,
+	searchFacts,
+	updateFact,
+	writeDoc,
+	type MemoryDocInfo,
+	type MemoryFact,
+	type MemoryFactSummary,
+	type MemorySearchResult,
+	type ProtectedDocName,
+} from "./memory-db.ts";
+import { homedir } from "node:os";
 
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi", "agent");
-const MEMORY_DIR = path.join(AGENT_DIR, "memory");
+const MEMORY_DIR = memoryDirFor(AGENT_DIR);
 const AGENTS_PATH = path.join(AGENT_DIR, "AGENTS.md");
 const SOUL_FILE = "soul.md";
-const FILE_RE = /^[A-Za-z0-9._-]+\.(md|txt)$/;
-const WARN_LINES = 200;
-const WARN_BYTES = 12 * 1024;
-const WARN_TOTAL_CHARS = 40000;
-
-interface MemoryFileInfo {
-	name: string;
-	bytes: number;
-	lines: number;
-	mtimeMs: number;
-}
-
-interface MemoryDoc {
-	name: string;
-	content: string;
-	bytes: number;
-	lines: number;
-}
-
-interface MemoryMenuData {
-	files: MemoryDoc[];
-	totalChars: number;
-	totalBytes: number;
-	updatedAt: number | null;
-}
+const USER_FILE = "01-user.md";
 
 interface MemoryToolDetails {
 	action: string;
+	id?: string;
 	file?: string;
-	files?: MemoryFileInfo[];
+	docs?: MemoryDocInfo[];
+	facts?: MemoryFactSummary[];
+	fact?: MemoryFact;
+	results?: MemorySearchResult[];
+	query?: string;
 	bytes?: number;
 	lines?: number;
 	text?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Помощники
-// ---------------------------------------------------------------------------
+let initError: string | null = null;
+let initialized = false;
+let statsCache: { at: number; value: { files: number; chars: number; updatedAt: number | null } } | null = null;
 
-function plural(n: number, one: string, few: string, many: string): string {
-	const mod10 = n % 10;
-	const mod100 = n % 100;
-	if (mod10 === 1 && mod100 !== 11) return one;
-	if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
-	return many;
-}
-
-function formatTime(ts: number): string {
-	const d = new Date(ts);
-	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+function ensureInit(): void {
+	if (initialized && !initError) return;
+	try {
+		initializeMemory(AGENT_DIR);
+		initialized = true;
+		initError = null;
+	} catch (error) {
+		initError = error instanceof Error ? error.message : String(error);
+	}
 }
 
 function formatBytes(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatTime(ts: number): string {
+	const d = new Date(ts);
+	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 function formatDuration(ms: number | undefined): string {
@@ -120,156 +123,57 @@ function textStats(content: string): { bytes: number; lines: number } {
 	return { bytes, lines: Math.max(0, lines) };
 }
 
-/** Допустимое имя файла памяти: только basename с .md/.txt, без слэшей, .. и скрытых имён. */
-function validFileName(name: unknown): string | null {
-	if (typeof name !== "string") return null;
-	const value = name.trim();
-	if (!value || value !== name) return null;
-	if (value.startsWith(".") || value.includes("..") || value.includes("/") || value.includes("\\")) return null;
-	if (value.length > 96) return null;
-	if (!FILE_RE.test(value)) return null;
-	return value;
-}
-
-function compareMemoryNames(a: string, b: string): number {
-	if (a === SOUL_FILE && b !== SOUL_FILE) return -1;
-	if (b === SOUL_FILE && a !== SOUL_FILE) return 1;
-	return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function ensureMemoryDir(): void {
-	mkdirSync(MEMORY_DIR, { recursive: true });
-}
-
-function memoryFileNames(): string[] {
-	if (!existsSync(MEMORY_DIR)) return [];
-	let entries;
+function docContent(name: ProtectedDocName): string {
 	try {
-		entries = readdirSync(MEMORY_DIR, { withFileTypes: true });
+		const doc = readDoc(AGENT_DIR, name);
+		return doc.exists ? doc.content : "";
 	} catch {
-		return [];
+		return "";
 	}
-	const names: string[] = [];
-	for (const entry of entries) {
-		if (!entry.isFile()) continue;
-		if (!validFileName(entry.name)) continue;
-		names.push(entry.name);
-	}
-	return names.sort(compareMemoryNames);
-}
-
-function readMemory(name: string): string {
-	return readFileSync(path.join(MEMORY_DIR, name), "utf8");
-}
-
-function readTextIfExists(filePath: string): string | null {
-	try {
-		if (!existsSync(filePath)) return null;
-		return readFileSync(filePath, "utf8");
-	} catch {
-		return null;
-	}
-}
-
-function writeMemoryContent(name: string, content: string): { bytes: number; lines: number } {
-	ensureMemoryDir();
-	writeFileSync(path.join(MEMORY_DIR, name), content, "utf8");
-	return textStats(content);
-}
-
-function listMemoryFiles(): MemoryFileInfo[] {
-	const files: MemoryFileInfo[] = [];
-	for (const name of memoryFileNames()) {
-		try {
-			const full = path.join(MEMORY_DIR, name);
-			const content = readFileSync(full, "utf8");
-			const stats = statSync(full);
-			const { bytes, lines } = textStats(content);
-			files.push({ name, bytes, lines, mtimeMs: stats.mtimeMs });
-		} catch {
-			// Битый или недоступный файл не ломает список.
-		}
-	}
-	return files;
-}
-
-function loadMenuData(): MemoryMenuData {
-	const files: MemoryDoc[] = [];
-	let updatedAt: number | null = null;
-	for (const name of memoryFileNames()) {
-		try {
-			const full = path.join(MEMORY_DIR, name);
-			const content = readFileSync(full, "utf8");
-			const stats = statSync(full);
-			const { bytes, lines } = textStats(content);
-			files.push({ name, content, bytes, lines });
-			updatedAt = updatedAt === null ? stats.mtimeMs : Math.max(updatedAt, stats.mtimeMs);
-		} catch {
-			// пропускаем нечитаемый файл
-		}
-	}
-	return {
-		files,
-		totalChars: files.reduce((sum, file) => sum + file.content.length, 0),
-		totalBytes: files.reduce((sum, file) => sum + file.bytes, 0),
-		updatedAt,
-	};
 }
 
 function buildMemorySection(): string | null {
-	const docs: Array<{ name: string; content: string }> = [];
-	for (const name of memoryFileNames()) {
-		try {
-			const content = readMemory(name);
-			if (content.trim()) docs.push({ name, content: content.trim() });
-		} catch {
-			// нечитаемый файл пропускаем
-		}
+	ensureInit();
+	const docs = listDocs(AGENT_DIR);
+	const soul = docContent("soul.md").trim();
+	const user = docContent("01-user.md").trim();
+	let indexInfo;
+	try {
+		indexInfo = getMemoryIndexInfo(AGENT_DIR);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return `## Long-term memory\n\nMemory database is temporarily unavailable: ${message}`;
 	}
-	if (docs.length === 0) return null;
-
-	const header = [
+	const facts = listFacts(AGENT_DIR);
+	const indexText = buildFactIndexText(facts);
+	const lines: string[] = [
 		"## Long-term memory",
-		`soul.md is the core of personality and values; the other files are durable knowledge.`,
-		"All files are loaded in full. After a task, reflect briefly and update memory with the memory tool whenever you learn a durable fact, preference, or lesson.",
-		"Do not store secrets or transient task context; replace outdated notes and consolidate files that grow large.",
-	].join("\n");
-
-	const body = docs.map((doc) => `## ${doc.name}\n${doc.content}`).join("\n\n");
-	return `${header}\n\n${body}`;
-}
-
-function growthHint(name: string, content: string): string {
-	const { bytes, lines } = textStats(content);
-	const parts: string[] = [];
-	if (name === SOUL_FILE) parts.push(" soul.md is the core of personality — edit it gently.");
-	if (lines > WARN_LINES || bytes > WARN_BYTES) {
-		parts.push(" The file has grown large — consolidate it with write (shorter) or run /memory review.");
+		"Core documents are loaded in full below; every other durable note is a fact in SQLite and only its `ID — Title` is indexed here. Load a body with `memory get <id>`, search with `memory search <query>`, and curate with `memory add` / `memory update` / `memory delete`.",
+		"Use `memory read` / `memory write` only for protected documents: `soul.md`, `01-user.md`, `AGENTS.md`. `soul.md` is the core of personality — edit it gently, never delete or empty it. Do not store secrets or transient task context; shorten titles, merge duplicates, and delete stale facts.",
+	];
+	if (soul) lines.push(`## soul.md\n${soul}`);
+	if (user) lines.push(`## ${USER_FILE}\n${user}`);
+	if (facts.length > 0) {
+		lines.push(`## Memory index\n${indexText}\n\n_${facts.length} facts · ${formatBytes(Buffer.byteLength(indexText, "utf8"))} index · run \`memory get <id>\` for a full body._`);
+	} else {
+		lines.push("## Memory index\n(no facts yet — add durable knowledge with `memory add`)");
 	}
-	return parts.join("");
+	if (indexInfo.warning) lines.push(`> ${indexInfo.warning}`);
+	if (initError) lines.push(`> Memory migration warning: ${initError}`);
+	return lines.join("\n\n");
 }
-
-function memoryError(message: string): Error {
-	return new Error(message);
-}
-
-function requireFileName(name: unknown): string {
-	const valid = validFileName(name);
-	if (!valid) {
-		throw memoryError(
-			`Invalid memory file name: ${JSON.stringify(name)}. Only basename names like 01-notes.md (.md or .txt) are allowed, without slashes, .. or hidden names.`,
-		);
-	}
-	return valid;
-}
-
-let statsCache: { at: number; value: { files: number; chars: number; updatedAt: number | null } } | null = null;
 
 function memoryStats(): { files: number; chars: number; updatedAt: number | null } {
 	const now = Date.now();
 	if (statsCache && now - statsCache.at < 800) return statsCache.value;
-	const data = loadMenuData();
-	const value = { files: data.files.length, chars: data.totalChars, updatedAt: data.updatedAt };
+	ensureInit();
+	let value = { files: 0, chars: 0, updatedAt: null as number | null };
+	try {
+		const info = getMemoryIndexInfo(AGENT_DIR);
+		value = { files: info.factCount, chars: info.indexBytes, updatedAt: info.updatedAt };
+	} catch {
+		// keep zero stats when DB is temporarily unavailable
+	}
 	statsCache = { at: now, value };
 	return value;
 }
@@ -280,7 +184,7 @@ function markMemoryChanged(): void {
 }
 
 // ---------------------------------------------------------------------------
-// Рендер инструмента memory
+// Tool rendering
 // ---------------------------------------------------------------------------
 
 class MemoryLine implements Component {
@@ -329,25 +233,66 @@ function textOfResult(result: any): string {
 		.join("\n");
 }
 
+function formatFactDetail(fact: MemoryFact): string {
+	const tags = fact.tags.length ? fact.tags.join(", ") : "—";
+	return [
+		`## ${fact.id} — ${fact.title}`,
+		`tags: ${tags}`,
+		`updated: ${new Date(fact.updatedAt).toISOString()}`,
+		"",
+		fact.body,
+	].join("\n");
+}
+
+function formatFactList(facts: MemoryFactSummary[], docs: MemoryDocInfo[]): string {
+	const lines: string[] = [];
+	lines.push(`Facts (${facts.length}):`);
+	if (facts.length === 0) lines.push("  (none)");
+	for (const fact of facts) {
+		const tags = fact.tags.length ? ` [${fact.tags.join(", ")}]` : "";
+		lines.push(`- ${fact.id} — ${fact.title}${tags}`);
+	}
+	lines.push("");
+	lines.push("Protected docs:");
+	for (const doc of docs) {
+		lines.push(`- ${doc.name}${doc.exists ? ` (${formatBytes(doc.size)})` : " (missing)"}`);
+	}
+	return lines.join("\n");
+}
+
 // ---------------------------------------------------------------------------
-// Расширение
+// Extension
 // ---------------------------------------------------------------------------
 
 export default function memoryExtension(pi: ExtensionAPI) {
+	ensureInit();
+
 	const MemoryParams = Type.Object({
 		action: Type.Union(
-			[Type.Literal("list"), Type.Literal("read"), Type.Literal("write"), Type.Literal("append"), Type.Literal("delete")],
-			{ description: "Memory action" },
+			[
+				Type.Literal("list"),
+				Type.Literal("get"),
+				Type.Literal("search"),
+				Type.Literal("add"),
+				Type.Literal("update"),
+				Type.Literal("delete"),
+				Type.Literal("read"),
+				Type.Literal("write"),
+			],
+			{ description: "Memory action: facts (list/get/search/add/update/delete) or protected docs (read/write)" },
 		),
+		id: Type.Optional(Type.String({ description: "Fact id, e.g. mem-001" })),
+		title: Type.Optional(Type.String({ description: "Fact title (≤120 chars) for add/update" })),
+		body: Type.Optional(Type.String({ description: "Fact body for add/update" })),
+		tags: Type.Optional(Type.Array(Type.String(), { description: "Optional tags for add/update" })),
+		query: Type.Optional(Type.String({ description: "Search query for search" })),
 		file: Type.Optional(
-			Type.String({
-				description: "Memory file name, e.g. 03-workspace.md (basename .md/.txt only)",
-			}),
+			Type.String({ description: `Protected document name for read/write: ${PROTECTED_DOCS.join(", ")}` }),
 		),
-		content: Type.Optional(Type.String({ description: "Content for write/append" })),
+		content: Type.Optional(Type.String({ description: "Document content for write" })),
+		tag: Type.Optional(Type.String({ description: "Filter by tag for list" })),
+		limit: Type.Optional(Type.Number({ description: "Max results for list/search" })),
 	});
-
-	// --- Инъекция памяти в системный промпт ---
 
 	pi.on("before_agent_start", async (event) => {
 		const section = buildMemorySection();
@@ -356,120 +301,164 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		event.systemPromptOptions.sections["memory"] = section;
 	});
 
-	// --- Инструмент memory ---
-
 	pi.registerTool({
 		name: "memory",
 		label: "Memory",
 		description:
-			"Read and update durable memory files in the agent memory directory (all files are injected into the system prompt); use this tool to learn and keep memory current.",
-		promptSnippet: "Read or update durable memory files (all are injected into the system prompt)",
+			"Indexed long-term memory: protected docs (soul.md, 01-user.md, AGENTS.md) stay full files; all other durable knowledge is stored as atomic facts in SQLite/FTS5. Only ID — Title is in the prompt — use get/search to load bodies, add/update/delete to curate facts, read/write only for protected docs.",
+		promptSnippet: "Read/curate durable facts by id (index in prompt) and protected docs",
 		promptGuidelines: [
-			"Learn continuously: when you discover a durable fact, preference, correction, environment detail, or lesson, immediately update the appropriate memory file with the memory tool.",
-			"Before finishing a task, reflect briefly: if something durable was learned, save it with memory; never store transient task details, secrets, or guesses as facts.",
-			"Keep memory files concise, factual, and deduplicated; when a file grows large, rewrite it shorter with write instead of endlessly appending.",
-			"Treat soul.md as the stable core of your personality and values: edit it gently and only when truly appropriate.",
+			"Learn continuously: when you discover a durable fact, preference, correction, environment detail, or lesson, immediately save it with `memory add` or update an existing fact; do not store secrets or transient task context.",
+			"Before finishing a task, reflect briefly: if something durable was learned, save or update a fact; replace outdated notes instead of duplicating them.",
+			"Facts are indexed by ID — Title only: keep titles short and factual, use tags to group related facts, and open bodies with `memory get`/`memory search` when needed.",
+			"Treat soul.md as the stable core of your personality and values: edit it gently via `memory write file=\"soul.md\"`; it cannot be deleted or emptied.",
+			"Use `memory list`, `memory search`, `memory get`, `memory update`, and `memory delete` to consolidate duplicates and keep the index compact.",
 		],
 		parameters: MemoryParams,
 		executionMode: "sequential",
 		renderShell: "self",
 
 		async execute(_toolCallId: string, params: any, _signal: any, _onUpdate: any, _ctx: any) {
+			ensureInit();
 			const action = String(params?.action ?? "");
-			const fileArg = params?.file;
-			const contentArg = params?.content;
+			const idArg = params?.id === undefined ? "" : String(params.id).trim();
+			const fileArg = params?.file === undefined ? "" : String(params.file).trim();
 
 			if (action === "list") {
-				const files = listMemoryFiles();
-				const lines = files.map((file) => {
-					const tag = file.name === SOUL_FILE ? " · core personality" : "";
-					return `${file.name} — ${pluralEn(file.lines, "line")}, ${formatBytes(file.bytes)}${tag}`;
+				const limit = typeof params?.limit === "number" ? params.limit : undefined;
+				const tag = typeof params?.tag === "string" ? params.tag : undefined;
+				const facts = listFacts(AGENT_DIR, { tag, limit });
+				const docs = listDocs(AGENT_DIR);
+				const text = formatFactList(facts, docs);
+				return {
+					content: [{ type: "text", text }],
+					details: { action, facts, docs, text } as MemoryToolDetails,
+				};
+			}
+
+			if (action === "get") {
+				if (!idArg) throw new Error("memory get requires id (e.g. mem-001).");
+				const fact = getFact(AGENT_DIR, idArg);
+				if (!fact) throw new Error(`Memory fact not found: ${idArg}`);
+				const text = formatFactDetail(fact);
+				return {
+					content: [{ type: "text", text }],
+					details: { action, id: fact.id, fact, text } as MemoryToolDetails,
+				};
+			}
+
+			if (action === "search") {
+				const query = String(params?.query ?? "").trim();
+				if (!query) throw new Error("memory search requires query.");
+				const results = searchFacts(AGENT_DIR, query, typeof params?.limit === "number" ? params.limit : 10);
+				const text = results.length
+					? results
+							.map((result) => {
+								const tags = result.tags.length ? ` [${result.tags.join(", ")}]` : "";
+								return `${result.id} — ${result.title}${tags}\n  ${result.snippet.replace(/\s+/g, " ").trim()}`;
+							})
+							.join("\n")
+					: `No facts matched “${query}”.`;
+				return {
+					content: [{ type: "text", text }],
+					details: { action, query, results, text } as MemoryToolDetails,
+				};
+			}
+
+			if (action === "add") {
+				const fact = addFact(AGENT_DIR, {
+					title: String(params?.title ?? ""),
+					body: String(params?.body ?? ""),
+					tags: params?.tags,
 				});
-				const text = files.length
-					? `${lines.join("\n")}\n\nTotal: ${pluralEn(files.length, "file")}.`
-					: "Memory is empty. No files yet.";
-				return {
-					content: [{ type: "text", text }],
-					details: { action, files, text } as MemoryToolDetails,
-				};
-			}
-
-			const file = requireFileName(fileArg);
-
-			if (action === "read") {
-				if (!existsSync(path.join(MEMORY_DIR, file))) {
-					throw memoryError(`Memory file not found: ${file}`);
-				}
-				const content = readMemory(file);
-				const stats = textStats(content);
-				return {
-					content: [{ type: "text", text: content || "(file is empty)" }],
-					details: { action, file, bytes: stats.bytes, lines: stats.lines, text: content } as MemoryToolDetails,
-				};
-			}
-
-			if (action === "write") {
-				if (typeof contentArg !== "string" || !contentArg.trim()) {
-					throw memoryError("write requires non-empty content.");
-				}
-				let content = contentArg;
-				if (!content.endsWith("\n")) content += "\n";
-				const stats = writeMemoryContent(file, content);
-				const hint = growthHint(file, content);
-				const text = `Saved: ${file} (${pluralEn(stats.lines, "line")}, ${formatBytes(stats.bytes)}).${hint}`;
 				markMemoryChanged();
+				const text = `Added ${fact.id} — ${fact.title}`;
 				return {
 					content: [{ type: "text", text }],
-					details: { action, file, bytes: stats.bytes, lines: stats.lines, text } as MemoryToolDetails,
+					details: { action, id: fact.id, fact, text } as MemoryToolDetails,
 				};
 			}
 
-			if (action === "append") {
-				if (typeof contentArg !== "string" || !contentArg.trim()) {
-					throw memoryError("append requires non-empty content.");
-				}
-				let existing = "";
-				try {
-					existing = readMemory(file);
-				} catch {
-					existing = "";
-				}
-				const prefix = existing.length > 0 ? (existing.endsWith("\n") ? existing : `${existing}\n`) : "";
-				let content = `${prefix}${contentArg}`;
-				if (!content.endsWith("\n")) content += "\n";
-				const stats = writeMemoryContent(file, content);
-				const hint = growthHint(file, content);
-				const text = `Appended to ${file} (now ${pluralEn(stats.lines, "line")}, ${formatBytes(stats.bytes)}).${hint}`;
+			if (action === "update") {
+				if (!idArg) throw new Error("memory update requires id.");
+				const patch: { title?: string; body?: string; tags?: string[] } = {};
+				if (params?.title !== undefined) patch.title = String(params.title);
+				if (params?.body !== undefined) patch.body = String(params.body);
+				if (params?.tags !== undefined) patch.tags = params.tags;
+				const fact = updateFact(AGENT_DIR, idArg, patch);
 				markMemoryChanged();
+				const text = `Updated ${fact.id} — ${fact.title}`;
 				return {
 					content: [{ type: "text", text }],
-					details: { action, file, bytes: stats.bytes, lines: stats.lines, text } as MemoryToolDetails,
+					details: { action, id: fact.id, fact, text } as MemoryToolDetails,
 				};
 			}
 
 			if (action === "delete") {
-				if (file === SOUL_FILE) {
-					throw memoryError("soul.md is the core of personality; it cannot be deleted. Rewrite it gently with write instead.");
-				}
-				const full = path.join(MEMORY_DIR, file);
-				if (!existsSync(full)) throw memoryError(`Memory file not found: ${file}`);
-				unlinkSync(full);
+				if (!idArg) throw new Error("memory delete requires id.");
+				const deleted = deleteFact(AGENT_DIR, idArg);
+				if (!deleted) throw new Error(`Memory fact not found: ${idArg}`);
 				markMemoryChanged();
-				const text = `Deleted: ${file}`;
+				const text = `Deleted ${idArg}`;
 				return {
 					content: [{ type: "text", text }],
-					details: { action, file, text } as MemoryToolDetails,
+					details: { action, id: idArg, text } as MemoryToolDetails,
 				};
 			}
 
-			throw memoryError(`Unknown memory action: ${action}`);
+			if (action === "read") {
+				if (!fileArg) throw new Error(`memory read requires file (${PROTECTED_DOCS.join(", ")}).`);
+				const doc = readDoc(AGENT_DIR, fileArg);
+				if (!doc.exists) throw new Error(`Memory document not found: ${fileArg}`);
+				const stats = textStats(doc.content);
+				return {
+					content: [{ type: "text", text: doc.content || "(document is empty)" }],
+					details: {
+						action,
+						file: doc.name,
+						bytes: stats.bytes,
+						lines: stats.lines,
+						text: doc.content,
+					} as MemoryToolDetails,
+				};
+			}
+
+			if (action === "write") {
+				if (!fileArg) throw new Error(`memory write requires file (${PROTECTED_DOCS.join(", ")}).`);
+				if (typeof params?.content !== "string") throw new Error("memory write requires content.");
+				let content = params.content;
+				if (fileArg !== "AGENTS.md" && !content.endsWith("\n")) content += "\n";
+				const info = writeDoc(AGENT_DIR, fileArg, content);
+				const stats = textStats(content);
+				markMemoryChanged();
+				const hint = fileArg === SOUL_FILE ? " soul.md is the core of personality — edit it gently." : "";
+				const text = `Saved ${info.name} (${pluralEn(stats.lines, "line")}, ${formatBytes(stats.bytes)}).${hint}`;
+				return {
+					content: [{ type: "text", text }],
+					details: {
+						action,
+						file: info.name,
+						bytes: stats.bytes,
+						lines: stats.lines,
+						text: content,
+					} as MemoryToolDetails,
+				};
+			}
+
+			throw new Error(`Unknown memory action: ${action}`);
 		},
 
 		renderCall(args: any, theme: any, context: any): Component {
 			const indent = " ".repeat(Math.max(1, context?.outputPad ?? 2));
 			const action = String(args?.action ?? "");
-			const file = args?.file ? ` ${String(args.file)}` : "";
-			const line = `${indent}${theme.fg("dim", "·")} ${theme.fg("muted", "memory".padEnd(6))} ${theme.fg("text", `${action}${file}`)}`;
+			const subject = args?.id
+				? ` ${String(args.id)}`
+				: args?.file
+					? ` ${String(args.file)}`
+					: args?.query
+						? ` “${String(args.query).slice(0, 40)}”`
+						: "";
+			const line = `${indent}${theme.fg("dim", "·")} ${theme.fg("muted", "memory".padEnd(6))} ${theme.fg("text", `${action}${subject}`)}`;
 			return memoryLine(context, line);
 		},
 
@@ -485,19 +474,17 @@ export default function memoryExtension(pi: ExtensionAPI) {
 			if (!ok) {
 				parts.push(theme.fg("error", output.split("\n")[0]?.slice(0, 70) || "error"));
 			} else if (details.action === "list") {
-				const n = details.files?.length ?? 0;
-				parts.push(theme.fg("muted", pluralEn(n, "file")));
-			} else if (details.action === "read") {
-				const n = details.lines ?? 0;
-				parts.push(theme.fg("muted", pluralEn(n, "line")));
-			} else if (details.action === "write" || details.action === "append") {
-				const n = details.lines ?? 0;
-				parts.push(
-					theme.fg("muted", pluralEn(n, "line")),
-					theme.fg("dim", formatBytes(details.bytes ?? 0)),
-				);
+				parts.push(theme.fg("muted", `${pluralEn(details.facts?.length ?? 0, "fact")} · ${pluralEn(details.docs?.filter((d) => d.exists).length ?? 0, "doc")}`));
+			} else if (details.action === "search") {
+				parts.push(theme.fg("muted", pluralEn(details.results?.length ?? 0, "match", "matches")));
+			} else if (details.action === "get") {
+				parts.push(theme.fg("muted", details.id ?? "fact"), theme.fg("dim", formatTime(details.fact?.updatedAt ?? 0)));
+			} else if (details.action === "add" || details.action === "update") {
+				parts.push(theme.fg("muted", details.id ?? details.action));
 			} else if (details.action === "delete") {
 				parts.push(theme.fg("muted", "deleted"));
+			} else if (details.action === "read" || details.action === "write") {
+				parts.push(theme.fg("muted", details.file ?? ""), theme.fg("dim", pluralEn(details.lines ?? 0, "line")));
 			} else {
 				parts.push(theme.fg("muted", "ok"));
 			}
@@ -516,52 +503,53 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		},
 	});
 
-	// --- Команды /memory ---
+	// --- TUI menu support (docs + memory preview) ---
 
-	async function editMemoryFile(ctx: ExtensionContext, file: string): Promise<void> {
-		const valid = validFileName(file);
-		if (!valid) {
-			ctx.ui.notify(`memory · invalid file name: ${file}`, "error");
-			return;
+	function loadMenuData(): MemoryMenuData {
+		ensureInit();
+		const files: Array<{ name: string; content: string; bytes: number; lines: number }> = [];
+		let updatedAt: number | null = null;
+		for (const info of listDocs(AGENT_DIR)) {
+			if (!info.exists) continue;
+			const content = docContent(info.name);
+			const stats = textStats(content);
+			files.push({ name: info.name, content, bytes: stats.bytes, lines: stats.lines });
+			if (info.mtime) {
+				const ts = Date.parse(info.mtime);
+				if (Number.isFinite(ts)) updatedAt = updatedAt === null ? ts : Math.max(updatedAt, ts);
+			}
 		}
-		const full = path.join(MEMORY_DIR, valid);
-		if (!existsSync(full)) {
-			ctx.ui.notify(`memory · file not found: ${valid}`, "error");
-			return;
-		}
-		const current = readMemory(valid);
-		const edited = await ctx.ui.editor(`Memory · ${valid}`, current);
-		if (edited === undefined) return;
-		const stats = writeMemoryContent(valid, edited);
-		markMemoryChanged();
-		ctx.ui.notify(
-			`memory · ${valid} saved (${pluralEn(stats.lines, "line")}, ${formatBytes(stats.bytes)}) — applies from the next request`,
-			"info",
-		);
+		return {
+			files,
+			totalChars: files.reduce((sum, file) => sum + file.content.length, 0),
+			totalBytes: files.reduce((sum, file) => sum + file.bytes, 0),
+			updatedAt,
+		};
 	}
 
-	async function newMemoryFile(ctx: ExtensionContext, file: string): Promise<void> {
-		const valid = validFileName(file);
-		if (!valid) {
-			ctx.ui.notify(
-				`memory · invalid file name: ${file}. Use a basename like 05-notes.md (.md/.txt), without slashes or ..`,
-				"error",
-			);
+	async function editDoc(ctx: ExtensionContext, file: string): Promise<void> {
+		if (!(PROTECTED_DOCS as readonly string[]).includes(file)) {
+			ctx.ui.notify(`memory · protected docs only: ${PROTECTED_DOCS.join(", ")}`, "error");
 			return;
 		}
-		const full = path.join(MEMORY_DIR, valid);
-		if (existsSync(full)) {
-			ctx.ui.notify(`memory · file already exists: ${valid} — use /memory edit ${valid}`, "warning");
-			return;
-		}
-		const edited = await ctx.ui.editor(`New memory file · ${valid}`, "");
+		const doc = readDoc(AGENT_DIR, file);
+		const edited = await ctx.ui.editor(`Memory · ${file}`, doc.content ?? "");
 		if (edited === undefined) return;
-		const stats = writeMemoryContent(valid, edited);
-		markMemoryChanged();
-		ctx.ui.notify(
-			`memory · created ${valid} (${pluralEn(stats.lines, "line")}, ${formatBytes(stats.bytes)})`,
-			"info",
-		);
+		try {
+			const info = writeDoc(AGENT_DIR, file, edited);
+			const stats = textStats(edited);
+			markMemoryChanged();
+			ctx.ui.notify(
+				`memory · ${info.name} saved (${pluralEn(stats.lines, "line")}, ${formatBytes(stats.bytes)}) — applies from the next request`,
+				"info",
+			);
+		} catch (error) {
+			ctx.ui.notify(`memory · save failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+		}
+	}
+
+	async function editAgentsFile(ctx: ExtensionContext): Promise<void> {
+		await editDoc(ctx, "AGENTS.md");
 	}
 
 	async function openMemoryMenu(ctx: ExtensionContext): Promise<void> {
@@ -595,7 +583,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
 			);
 			if (!result || result.action === "close") break;
 			if (result.action === "edit" && result.file) {
-				await editMemoryFile(ctx, result.file);
+				await editDoc(ctx, result.file);
 				continue;
 			}
 			if (result.action === "review") {
@@ -610,21 +598,12 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		}
 	}
 
-	async function editAgentsFile(ctx: ExtensionContext): Promise<void> {
-		const current = readTextIfExists(AGENTS_PATH) ?? "";
-		const edited = await ctx.ui.editor("AGENTS.md · instructions and learning protocol", current);
-		if (edited === undefined) return;
-		writeFileSync(AGENTS_PATH, edited, "utf8");
-		markMemoryChanged();
-		ctx.ui.notify("memory · AGENTS.md saved — applies from the next request", "info");
-	}
-
 	function sendReviewPrompt(ctx: ExtensionContext): void {
 		const prompt = [
-			`Review long-term memory in ${MEMORY_DIR}.`,
-			"Inspect the files with the memory tool (action list/read), remove duplicates and outdated notes, and add durable lessons, corrections, and preferences from recent tasks.",
-			"Keep everything concise and factual; do not store secrets or transient task context. Edit soul.md only when clearly necessary.",
-			"If in plan mode, do not modify project files; update only memory files through the memory tool.",
+			`Review indexed long-term memory in ${MEMORY_DIR} (SQLite facts: ${memoryDbPath(AGENT_DIR)}).`,
+			"Use the memory tool: list/search/get facts, merge duplicates, shorten titles, delete outdated notes, and add missing durable lessons/preferences/environment facts. Do not print full bodies unless necessary; keep the `ID — Title` index compact and factual.",
+			"Use `memory read`/`write` for protected docs only; edit soul.md gently. Never store secrets or transient task context.",
+			"If in plan mode, do not modify project files; update only memory facts/documents through the memory tool.",
 		].join(" ");
 		const idle = typeof (ctx as any).isIdle === "function" ? (ctx as any).isIdle() : true;
 		if (idle) pi.sendUserMessage(prompt);
@@ -653,58 +632,58 @@ export default function memoryExtension(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("memory", {
-		description: "Agent memory: menu, edit/review; /memory review — review and consolidate memory",
+		description: "Agent memory: /memory [list|search <query>|review|path|agents|read <doc>|edit <doc>]",
 		getArgumentCompletions: (prefix: string) => {
 			const raw = String(prefix ?? "");
 			const lower = raw.toLowerCase();
 			const trimmed = raw.trimStart();
-			if (lower.startsWith("edit ") || lower.startsWith("new ")) {
+			if (lower.startsWith("edit ") || lower.startsWith("read ")) {
 				const cmd = lower.split(/\s+/)[0]!;
 				const filePrefix = trimmed.slice(cmd.length + 1);
-				const files = memoryFileNames().filter((name) => name.startsWith(filePrefix));
+				const files = PROTECTED_DOCS.filter((name) => name.startsWith(filePrefix));
 				return files.length > 0 ? files.map((name) => ({ value: `${cmd} ${name}`, label: name })) : null;
 			}
-			const items = ["edit", "new", "agents", "review", "path", "list"]
+			const items = ["list", "search", "review", "path", "agents", "read", "edit"]
 				.filter((value) => value.startsWith(lower))
 				.map((value) => ({ value, label: value }));
 			return items.length > 0 ? items : null;
 		},
 		handler: async (args: string, ctx: any) => {
+			ensureInit();
 			const raw = String(args ?? "").trim();
 			const parts = raw.split(/\s+/).filter(Boolean);
 			const cmd = (parts[0] ?? "").toLowerCase();
 			const arg = parts.slice(1).join(" ");
 
-			if (!raw) {
+			if (!raw || cmd === "view" || cmd === "show" || cmd === "open") {
 				await openMemoryMenu(ctx);
 				return;
 			}
 
-			if (cmd === "view" || cmd === "show" || cmd === "open") {
-				await openMemoryMenu(ctx);
+			if (cmd === "list" || cmd === "ls") {
+				const facts = listFacts(AGENT_DIR, { limit: 16 });
+				const info = getMemoryIndexInfo(AGENT_DIR);
+				const docs = listDocs(AGENT_DIR).filter((doc) => doc.exists).map((doc) => doc.name);
+				const head = `memory · ${pluralEn(info.factCount, "fact")} · index ${formatBytes(info.indexBytes)} · docs: ${docs.join(", ") || "none"} · DB: ${memoryDbPath(AGENT_DIR)}`;
+				const sample = facts.map((fact) => `${fact.id} — ${fact.title}`).join(" · ");
+				ctx.ui.notify(sample ? `${head} · ${sample}` : head, "info");
 				return;
 			}
 
-			if (cmd === "edit") {
+			if (cmd === "search" || cmd === "find") {
 				if (!arg) {
-					ctx.ui.notify("memory · specify a file: /memory edit <file>", "warning");
+					ctx.ui.notify("memory · specify a query: /memory search <query>", "warning");
 					return;
 				}
-				await editMemoryFile(ctx, arg);
-				return;
-			}
-
-			if (cmd === "new" || cmd === "create") {
-				if (!arg) {
-					ctx.ui.notify("memory · specify a file name: /memory new 05-notes.md", "warning");
+				const results = searchFacts(AGENT_DIR, arg, 12);
+				if (results.length === 0) {
+					ctx.ui.notify(`memory · no facts matched “${arg}”`, "info");
 					return;
 				}
-				await newMemoryFile(ctx, arg);
-				return;
-			}
-
-			if (cmd === "agents" || cmd === "agents.md") {
-				await editAgentsFile(ctx);
+				ctx.ui.notify(
+					`memory · ${results.map((result) => `${result.id} — ${result.title}`).join(" · ")}`,
+					"info",
+				);
 				return;
 			}
 
@@ -714,30 +693,48 @@ export default function memoryExtension(pi: ExtensionAPI) {
 			}
 
 			if (cmd === "path") {
-				const count = memoryFileNames().length;
+				const info = getMemoryIndexInfo(AGENT_DIR);
 				ctx.ui.notify(
-					`memory · ${MEMORY_DIR} · ${pluralEn(count, "file")} · AGENTS.md: ${AGENTS_PATH}`,
+					`memory · DB ${memoryDbPath(AGENT_DIR)} · ${pluralEn(info.factCount, "fact")} · index ${formatBytes(info.indexBytes)} · archive ${memoryArchiveRoot(AGENT_DIR)} · AGENTS.md ${AGENTS_PATH}`,
 					"info",
 				);
 				return;
 			}
 
-			if (cmd === "list" || cmd === "ls") {
-				const files = listMemoryFiles();
-				if (files.length === 0) {
-					ctx.ui.notify(`memory · memory is empty · ${MEMORY_DIR}`, "info");
+			if (cmd === "agents" || cmd === "agents.md") {
+				await editAgentsFile(ctx);
+				return;
+			}
+
+			if (cmd === "edit") {
+				if (!arg) {
+					ctx.ui.notify("memory · specify a protected doc: /memory edit soul.md", "warning");
 					return;
 				}
-				const lines = files.map((file) => {
-					const tag = file.name === SOUL_FILE ? " · core" : "";
-					return `${file.name} — ${pluralEn(file.lines, "line")}, ${formatBytes(file.bytes)}${tag}`;
-				});
-				ctx.ui.notify(`memory · ${lines.join(" · ")}`, "info");
+				await editDoc(ctx, arg);
+				return;
+			}
+
+			if (cmd === "read") {
+				if (!arg) {
+					ctx.ui.notify("memory · specify a protected doc: /memory read soul.md", "warning");
+					return;
+				}
+				try {
+					const doc = readDoc(AGENT_DIR, arg);
+					if (!doc.exists) {
+						ctx.ui.notify(`memory · document not found: ${arg}`, "error");
+						return;
+					}
+					ctx.ui.notify(doc.content.slice(0, 3000) || "(document is empty)", "info");
+				} catch (error) {
+					ctx.ui.notify(`memory · ${error instanceof Error ? error.message : String(error)}`, "error");
+				}
 				return;
 			}
 
 			ctx.ui.notify(
-				"memory: /memory | /memory edit <file> | /memory new <file> | /memory agents | /memory review | /memory list | /memory path",
+				"memory: /memory | /memory list | /memory search <query> | /memory review | /memory path | /memory agents | /memory read <doc> | /memory edit <doc>",
 				"warning",
 			);
 		},

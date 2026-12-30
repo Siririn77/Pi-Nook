@@ -249,6 +249,39 @@ export interface MemoryFileInfo {
   mtime: string;
   core: boolean;
   kind: "memory" | "agents";
+  protected: boolean;
+  exists: boolean;
+}
+
+export interface MemoryFactSummary {
+  id: string;
+  title: string;
+  tags: string[];
+  updatedAt: number;
+  bodyChars: number;
+}
+
+export interface MemoryFact extends MemoryFactSummary {
+  body: string;
+  createdAt: number;
+}
+
+export interface MemorySearchResult {
+  id: string;
+  title: string;
+  tags: string[];
+  updatedAt: number;
+  snippet: string;
+}
+
+export interface MemoryIndexInfo {
+  factCount: number;
+  indexBytes: number;
+  indexText: string;
+  warning: string | null;
+  updatedAt: number | null;
+  docs: MemoryFileInfo[];
+  archiveDir: string | null;
 }
 
 export interface Prefs {
@@ -520,8 +553,17 @@ declare global {
       };
       memory: {
         list: () => Promise<MemoryFileInfo[]>;
-        read: (name: string) => Promise<{ name: string; content: string; core: boolean; kind: "memory" | "agents" }>;
+        read: (name: string) => Promise<{ name: string; content: string; core: boolean; kind: "memory" | "agents"; exists: boolean }>;
         write: (name: string, content: string) => Promise<MemoryFileInfo>;
+        index: () => Promise<MemoryIndexInfo>;
+        facts: {
+          list: (options?: { tag?: string; limit?: number }) => Promise<MemoryFactSummary[]>;
+          get: (id: string) => Promise<MemoryFact | null>;
+          search: (query: string, limit?: number) => Promise<MemorySearchResult[]>;
+          add: (payload: { title: string; body: string; tags?: string[] | string }) => Promise<MemoryFact>;
+          update: (id: string, patch: { title?: string; body?: string; tags?: string[] | string }) => Promise<MemoryFact>;
+          delete: (id: string) => Promise<boolean>;
+        };
       };
       migration: {
         info: () => Promise<MigrationInfo>;
