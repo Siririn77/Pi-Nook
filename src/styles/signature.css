@@ -3095,3 +3095,99 @@ kbd,
     display: none;
   }
 }
+
+/* ============================================================
+   Terminal · full-bleed bottom dock
+   ============================================================ */
+
+.topbar-quiet.topbar-terminal.is-active {
+  color: var(--text);
+  border-color: transparent;
+  background: var(--soft-tint);
+}
+
+.topbar-quiet.topbar-terminal.is-active:hover {
+  border-color: var(--hairline);
+}
+
+.topbar-quiet.topbar-terminal.is-active svg {
+  color: var(--accent-strong);
+  opacity: 1;
+}
+
+.terminal-panel {
+  background:
+    linear-gradient(180deg, rgba(6, 17, 35, 0.98), var(--stage-deep));
+  box-shadow:
+    inset 0 1px 0 rgba(234, 242, 255, 0.04),
+    0 -18px 48px rgba(0, 0, 0, 0.22);
+}
+
+.terminal-header {
+  background:
+    linear-gradient(180deg, rgba(16, 31, 61, 0.82), rgba(10, 23, 48, 0.9));
+  box-shadow: inset 0 1px 0 rgba(234, 242, 255, 0.04);
+}
+
+.terminal-resize-handle:hover::after,
+.terminal-panel.is-resizing .terminal-resize-handle::after {
+  background: linear-gradient(90deg, transparent 2%, var(--cobalt) 22%, var(--lavender) 78%, transparent 98%);
+}
+
+.terminal-panel.is-resizing .terminal-resize-handle::after {
+  height: 2px;
+  top: calc(50% - 0.5px);
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(143, 180, 255, 0.18);
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(143, 180, 255, 0.32);
+}
+
+.terminal-xterm .xterm-screen {
+  text-rendering: optimizeLegibility;
+}
+
+html[data-reduced-motion="true"] .terminal-resize-handle::after {
+  transition: none;
+}
+
+@media (max-width: 720px) {
+  .terminal-title {
+    display: none;
+  }
+}
+
+.terminal-tab.is-active {
+  box-shadow: inset 0 1px 0 rgba(234, 242, 255, 0.05);
+}
+
+.terminal-tab.is-active .terminal-tab-label {
+  color: var(--accent-strong);
+}
+
+.terminal-new-btn {
+  border: 1px dashed var(--hairline);
+}
+
+.terminal-new-btn:hover:not(:disabled) {
+  border-color: var(--hairline-strong);
+}
+
+.terminal-new-btn svg {
+  color: var(--cobalt);
+  opacity: 0.85;
+}
+
+.terminal-new-btn:hover:not(:disabled) svg {
+  opacity: 1;
+}
+
+@media (max-width: 1080px) {
+  .terminal-cwd {
+    display: none;
+  }
+}

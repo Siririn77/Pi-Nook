@@ -25,6 +25,7 @@ import {
   IconSparkles,
   IconExternalLink,
   IconSitemap,
+  IconTerminal2,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
@@ -422,6 +423,7 @@ const SHORTCUTS = [
   ["F4", "Open plan"],
   ["F5", "Reload Pi Nook"],
   ["F6", "Open Swarm Mission Control"],
+  ["Ctrl/Cmd + `", "Toggle terminal"],
   ["Ctrl/Cmd + Shift + R", "Reload Pi Nook"],
   ["Ctrl/Cmd + ,", "Settings"],
   ["Enter", "Send message"],
@@ -520,6 +522,7 @@ function CommandPalette() {
       { id: "memory", label: "Open memory editor", hint: "Ctrl+3", icon: <IconBrain size={16} />, run: () => app.setModal({ kind: "memory" }) },
       { id: "context", label: "Open context", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setModal({ kind: "context" }) },
       { id: "git", label: "Open git repository", hint: "Ctrl+5", icon: <IconGitBranch size={16} />, run: () => app.setModal({ kind: "git" }) },
+      { id: "terminal", label: app.terminalOpen ? "Hide terminal" : "Open terminal", hint: "Ctrl+`", icon: <IconTerminal2 size={16} />, run: () => app.toggleTerminal() },
       { id: "swarm", label: "Open Swarm Mission Control", hint: "F6", icon: <IconSitemap size={16} />, run: () => app.setModal({ kind: "swarm" }) },
       {
         id: "swarm-mode",

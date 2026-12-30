@@ -381,6 +381,26 @@ export interface RpcRecord {
   [key: string]: any;
 }
 
+export interface TerminalSessionInfo {
+  id: string;
+  cwd: string;
+  shell: string;
+  pid: number;
+  cols: number;
+  rows: number;
+}
+
+export interface TerminalDataEvent {
+  id: string;
+  data: string;
+}
+
+export interface TerminalExitEvent {
+  id: string;
+  exitCode: number;
+  signal?: number;
+}
+
 declare global {
   interface Window {
     piDesktop: {
@@ -420,6 +440,14 @@ declare global {
         steer: (payload: { agentId: string; message: string }) => Promise<boolean>;
         onState: (callback: (groups: SwarmGroupState[]) => void) => void;
         onRecord: (callback: (record: SwarmRecord) => void) => void;
+      };
+      terminal: {
+        create: (options: { cwd?: string; cols?: number; rows?: number }) => Promise<TerminalSessionInfo>;
+        write: (id: string, data: string) => Promise<boolean>;
+        resize: (id: string, cols: number, rows: number) => Promise<boolean>;
+        kill: (id: string) => Promise<boolean>;
+        onData: (callback: (event: TerminalDataEvent) => void) => () => void;
+        onExit: (callback: (event: TerminalExitEvent) => void) => () => void;
       };
       git: {
         info: (cwd: string) => Promise<GitInfo>;

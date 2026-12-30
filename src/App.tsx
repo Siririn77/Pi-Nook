@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { IconRefresh, IconAlertTriangle } from "@tabler/icons-react";
 import { useApp } from "./state/store";
 import { TitleBar } from "./components/TitleBar";
@@ -9,6 +9,8 @@ import { Composer } from "./components/Composer";
 import { ModalHost } from "./components/ModalHost";
 import { ExtensionDialogHost } from "./components/ExtensionDialogHost";
 import { Toasts } from "./components/Toasts";
+
+const TerminalPanel = React.lazy(() => import("./components/TerminalPanel"));
 
 const PANEL_KEYS = ["plan", "todo", "memory", "context", "git"] as const;
 
@@ -21,6 +23,12 @@ export default function App() {
   const activeCwd = useApp((s) => s.cwd);
   const appReady = useApp((s) => s.appReady);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
+  const terminalOpen = useApp((s) => s.terminalOpen);
+  const [terminalEverOpened, setTerminalEverOpened] = useState(false);
+
+  useEffect(() => {
+    if (terminalOpen) setTerminalEverOpened(true);
+  }, [terminalOpen]);
 
   useEffect(() => {
     void booted();
@@ -93,6 +101,12 @@ export default function App() {
       }
 
       const key = event.key.toLowerCase();
+      if (event.code === "Backquote" && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        if (event.repeat || state.modal || state.dialogs.length > 0) return;
+        state.toggleTerminal();
+        return;
+      }
       if (key === "r" && event.shiftKey) {
         event.preventDefault();
         if (!event.repeat) void state.reloadApp();
@@ -144,6 +158,11 @@ export default function App() {
           )}
           <MessageList />
           <Composer />
+          {terminalEverOpened && (
+            <Suspense fallback={null}>
+              <TerminalPanel />
+            </Suspense>
+          )}
         </main>
       </div>
       <ModalHost />

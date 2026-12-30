@@ -9,6 +9,7 @@ import {
   IconGitBranch,
   IconChevronDown,
   IconSitemap,
+  IconTerminal2,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, homeShorten } from "../lib/format";
@@ -27,6 +28,8 @@ export function TopBar() {
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const appInfo = useApp((s) => s.appInfo);
   const gitInfo = useApp((s) => s.gitInfo);
+  const terminalOpen = useApp((s) => s.terminalOpen);
+  const toggleTerminal = useApp((s) => s.toggleTerminal);
   const swarmGroups = useApp((s) => s.swarmGroups);
   const swampRunningGroups = swarmGroups.filter((group) => group.status === "running");
   const swarmActiveAgents = swampRunningGroups.reduce(
@@ -94,6 +97,15 @@ export function TopBar() {
           <IconGitBranch size={14} />
           <span className="topbar-git-label">{gitBranch}</span>
           {gitDirty && <span className="topbar-git-count">{gitInfo?.changedCount}</span>}
+        </button>
+        <button
+          className={`topbar-quiet topbar-terminal ${terminalOpen ? "is-active" : ""}`}
+          onClick={() => toggleTerminal()}
+          title={`${terminalOpen ? "Hide" : "Open"} terminal (Ctrl+\`)`}
+          aria-pressed={terminalOpen}
+        >
+          <IconTerminal2 size={14} />
+          <span>Terminal</span>
         </button>
         <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
           <ContextRing />

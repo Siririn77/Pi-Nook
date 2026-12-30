@@ -40,6 +40,24 @@ export interface AppSettings {
 
 const EMPTY_PLAN: PlanState = { active: false, plan: "", title: "", updatedAt: null };
 const SETTINGS_KEY = "pi-nook-settings-v1";
+const TERMINAL_HEIGHT_KEY = "pi-nook-terminal-height-v1";
+const DEFAULT_TERMINAL_HEIGHT = 280;
+const MIN_TERMINAL_HEIGHT = 160;
+const MAX_TERMINAL_HEIGHT = 1200;
+
+function clampTerminalHeight(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_TERMINAL_HEIGHT;
+  return Math.min(MAX_TERMINAL_HEIGHT, Math.max(MIN_TERMINAL_HEIGHT, Math.round(value)));
+}
+
+function loadTerminalHeight(): number {
+  try {
+    const raw = Number(localStorage.getItem(TERMINAL_HEIGHT_KEY));
+    return Number.isFinite(raw) && raw > 0 ? clampTerminalHeight(raw) : DEFAULT_TERMINAL_HEIGHT;
+  } catch {
+    return DEFAULT_TERMINAL_HEIGHT;
+  }
+}
 
 function loadLocalSettings(): AppSettings {
   try {
@@ -204,6 +222,8 @@ export interface AppState {
   composerPatch: { text: string; seq: number } | null;
   queueMode: "steer" | "followUp";
   composerBusySending: boolean;
+  terminalOpen: boolean;
+  terminalHeight: number;
 
   boot: () => Promise<void>;
   refreshSessions: () => Promise<void>;
@@ -241,6 +261,9 @@ export interface AppState {
   importPiSessions: () => Promise<MigrationResult | null>;
   setSidebarOpen: (open: boolean) => void;
   setSidebarSearch: (value: string) => void;
+  setTerminalOpen: (open: boolean) => void;
+  toggleTerminal: () => void;
+  setTerminalHeight: (height: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   setComposerPatch: (text: string) => void;
   handleRpcRecord: (record: RpcRecord) => void;
@@ -309,6 +332,8 @@ export const useApp = create<AppState>((set, get) => ({
   composerPatch: null,
   queueMode: "steer",
   composerBusySending: false,
+  terminalOpen: false,
+  terminalHeight: loadTerminalHeight(),
 
   boot: async () => {
     if (get().booted) return;
@@ -981,6 +1006,17 @@ export const useApp = create<AppState>((set, get) => ({
 
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
   setSidebarSearch: (value) => set({ sidebarSearch: value }),
+  setTerminalOpen: (open) => set({ terminalOpen: Boolean(open) }),
+  toggleTerminal: () => set((state) => ({ terminalOpen: !state.terminalOpen })),
+  setTerminalHeight: (height) => {
+    const next = clampTerminalHeight(height);
+    try {
+      localStorage.setItem(TERMINAL_HEIGHT_KEY, String(next));
+    } catch {
+      // ignore storage failures
+    }
+    set({ terminalHeight: next });
+  },
 
   updateSettings: (patch) => {
     const next = { ...get().settings, ...patch };

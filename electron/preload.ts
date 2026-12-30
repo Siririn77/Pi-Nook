@@ -50,6 +50,22 @@ const api = {
       ipcRenderer.on("swarm:record", (_event, record) => callback(record));
     },
   },
+  terminal: {
+    create: (options: { cwd?: string; cols?: number; rows?: number }) => ipcRenderer.invoke("terminal:create", options),
+    write: (id: string, data: string) => ipcRenderer.invoke("terminal:write", { id, data }),
+    resize: (id: string, cols: number, rows: number) => ipcRenderer.invoke("terminal:resize", { id, cols, rows }),
+    kill: (id: string) => ipcRenderer.invoke("terminal:kill", id),
+    onData: (callback: (event: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("terminal:data", listener);
+      return () => ipcRenderer.removeListener("terminal:data", listener);
+    },
+    onExit: (callback: (event: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("terminal:exit", listener);
+      return () => ipcRenderer.removeListener("terminal:exit", listener);
+    },
+  },
   git: {
     info: (cwd: string) => ipcRenderer.invoke("git:info", cwd),
     quick: (cwd: string) => ipcRenderer.invoke("git:quick", cwd),

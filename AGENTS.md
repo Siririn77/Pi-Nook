@@ -14,6 +14,7 @@ npm run build       # prebuild: vendor:pi → vite build (renderer) + esbuild (e
 npm run dev         # vite dev server + Electron (сам запускает vendor:pi), --no-sandbox
 npm run typecheck   # tsc --noEmit
 npm run smoke:rpc   # smoke-тест embedded RPC (Electron как Node); PI_NOOK_SMOKE_CLEAN=1 — без ~/.pi конфига
+npm run smoke:terminal # E2E терминала (после build): full-width, ввод/вывод, resize, мультивкладки, workspace, cleanup
 npm run perf:smoke  # perf-регрессия (после build): idle CPU, стрим, typing/scroll, autoscroll, console на изолированном mock-провайдере
 npm start           # запуск собранного приложения (electron . --no-sandbox)
 npm run dist        # build → electron-builder AppImage в release/
@@ -37,15 +38,16 @@ electron/           main process (esbuild → dist-electron/main.mjs ESM, preloa
   migration.ts      bootstrap отдельного agent dir Pi Nook + импорт сессий из Pi (~/.pi/agent)
   git.ts            read-only git-инспектор: статус/ветка/файлы/диффы/коммиты/remotes (execFile, timeout, path-guard)
   swarm.ts          SwarmRuntime: loopback HTTP bridge, DAG-субагенты, worktree-изоляция, роли, бюджеты
+  terminal.ts       TerminalManager: PTY-сессии Bash (@lydell/node-pty), до 8 параллельных, валидация cwd/cols/rows, очистка env, killAll
   pi-binary.ts      resolveAgentDir / resolveSessionRoot / resolvePiBinary
 src/                renderer (React)
   state/store.ts    zustand-стор: RPC-редьюсер, действия, восстановление plan/todo из branch
-  components/       TitleBar, Sidebar, TopBar, chat/, Composer, Panels (модалки Plan/Todo/Memory/Context), GitPanel (модалка Git), SwarmPanel (Mission Control), ModalHost, ExtensionDialogHost…
+  components/       TitleBar, Sidebar, TopBar, chat/, Composer, Panels (модалки Plan/Todo/Memory/Context), GitPanel (модалка Git), SwarmPanel (Mission Control), TerminalPanel/TerminalSession (нижний док с вкладками), ModalHost, ExtensionDialogHost…
   lib/messages.ts   нормализация сообщений Pi → UIMessage
   lib/context.ts    оценка токенов контекста (chars/4) для fallback-метра после компактификации
   styles/           tokens.css (Nocturne), base.css, app.css, signature.css (scene, glass, cubes, polish overrides)
 agent/extensions/   встроенные plan.ts, todo.ts, memory.ts, init.ts, project-context.ts, swarm.ts + ui/*, init/* (также работают в Pi TUI)
-scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, perf-smoke.mjs, install-linux.sh
+scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, terminal-smoke.mjs, perf-smoke.mjs, install-linux.sh
 ```
 
 ### Embedded Pi
@@ -67,6 +69,7 @@ scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, p
 - Сессии IPC: `sessions:list`, `sessions:busy`, `sessions:branch-state` (локальный разбор plan/todo/swarm-mode из JSONL активной сессии), `sessions:delete`, `sessions:changed`, `sessions:busy-changed`.
 - Swarm IPC: `swarm:list`, `swarm:cancel` (`{groupId?, agentId?}`), `swarm:steer` (`{agentId, message}`), события `swarm:state` и `swarm:record`. Loopback-мост runtime (`127.0.0.1:0` + bearer token) передаётся RPC-сессиям через env `PI_NOOK_SWARM_URL` / `PI_NOOK_SWARM_TOKEN`; в preload — `window.piDesktop.swarm.*`.
 - Git IPC (только чтение, `electron/git.ts`): `git:info` (ветка/HEAD/upstream/ahead/behind, staged/unstaged/untracked/conflicted файлы с +/- numstat, коммиты, remotes, branches, tags, stashes), `git:diff` (unified diff файла: staged/worktree/untracked + rename origPath), `git:commit` (patch коммита). Аргументы валидируются (путь не выходит за repo root, hash — hex), `GIT_TERMINAL_PROMPT=0`, timeout 10s; в preload — `window.piDesktop.git.*`.
+- Terminal IPC: `terminal:create` (`{cwd, cols, rows}` → `TerminalSessionInfo`), `terminal:write` (`{id, data}`), `terminal:resize` (`{id, cols, rows}`), `terminal:kill` (`id`), события `terminal:data` (`{id, data}`) и `terminal:exit` (`{id, exitCode, signal?}`); в preload — `window.piDesktop.terminal.*` (onData/onExit возвращают отписку). `electron/terminal.ts` динамически грузит `@lydell/node-pty` через `createRequire` (dev — корень проекта, packaged — `resources/terminal/index.cjs`); shell `/bin/bash -l` fallback `$SHELL`/`/bin/sh`, `TERM=xterm-256color`, `COLORTERM=truecolor`, удаляются internal env (`ELECTRON_RUN_AS_NODE`, `PI_NOOK_SWARM_*`, `PI_NOOK_EMBEDDED`), лимит 8 PTY, при закрытии окна/before-quit — `killAll()`. Native-пакет копируется в `resources/terminal/node_modules/@lydell` через `extraResources` в `electron-builder.yml`.
 
 ### Пути и конфиг
 
@@ -89,6 +92,7 @@ scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, p
 - Swarm runtime: `SwarmRuntime` (`electron/swarm.ts`) запускает дочерние Pi RPC-процессы с `--session-dir <agentDir>/sessions/swarm`, ролями researcher/reviewer (readonly: read/grep/find/ls), tester (read+bash, worktree), coder (read/bash/edit/write, worktree); изоляция `readonly`/`worktree`/`shared` (git worktree `--detach`, автоочистка), DAG `dependsOn`, concurrency ≤8, depth limit, timeout, token/cost бюджеты, каскадная отмена; nested spawn отключён. Вне Pi Nook (TUI без env моста) расширение не регистрирует `subagent`/`swarm`.
 - Скорость UI (Part A): `LogoMark` — HTML/CSS-кубики с общим 25fps JS-тикером, `Spinner.tsx` CSS-border, без SVG/filter-анимаций; `store.ts` коалесцит стриминговые дельты (`STREAM_FLUSH_MS = 50`), `React.memo` + `same*Props` в Markdown/ThinkingBlock/ToolCard/MessageItem, LRU highlight.js и без `highlightAuto` на streaming; `.message-row` с `content-visibility:auto` + `contain-intrinsic-size`, `ResizeObserver` на `.thread` и `scrollTo({behavior:"instant"})` держат follow-mode; `sessions:changed` троттлится 600мс и дедуплицируется в `refreshSessions`; фоновый Git обновляется через лёгкий `getGitQuick`/IPC `git:quick` (`refreshGitQuick` мержит поля, ранний return при отсутствии изменений; debounce 1500мс); `scripts/perf-smoke.mjs` + `npm run perf:smoke` — изолированный perf-харнесс (idle CPU, streaming frames, long tasks, autoscroll, typing, scroll, console).
 - Fork возвращает `{text}` и создаёт ленивую сессию без файла (файл появляется после первого сообщения); clone создаёт файл сразу.
+- Встроенный терминал Bash: нижний док `.terminal-panel` — прямой child `.main-pane` после `<Composer />`, `width: 100%`, без `max-width`/боковых отступов (от края сайдбара до края окна, без сайдбара — от левого края); высота `clamp(160px, terminalHeight, 70vh)`, drag за `.terminal-resize-handle`, double-click = 280px, высота в localStorage `pi-nook-terminal-height-v1`. `TerminalPanel.tsx` держит вкладки (`Terminal N`, `+`, close, максимум 8) и активную вкладку; `TerminalSession.tsx` — отдельный xterm.js+FitAddon+WebLinksAddon и собственный PTY на вкладку, буферизация ранних onData/onExit по id, fit только когда вкладка активна и док видим, Clear/Restart/focus через ref. Закрытие вкладки убивает только её PTY; закрытие последней скрывает док; скрытие дока (`Ctrl/Cmd+\``/toggle/X) сохраняет все процессы и буферы; новая вкладка открывается в текущем workspace, существующие при смене workspace не перезапускаются. Открытие: quiet-кнопка `Terminal` в TopBar, `Ctrl/Cmd+\``, Command Palette, Keyboard shortcuts. Тема xterm из CSS-токенов Nocturne; ссылки — только http/https/mailto через `openExternal`. Тест: `scripts/terminal-smoke.mjs` (`npm run smoke:terminal`).
 
 ## Встроенные расширения (`agent/extensions/`)
 
@@ -119,3 +123,4 @@ scripts/            vendor-pi.mjs, build-electron.mjs, dev.mjs, rpc-smoke.mjs, p
 3. `npm run perf:smoke` (после build) — регрессия idle CPU/стрима/typing/scroll/autoscroll/console на изолированном mock-провайдере.
 4. Ручной/автоматический прогон UI: запуск `npm start` (или CDP-харнесс на `--remote-debugging-port=9222`), проверка streaming, tool cards, todo/plan live, memory editor, fork/clone/delete, stop/queue, extension dialogs, swarm Mission Control (F6, live-прогресс, steer/cancel, tool-card), восстановление сессии после рестарта.
 5. Для расширений TUI — jiti + PTY-эмулятор с SGR-кликами и набором геометрий (`80×24`…`184×30`), мутации данных для проверки инвариантов и контраст WCAG-скриптом.
+6. Для терминала: `npm run smoke:terminal` (после build; full-width геометрия, ввод/вывод, resize, мультивкладки с параллельными PTY, workspace, cleanup процессов, console errors); при изменении native-упаковки дополнительно `npm run dist` и запуск `release/linux-unpacked/pi-nook` с проверкой загрузки `@lydell/node-pty` из `resources/terminal`.

@@ -16,6 +16,8 @@ extraResources:
     to: pi-packages
   - from: agent/extensions
     to: pi-extensions
+  - from: node_modules/@lydell
+    to: terminal/node_modules/@lydell
 extraMetadata:
   main: dist-electron/main.mjs
 linux:

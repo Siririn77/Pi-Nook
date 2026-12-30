@@ -39,6 +39,7 @@
 - **Project context on autopilot** — `/init` deterministically scans the repository and writes a detailed adaptive `PROJECT-MAP.md` (dependencies, modules, elements, cross-links, IPC, routes); the agent itself then writes `AGENTS.md` from the map and real sources when the file is missing (or on `/init force`). Local `AGENTS.md` and `PROJECT-MAP.md` are injected into the system prompt on every run with clear labels; no extra tool call needed.
 - **Conversation-first** — markdown/GFM, syntax highlighting, quiet thinking notes, timeline tool rows, todo progress bars, streaming responses, queued steering/follow-ups, copy actions and a calm observatory-style empty state. The composer is the centre of gravity: grouped ghost metadata, action chips (plan, compact…), a gradient `Send/Steer/Queue` button, keycap hints and a More menu opening upward; the quiet top bar keeps workspace, branch, context and model.
 - **Tools that read well** — streaming bash terminals, edit diffs, write previews, read/grep/find/ls output, image attachments and lightboxes, todo checklists and plan cards.
+- **Integrated Bash terminal** — a full-bleed bottom dock with real PTY shells (`xterm.js` + `@lydell/node-pty`) and multiple parallel tabs. Open it with the quiet `Terminal` top-bar button, `Ctrl/Cmd + \``, or Command Palette; `+` adds a tab, each tab owns its shell and scrollback and keeps running in the background, closing a tab stops only that shell. Drag the top edge to resize (double-click resets to 280px, height persists), use Clear / Restart / Hide, and switch tabs freely — existing tabs keep their own workspace and cwd while new tabs open in the current workspace. The dock spans 100% of the main pane from the sidebar edge to the right window edge. Links open only through the external-link allowlist; PTYs are killed when the app quits.
 - **Plan · Todo · Memory · Context** — focused modals that follow the agent live: saved plans, task progress with completion reports, a validated memory editor (`soul.md` protected), live context meter and changed files. The context ring updates after each assistant message and tool result with tokens used / context window / tokens left / estimated cost; after compaction (when provider usage is pending) it shows a clearly marked `≈` estimate instead of a dash. Plan mode is planning-first with edits off the table: `edit` and `write` are disabled, while reading, search, normal shell chains (tests, builds, git) and memory/todo/plan stay available; a light guard blocks only destructive operations, and the system prompt always carries a bold `CURRENT MODE` block (normal vs plan) with can/can't lists that updates on every toggle. Plan mode and View plan remain separate buttons with separate icons and shortcuts.
 - **Swarm Mission Control** — delegate work to isolated subagents with the bundled `subagent` and `swarm` tools. Roles keep policies honest: `researcher` / `reviewer` are read-only (`read`, `grep`, `find`, `ls`), `tester` runs `bash` in an isolated worktree without edit/write, `coder` edits in its own git worktree that is cleaned up after the run. Swarms support `dependsOn` DAGs, bounded concurrency (default 4, max 8), timeouts, token/cost budgets, cascading cancellation and shared/readonly/worktree isolation. Open Mission Control with `F6`, the quiet top-bar chip while a swarm runs, More menu, or Command Palette to watch live agents, tokens and costs, steer or stop them, inspect changed files and open child sessions; `subagent`/`swarm` tool cards show the same progress inline in chat. Turn on Swarm mode (`/swarm on` or More → Swarm mode) and the agent proactively splits independent work; `/swarm status|roles|stop` inspects and controls runs. Child sessions stay out of the sidebar.
 - **Fast UI** — lightweight HTML/CSS logo cubes and CSS spinners (compositor-only), coalesced streaming deltas, memoized message/tool rendering, `content-visibility` for offscreen transcript rows, lightweight background git refresh, throttled session indexing and a `npm run perf:smoke` regression harness. The Nocturne look stays the same.
@@ -123,6 +124,7 @@ npm run dev        # Vite dev server + Electron (runs vendor:pi first)
 npm run build      # renderer + Electron bundles (runs vendor:pi first)
 npm run typecheck  # TypeScript check
 npm run smoke:rpc  # embedded runtime smoke test (Electron-as-Node)
+npm run smoke:terminal # terminal dock E2E regression (after build)
 npm run perf:smoke # UI performance regression harness (after build)
 ```
 
@@ -147,16 +149,18 @@ electron/
   migration.ts     Pi Nook agent bootstrap + Pi → Pi Nook session import
   git.ts           read-only git inspector (status, branches, diffs, commits, remotes)
   swarm.ts         Swarm runtime: loopback bridge, DAG subagents, worktrees, roles, budgets
+  terminal.ts      PTY manager for Bash tabs (@lydell/node-pty, up to 8 parallel shells)
   pi-binary.ts     agent/session path resolution (Pi Nook dir, external fallback)
 scripts/
   vendor-pi.mjs    stages Pi Agent + export assets + bundled provider into vendor/
   rpc-smoke.mjs    embedded RPC smoke test (Electron-as-Node)
+  terminal-smoke.mjs isolated terminal dock E2E (geometry, input, tabs, cleanup)
   perf-smoke.mjs   isolated UI performance harness (idle, streaming, typing, scroll)
 agent/extensions/  bundled plan, todo, memory, init, project-context, swarm + UI modules
 src/
   state/store.ts   session state, RPC reducer, actions
   lib/context.ts   chars/4 context estimate fallback after compaction
-  components/      TitleBar, Sidebar, TopBar, Chat, Composer, Panels (modals), GitPanel, SwarmPanel, modals
+  components/      TitleBar, Sidebar, TopBar, Chat, Composer, Panels (modals), GitPanel, SwarmPanel, TerminalPanel/TerminalSession, modals
   styles/          Nocturne tokens, core layout and signature scene/polish
 ```
 
@@ -166,7 +170,7 @@ In packaged builds, the embedded runtime lives under `resources/pi` and is start
 ELECTRON_RUN_AS_NODE=1 <electron> resources/pi/dist/bundle/rpc-entry.js --session <path> [--extension ...]
 ```
 
-pi extensions (`plan`, `todo`, `memory`, `init`, `project-context`, `swarm`, `ask_user_question`) are loaded by the embedded Pi process. Swarm subagent sessions live under `<agentDir>/sessions/swarm` and are hidden from the sidebar; worktrees are created under `<agentDir>/swarm/worktrees` and removed after each run. TUI-only widgets are ignored in RPC mode; dialogs use the extension UI sub-protocol (`select`, `confirm`, `input`, `editor`).
+pi extensions (`plan`, `todo`, `memory`, `init`, `project-context`, `swarm`, `ask_user_question`) are loaded by the embedded Pi process. Swarm subagent sessions live under `<agentDir>/sessions/swarm` and are hidden from the sidebar; worktrees are created under `<agentDir>/swarm/worktrees` and removed after each run. TUI-only widgets are ignored in RPC mode; dialogs use the extension UI sub-protocol (`select`, `confirm`, `input`, `editor`). The terminal dock talks to `electron/terminal.ts` over `terminal:create/write/resize/kill` + `terminal:data/exit`; in packaged builds the native `@lydell/node-pty` module is shipped in `resources/terminal/node_modules/@lydell`.
 
 ### Project context
 
@@ -185,6 +189,7 @@ Run `/init` inside Pi Nook (or the TUI): the deterministic scanner regenerates `
 | `F4` | View plan (opens the plan modal) |
 | `F5` / `Ctrl/Cmd + Shift + R` | Reload Pi Nook |
 | `F6` | Open Swarm Mission Control |
+| `Ctrl/Cmd + \`` | Toggle terminal dock (tabs stay alive while hidden) |
 | `Ctrl/Cmd + ,` | Settings |
 | `Ctrl/Cmd + 1…5` | Plan / Todo / Memory / Context / Git modals |
 | `Enter` | Send message |
@@ -193,4 +198,4 @@ Run `/init` inside Pi Nook (or the TUI): the deterministic scanner regenerates `
 
 ## License
 
-Pi Nook is MIT-licensed — see [LICENSE](LICENSE). Embedded Pi Agent and `pi-ollama-cloud` are MIT-licensed; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Pi Nook is MIT-licensed — see [LICENSE](LICENSE). Embedded Pi Agent, `pi-ollama-cloud`, `xterm.js` and `@lydell/node-pty` are MIT-licensed; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

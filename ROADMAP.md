@@ -51,7 +51,15 @@
 - ✅ `sessions:branch-state` возвращает `swarmActive`; swarm-сессии скрыты из `listSessions`/watcher и не перезаписывают `prefs.lastSessionPath`; при открытии subagent-сессии из Mission Control путь не сохраняется как последний чат.
 - ✅ Проверено: `PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs`, `/tmp/test-swarm-runtime.mjs`, `/tmp/test-swarm-extension.mjs`, `/tmp/test-swarm-ui.mjs` (полный Electron E2E, `UI_E2E_OK`), `node scripts/perf-smoke.mjs`.
 
-### 1.4. Возможные мелкие доработки Swarm (не блокируют Part B)
+### 1.4. Встроенный терминал Bash (готово)
+- ✅ Нижний док `.terminal-panel` — прямой ребёнок `.main-pane` после `<Composer />`: `width: 100%` от правого края сайдбара до правого края окна (при скрытом сайдбаре — от левого края окна), высота `clamp(160px, terminalHeight, 70vh)`, drag-ручка сверху, double-click сброс на 280px, высота в localStorage `pi-nook-terminal-height-v1`.
+- ✅ Реальный PTY через `@lydell/node-pty` (N-API пребилд, MIT) + xterm.js (`@xterm/xterm`, addon-fit, addon-web-links, MIT); `electron/terminal.ts` — `TerminalManager`: `/bin/bash -l` (fallback `$SHELL`/`/bin/sh`), `TERM=xterm-256color`, `COLORTERM=truecolor`, валидация cwd/cols/rows, очистка internal env, до 8 параллельных сессий, `killAll()` на закрытии окна/before-quit; native-пакет в `resources/terminal/node_modules/@lydell` через `extraResources`.
+- ✅ Мультитерминал: вкладки `Terminal N` с `+`/close, у каждой свой xterm+PTY и буфер; фоновые вкладки продолжают работать; `Clear`/`Restart`/`Hide` для активной; статусы `bash` / `exited` / `error` текстом и иконкой; закрытие вкладки убивает только её PTY; закрытие последней скрывает док.
+- ✅ Скрытие/показ дока (`Ctrl/Cmd + \``, кнопка `Terminal` в TopBar, Command Palette, Keyboard shortcuts, `×`) сохраняет все процессы и буферы; новая вкладка открывается в текущем workspace, существующие вкладки при смене workspace не перезапускаются; ссылки из терминала — только http/https/mailto через `openExternal`.
+- ✅ Тема xterm из CSS-токенов Nocturne; ошибка загрузки PTY показывается текстом с Retry; ленивый чанк `TerminalPanel` не влияет на старт/`perf:smoke`.
+- ✅ Проверено: `npm run smoke:terminal` (`scripts/terminal-smoke.mjs`) — геометрия full-width, ввод/вывод, drag/clamp/reset, Restart/Clear/exit, 2 параллельных PTY + закрытие вкладки, workspace switch, graceful close, 0 leftover процессов, console errors 0; packaged-сборка `release/linux-unpacked/pi-nook` печатает `PACKAGED_TERMINAL_OK`; скриншоты `/tmp/pinook-terminal.png`, `/tmp/pinook-terminal-multi.png`.
+
+### 1.5. Возможные мелкие доработки Swarm (не блокируют Part B)
 - [ ] Просмотр diff/worktree-изменений прямо в карточке агента + явный Apply/Promote (связано с Nocturne Stage).
 - [ ] Мини-граф DAG в Mission Control (визуальные стрелки `dependsOn`) и фильтр «This chat only».
 - [ ] История завершённых групп после рестарта (сейчас runtime живёт в памяти main-процесса).
@@ -262,6 +270,7 @@
 npm run typecheck
 npm run build          # отдельным шагом, не параллелить с тестами (prebuild гоняет vendor:pi)
 npm run smoke:rpc      # или PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs
+npm run smoke:terminal # после build
 npm run perf:smoke     # после build
 npm start              # electron . --no-sandbox
 npm run dev

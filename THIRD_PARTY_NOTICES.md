@@ -48,3 +48,19 @@ Pi Nook bundles the `pi-ollama-cloud` Pi package (0.13.1) as an optional default
 
 Pi Nook bundles `jiti` 2.7.0 (MIT, <https://github.com/unjs/jiti>) next to the embedded Pi runtime
 to load TypeScript extensions such as `plan`, `todo`, `memory` and `pi-ollama-cloud`.
+
+## xterm.js
+
+Pi Nook uses **xterm.js** (`@xterm/xterm` 6.0.0), `@xterm/addon-fit` 0.11.0 and
+`@xterm/addon-web-links` 0.12.0 for the embedded terminal renderer.
+
+- Source: <https://github.com/xtermjs/xterm.js>
+- License: MIT (Copyright (c) 2014, 2014 The xterm.js contributors; Copyright (c) 2014-2016, SourceLair Private Company; Copyright (c) 2012-2013, Christopher Jeffrey)
+
+## node-pty / @lydell/node-pty
+
+Pi Nook uses `@lydell/node-pty` 1.2.0-beta.19 (a smaller platform-specific distribution of
+`node-pty`) for the Bash PTY backend.
+
+- Source: <https://github.com/lydell/node-pty>, upstream <https://github.com/microsoft/node-pty>
+- License: MIT (Copyright (c) 2012-2015, Christopher Jeffrey; Copyright (c) 2016, Daniel Imms; Copyright (c) 2018, Microsoft Corporation)

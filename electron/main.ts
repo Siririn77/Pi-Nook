@@ -21,6 +21,7 @@ import { listMemory, readMemory, writeMemory } from "./memory.ts";
 import { ensurePiNookAgentDir, importSessionsFromPi, legacyPiAgentDir, legacyPiSessionRoot, migrationInfo } from "./migration.ts";
 import { getGitCommit, getGitFileDiff, getGitInfo, getGitQuick } from "./git.ts";
 import { SwarmRuntime } from "./swarm.ts";
+import { TerminalManager } from "./terminal.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +43,15 @@ const swarm = new SwarmRuntime({
   onState: (groups) => sendToRenderer("swarm:state", groups),
   onRecord: (record) => sendToRenderer("swarm:record", record),
   log: (message) => process.stderr.write(`[swarm] ${message}\n`),
+});
+
+const terminal = new TerminalManager({
+  projectRoot,
+  isPackaged: app.isPackaged,
+  resourcesPath: process.resourcesPath,
+  onData: (event) => sendToRenderer("terminal:data", event),
+  onExit: (event) => sendToRenderer("terminal:exit", event),
+  log: (message) => process.stderr.write(`[terminal] ${message}\n`),
 });
 
 app.setName("Pi Nook");
@@ -211,6 +221,7 @@ function createWindow(): void {
     saveBounds();
   });
   mainWindow.on("closed", () => {
+    terminal.killAll();
     mainWindow = null;
   });
 }
@@ -419,6 +430,21 @@ function registerIpc(): void {
     swarm.steer(String(payload?.agentId || ""), String(payload?.message || "")),
   );
 
+  ipcMain.handle("terminal:create", (_event, options: { cwd?: string; cols?: number; rows?: number }) =>
+    terminal.create({
+      cwd: typeof options?.cwd === "string" ? options.cwd : undefined,
+      cols: options?.cols,
+      rows: options?.rows,
+    }),
+  );
+  ipcMain.handle("terminal:write", (_event, payload: { id?: string; data?: string }) =>
+    terminal.write(String(payload?.id || ""), String(payload?.data ?? "")),
+  );
+  ipcMain.handle("terminal:resize", (_event, payload: { id?: string; cols?: number; rows?: number }) =>
+    terminal.resize(String(payload?.id || ""), payload?.cols, payload?.rows),
+  );
+  ipcMain.handle("terminal:kill", (_event, id: string) => terminal.kill(String(id || "")));
+
   ipcMain.handle("sessions:list", () => listSessions(getAgentDir()));
   ipcMain.handle("sessions:busy", () => workingSessionPaths());
   ipcMain.handle("sessions:branch-state", (_event, sessionPath: string) =>
@@ -490,17 +516,17 @@ function registerIpc(): void {
   ipcMain.handle("prefs:update", (_event, patch: Record<string, unknown>) => updatePrefs(patch));
 
   ipcMain.handle("window:minimize", () => {
-    BrowserWindow.getFocusedWindow()?.minimize();
+    (BrowserWindow.getFocusedWindow() || mainWindow)?.minimize();
   });
   ipcMain.handle("window:maximize", () => {
-    const win = BrowserWindow.getFocusedWindow();
+    const win = BrowserWindow.getFocusedWindow() || mainWindow;
     if (!win) return false;
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
     return win.isMaximized();
   });
   ipcMain.handle("window:close", () => {
-    BrowserWindow.getFocusedWindow()?.close();
+    (BrowserWindow.getFocusedWindow() || mainWindow)?.close();
   });
 
   ipcMain.handle("app:notify", (_event, payload: { title?: string; body?: string }) => {
@@ -558,6 +584,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   quitting = true;
+  terminal.killAll();
   void swarm.stop();
   if (stopWatching) {
     stopWatching();
