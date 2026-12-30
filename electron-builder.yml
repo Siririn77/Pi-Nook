@@ -1,5 +1,6 @@
 appId: dev.siririn77.pinook
 productName: Pi Nook
+copyright: Copyright © 2026 Siririn77
 directories:
   output: release
   buildResources: build
@@ -20,9 +21,13 @@ extraResources:
     to: terminal/node_modules/@lydell
 extraMetadata:
   main: dist-electron/main.mjs
+publish:
+  provider: github
+  releaseType: draft
 linux:
   target:
     - AppImage
+    - deb
   category: Development
   icon: build/icon.png
   executableName: pi-nook
@@ -31,7 +36,35 @@ linux:
   desktop:
     entry:
       Name: Pi Nook
-      Comment: Nocturne desktop client for pi
+      Comment: Nocturne desktop harness built on pi
       Terminal: "false"
       Categories: Development;Utility;
       StartupWMClass: pi-nook
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+  icon: build/icon.png
+  artifactName: Pi-Nook-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Pi Nook
+mac:
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  artifactName: Pi-Nook-${version}-${arch}.${ext}
+dmg:
+  artifactName: Pi-Nook-${version}-${arch}.${ext}

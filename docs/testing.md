@@ -1,0 +1,19 @@
+# Testing and evals
+
+```bash
+npm run typecheck
+npm run build
+npm run eval:unit          # 39 deterministic unit cases
+npm run eval:runtime       # runtime smoke
+PI_NOOK_EVAL_HEADLESS=1 npm run eval:ui
+npm run smoke:rpc          # PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs
+npm run perf:smoke
+npm run eval:modes:real    # live 2-model mode/Sole/Swarm gate (uses local credentials)
+```
+
+- Evals are deterministic and use mock providers / temp repos; no paid API calls in `npm run eval`.
+- Headless mode (`PI_NOOK_EVAL_HEADLESS=1`) hides/focuses off the window (`offscreen`, no taskbar/notification) so runs do not flicker the desktop or steal focus. Set `PI_NOOK_EVAL_OFFSCREEN=0` to disable offscreen rendering for compositor-sensitive debugging.
+- UI evals `browser` and `rich-media` depend on embedded Chromium compositing/lazy media; verify them on a visible display when changing browser/media code (documented in `evals/README.md`).
+- `evals/cases/` has targeted cases for modes, prompt/context snapshots, providers, doctor, stage, chronicle, vision diff, profiles, background processes and more. See `evals/README.md` for the full manifest.
+- Reports land in `evals/reports/` (git-ignored).
+- `npm run eval:modes:real` scenarios: ask/plan/build awareness + behavior, mid-conversation switches, compaction, restart persistence, Sole guard, Swarm orchestration, tiny negative. Gate thresholds: awareness ≥ 0.90, behavior ≥ 0.90, Swarm first-action ≥ 0.80, zero Sole leaks/tiny failures.

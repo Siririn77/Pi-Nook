@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a reproducible problem in Pi Nook
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Please redact API keys, tokens and private paths before posting logs."
+  - type: input
+    id: version
+    attributes:
+      label: Pi Nook version
+      placeholder: "0.3.12"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, Windows, macOS, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open ...\n2. Click ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor report (redacted)
+      description: "Copy the report from Settings → Doctor; remove secrets first."

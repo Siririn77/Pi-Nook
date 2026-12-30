@@ -1,6 +1,6 @@
 {
   "name": "pi-nook",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "private": true,
   "description": "Pi Nook \u2014 a standalone Nocturne desktop harness built on Pi",
   "author": "Siririn77",
@@ -29,7 +29,12 @@
     "eval:runtime": "node evals/run.mjs --suite runtime",
     "eval:delegation": "node scripts/delegation-eval.mjs",
     "eval:report": "node evals/run.mjs --report",
-    "eval:modes:real": "node scripts/mode-awareness-eval.mjs"
+    "eval:modes:real": "node scripts/mode-awareness-eval.mjs",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb",
+    "dist:win": "npm run build && electron-builder --win nsis zip",
+    "dist:mac": "npm run build && electron-builder --mac dmg zip",
+    "packaged:e2e": "node scripts/packaged-e2e.mjs",
+    "release:gate": "npm run typecheck && npm run build && npm run eval:unit && PI_NOOK_SMOKE_CLEAN=1 npm run smoke:rpc && npm run packaged:e2e"
   },
   "dependencies": {
     "@lydell/node-pty": "^1.2.0-beta.19",
