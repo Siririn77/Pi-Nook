@@ -57,6 +57,20 @@ async function bridgeRequest(path: string, options: BridgeRequestOptions = {}): 
 	}
 }
 
+
+interface VisualBaseline {
+	name: string;
+	data: string;
+	width: number;
+	height: number;
+	url: string;
+	title: string;
+	savedAt: number;
+	tabId?: string;
+}
+
+const visualBaselines = new Map<string, VisualBaseline>();
+
 function compactText(value: unknown, max = 120): string {
 	const flat = String(value ?? "").replace(/\s+/g, " ").trim();
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
@@ -330,6 +344,115 @@ function browserExtension(pi: ExtensionAPI): void {
 				],
 				details: { tabId: data.tabId, url: data.url, title: data.title, width: data.width, height: data.height },
 			};
+		},
+	});
+
+
+	pi.registerTool({
+		name: "browser_visual_diff",
+		label: "Visual diff",
+		description:
+			"Vision QA pixel diff between browser screenshots. Actions: save (capture a named baseline of the active tab), compare (capture the current tab and diff it against a saved baseline; returns changed pixels/percent, mean delta, bounding box, and a diff PNG image), list baselines, clear (one name or all). Baselines are session-scoped in memory (max 8, oldest evicted); compare requires identical screenshot dimensions.",
+		promptSnippet: "Save/compare browser screenshot baselines with Vision QA pixel diff",
+		promptGuidelines: [
+			"Use browser_visual_diff save before an interaction and compare afterwards to verify visual changes objectively; combine with browser_console/browser_network for functional QA.",
+			"Diff images highlight changed pixels in rose on a dimmed background; a 0% diff means the screenshots are pixel-identical within the threshold.",
+		],
+		parameters: Type.Object({
+			action: Type.Union(
+				[Type.Literal("save"), Type.Literal("compare"), Type.Literal("list"), Type.Literal("clear")],
+				{ description: "save | compare | list | clear" },
+			),
+			name: Type.Optional(Type.String({ description: "Baseline name (default: default)" })),
+			tabId: Type.Optional(Type.String({ description: "Tab id (default: active tab)" })),
+			threshold: Type.Optional(Type.Number({ description: "Per-pixel channel-delta threshold for compare (0-1020, default 24)" })),
+			includeImage: Type.Optional(Type.Boolean({ description: "Include the diff PNG in compare output (default true)" })),
+		}),
+		defaultActive: true,
+		executionMode: "sequential",
+		async execute(_toolCallId: string, params: any) {
+			const action = String(params?.action || "").trim().toLowerCase();
+			const name = String(params?.name || "default").trim().slice(0, 80) || "default";
+			if (action === "save") {
+				const shot = await bridgeRequest("/screenshot", { body: { tabId: params?.tabId }, timeoutMs: 30_000 });
+				if (!shot?.data) throw new Error("Browser bridge returned no screenshot data");
+				if (visualBaselines.size >= 8 && !visualBaselines.has(name)) {
+					const oldest = visualBaselines.keys().next().value;
+					if (oldest !== undefined) visualBaselines.delete(oldest);
+				}
+				const baseline: VisualBaseline = {
+					name,
+					data: String(shot.data),
+					width: Number(shot.width) || 0,
+					height: Number(shot.height) || 0,
+					url: String(shot.url || ""),
+					title: String(shot.title || ""),
+					savedAt: Date.now(),
+					...(shot.tabId ? { tabId: String(shot.tabId) } : {}),
+				};
+				visualBaselines.set(name, baseline);
+				return textResult(`Saved Vision baseline "${name}" · ${baseline.width}x${baseline.height} · ${baseline.url || baseline.title || "current tab"} · ${visualBaselines.size}/8 baselines`, {
+					action,
+					name,
+					width: baseline.width,
+					height: baseline.height,
+					url: baseline.url,
+					count: visualBaselines.size,
+				});
+			}
+			if (action === "compare") {
+				const baseline = visualBaselines.get(name);
+				if (!baseline) throw new Error(`No Vision baseline named "${name}". Save one first with action save.`);
+				const shot = await bridgeRequest("/screenshot", { body: { tabId: params?.tabId }, timeoutMs: 30_000 });
+				if (!shot?.data) throw new Error("Browser bridge returned no screenshot data");
+				const includeImage = params?.includeImage !== false;
+				const diff = await bridgeRequest("/vision/diff", {
+					body: {
+						beforePngBase64: baseline.data,
+						afterPngBase64: String(shot.data),
+						threshold: params?.threshold ?? 24,
+						includeDiffImage: includeImage,
+					},
+					timeoutMs: 30_000,
+				});
+				if (diff?.ok === false) throw new Error(String(diff.error || "Vision diff failed"));
+				const bbox = diff.bbox ? ` · bbox ${diff.bbox.x},${diff.bbox.y} ${diff.bbox.width}x${diff.bbox.height}` : "";
+				const text = `Vision diff "${name}": ${diff.changedPercent}% pixels changed (${diff.changedPixels}/${diff.totalPixels}) · mean delta ${diff.meanDelta} · ${diff.width}x${diff.height}${bbox} · ${baseline.url || "baseline"} → ${shot.url || "current"}`;
+				return {
+					content: [
+						{ type: "text" as const, text },
+						...(includeImage && diff.diffPngBase64 ? [{ type: "image" as const, data: String(diff.diffPngBase64), mimeType: "image/png" }] : []),
+					],
+					details: {
+						action,
+						name,
+						changedPixels: diff.changedPixels,
+						totalPixels: diff.totalPixels,
+						changedPercent: diff.changedPercent,
+						meanDelta: diff.meanDelta,
+						bbox: diff.bbox ?? null,
+						width: diff.width,
+						height: diff.height,
+						baselineUrl: baseline.url,
+						currentUrl: shot.url,
+					},
+				};
+			}
+			if (action === "list") {
+				if (visualBaselines.size === 0) return textResult("No Vision baselines saved in this session.", { action, count: 0, baselines: [] });
+				const lines = [...visualBaselines.values()].map((item) => `- ${item.name} · ${item.width}x${item.height} · ${item.url || item.title || "untitled"} · saved ${new Date(item.savedAt).toISOString()}`);
+				return textResult(`Vision baselines (${visualBaselines.size}):\n${lines.join("\n")}`, {
+					action,
+					count: visualBaselines.size,
+					baselines: [...visualBaselines.values()].map((item) => ({ name: item.name, width: item.width, height: item.height, url: item.url, savedAt: item.savedAt })),
+				});
+			}
+			if (action === "clear") {
+				const cleared = params?.name ? (visualBaselines.delete(name) ? 1 : 0) : visualBaselines.size;
+				if (!params?.name) visualBaselines.clear();
+				return textResult(cleared > 0 ? `Cleared ${cleared} Vision baseline${cleared === 1 ? "" : "s"}.` : `No Vision baseline named "${name}".`, { action, cleared });
+			}
+			throw new Error(`Unknown browser_visual_diff action: ${action || "(empty)"}. Use save|compare|list|clear.`);
 		},
 	});
 

@@ -76,6 +76,15 @@ try {
         });
         return;
       }
+      if (url.pathname === "/vision/diff") {
+        if (!body.beforePngBase64 || !body.afterPngBase64) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "missing screenshots" }));
+          return;
+        }
+        send({ ok: true, width: 800, height: 600, changedPixels: 120, totalPixels: 480000, changedPercent: 0.025, meanDelta: 1.2, bbox: { x: 4, y: 6, width: 20, height: 10 }, diffPngBase64: "ZGlmZi1wbmc=" });
+        return;
+      }
       if (url.pathname === "/screenshot") {
         send({ ok: true, tabId: "tab-1", url: "http://127.0.0.1/", title: "Fixture Page", width: 800, height: 600, mimeType: "image/png", data: "iVBORw0KGgo=" });
         return;
@@ -122,6 +131,7 @@ try {
     "browser_snapshot",
     "browser_tabs",
     "browser_type",
+    "browser_visual_diff",
     "browser_wait",
   ];
   assert(JSON.stringify(names) === JSON.stringify(expected), "tool set matches: " + names.join(","));
@@ -138,6 +148,17 @@ try {
 
   const shotResult = await recorder.tools.browser_screenshot.execute("call-3", {});
   assert(shotResult.content.length === 2 && shotResult.content[1].type === "image" && shotResult.content[1].mimeType === "image/png" && shotResult.content[1].data === "iVBORw0KGgo=", "browser_screenshot returns image content block");
+  const saveVisual = await recorder.tools.browser_visual_diff.execute("call-v1", { action: "save", name: "home" });
+  assert(saveVisual.content[0].text.includes('Saved Vision baseline "home"') && saveVisual.details.count === 1, "visual diff saves baseline");
+  const compareVisual = await recorder.tools.browser_visual_diff.execute("call-v2", { action: "compare", name: "home" });
+  assert(compareVisual.content[0].text.includes("0.025% pixels changed") && compareVisual.content[1]?.type === "image" && compareVisual.content[1].data === "ZGlmZi1wbmc=", "visual diff compare returns stats + diff image: " + compareVisual.content[0].text);
+  assert(compareVisual.details.bbox.x === 4 && compareVisual.details.changedPixels === 120, "visual diff details");
+  const listVisual = await recorder.tools.browser_visual_diff.execute("call-v3", { action: "list" });
+  assert(listVisual.content[0].text.includes("- home · 800x600"), "visual diff lists baselines");
+  const clearVisual = await recorder.tools.browser_visual_diff.execute("call-v4", { action: "clear" });
+  assert(clearVisual.details.cleared === 1, "visual diff clears baselines");
+  const compareMissing = await recorder.tools.browser_visual_diff.execute("call-v5", { action: "compare", name: "home" }).catch((error) => ({ error }));
+  assert(String(compareMissing.error?.message || "").includes("No Vision baseline"), "visual diff missing baseline error");
 
   const extractResult = await recorder.tools.browser_extract.execute("call-4", { maxChars: 5000 });
   assert(extractResult.content[0].text.includes("# Heading") && extractResult.content[0].text.includes("Byline: Author"), "browser_extract formats markdown");

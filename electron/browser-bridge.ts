@@ -6,6 +6,7 @@
  */
 import crypto from "node:crypto";
 import http from "node:http";
+import { comparePngBuffers } from "./vision.ts";
 
 export interface BrowserBridgeBrowser {
   openUrl(url: string, options?: { newTab?: boolean }): Promise<any>;
@@ -112,13 +113,13 @@ export class BrowserBridge {
     return timingSafeEqualText(header.slice("Bearer ".length), this.token);
   }
 
-  private readBody(req: http.IncomingMessage): Promise<any> {
+  private readBody(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<any> {
     return new Promise((resolve, reject) => {
       let total = 0;
       const chunks: Buffer[] = [];
       req.on("data", (chunk: Buffer) => {
         total += chunk.length;
-        if (total > MAX_BODY_BYTES) {
+        if (total > maxBytes) {
           reject(new Error("Request body too large"));
           req.destroy();
           return;
@@ -290,6 +291,34 @@ export class BrowserBridge {
         const body = await this.readBody(req);
         const result = await this.browser.screenshot(body.tabId ? String(body.tabId) : null);
         sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+      if (method === "POST" && pathname === "/vision/diff") {
+        const body = await this.readBody(req, 16 * 1024 * 1024);
+        const before = typeof body.beforePngBase64 === "string" ? body.beforePngBase64 : "";
+        const after = typeof body.afterPngBase64 === "string" ? body.afterPngBase64 : "";
+        if (!before || !after) {
+          sendJson(res, 400, { ok: false, error: "beforePngBase64 and afterPngBase64 are required" });
+          return;
+        }
+        let beforeBuf: Buffer;
+        let afterBuf: Buffer;
+        try {
+          beforeBuf = Buffer.from(before, "base64");
+          afterBuf = Buffer.from(after, "base64");
+        } catch {
+          sendJson(res, 400, { ok: false, error: "Invalid base64 screenshot data" });
+          return;
+        }
+        if (beforeBuf.length > 12 * 1024 * 1024 || afterBuf.length > 12 * 1024 * 1024) {
+          sendJson(res, 413, { ok: false, error: "Screenshot too large for Vision diff (max 12 MB per image)" });
+          return;
+        }
+        const result = comparePngBuffers(beforeBuf, afterBuf, {
+          threshold: Number(body.threshold) || 24,
+          includeDiffImage: body.includeDiffImage !== false,
+        });
+        sendJson(res, 200, result);
         return;
       }
       if (method === "POST" && pathname === "/extract") {
