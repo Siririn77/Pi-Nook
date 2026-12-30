@@ -177,19 +177,34 @@ function Laptop() {
   );
 }
 
+function BookRightPage() {
+  return (
+    <>
+      <Box x={176} y={142} w={20} h={4} r={2} className="nook-page-line nook-page-heading" />
+      <Box x={176} y={150} w={23} h={3.5} r={1.75} className="nook-page-line" />
+      <Box x={178} y={164} w={6} h={12} r={2} className="nook-fill-lavender nook-book-bar" />
+      <Box x={187} y={159} w={6} h={17} r={2} className="nook-fill-cobalt nook-book-bar" />
+      <Box x={196} y={162} w={6} h={14} r={2} className="nook-fill-teal nook-book-bar" />
+      <Box x={177} y={176} w={25} h={2.5} r={1.25} className="nook-page-line" />
+    </>
+  );
+}
+
 function OpenBook() {
   return (
     <div className="nook-prop nook-prop-book" style={{ position: "absolute", inset: 0 }}>
-      <Box x={118} y={136} w={45} h={48} r={8} className="nook-paper" />
-      <Box x={165} y={136} w={45} h={48} r={8} className="nook-paper" />
-      <Box x={162} y={136} w={4} h={48} className="nook-page-spine" />
-      {[146, 155, 164].map((y) => (
-        <Box key={`l-${y}`} x={126} y={y} w={28} h={3.5} r={1.75} className="nook-page-line" />
-      ))}
-      {[146, 155, 164].map((y) => (
-        <Box key={`r-${y}`} x={174} y={y} w={28} h={3.5} r={1.75} className="nook-page-line" />
-      ))}
-      <Box x={193} y={136} w={17} h={17} r={4} className="nook-page-flap" />
+      <Box x={125} y={140} w={91} h={48} r={10} className="nook-book-cover" />
+      <Box x={129} y={134} w={40} h={48} r={7} className="nook-paper nook-book-page" />
+      <Box x={171} y={134} w={40} h={48} r={7} className="nook-paper nook-book-page" />
+      <Box x={136} y={142} w={18} h={4} r={2} className="nook-page-line nook-page-heading" />
+      <Box x={135} y={151} w={27} h={3.5} r={1.75} className="nook-page-line" />
+      <Box x={135} y={158} w={21} h={3.5} r={1.75} className="nook-page-line" />
+      <Box x={135} y={165} w={26} h={3.5} r={1.75} className="nook-page-line" />
+      <Box x={135} y={172} w={15} h={3.5} r={1.75} className="nook-page-line" />
+      <BookRightPage />
+      <Box x={166} y={134} w={8} h={48} className="nook-page-spine" />
+      <Box x={171} y={134} w={40} h={48} r={7} className="nook-paper nook-book-leaf nook-page-flap" />
+      <Box x={166} y={176} w={6} h={17} r={2} className="nook-bookmark" />
     </div>
   );
 }
@@ -376,8 +391,8 @@ function buildPoses(): Record<NookState, React.ReactNode> {
       <Pose state="work-study">
         <Person dx={-32} dy={-4} eyes={<EyesOpen lookX={4} lookY={5} />} />
         <OpenBook />
-        <Hand kind="lavender" x={114} y={172} rotate={-8} size={27} className="nook-hold-l" />
-        <Hand kind="teal" x={214} y={172} rotate={8} size={27} className="nook-hold-r" />
+        <Hand kind="lavender" x={126} y={172} rotate={-12} size={25} className="nook-hold-l" />
+        <Hand kind="teal" x={213} y={172} rotate={12} size={25} className="nook-hold-r" />
       </Pose>
     ),
     "work-plan": (

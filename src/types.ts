@@ -40,6 +40,95 @@ export interface ModalPayloadMap {
   diagnostics: Loose<Record<string, any>>;
   skills: Loose<Record<string, any>>;
   workbench: Loose<{ tab?: WorkbenchTab; target?: WorkbenchTarget }>;
+  providers: Loose<{ providerId?: string; add?: boolean }>;
+  doctor: Loose<Record<string, any>>;
+}
+
+export interface LlmProviderPresetInfo {
+  id: string;
+  name: string;
+  description: string;
+  kind: "builtin" | "gateway" | "local" | "custom";
+  envVars: string[];
+  baseUrl?: string;
+  api?: string;
+  testStyle?: "openai" | "anthropic" | "google";
+  local?: boolean;
+  requiresKey?: boolean;
+  hint?: string;
+}
+
+export interface LlmProviderModelInfo {
+  id: string;
+  name?: string;
+  reasoning?: boolean;
+  contextWindow?: number;
+}
+
+export interface LlmProviderInfo {
+  id: string;
+  name: string;
+  description: string;
+  kind: "builtin" | "gateway" | "local" | "custom";
+  configured: boolean;
+  source: "stored" | "env" | "config" | "oauth" | "none";
+  envVars: string[];
+  envConfigured: string[];
+  baseUrl?: string;
+  api?: string;
+  keyMasked?: string;
+  stored: boolean;
+  local: boolean;
+  requiresKey: boolean;
+  preset: boolean;
+  models: LlmProviderModelInfo[];
+  hint?: string;
+}
+
+export interface LlmProviderListResult {
+  providers: LlmProviderInfo[];
+  defaultProvider: string | null;
+  defaultModel: string | null;
+  authPath: string;
+  modelsPath: string;
+}
+
+export interface LlmProviderTestResult {
+  ok: boolean;
+  status?: number;
+  latencyMs: number;
+  models: LlmProviderModelInfo[];
+  error?: string;
+  hint?: string;
+}
+
+export interface LlmProviderSaveResult {
+  ok: boolean;
+  providerId: string;
+  defaultProvider?: string | null;
+  defaultModel?: string | null;
+  models: LlmProviderModelInfo[];
+  restartRequired: boolean;
+}
+
+export interface DoctorCheck {
+  id: string;
+  group: string;
+  label: string;
+  status: "ok" | "warn" | "error" | "info";
+  detail: string;
+  hint?: string;
+  action?: "providers" | "settings" | "agentDir" | "sessions" | "logs";
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  generatedAt: string;
+  version: string;
+  platform: string;
+  agentDir: string;
+  summary: { ok: number; warn: number; error: number; info: number };
+  checks: DoctorCheck[];
 }
 
 export interface AppInfo {
@@ -1223,6 +1312,16 @@ declare global {
       };
       media: {
         fetchImage: (payload: { url: string }) => Promise<RemoteImageFetchResult>;
+      };
+      providers: {
+        catalog: () => Promise<LlmProviderPresetInfo[]>;
+        list: () => Promise<LlmProviderListResult>;
+        test: (payload: Record<string, unknown>) => Promise<LlmProviderTestResult>;
+        save: (payload: Record<string, unknown>) => Promise<LlmProviderSaveResult>;
+        remove: (providerId: string) => Promise<{ ok: boolean; providerId: string }>;
+      };
+      doctor: {
+        run: (payload?: { cwd?: string; live?: boolean }) => Promise<{ report: DoctorReport; text: string }>;
       };
       settings: {
         compaction: {

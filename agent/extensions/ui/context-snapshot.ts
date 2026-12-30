@@ -8,8 +8,10 @@
  */
 
 import { createHash } from "node:crypto";
+import { vlog } from "./verbose-log.ts";
 
 export const CONTEXT_SNAPSHOT_TYPE = "nook-context";
+export const CONTEXT_SNAPSHOT_MARKER_TYPE = "nook-context-marker";
 
 interface SnapshotContext {
 	sessionManager?: { getBranch?: () => any[] };
@@ -33,10 +35,32 @@ function hasCurrentSnapshot(ctx: SnapshotContext | undefined, key: string, hash:
 	}
 	for (let index = start; index < branch.length; index += 1) {
 		const entry = branch[index];
-		if (entry?.type !== "custom_message" || entry?.customType !== CONTEXT_SNAPSHOT_TYPE) continue;
-		if (entry?.details?.key === key && entry?.details?.hash === hash) return true;
+		if (entry?.type === "custom_message" && entry?.customType === CONTEXT_SNAPSHOT_TYPE) {
+			if (entry?.details?.key === key && entry?.details?.hash === hash) return true;
+		} else if (entry?.type === "custom" && entry?.customType === CONTEXT_SNAPSHOT_MARKER_TYPE) {
+			if (entry?.data?.key === key && entry?.data?.hash === hash) return true;
+		}
 	}
 	return false;
+}
+
+/** Persist a branch-local marker so the same snapshot is not injected again. */
+export function recordContextSnapshot(
+	pi: { appendEntry?: (customType: string, data: unknown) => unknown } | undefined,
+	message: { details?: { key: string; hash: string } } | null | undefined,
+): void {
+	if (!message?.details || !pi?.appendEntry) return;
+	try {
+		pi.appendEntry(CONTEXT_SNAPSHOT_MARKER_TYPE, message.details);
+		vlog("snapshot_marker", { key: message.details.key, hash: message.details.hash });
+	} catch (error) {
+		// Best effort: if persistence fails the snapshot will be re-injected next turn.
+		vlog("snapshot_marker_failed", {
+			key: message.details.key,
+			hash: message.details.hash,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
 }
 
 export function buildContextSnapshot(
@@ -47,7 +71,11 @@ export function buildContextSnapshot(
 	const body = content.trim();
 	if (!body) return null;
 	const hash = hashText(body);
-	if (hasCurrentSnapshot(ctx, key, hash)) return null;
+	if (hasCurrentSnapshot(ctx, key, hash)) {
+		vlog("snapshot_dedupe", { key, hash, chars: body.length });
+		return null;
+	}
+	vlog("snapshot_inject", { key, hash, chars: body.length, preview: body.slice(0, 180) });
 	return {
 		customType: CONTEXT_SNAPSHOT_TYPE,
 		content: `<!-- pi-nook:context:${key}:start -->\n${body}\n<!-- pi-nook:context:${key}:end -->`,

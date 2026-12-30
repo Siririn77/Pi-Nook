@@ -11,7 +11,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { buildContextSnapshot } from "./ui/context-snapshot.ts";
+import { buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
 
 const MAX_AGENTS_CHARS = 12_000;
 const MAX_MAP_CHARS = 16_000;
@@ -142,6 +142,9 @@ export default function projectContextExtension(pi: ExtensionAPI) {
 		}
 
 		const message = buildContextSnapshot(ctx as any, "nook/project_context", buildProjectDocsSection(docs));
-		if (message) return { message };
+		if (message) {
+			recordContextSnapshot(pi as any, message);
+			return { message };
+		}
 	});
 }

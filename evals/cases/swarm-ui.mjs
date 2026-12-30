@@ -63,7 +63,9 @@ const mock = http.createServer((req, res) => {
   req.on("end", () => {
     let payload = {};
     try { payload = JSON.parse(body); } catch {}
-    const messages = payload.messages || [];
+    const rawMessages = payload.messages || [];
+    const isContextSnapshot = (m) => /<!--\s*pi-nook:context:[^>]+-->/.test(typeof m.content === "string" ? m.content : JSON.stringify(m.content || ""));
+    const messages = rawMessages.filter((m) => !(m.role === "user" && isContextSnapshot(m)));
     const userTexts = messages.filter((m) => m.role === "user").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")));
     const userText = userTexts.join("\n");
     const lastUserText = userTexts[userTexts.length - 1] || "";

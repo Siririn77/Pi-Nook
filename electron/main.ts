@@ -47,6 +47,9 @@ import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
 import { SkillsService } from "./skills.ts";
 import { setProjectTrust } from "./project-trust.ts";
+import { listProviders, providerCatalog, removeProvider, saveProviderConfig, testProvider } from "./providers.ts";
+import { redactDoctorReport, runDoctor } from "./doctor.ts";
+import { clipText, isVerboseLogEnabled, shortHash, summarizeText, vlog } from "./verbose-log.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -117,12 +120,17 @@ if (process.env.PI_DESKTOP_OZONE) {
 app.commandLine.appendSwitch("ozone-platform-hint", "auto");
 app.commandLine.appendSwitch("enable-features", "WaylandWindowDecorations");
 
+// Automated evals/smokes must never flash windows, steal focus or pop notifications.
+const HEADLESS_EVAL =
+  process.env.PI_NOOK_EVAL_HEADLESS === "1" ||
+  (process.env.PI_NOOK_SMOKE_CLEAN === "1" && process.argv.some((arg) => arg.startsWith("--remote-debugging-port=")));
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (mainWindow) {
+    if (mainWindow && !HEADLESS_EVAL) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
@@ -132,6 +140,55 @@ if (!gotSingleInstanceLock) {
 
 function getAgentDir(): string {
   return resolveAgentDir(loadPrefs());
+}
+
+function describeRpcCommand(command: Record<string, any>): Record<string, unknown> {
+  const type = String(command?.type || "unknown");
+  if (type === "prompt" || type === "steer" || type === "follow_up") {
+    const message = String(command?.message ?? "");
+    return {
+      messageChars: message.length,
+      messageSha1: shortHash(message),
+      messagePreview: message.slice(0, 240),
+      streamingBehavior: command?.streamingBehavior,
+      images: Array.isArray(command?.images) ? command.images.length : undefined,
+    };
+  }
+  if (type === "set_model") return { provider: command?.provider, modelId: command?.modelId };
+  if (type === "set_thinking_level") return { level: command?.level };
+  if (type === "set_steering_mode" || type === "set_follow_up_mode") return { mode: command?.mode ?? command?.behavior };
+  if (type === "compact") return { customInstructionsChars: typeof command?.customInstructions === "string" ? command.customInstructions.length : 0 };
+  if (type === "set_auto_compaction" || type === "set_auto_retry") return { enabled: command?.enabled };
+  return { keys: Object.keys(command || {}) };
+}
+
+function truncateLogValue(value: unknown): unknown {
+  if (value == null) return value;
+  if (typeof value === "string") return clipText(value, 600);
+  return summarizeText(value, 240);
+}
+
+function summarizeRpcRecord(record: any): Record<string, unknown> | null {
+  const type = String(record?.type || "");
+  if (!type) return null;
+  if (type === "message_update" || type === "tool_execution_update" || type === "thinking_delta" || type === "text_delta") return null;
+  if (type === "agent_start" || type === "agent_end" || type === "agent_settled") {
+    return { type, messages: Array.isArray(record?.messages) ? record.messages.length : undefined, aborted: record?.aborted };
+  }
+  if (type === "compaction_start" || type === "compaction_end") {
+    return { type, reason: record?.reason, tokensBefore: record?.tokensBefore, aborted: record?.aborted, errorMessage: record?.errorMessage };
+  }
+  if (type === "extension_ui_request") {
+    return { type, method: record?.method, id: record?.id, title: record?.title };
+  }
+  if (type === "tool_execution_start" || type === "tool_execution_end") {
+    return { type, toolName: record?.toolName, toolCallId: record?.toolCallId, isError: record?.isError };
+  }
+  if (type === "turn_start" || type === "turn_end") return { type };
+  if (type === "message_start" || type === "message_end") {
+    return { type, role: record?.message?.role };
+  }
+  return { type };
 }
 
 function getPiRuntime(prefs = loadPrefs(), agentDir = getAgentDir(), cwd = prefs.lastWorkspace || process.env.HOME || "/") {
@@ -202,6 +259,7 @@ function createWindow(): void {
     frame: false,
     title: "Pi Nook",
     show: false,
+    ...(HEADLESS_EVAL ? { focusable: false, skipTaskbar: true } : {}),
     ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -211,10 +269,11 @@ function createWindow(): void {
       webSecurity: true,
       spellcheck: false,
       backgroundThrottling: false,
+      ...(HEADLESS_EVAL ? { paintWhenInitiallyHidden: true, offscreen: true } : {}),
     },
   });
 
-  if (bounds?.maximized) mainWindow.maximize();
+  if (bounds?.maximized && !HEADLESS_EVAL) mainWindow.maximize();
   Menu.setApplicationMenu(null);
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -225,7 +284,7 @@ function createWindow(): void {
   }
 
   mainWindow.once("ready-to-show", () => {
-    mainWindow?.show();
+    if (!HEADLESS_EVAL) mainWindow?.show();
   });
 
   if (process.env.PI_DESKTOP_DEVTOOLS === "1") {
@@ -328,6 +387,7 @@ function registerIpc(): void {
       existing.lastUsed = Date.now();
       rpc = existing.rpc;
       activeRpcKey = key;
+      vlog("rpc_start", { key, reused, cwd, sessionPath: sessionPath ?? null });
     } else {
       if (existing) rpcPool.delete(key);
       const instance = new PiRpc();
@@ -342,11 +402,20 @@ function registerIpc(): void {
         else if (record?.type === "compaction_start") poolEntry.compacting = true;
         else if (record?.type === "compaction_end") poolEntry.compacting = false;
         if (wasWorking !== (poolEntry.busy || poolEntry.compacting)) notifyWorkingChanged();
+        const summary = summarizeRpcRecord(record);
+        if (summary) vlog("rpc_record", { key, ...summary });
         if (rpc === instance) sendToRenderer("rpc:record", record);
       });
       instance.on("exit", (info: any) => {
         if (rpcPool.get(key)?.rpc === instance) rpcPool.delete(key);
         notifyWorkingChanged();
+        vlog("rpc_exit", {
+          key,
+          code: info?.code,
+          signal: info?.signal,
+          uptimeMs: info?.uptimeMs,
+          stderrTail: clipText(info?.stderrTail ?? "", 800),
+        });
         if (rpc === instance) {
           rpc = null;
           activeRpcKey = null;
@@ -367,6 +436,19 @@ function registerIpc(): void {
       const lspEnv: Record<string, string> = lspBridge?.available
         ? { PI_NOOK_LSP_URL: lspBridge.bridgeUrl, PI_NOOK_LSP_TOKEN: lspBridge.bridgeToken }
         : {};
+      const verboseEnv: Record<string, string> = isVerboseLogEnabled(agentDir)
+        ? { PI_NOOK_VERBOSE_LOG: "1", PI_NOOK_AGENT_DIR: agentDir }
+        : {};
+      vlog("rpc_start", {
+        key,
+        reused,
+        cwd,
+        sessionPath: sessionPath ?? null,
+        runtimeKind: runtime.kind,
+        runtimeVersion: runtime.version,
+        extensions: runtime.extensions.map((file) => path.basename(file)),
+        busy: false,
+      });
       await instance.start({
         executable: runtime.executable,
         args,
@@ -374,6 +456,7 @@ function registerIpc(): void {
           ...runtime.env,
           PI_CODING_AGENT_DIR: agentDir,
           PI_NOOK_MCP_CONTROL: "1",
+          ...verboseEnv,
           ...swarmEnv,
           ...browserEnv,
           ...checkpointEnv,
@@ -381,6 +464,7 @@ function registerIpc(): void {
         },
         cwd,
       });
+      vlog("rpc_spawned", { key, runtimeKind: runtime.kind, runtimeVersion: runtime.version, argCount: args.length });
       evictIdleRpc();
       notifyWorkingChanged();
     }
@@ -443,7 +527,27 @@ function registerIpc(): void {
     if (!command || typeof command.type !== "string" || !ALLOWED_COMMANDS.has(command.type)) {
       throw new Error(`Unsupported RPC command: ${String(command?.type)}`);
     }
-    return await rpc.command(command);
+    const startedAt = Date.now();
+    vlog("rpc_command", { type: command.type, id: command.id, ...describeRpcCommand(command) });
+    try {
+      const result = await rpc.command(command);
+      vlog("rpc_command_result", {
+        type: command.type,
+        id: command.id,
+        ms: Date.now() - startedAt,
+        resultKeys: result && typeof result === "object" ? Object.keys(result).slice(0, 30) : [],
+        resultSummary: command.type === "get_messages" ? undefined : truncateLogValue(result),
+      });
+      return result;
+    } catch (error) {
+      vlog("rpc_command_error", {
+        type: command.type,
+        id: command.id,
+        ms: Date.now() - startedAt,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
   });
 
   ipcMain.handle("rpc:extension-response", async (_event, record: Record<string, any>) => {
@@ -473,6 +577,83 @@ function registerIpc(): void {
     activeRpcKey = nextKey;
     notifyWorkingChanged();
     return true;
+  });
+
+  async function stopIdleRpcAfterProviderChange(): Promise<void> {
+    for (const [key, entry] of Array.from(rpcPool.entries())) {
+      if (entry.rpc === rpc || entry.busy || entry.compacting) continue;
+      rpcPool.delete(key);
+      try {
+        await entry.rpc.stop();
+      } catch {
+        // best effort
+      }
+    }
+    notifyWorkingChanged();
+  }
+
+  ipcMain.handle("doctor:run", async (_event, payload: Record<string, any> = {}) => {
+    const prefs = loadPrefs();
+    const agentDir = getAgentDir();
+    let runtime: ReturnType<typeof getPiRuntime> | null = null;
+    try {
+      runtime = getPiRuntime(prefs, agentDir);
+    } catch {
+      runtime = null;
+    }
+    const active = activeRpcKey ? rpcPool.get(activeRpcKey) : undefined;
+    const report = await runDoctor({
+      agentDir,
+      sessionRoot: resolveSessionRoot(agentDir),
+      cwd: typeof payload?.cwd === "string" && payload.cwd.trim() ? payload.cwd : prefs.lastWorkspace || homedir(),
+      version: app.getVersion(),
+      live: Boolean(payload?.live),
+      appInfo: {
+        piRuntime: runtime?.kind ?? "missing",
+        piVersion: runtime?.version ?? "—",
+        piEntry: runtime?.entry ?? "",
+        electron: process.versions.electron,
+        node: process.versions.node,
+      },
+      rpc: {
+        running: Boolean(active?.rpc?.isRunning),
+        busy: Boolean(active?.busy),
+        compacting: Boolean(active?.compacting),
+      },
+    });
+    vlog("doctor_run", { live: Boolean(payload?.live), summary: report.summary, checks: report.checks?.length });
+    return { report, text: redactDoctorReport(report) };
+  });
+
+  ipcMain.handle("providers:catalog", () => providerCatalog());
+  ipcMain.handle("providers:list", () => listProviders({ agentDir: getAgentDir() }));
+  ipcMain.handle("providers:test", async (_event, payload: Record<string, any>) => {
+    const result = await testProvider({ agentDir: getAgentDir() }, payload || {});
+    vlog("provider_test", {
+      providerId: payload?.providerId ?? payload?.presetId ?? payload?.id,
+      mode: payload?.mode,
+      ok: Boolean((result as any)?.ok),
+      latencyMs: (result as any)?.latencyMs,
+      error: (result as any)?.error,
+    });
+    return result;
+  });
+  ipcMain.handle("providers:save", async (_event, payload: Record<string, any>) => {
+    const result = await saveProviderConfig({ agentDir: getAgentDir() }, (payload || {}) as any);
+    await stopIdleRpcAfterProviderChange();
+    vlog("provider_save", {
+      providerId: (payload as any)?.providerId ?? (payload as any)?.id,
+      presetId: (payload as any)?.presetId,
+      mode: (payload as any)?.mode,
+      resultKeys: result && typeof result === "object" ? Object.keys(result) : [],
+    });
+    return result;
+  });
+  ipcMain.handle("providers:remove", async (_event, providerId: string) => {
+    const result = await removeProvider({ agentDir: getAgentDir() }, String(providerId || ""));
+    await stopIdleRpcAfterProviderChange();
+    vlog("provider_remove", { providerId: String(providerId || ""), resultSummary: truncateLogValue(result) });
+    return result;
   });
 
   ipcMain.handle("rpc:stop", async () => {
@@ -968,6 +1149,7 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("app:notify", (_event, payload: { title?: string; body?: string }) => {
+    if (HEADLESS_EVAL) return true;
     if (!Notification.isSupported()) return false;
     new Notification({
       title: String(payload?.title || "Pi Nook"),
@@ -993,6 +1175,16 @@ function registerIpc(): void {
 app.whenReady().then(async () => {
   const prefs = loadPrefs();
   const agentDir = getAgentDir();
+  vlog("app_ready", {
+    appVersion: app.getVersion(),
+    electron: process.versions.electron,
+    node: process.versions.node,
+    platform: process.platform,
+    arch: process.arch,
+    headless: HEADLESS_EVAL,
+    agentDir,
+    userData: app.getPath("userData"),
+  });
   void prefs;
   try {
     const seed = ensurePiNookAgentDir(agentDir);
@@ -1079,6 +1271,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   quitting = true;
+  vlog("app_quit", { activeRpcKey, poolSize: rpcPool.size });
   terminal.killAll();
   void swarm.stop();
   if (stopWatching) {

@@ -460,6 +460,7 @@ function childEnv() {
   env.XDG_CONFIG_HOME = xdg;
   env.PI_NOOK_LEGACY_AGENT_DIR = legacyDir;
   env.PI_NOOK_SMOKE_CLEAN = "1";
+  env.PI_NOOK_EVAL_HEADLESS = "1";
   return env;
 }
 

@@ -266,13 +266,13 @@ try {
   await sendPrompt("CHECK_TOOLS_ASK");
   let req = mockRequests[mockRequests.length - 1];
   console.log("ASK_REQ", JSON.stringify({ tools: req.tools, systemAsk: req.systemText.includes("CURRENT MODE: ASK MODE"), systemPlan: req.systemText.includes("PLAN MODE") }));
-  ok(req.systemText.includes("CURRENT MODE: ASK MODE — answer and inspect, edits are off the table"), "Ask prompt section sent to model");
-  ok(req.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="sole"/>'), "Ask runtime_state sent to model");
+  ok(req.systemText.includes("CURRENT MODE: ASK MODE — answer and inspect; editing is completely off the table"), "Ask prompt section sent to model");
+  ok(req.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>'), "Ask runtime_state sent to model");
   ok(req.systemText.includes("ignore older mode/delegation claims"), "runtime_state authoritative override line sent");
-  ok(req.systemText.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "Ask prompt mentions CURRENT DELEGATION sole");
+  ok(req.systemText.includes("CURRENT DELEGATION: UNAVAILABLE"), "Ask prompt mentions delegation unavailable");
   ok(req.systemText.indexOf("<runtime_state ") >= 0 && req.systemText.indexOf("<runtime_state ") < req.systemText.indexOf("CURRENT MODE:"), "runtime_state sits before agent_mode");
-  ok(!req.tools.includes("edit") && !req.tools.includes("write") && !req.tools.includes("plan"), "Ask excludes edit/write/plan tools");
-  ok(req.tools.includes("read") && req.tools.includes("bash"), "Ask keeps read/bash tools");
+  ok(!req.tools.includes("edit") && !req.tools.includes("write") && !req.tools.includes("bash") && !req.tools.includes("plan"), "Ask excludes edit/write/bash/plan tools");
+  ok(req.tools.includes("read"), "Ask keeps read tool");
 
   // Switch to Plan with keyboard: focus trigger, ArrowDown opens on selected (Ask), ArrowDown -> Plan, Enter selects
   await evaluate(`document.querySelector('.composer-chip-mode').focus()`);
@@ -301,10 +301,10 @@ try {
   await sendPrompt("CHECK_TOOLS_PLAN");
   req = mockRequests[mockRequests.length - 1];
   console.log("PLAN_REQ", JSON.stringify({ hasEdit: req.tools.includes("edit"), hasWrite: req.tools.includes("write"), hasPlan: req.tools.includes("plan") }));
-  ok(req.systemText.includes("CURRENT MODE: PLAN MODE — plan first, edit/write are off the table"), "Plan prompt section sent to model");
-  ok(req.systemText.includes("CURRENT MODE: PLAN MODE — plan first, edit/write are off the table. edit/write OFF; plan tool ON."), "Plan CURRENT MODE mention in runtime note");
-  ok(req.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="sole"/>'), "Plan runtime_state sent to model");
-  ok(!req.tools.includes("edit") && !req.tools.includes("write") && req.tools.includes("plan"), "Plan excludes edit/write and enables plan tool");
+  ok(req.systemText.includes("CURRENT MODE: PLAN MODE — plan first; editing is completely off the table"), "Plan prompt section sent to model");
+  ok(req.systemText.includes("CURRENT MODE: PLAN MODE — plan first; editing is completely off the table. edit/write/bash/delegation are OFF; plan tool ON."), "Plan CURRENT MODE mention in runtime note");
+  ok(req.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="unavailable"/>'), "Plan runtime_state sent to model");
+  ok(!req.tools.includes("edit") && !req.tools.includes("write") && !req.tools.includes("bash") && req.tools.includes("plan"), "Plan excludes edit/write/bash and enables plan tool");
 
   // Switch back to Build
   await evaluate(`document.querySelector('.composer-chip-mode').click()`);
@@ -319,7 +319,7 @@ try {
   req = mockRequests[mockRequests.length - 1];
   console.log("BUILD_REQ", JSON.stringify({ hasEdit: req.tools.includes("edit"), hasWrite: req.tools.includes("write"), hasPlan: req.tools.includes("plan") }));
   ok(req.systemText.includes("CURRENT MODE: BUILD MODE — full access"), "Build prompt section sent to model");
-  ok(req.systemText.includes("CURRENT MODE: BUILD MODE — full access. edit/write ON; all tools available."), "Build CURRENT MODE mention in runtime note");
+  ok(req.systemText.includes("CURRENT MODE: BUILD MODE — full access. edit/write/bash/delegation ON; all tools available."), "Build CURRENT MODE mention in runtime note");
   ok(req.systemText.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "Build prompt mentions CURRENT DELEGATION sole");
   ok(req.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "Build runtime_state sent to model");
   ok(req.tools.includes("edit") && req.tools.includes("write") && !req.tools.includes("plan"), "Build restores edit/write and hides plan tool");
@@ -354,13 +354,12 @@ try {
   req = mockRequests[mockRequests.length - 1];
   console.log("SWARM_REQ", JSON.stringify({ hasSole: req.systemText.includes("SOLE AGENT"), hasSwarm: req.systemText.includes("SWARM MODE — ON") }));
   ok(req.systemText.includes("SWARM MODE — ON (subagents enabled)"), "Swarm prompt section sent to model");
-  ok(req.systemText.includes("CURRENT MODE: SWARM MODE — ON (subagents enabled) — delegation is the DEFAULT; you are the lead orchestrator"), "Swarm CURRENT MODE mention");
   ok(req.systemText.includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "Swarm CURRENT DELEGATION mention in runtime note");
   ok(req.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="swarm"/>'), "Swarm runtime_state sent to model");
   ok(req.systemText.includes("delegation is the DEFAULT for most substantive work") && req.systemText.includes("recommended, not mandatory"), "Swarm prompt says delegation is the default (recommended, not mandatory for tiny tasks)");
-  ok(req.systemText.includes("When to delegate:") && req.systemText.includes("When NOT to delegate:"), "Swarm conventions when/when-not sent");
+  ok(req.systemText.includes("Delegation check") && req.systemText.includes("tiny single-step") && req.systemText.includes("When NOT to delegate") === false, "Swarm delegation check lives in tool guidelines, not a duplicate section");
   ok(req.systemText.includes("self-contained") && req.systemText.includes("file:line") && req.systemText.includes("2–4 tasks typical"), "Swarm brief/verification/DAG conventions sent");
-  ok(req.systemText.includes("SWARM MODE — ON (subagents enabled)") && !/actively delegate/i.test(req.systemText), "Swarm prompt has no forced-delegation wording");
+  ok(!/CURRENT MODE: SWARM MODE/.test(req.systemText) && !/actively delegate/i.test(req.systemText), "Swarm prompt has one runtime state and no forced-delegation wording");
   ok(req.tools.includes("subagent") && req.tools.includes("swarm") && req.tools.includes("swarm_control"), "Swarm request exposes subagent, swarm and swarm_control tools");
   ok(req.systemText.includes("## subagent") && req.systemText.includes("## swarm") && req.systemText.includes("## swarm_control"), "tools_catalog lists delegation and control tools in Swarm");
   ok(req.systemText.includes("Preliminary result:") && req.systemText.includes("awaiting_decision") && req.systemText.includes("900000"), "Swarm prompt carries soft-timeout/provisional protocol");
@@ -392,8 +391,8 @@ try {
     return { groups: groups.length, hasToolResult: Boolean(toolMsg), toolText: JSON.stringify(toolMsg?.content || ""), isError: Boolean(toolMsg?.isError) };
   })()`);
   console.log("SOLE_GUARD", JSON.stringify({ systemSole: subReq.systemText.includes("CURRENT MODE: SOLE AGENT — no delegation"), tools: subReq.tools, subState }));
-  ok(subReq.systemText.includes("CURRENT MODE: SOLE AGENT — no delegation"), "Sole Agent prompt section sent to model");
   ok(subReq.systemText.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "Sole CURRENT DELEGATION mention in runtime note");
+  ok(!subReq.systemText.includes("CURRENT MODE: SOLE AGENT — no delegation") && !subReq.systemText.includes("When to delegate"), "Sole Agent has no duplicate delegation section");
   ok(subReq.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "Sole runtime_state sent to model");
   ok(!subReq.tools.includes("subagent") && !subReq.tools.includes("swarm") && !subReq.tools.includes("swarm_control"), "Sole request excludes delegation and control tools");
   ok(!subReq.systemText.includes("## subagent") && !subReq.systemText.includes("## swarm") && !subReq.systemText.includes("## swarm_control"), "Sole tools_catalog excludes delegation tools");

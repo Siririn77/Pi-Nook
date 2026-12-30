@@ -34,7 +34,8 @@ const mock = http.createServer((req, res) => {
     let payload = {};
     try { payload = JSON.parse(body); } catch {}
     const messages = payload.messages || [];
-    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    const isContextSnapshot = (m) => /<!--\s*pi-nook:context:[^>]+-->/.test(typeof m.content === "string" ? m.content : JSON.stringify(m.content || ""));
+    const lastUser = [...messages].reverse().find((m) => m.role === "user" && !isContextSnapshot(m));
     const text = typeof lastUser?.content === "string" ? lastUser.content : JSON.stringify(lastUser?.content || "");
     mockRequests.push({ text: text.slice(0, 300), at: Date.now() });
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });

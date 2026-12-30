@@ -513,6 +513,7 @@ export class FlightRecorder {
       }
       if (entry.type === "custom") {
         const customType = String(entry.customType || "custom");
+        if (customType === "nook-context-marker") continue;
         const data = entry.data && typeof entry.data === "object" ? entry.data : {};
         const dataText = safeJson(data, 12_000);
         if (customType === "plan-mode") {

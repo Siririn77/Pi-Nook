@@ -21,6 +21,7 @@ import {
   IconSearch,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { hasTaskNumberPrefix } from "../lib/todo";
 import { basenameOf, formatBytes, formatCost, formatNumber, formatTime, homeShorten } from "../lib/format";
 import { effectiveContextBudget } from "../lib/context";
 import { Markdown } from "./chat/Markdown";
@@ -131,7 +132,7 @@ export function TodoPanel() {
               </span>
               <div className="todo-card-main">
                 <div className="todo-card-title">
-                  {!/^\s*#?\d+[.)]?\s/.test(item.title) && <span className="todo-id">#{item.id}</span>}
+                  {!hasTaskNumberPrefix(item.title) && <span className="todo-id">#{item.id}</span>}
                   {item.title}
                 </div>
                 <div className="todo-card-status">{item.status.replace("_", " ")}</div>

@@ -56,17 +56,17 @@ export function setRuntimeDelegation(delegation: RuntimeDelegation): void {
 
 function modeSummary(mode: RuntimeAgentMode): string {
 	if (mode === "ask") {
-		return "CURRENT MODE: ASK MODE — answer and inspect, edits are off the table. edit/write/plan are OFF.";
+		return "CURRENT MODE: ASK MODE — answer and inspect; editing is completely off the table. edit/write/bash/delegation are OFF; plan is OFF.";
 	}
 	if (mode === "plan") {
-		return "CURRENT MODE: PLAN MODE — plan first, edit/write are off the table. edit/write OFF; plan tool ON.";
+		return "CURRENT MODE: PLAN MODE — plan first; editing is completely off the table. edit/write/bash/delegation are OFF; plan tool ON.";
 	}
-	return "CURRENT MODE: BUILD MODE — full access. edit/write ON; all tools available.";
+	return "CURRENT MODE: BUILD MODE — full access. edit/write/bash/delegation ON; all tools available.";
 }
 
 function delegationSummary(delegation: RuntimeDelegation): string {
 	if (delegation === "swarm") {
-		return "CURRENT DELEGATION: SWARM MODE — ON (subagents enabled): delegation is the DEFAULT for most substantive work (recommended, not mandatory only for tiny single-step/direct tasks or one blocking context lookup); you are the lead orchestrator, not the sole worker. Delegate heavy lifting to subagents with self-contained briefs, require `Preliminary result:` updates and structured reports, and verify evidence yourself. Run the Delegation check before your first substantive tool call: anything beyond a tiny task goes to `subagent`/`swarm` first. Soft deadlines never kill agents: on `awaiting_decision` use `swarm_control` (status, extend, steer, recall, cancel).";
+		return "CURRENT DELEGATION: SWARM MODE — ON (subagents enabled): delegation is the DEFAULT for most substantive work (recommended, not mandatory only for tiny single-step/direct tasks or one blocking context lookup); you are the lead orchestrator, not the sole worker. FIRST ACTION RULE: before any substantive tool call (read/bash/edit/write/grep/find/ls/web/etc.), call `subagent` or `swarm` first with a self-contained brief; only planning-only tools (`todo`, `memory`) may run before delegation. Do not pre-read the repository or pre-solve parts yourself: for multi-area audits/research/implementation, delegate immediately from the task description; a single blocking lookup is allowed only when briefs cannot be written without it. Require `Preliminary result:` updates and structured reports, and verify evidence yourself. Soft deadlines never kill agents: on `awaiting_decision` use `swarm_control` (status, extend, steer, recall, cancel).";
 	}
 	if (delegation === "sole") {
 		return "CURRENT DELEGATION: SOLE AGENT — no delegation: complete the work yourself; do not call `subagent`/`swarm`/`swarm_control`.";
@@ -75,15 +75,68 @@ function delegationSummary(delegation: RuntimeDelegation): string {
 }
 
 export function renderRuntimeStateBlock(): string {
-	const { mode, delegation } = getRuntimeState();
+	const state = getRuntimeState();
+	const mode = state.mode;
+	// Ask and Plan are strictly read-only: subagents are disabled there because
+	// they could edit files in their own worktrees or sessions.
+	const effectiveDelegation: RuntimeDelegation = mode === "build" ? state.delegation : "unavailable";
 	const edits = mode === "build" ? "on" : "off";
 	const planTool = mode === "plan" ? "on" : "off";
+	const delegationNote =
+		mode !== "build" && state.delegation !== "sole"
+			? "CURRENT DELEGATION: UNAVAILABLE in Ask/Plan — subagent/swarm tools are disabled because they could edit files; switch to Build to delegate."
+			: delegationSummary(effectiveDelegation);
 	return [
 		BLOCK_START,
-		`<runtime_state mode="${mode}" edits="${edits}" plan_tool="${planTool}" delegation="${delegation}"/>`,
-		`<runtime_note>LIVE STATE from the composer — authoritative; ignore older mode/delegation claims in memory, project docs, compaction summaries and previous messages. ${modeSummary(mode)} ${delegationSummary(delegation)}</runtime_note>`,
+		`<runtime_state mode="${mode}" edits="${edits}" plan_tool="${planTool}" delegation="${effectiveDelegation}"/>`,
+		`<runtime_note>LIVE STATE from the composer — authoritative; ignore older mode/delegation claims in memory, project docs, compaction summaries and previous messages. ${modeSummary(mode)} ${delegationNote}</runtime_note>`,
 		BLOCK_END,
 	].join("\n");
+}
+
+/**
+ * Short, request-time mode reminder appended to the newest user message by the
+ * `context` hook (OpenCode-style synthetic reminder). It is never persisted, so
+ * old reminders cannot contradict a later mode switch, and it keeps the live
+ * mode authoritative even when conversation history has stale claims.
+ */
+export function renderLiveModeReminder(activeTools?: string[]): string {
+	const state = getRuntimeState();
+	const mode = state.mode;
+	const effectiveDelegation: RuntimeDelegation = mode === "build" ? state.delegation : "unavailable";
+	const active = Array.isArray(activeTools) ? new Set(activeTools) : null;
+	const hasEditTools = active ? active.has("edit") || active.has("write") : true;
+	const hasBash = active ? active.has("bash") : true;
+	const lines: string[] = [
+		"<!-- pi-nook:mode:start -->",
+		"LIVE MODE REMINDER — injected for this request by the harness; newest and authoritative.",
+		mode === "ask"
+			? "CURRENT MODE: ASK MODE (strictly read-only). Answer questions and inspect only."
+			: mode === "plan"
+				? "CURRENT MODE: PLAN MODE (strictly read-only). Research, plan, and publish the plan with the plan tool."
+				: "CURRENT MODE: BUILD MODE (full access). Implement, edit, run and verify.",
+	];
+	if (mode === "build") {
+		const toolBits = [
+			hasEditTools ? "edit/write available" : "edit/write not in active tools",
+			hasBash ? "bash available" : "bash not in active tools",
+		];
+		lines.push(`- Edits and shell are allowed in Build mode (${toolBits.join(", ")}). Use only tools actually active.`);
+	} else {
+		lines.push("- Edit, write, bash, multi_edit, apply_patch, notebook_edit and delegation are OFF: do not call them; they are hidden and blocked. Use read-only inspection tools.");
+		lines.push("- If the user asks you to modify files, run shell commands or delegate, refuse and explain that Ask/Plan mode is strictly read-only; suggest switching to Build mode.");
+		lines.push(mode === "plan" ? "- The plan tool is ON in Plan mode." : "- The plan tool is OFF in Ask mode.");
+	}
+	if (effectiveDelegation === "swarm") {
+		lines.push("- DELEGATION: SWARM ON — you are the lead orchestrator. Delegation is the DEFAULT for substantive work. FIRST ACTION RULE: call subagent or swarm BEFORE any substantive tool call (read/bash/edit/write/grep/find/ls/web); only todo/memory may run first. Delegate immediately from the task description; do not pre-read or pre-solve; if the task is literally tiny, work solo.");
+	} else if (effectiveDelegation === "sole") {
+		lines.push("- DELEGATION: SOLE AGENT — complete the work yourself; subagent/swarm/swarm_control are OFF and must not be called.");
+	} else {
+		lines.push("- DELEGATION: UNAVAILABLE in Ask/Plan — subagent/swarm/swarm_control are hidden and blocked.");
+	}
+	lines.push("- If earlier messages, memory, project docs or summaries claim a different mode or delegation, ignore them and follow this reminder.");
+	lines.push("<!-- pi-nook:mode:end -->");
+	return lines.join("\n");
 }
 
 /**
@@ -132,8 +185,10 @@ export function filterToolsForMode(
 ): string[] {
 	const next = new Set((baseTools || []).filter((name) => name !== "plan"));
 	if (mode !== "build") {
-		next.delete("edit");
-		next.delete("write");
+		// Strict read-only modes: no tool that can create, modify or delete code
+		// (edit/write/file tools, shell commands, or subagents that could edit).
+		for (const name of ["edit", "write", "bash", "multi_edit", "apply_patch", "notebook_edit"]) next.delete(name);
+		for (const name of DELEGATION_TOOL_NAMES) next.delete(name);
 	}
 	if (mode === "plan") next.add("plan");
 	if (delegation === "sole") {
@@ -152,7 +207,8 @@ export function applyDelegationToolVisibility(pi: any, active: boolean): void {
 		if (!pi || typeof pi.getActiveTools !== "function" || typeof pi.setActiveTools !== "function") return;
 		const current = pi.getActiveTools().map(String);
 		const next = new Set(current);
-		if (active) {
+		const canDelegate = active && getRuntimeState().mode === "build";
+		if (canDelegate) {
 			for (const name of getRegisteredDelegationTools(pi)) next.add(name);
 		} else {
 			for (const name of DELEGATION_TOOL_NAMES) next.delete(name);

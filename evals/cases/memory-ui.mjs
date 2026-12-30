@@ -38,7 +38,8 @@ const mock = http.createServer((req, res) => {
     try { payload = JSON.parse(body); } catch {}
     const messages = payload.messages || [];
     const systemText = messages.filter((m) => m.role === "system" || m.role === "developer").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content || ""))).join("\n");
-    mockRequests.push({ systemText });
+    const allText = messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content || ""))).join("\n");
+    mockRequests.push({ systemText, allText });
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
     res.flushHeaders();
     res.write(chunk(payload, { role: "assistant", content: "" }));
@@ -231,11 +232,11 @@ try {
   await waitFor(() => mockRequests.length > before, 12000);
   await sleep(400);
   const req = mockRequests[mockRequests.length - 1];
-  const mem = req.systemText;
+  const mem = req.allText || req.systemText;
   console.log("PROMPT", JSON.stringify({ hasIndex: mem.includes("## Memory index"), hasId: mem.includes("mem-001"), hasSoul: mem.includes("SOUL_FULL_MARKER"), hasUser: mem.includes("USER_FULL_UPDATED"), hasBody: mem.includes("UPDATED_BODY"), hasSecret: mem.includes("BODY_UNIQUE_SECRET") }));
-  ok(mem.includes("## Memory index") && mem.includes("mem-001 — Repo path updated"), "prompt carries compact fact index");
-  ok(mem.includes("SOUL_FULL_MARKER") && mem.includes("USER_FULL_UPDATED"), "prompt carries full protected docs");
-  ok(!mem.includes("BODY_UNIQUE_SECRET") && !mem.includes("UPDATED_BODY") && !mem.includes("FRESH_UI_BODY"), "prompt does not contain fact bodies");
+  ok(mem.includes("## Memory index") && mem.includes("mem-001 — Repo path updated"), "memory context snapshot carries compact fact index");
+  ok(mem.includes("SOUL_FULL_MARKER") && mem.includes("USER_FULL_UPDATED"), "memory context snapshot carries full protected docs");
+  ok(!mem.includes("BODY_UNIQUE_SECRET") && !mem.includes("UPDATED_BODY") && !mem.includes("FRESH_UI_BODY"), "memory context snapshot does not contain fact bodies");
 
   await key("3", "Digit3", 51, 2);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.memory-panel'))`), 4000);

@@ -72,13 +72,17 @@ assert(/recommended, not mandatory/i.test(buildSwarm.text), "runtime note keeps 
 assert(buildSwarm.text.includes("CURRENT MODE: BUILD MODE — full access"), "build mode mentioned in runtime note");
 assert(buildSwarm.text.includes("ignore older mode/delegation claims"), "authoritative override line");
 const planSole = await promptText("plan", false, "swarm-first");
-assert(planSole.text.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="sole"/>'), "plan+sole attrs");
-assert(planSole.text.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "sole note");
+assert(planSole.text.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="unavailable"/>'), "plan+sole attrs");
+assert(planSole.text.includes("CURRENT DELEGATION: UNAVAILABLE"), "plan effective delegation unavailable");
+const planSwarm = await promptText("plan", true, "swarm-first");
+assert(planSwarm.text.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="unavailable"/>'), "plan+swarm attrs unavailable");
+assert(planSwarm.text.includes("UNAVAILABLE in Ask/Plan"), "plan+swarm note explains hidden delegation");
 const askSole = await promptText("ask", false);
-assert(askSole.text.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="sole"/>'), "ask+sole attrs");
-assert(askSole.text.includes("CURRENT MODE: ASK MODE — answer and inspect, edits are off the table. edit/write/plan are OFF."), "ask mode summary");
+assert(askSole.text.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>'), "ask+sole attrs");
+assert(askSole.text.includes("CURRENT MODE: ASK MODE — answer and inspect; editing is completely off the table. edit/write/bash/delegation are OFF; plan is OFF."), "ask mode summary");
 const buildSole = await promptText("build", false);
 assert(buildSole.text.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "build+sole attrs");
+assert(buildSole.text.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "build+sole note");
 
 // Swarm tool descriptions carry the orchestration contract; no duplicate swarm_mode system section.
 await swarm.commands.swarm.handler("on", swarm.ctx);

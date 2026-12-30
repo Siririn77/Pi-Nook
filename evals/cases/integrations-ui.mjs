@@ -414,6 +414,10 @@ setInterval(() => {}, 1000);
   ok(true, "Settings modal exposes the Integrations section");
   await closeModal();
 
+  const sessionEntries = readFileSync(session.file, "utf8").split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return {}; } });
+  const contextMarkers = sessionEntries.filter((entry) => entry.type === "custom" && entry.customType === "nook-context-marker");
+  const markerKeys = contextMarkers.map((entry) => `${entry.data?.key}:${entry.data?.hash}`);
+  ok(contextMarkers.length > 0 && new Set(markerKeys).size === markerKeys.length, "context snapshot markers persisted without repeats: " + JSON.stringify(contextMarkers.map((e) => e.data?.key)));
   const errors = app.consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error");
   ok(errors.length === 0, "no renderer errors during integrations flow: " + JSON.stringify(errors.slice(0, 3)));
   console.log(failures.length === 0 ? "INTEGRATIONS_UI_OK" : "INTEGRATIONS_UI_FAILED=" + failures.length);

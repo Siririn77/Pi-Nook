@@ -38,6 +38,16 @@ const api = {
   media: {
     fetchImage: (payload: { url: string }) => ipcRenderer.invoke("media:fetch-image", payload),
   },
+  providers: {
+    catalog: () => ipcRenderer.invoke("providers:catalog"),
+    list: () => ipcRenderer.invoke("providers:list"),
+    test: (payload: Record<string, unknown>) => ipcRenderer.invoke("providers:test", payload),
+    save: (payload: Record<string, unknown>) => ipcRenderer.invoke("providers:save", payload),
+    remove: (providerId: string) => ipcRenderer.invoke("providers:remove", providerId),
+  },
+  doctor: {
+    run: (payload?: { cwd?: string; live?: boolean }) => ipcRenderer.invoke("doctor:run", payload || {}),
+  },
   settings: {
     compaction: {
       get: (payload: { provider: string; modelId: string; contextWindow: number }) =>

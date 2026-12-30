@@ -22,6 +22,7 @@ import {
 import { useApp } from "../state/store";
 import type { AgentMode, PromptAttachment, PromptImageAttachment } from "../types";
 import { formatBytes } from "../lib/format";
+import { promptHistoryFromMessages } from "../lib/prompt-history";
 import {
   MAX_ATTACHMENTS,
   MAX_TEXT_TOTAL_CHARS,
@@ -118,12 +119,12 @@ type AgentChoice = "sole" | "swarm";
 const MODE_META: Record<AgentMode, { label: string; description: string; hint: string }> = {
   ask: {
     label: "Ask",
-    description: "Ask questions and inspect — no edits",
+    description: "Ask questions and inspect — read-only, no edits or shell",
     hint: "answer and inspect; edit/write and the plan tool are off the table",
   },
   plan: {
     label: "Plan",
-    description: "Research and publish a plan first — no edits",
+    description: "Research and publish a plan first — read-only, no edits or shell",
     hint: "plan first; edit/write are off the table",
   },
   build: {
@@ -185,6 +186,9 @@ export function Composer() {
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const historyIndexRef = useRef(-1);
+  const historyDraftRef = useRef("");
+  const sentPromptsRef = useRef<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const imagePickContextRef = useRef<MentionContext | null>(null);
@@ -198,6 +202,8 @@ export function Composer() {
   useEffect(() => {
     if (composerPatch && composerPatch.seq !== patchSeqRef.current) {
       patchSeqRef.current = composerPatch.seq;
+      historyIndexRef.current = -1;
+      historyDraftRef.current = "";
       setText(composerPatch.text);
       setMention(null);
       requestAnimationFrame(() => {
@@ -229,6 +235,9 @@ export function Composer() {
   useEffect(() => {
     if (previousSessionRef.current !== activeSessionPath) {
       previousSessionRef.current = activeSessionPath;
+      historyIndexRef.current = -1;
+      historyDraftRef.current = "";
+      sentPromptsRef.current = [];
       setText("");
       setAttachments([]);
       setMention(null);
@@ -318,6 +327,22 @@ export function Composer() {
     const next = findMentionContext(value, caret, { allowSpaces });
     setMention(next);
     if (!next) setMentionIndex(0);
+  };
+
+  const showHistoryText = (value: string) => {
+    suppressMentionRef.current = true;
+    setText(value);
+    setMention(null);
+    setMentionIndex(0);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(value.length, value.length);
+    });
+    window.setTimeout(() => {
+      suppressMentionRef.current = false;
+    }, 80);
   };
 
   const addFiles = async (files: FileList | File[]) => {
@@ -510,6 +535,11 @@ export function Composer() {
       const ok = await sendPrompt(trimmed, images.length > 0 ? images : undefined, budgeted.length > 0 ? budgeted : undefined);
       if (ok) {
         if (pendingEdit) clearPendingEdit();
+        if (trimmed && sentPromptsRef.current[sentPromptsRef.current.length - 1] !== trimmed) {
+          sentPromptsRef.current.push(trimmed);
+        }
+        historyIndexRef.current = -1;
+        historyDraftRef.current = "";
         setText("");
         setAttachments([]);
         setMention(null);
@@ -522,6 +552,8 @@ export function Composer() {
 
   const cancelEdit = () => {
     if (pendingEdit) clearPendingEdit();
+    historyIndexRef.current = -1;
+    historyDraftRef.current = "";
     setText("");
     setAttachments([]);
     setMention(null);
@@ -767,6 +799,8 @@ export function Composer() {
           }
           onChange={(e) => {
             suppressMentionRef.current = false;
+            historyIndexRef.current = -1;
+            historyDraftRef.current = "";
             const value = e.target.value;
             setText(value);
             syncMention(value, e.target.selectionStart ?? value.length, mention !== null);
@@ -825,6 +859,65 @@ export function Composer() {
               cancelEdit();
               return;
             }
+            if (
+              !pendingEdit &&
+              !e.nativeEvent.isComposing &&
+              !e.shiftKey &&
+              !e.altKey &&
+              !e.ctrlKey &&
+              !e.metaKey &&
+              (e.key === "ArrowUp" || e.key === "ArrowDown")
+            ) {
+              const history = promptHistoryFromMessages(useApp.getState().messages, sentPromptsRef.current);
+              const el = e.currentTarget;
+              const browsing = historyIndexRef.current >= 0;
+              const caretStart = el.selectionStart ?? 0;
+              const caretEnd = el.selectionEnd ?? text.length;
+              const hasSelection = caretStart !== caretEnd;
+              const multiline = text.includes("\n");
+
+              if (e.key === "ArrowUp") {
+                const canBrowse = browsing || (!hasSelection && (!multiline || caretStart === 0));
+                if (canBrowse && history.length > 0) {
+                  e.preventDefault();
+                  if (!browsing) {
+                    historyDraftRef.current = text;
+                    const index = history.length - 1;
+                    historyIndexRef.current = index;
+                    showHistoryText(history[index]);
+                  } else {
+                    const current = Math.min(historyIndexRef.current, history.length - 1);
+                    const index = Math.max(0, current - 1);
+                    historyIndexRef.current = index;
+                    showHistoryText(history[index]);
+                  }
+                  return;
+                }
+              } else {
+                if (browsing) {
+                  e.preventDefault();
+                  const next = Math.min(historyIndexRef.current, history.length - 1) + 1;
+                  if (next >= history.length) {
+                    historyIndexRef.current = -1;
+                    const draft = historyDraftRef.current;
+                    historyDraftRef.current = "";
+                    showHistoryText(draft);
+                  } else {
+                    historyIndexRef.current = next;
+                    showHistoryText(history[next]);
+                  }
+                  return;
+                }
+              }
+            }
+            if (e.key === "Escape" && historyIndexRef.current >= 0) {
+              e.preventDefault();
+              historyIndexRef.current = -1;
+              const draft = historyDraftRef.current;
+              historyDraftRef.current = "";
+              showHistoryText(draft);
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void handleSend();
@@ -873,8 +966,8 @@ export function Composer() {
                 className={`composer-plan-badge ${mode === "ask" ? "is-ask" : ""}`}
                 title={
                   mode === "ask"
-                    ? "Ask mode is active — answer and inspect; edit/write are off the table"
-                    : "Plan mode is active — plan first; edit/write are off the table"
+                    ? "Ask mode is active — answer and inspect; edit, write and shell are off the table"
+                    : "Plan mode is active — plan first; edit, write and shell are off the table"
                 }
               >
                 Edits off

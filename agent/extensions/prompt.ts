@@ -9,7 +9,8 @@
 
 import os from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { buildContextSnapshot } from "./ui/context-snapshot.ts";
+import { buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
+import { renderLiveModeReminder } from "./ui/runtime-state.ts";
 
 export const NOOK_CORE_PROMPT = [
 	"# Pi Nook Agent",
@@ -24,7 +25,7 @@ export const NOOK_CORE_PROMPT = [
 	"## Working style and completion",
 	"- Own the task end-to-end. Inspect the real code and environment before editing, make reasonable autonomous decisions without unnecessary questionnaires, and keep going through ordinary obstacles. Ask the user only when you are genuinely blocked, when a choice has irreversible or high-impact consequences, or when required information cannot be discovered from the workspace.",
 	"- Plan before multi-step work and keep the visible todo list current when the todo tool is available: one item in progress, concrete completion reports, and a short visible report after each completed step. Tool descriptions and guidelines own the detailed todo behavior; follow them once rather than inventing a parallel process.",
-	"- Unless the live mode is Ask or Plan, carry the task through implementation and verification. Do not stop at a plan, a diagnosis, or a promise when the user asked for a change. In Ask mode, answer and inspect without editing. In Plan mode, research, plan, and use the plan tool/todo, then stop for approval; edit and write are off the table in both Ask and Plan.",
+	"- Unless the live mode is Ask or Plan, carry the task through implementation and verification. Do not stop at a plan, a diagnosis, or a promise when the user asked for a change. Ask and Plan are strictly read-only: edit, write, bash and delegation tools are disabled, so code cannot be changed at all. In Ask mode, answer and inspect. In Plan mode, research, plan, and use the plan tool/todo, then stop for approval.",
 	"- Verify before claiming success. Run the relevant typecheck, build, tests, smoke checks, or targeted commands; inspect diffs or outputs; state clearly what you verified and what you could not verify. Never present unverified work as fact, never fabricate command results, and fix your own errors immediately.",
 	"- Use the memory tool for durable facts and corrections when it is available; do not store secrets, transient task details, or guesses. Tool descriptions and guidelines own the detailed memory workflow. Keep facts concise, factual, and free of duplicates.",
 	"",
@@ -85,7 +86,41 @@ function buildEnvironmentSnapshot(ctx: any): string {
 	].join("\n");
 }
 
+function appendModeReminder(messages: any[], reminder: string): any[] {
+	const next = Array.isArray(messages) ? messages.slice() : [];
+	for (let index = next.length - 1; index >= 0; index -= 1) {
+		const message = next[index];
+		if (!message || message.role !== "user") continue;
+		let content: any;
+		if (typeof message.content === "string") {
+			content = message.content ? `${message.content}\n\n${reminder}` : reminder;
+		} else if (Array.isArray(message.content)) {
+			content = [...message.content, { type: "text", text: reminder }];
+		} else {
+			content = [{ type: "text", text: reminder }];
+		}
+		next[index] = { ...message, content };
+		return next;
+	}
+	next.push({ role: "user", content: [{ type: "text", text: reminder }], timestamp: Date.now() });
+	return next;
+}
+
 export default function promptExtension(pi: ExtensionAPI): void {
+	// Request-time, non-persistent mode reminder (OpenCode-style): appended to
+	// the newest user message for every LLM call so stale history can never
+	// override the live Ask/Plan/Build + Sole/Swarm state.
+	pi.on("context", async (event: any) => {
+		const messages = Array.isArray(event?.messages) ? event.messages : [];
+		let activeTools: string[] | undefined;
+		try {
+			if (typeof (pi as any).getActiveTools === "function") activeTools = (pi as any).getActiveTools().map(String);
+		} catch {
+			activeTools = undefined;
+		}
+		return { messages: appendModeReminder(messages, renderLiveModeReminder(activeTools)) };
+	});
+
 	pi.on("before_agent_start", async (event: any, ctx: any) => {
 		const options = event?.systemPromptOptions;
 		if (!options || typeof options !== "object") return;
@@ -108,6 +143,9 @@ export default function promptExtension(pi: ExtensionAPI): void {
 			"Pi harness documentation lives in the bundled Pi package (`vendor/pi/README.md` and `vendor/pi/docs/`). Read it when the user asks about Pi itself, its extensions, models, codemode, MCP, or the RPC/SDK.";
 
 		const message = buildContextSnapshot(ctx, "nook/environment", buildEnvironmentSnapshot(ctx));
-		if (message) return { message };
+		if (message) {
+			recordContextSnapshot(pi as any, message);
+			return { message };
+		}
 	});
 }

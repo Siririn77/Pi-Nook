@@ -83,6 +83,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { id: "swarm", label: "Open Swarm Mission Control", keywords: ["swarm", "mission", "control", "agents", "subagents"], shortcut: "F6", group: "Swarm" },
   { id: "swarm-office", label: "Open Nook Office", keywords: ["swarm", "office", "nook", "agents", "subagents"], shortcut: "F6", group: "Swarm" },
   { id: "swarm-mode", label: "Turn on Swarm mode", keywords: ["swarm", "mode", "toggle", "sole", "delegation"], group: "Swarm", dynamicLabel: (ctx) => (ctx.swarmModeActive ? "Turn off Swarm mode" : "Turn on Swarm mode") },
+  { id: "providers", label: "Providers & Models…", keywords: ["provider", "providers", "llm", "api key", "gateway", "models", "setup", "connect"], group: "Agent" },
+  { id: "doctor", label: "Run Doctor", keywords: ["doctor", "health", "diagnostics", "check", "troubleshoot", "config"], group: "App" },
   { id: "model", label: "Switch model…", keywords: ["model", "provider", "switch"], group: "Agent" },
   { id: "thinking", label: "Switch reasoning level…", keywords: ["reasoning", "thinking", "level", "switch"], group: "Agent" },
   { id: "rename", label: "Rename chat…", keywords: ["rename", "title", "chat"], group: "Session" },

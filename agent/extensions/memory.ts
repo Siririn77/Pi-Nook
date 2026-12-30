@@ -37,7 +37,7 @@ import {
 	type MemoryMenuResult,
 } from "./ui/memory-menu.ts";
 import { refreshCockpit, updateBridge } from "./ui/bridge.ts";
-import { buildContextSnapshot } from "./ui/context-snapshot.ts";
+import { buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
 import { pluralEn } from "./ui/kit.ts";
 import {
 	PROTECTED_DOCS,
@@ -314,7 +314,10 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		const section = buildMemorySection();
 		if (!section) return;
 		const message = buildContextSnapshot(ctx as any, "nook/memory_context", section);
-		if (message) return { message };
+		if (message) {
+			recordContextSnapshot(pi as any, message);
+			return { message };
+		}
 	});
 
 	pi.registerTool({

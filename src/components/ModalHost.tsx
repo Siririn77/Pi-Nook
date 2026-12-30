@@ -50,6 +50,8 @@ import { SkillsPanel } from "./SkillsPanel";
 import { SHORTCUT_ROWS } from "../lib/keymap";
 import { CommandDeck } from "./CommandDeck";
 import { WorkbenchModal } from "./Workbench";
+import { ProviderHub } from "./ProviderHub";
+import { DoctorModal } from "./DoctorModal";
 
 function ModelPicker() {
   const models = useApp((s) => s.availableModels);
@@ -78,7 +80,15 @@ function ModelPicker() {
         <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search models…" spellCheck={false} />
       </div>
       <div className="modal-scroll model-list">
-        {!grouped.length && <div className="modal-empty">No models match your search.</div>}
+        {!models.length && (
+          <div className="modal-empty model-empty-connect">
+            <div>No models configured yet.</div>
+            <button className="btn btn-accent btn-small" onClick={() => setModal({ kind: "providers" })}>
+              <IconSettings size={14} /> Connect a provider
+            </button>
+          </div>
+        )}
+        {Boolean(models.length) && !grouped.length && <div className="modal-empty">No models match your search.</div>}
         {grouped.map(([provider, list]) => (
           <div key={provider} className="model-group">
             <div className="model-group-label">{provider}</div>
@@ -106,6 +116,11 @@ function ModelPicker() {
             })}
           </div>
         ))}
+      </div>
+      <div className="model-picker-footer">
+        <button className="btn btn-ghost btn-small" onClick={() => setModal({ kind: "providers" })}>
+          <IconSettings size={14} /> Providers & Models
+        </button>
       </div>
     </ModalShell>
   );
@@ -332,6 +347,28 @@ function SettingsModal() {
         </section>
 
         <BrowserSettingsSection />
+
+        <section className="settings-section">
+          <div className="settings-section-title">Models & Diagnostics</div>
+          <div className="settings-row">
+            <div>
+              <div className="settings-label">LLM providers</div>
+              <div className="settings-desc">Connect a provider, test the connection and choose a default model.</div>
+            </div>
+            <button className="btn btn-ghost btn-small" onClick={() => pushModal({ kind: "providers" })}>
+              <IconServer size={14} /> Providers
+            </button>
+          </div>
+          <div className="settings-row">
+            <div>
+              <div className="settings-label">Doctor</div>
+              <div className="settings-desc">Check runtime, config permissions, provider, RPC, workspace and storage health.</div>
+            </div>
+            <button className="btn btn-ghost btn-small" onClick={() => pushModal({ kind: "doctor" })}>
+              <IconStethoscope size={14} /> Open Doctor
+            </button>
+          </div>
+        </section>
 
         <section className="settings-section">
           <div className="settings-section-title">Migration from Pi</div>
@@ -704,6 +741,10 @@ export function ModalHost() {
       return <DiagnosticsModal />;
     case "skills":
       return <SkillsModal />;
+    case "providers":
+      return <ProviderHub />;
+    case "doctor":
+      return <DoctorModal />;
     default:
       return null;
   }

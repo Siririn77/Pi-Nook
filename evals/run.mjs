@@ -106,6 +106,7 @@ function runCase(entry, index, runId) {
       PI_NOOK_EVAL_CDP_PORT: String(port),
       CDP_PORT: String(port),
       PI_NOOK_EVAL_ARTIFACTS: artifacts,
+      PI_NOOK_EVAL_HEADLESS: "1",
       ...(entry.env || {}),
     };
     for (const key of ["ELECTRON_RUN_AS_NODE"]) delete env[key];

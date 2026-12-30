@@ -45,6 +45,7 @@ const toolData = [
 	{ name: "todo", label: "Todo", description: "Maintain todos.", parameters: { type: "object", properties: {} } },
 ];
 
+const harnessMarkers = [];
 function makeHarness(branch = []) {
 	const hooks = {};
 	const pi = {
@@ -53,6 +54,9 @@ function makeHarness(branch = []) {
 		},
 		registerCommand() {},
 		registerTool() {},
+		appendEntry(customType, data) {
+			harnessMarkers.push({ customType, data });
+		},
 		getActiveTools() {
 			return ["read", "edit", "todo"];
 		},
@@ -99,6 +103,34 @@ assert(!h1.options.sections.rules.includes("Edit files."), "tool descriptions no
 assert(h1.options.sections.tools_catalog.includes("## read") && h1.options.sections.tools_catalog.includes("## edit"), "tools_catalog preserved with active tools");
 assert(h1.options.sections.docs.includes("vendor/pi/docs"), "compact docs pointer present");
 
+// Request-time mode reminder (context hook): appended transiently to newest user message.
+const runtimeMod = await jiti.import(new URL("../../agent/extensions/ui/runtime-state.ts", import.meta.url).pathname);
+assert(Array.isArray(h1.hooks.context) && h1.hooks.context.length === 1, "prompt extension registers one context hook");
+const ctxMessages = [
+	{ role: "user", content: "original question", timestamp: 1 },
+	{ role: "assistant", content: [{ type: "text", text: "earlier answer" }], timestamp: 2 },
+	{ role: "user", content: [{ type: "text", text: "latest question" }], timestamp: 3 },
+];
+const ctxEvent = { messages: ctxMessages };
+const ctxResult = await h1.hooks.context[0](ctxEvent, h1.ctx);
+assert(ctxResult?.messages?.length === ctxMessages.length, "mode reminder keeps message count (appends to newest user)");
+const remindedUser = ctxResult.messages[ctxResult.messages.length - 1];
+const remindedText = Array.isArray(remindedUser.content) ? remindedUser.content.map((b) => b.text || "").join("\n") : String(remindedUser.content);
+assert(remindedText.includes("latest question") && remindedText.includes("<!-- pi-nook:mode:start -->") && remindedText.includes("CURRENT MODE: BUILD MODE"), "mode reminder appended to newest user message");
+assert(remindedText.includes("DELEGATION:"), "mode reminder names delegation");
+assert(ctxMessages[2].content.length === 1 && h1.hooks.context, "context hook does not mutate original session messages");
+const stringEvent = { messages: [{ role: "user", content: "plain string prompt", timestamp: 1 }] };
+const stringResult = await h1.hooks.context[0](stringEvent, h1.ctx);
+assert(String(stringResult.messages[0].content).includes("plain string prompt") && String(stringResult.messages[0].content).includes("CURRENT MODE: BUILD MODE"), "mode reminder handles string content");
+runtimeMod.setRuntimeAgentMode("plan");
+runtimeMod.setRuntimeDelegation("swarm");
+const planCtx = await h1.hooks.context[0]({ messages: [{ role: "user", content: "plan question", timestamp: 1 }] }, h1.ctx);
+const planText = String(planCtx.messages[0].content);
+assert(planText.includes("CURRENT MODE: PLAN MODE") && planText.includes("DELEGATION: UNAVAILABLE") && /Edit, write, bash/.test(planText) && /strictly read-only/i.test(planText), "plan reminder is strict read-only with unavailable delegation");
+assert(planText.includes("ignore them") && !cyrillic(planText), "reminder override line present and English-only");
+runtimeMod.setRuntimeAgentMode("build");
+runtimeMod.setRuntimeDelegation("sole");
+
 const envSnapshots = messages1.filter((m) => m.details?.key === "nook/environment");
 assert(envSnapshots.length === 1, "one environment snapshot on first run");
 assert(messages1.some((m) => m.details?.key === "nook/project_context"), "project snapshot also returned in chain");
@@ -107,9 +139,13 @@ assert(envSnapshots[0].content.includes("Platform:") && envSnapshots[0].content.
 assert(!cyrillic(envSnapshots[0].content), "environment snapshot is English-only");
 
 // Project context snapshot: first run returns message, same branch returns none, compaction re-injects.
+const projectMarkers = [];
 const project = await (async () => {
 	const hooks = {};
-	const pi = { on(e, h) { (hooks[e] ||= []).push(h); } };
+	const pi = {
+		on(e, h) { (hooks[e] ||= []).push(h); },
+		appendEntry(customType, data) { projectMarkers.push({ customType, data }); },
+	};
 	projectExtension(pi);
 	return { hooks };
 })();
@@ -120,6 +156,20 @@ assert(!pev.systemPromptOptions.sections.project_docs, "legacy project_docs sect
 assert(pres?.message?.details?.key === "nook/project_context", "project snapshot returned");
 assert(pres.message.content.includes("AGENTS.md") && pres.message.content.includes("PROJECT-MAP.md"), "project snapshot includes docs");
 assert(pres.message.content.includes("Use `npm test`") && !cyrillic(pres.message.content), "project snapshot content English-only");
+assert(projectMarkers.some((m) => m.customType === "nook-context-marker" && m.data?.key === "nook/project_context"), "project snapshot marker persisted");
+assert(harnessMarkers.some((m) => m.customType === "nook-context-marker" && m.data?.key === "nook/environment"), "environment marker persisted");
+
+// Marker-only branch (custom messages are not always persisted by Pi) must also dedupe.
+const markerBranch = [{ type: "custom", customType: "nook-context-marker", data: pres.message.details }];
+pctx.sessionManager = { getBranch: () => markerBranch };
+pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
+assert(pres === undefined, "unchanged project snapshot is not re-sent when only marker exists");
+pctx.sessionManager = { getBranch: () => [...markerBranch, { type: "compaction" }] };
+pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
+assert(pres?.message?.details?.key === "nook/project_context", "snapshot re-injected after compaction past marker");
+pctx.sessionManager = { getBranch: () => [] };
+pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
+assert(pres?.message?.details?.key === "nook/project_context", "snapshot still works after reset");
 
 const branch = [
 	{ type: "custom_message", customType: "nook-context", details: { key: "nook/project_context", hash: pres.message.details.hash } },

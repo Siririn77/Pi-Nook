@@ -1,0 +1,466 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  IconAlertTriangle,
+  IconArrowLeft,
+  IconCircleCheck,
+  IconPlus,
+  IconRefresh,
+  IconSearch,
+  IconServer,
+  IconSettings,
+} from "@tabler/icons-react";
+import { ModalShell } from "./ModalShell";
+import { useApp } from "../state/store";
+import type {
+  LlmProviderInfo,
+  LlmProviderListResult,
+  LlmProviderModelInfo,
+  LlmProviderPresetInfo,
+  LlmProviderTestResult,
+} from "../types";
+
+type AuthMode = "api_key" | "env" | "custom" | "local";
+
+function sourceLabel(provider: LlmProviderInfo): string {
+  if (provider.source === "stored") return provider.keyMasked ? `key ${provider.keyMasked}` : provider.local ? "local endpoint" : "stored credential";
+  if (provider.source === "env") return `env ${provider.envConfigured.join(", ")}`;
+  if (provider.source === "oauth") return "OAuth";
+  if (provider.source === "config") return "models.json";
+  return "not configured";
+}
+
+function kindLabel(kind: LlmProviderInfo["kind"]): string {
+  if (kind === "gateway") return "gateway";
+  if (kind === "local") return "local";
+  if (kind === "custom") return "custom";
+  return "provider";
+}
+
+export function ProviderHub() {
+  const setModal = useApp((s) => s.setModal);
+  const pushModal = useApp((s) => s.pushModal);
+  const pushToast = useApp((s) => s.pushToast);
+  const reloadAfterProviderChange = useApp((s) => s.reloadAfterProviderChange);
+  const setModel = useApp((s) => s.setModel);
+  const [catalog, setCatalog] = useState<LlmProviderPresetInfo[]>([]);
+  const [list, setList] = useState<LlmProviderListResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [editing, setEditing] = useState<{ preset?: LlmProviderPresetInfo; existing?: LlmProviderInfo } | null>(null);
+
+  const [mode, setMode] = useState<AuthMode>("api_key");
+  const [apiKey, setApiKey] = useState("");
+  const [envVar, setEnvVar] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiProtocol, setApiProtocol] = useState("openai-completions");
+  const [modelsText, setModelsText] = useState("");
+  const [discovered, setDiscovered] = useState<LlmProviderModelInfo[]>([]);
+  const [defaultModel, setDefaultModel] = useState("");
+  const [testResult, setTestResult] = useState<LlmProviderTestResult | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = async () => {
+    setLoading(true);
+    try {
+      const [nextCatalog, nextList] = await Promise.all([window.piDesktop.providers.catalog(), window.piDesktop.providers.list()]);
+      setCatalog(Array.isArray(nextCatalog) ? nextCatalog : []);
+      setList(nextList);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const providers = list?.providers || [];
+  const connected = providers.filter((item) => item.configured);
+  const available = providers.filter((item) => !item.configured);
+  const filteredAvailable = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return available;
+    return available.filter((item) => `${item.name} ${item.id} ${item.description} ${item.kind}`.toLowerCase().includes(q));
+  }, [available, query]);
+
+  const isCustomOrLocal = Boolean(editing && (!editing.preset || editing.preset.kind === "local" || editing.preset.local));
+
+  const startSetup = (preset?: LlmProviderPresetInfo, existing?: LlmProviderInfo) => {
+    setEditing({ preset, existing });
+    const local = Boolean(preset?.local || existing?.local);
+    const nextMode: AuthMode = local ? "local" : existing?.source === "env" ? "env" : preset ? "api_key" : "custom";
+    setMode(nextMode);
+    setApiKey("");
+    setEnvVar(existing?.envConfigured?.[0] || preset?.envVars?.[0] || "");
+    setBaseUrl(existing?.baseUrl || preset?.baseUrl || "");
+    setApiProtocol(existing?.api || preset?.api || "openai-completions");
+    const existingModelIds = (existing?.models || []).map((item) => item.id);
+    const fallbackModel = existing?.id && list?.defaultProvider === existing.id && list?.defaultModel ? [list.defaultModel] : [];
+    const modelIds = Array.from(new Set([...fallbackModel, ...existingModelIds]));
+    setModelsText(modelIds.join("\n"));
+    setDiscovered(existing?.models || []);
+    setDefaultModel(modelIds[0] || "");
+    setTestResult(null);
+    setError(null);
+  };
+
+  const modelItems = useMemo(() => {
+    const map = new Map<string, LlmProviderModelInfo>();
+    for (const item of discovered) map.set(item.id, item);
+    for (const line of modelsText.split(/[\n,]+/)) {
+      const id = line.trim();
+      if (id && !map.has(id)) map.set(id, { id });
+    }
+    return Array.from(map.values());
+  }, [discovered, modelsText]);
+
+  const runTest = async () => {
+    if (!editing) return;
+    setTesting(true);
+    setTestResult(null);
+    setError(null);
+    try {
+      const result = await window.piDesktop.providers.test({
+        providerId: editing.preset?.id || editing.existing?.id,
+        baseUrl,
+        api: apiProtocol,
+        apiKey,
+        envVar,
+        mode,
+      });
+      setTestResult(result);
+      if (result.models?.length) {
+        setDiscovered(result.models);
+        if (!defaultModel) setDefaultModel(result.models[0].id);
+        if (isCustomOrLocal && !modelsText.trim()) {
+          setModelsText(result.models.slice(0, 60).map((item) => item.id).join("\n"));
+        }
+      }
+    } catch (err) {
+      setTestResult({ ok: false, latencyMs: 0, models: [], error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const save = async () => {
+    if (!editing) return;
+    const preset = editing.preset;
+    const providerId = preset?.id || editing.existing?.id || `custom-${Date.now().toString(36)}`;
+    const models = modelsText
+      .split(/[\n,]+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const selectedModel = defaultModel.trim() || models[0] || "";
+    if (isCustomOrLocal && models.length === 0 && selectedModel) models.push(selectedModel);
+    if (isCustomOrLocal && models.length === 0) {
+      setError("Enter at least one model ID or run Test connection to discover models.");
+      return;
+    }
+    if (!selectedModel) {
+      setError("Choose or enter a default model (run Test connection to discover models).");
+      return;
+    }
+    if (mode === "api_key" && !apiKey.trim() && !editing.existing?.stored) {
+      setError("Enter an API key.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await window.piDesktop.providers.save({
+        providerId,
+        name: editing.existing?.name || preset?.name || providerId,
+        mode,
+        apiKey: apiKey.trim() || undefined,
+        envVar: envVar.trim() || undefined,
+        baseUrl: isCustomOrLocal || baseUrl !== preset?.baseUrl ? baseUrl.trim() : undefined,
+        api: isCustomOrLocal || apiProtocol !== preset?.api ? apiProtocol : undefined,
+        models: isCustomOrLocal ? models.map((id) => ({ id })) : undefined,
+        defaultModel: selectedModel || undefined,
+        setDefault: true,
+      });
+      const reloaded = await reloadAfterProviderChange();
+      if (reloaded && selectedModel) {
+        try {
+          await setModel(providerId, selectedModel);
+        } catch {
+          // The model will be selectable from the model picker even if switching failed.
+        }
+      }
+      pushToast(`Provider connected: ${editing.existing?.name || preset?.name || providerId}`, "info");
+      setEditing(null);
+      setModal(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (provider: LlmProviderInfo) => {
+    if (!window.confirm(`Remove ${provider.name} from Pi Nook? Stored credentials for this provider will be deleted.`)) return;
+    try {
+      await window.piDesktop.providers.remove(provider.id);
+      await reloadAfterProviderChange();
+      pushToast(`Provider removed: ${provider.name}`, "info");
+      await refresh();
+    } catch (err) {
+      pushToast(`Remove failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  };
+
+  if (editing) {
+    const preset = editing.preset;
+    const existing = editing.existing;
+    const title = existing?.name || preset?.name || "Custom endpoint";
+    return (
+      <ModalShell title={`Connect ${title}`} subtitle="Takes about 30 seconds · secrets stay in the main process" size="medium" onClose={() => setEditing(null)}>
+        <div className="provider-form">
+          {preset?.description && <p className="provider-form-desc">{preset.description}</p>}
+          {!preset && <p className="provider-form-desc">OpenAI-, Anthropic- or Google-compatible endpoint (Ollama, LM Studio, vLLM, a gateway, or your own server).</p>}
+
+          <div className="provider-field">
+            <span className="provider-label">Connection</span>
+            <div className="segmented provider-segmented">
+              {!preset && (
+                <button className={mode === "custom" ? "is-active" : ""} onClick={() => setMode("custom")}>Custom endpoint</button>
+              )}
+              {!isCustomOrLocal && (
+                <>
+                  <button className={mode === "api_key" ? "is-active" : ""} onClick={() => setMode("api_key")}>API key</button>
+                  <button className={mode === "env" ? "is-active" : ""} onClick={() => setMode("env")}>Environment variable</button>
+                </>
+              )}
+              {preset?.kind === "local" && <button className={mode === "local" ? "is-active" : ""}>Local server</button>}
+            </div>
+          </div>
+
+          {mode === "api_key" && (
+            <label className="provider-field">
+              <span className="provider-label">API key</span>
+              <input
+                className="text-input"
+                type="password"
+                autoComplete="off"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={existing?.keyMasked ? `Stored: ${existing.keyMasked} — leave blank to keep` : "Paste your API key"}
+              />
+              <span className="provider-help">Stored in the agent auth file with 0600 permissions; never shown in the renderer after saving.</span>
+            </label>
+          )}
+
+          {mode === "env" && (
+            <label className="provider-field">
+              <span className="provider-label">Environment variable</span>
+              <input
+                className="text-input"
+                value={envVar}
+                onChange={(e) => setEnvVar(e.target.value)}
+                placeholder={preset?.envVars?.[0] || "MY_API_KEY"}
+                spellCheck={false}
+              />
+              <span className="provider-help">Pi Nook reads this variable from its process environment; no key is stored in auth.json.</span>
+            </label>
+          )}
+
+          {isCustomOrLocal && (
+            <>
+              <label className="provider-field">
+                <span className="provider-label">Base URL</span>
+                <input
+                  className="text-input"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="http://localhost:11434/v1"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="provider-field">
+                <span className="provider-label">API protocol</span>
+                <select className="text-input" value={apiProtocol} onChange={(e) => setApiProtocol(e.target.value)}>
+                  <option value="openai-completions">OpenAI Chat Completions</option>
+                  <option value="openai-responses">OpenAI Responses</option>
+                  <option value="anthropic-messages">Anthropic Messages</option>
+                  <option value="google-generative-ai">Google Generative AI</option>
+                </select>
+              </label>
+              <label className="provider-field">
+                <span className="provider-label">Model IDs (one per line)</span>
+                <textarea
+                  className="text-input provider-models-text"
+                  rows={3}
+                  value={modelsText}
+                  onChange={(e) => setModelsText(e.target.value)}
+                  placeholder="qwen2.5-coder:7b"
+                  spellCheck={false}
+                />
+              </label>
+            </>
+          )}
+
+          {!isCustomOrLocal && (
+            <label className="provider-field">
+              <span className="provider-label">Base URL override (optional)</span>
+              <input
+                className="text-input"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder={preset?.baseUrl || "Leave empty for the default endpoint"}
+                spellCheck={false}
+              />
+            </label>
+          )}
+
+          <div className="provider-test-row">
+            <button className="btn btn-ghost btn-small" onClick={() => void runTest()} disabled={testing}>
+              <IconRefresh size={14} /> {testing ? "Testing…" : "Test connection"}
+            </button>
+            {testResult && (
+              <span className={`provider-test-result ${testResult.ok ? "is-ok" : "is-error"}`}>
+                {testResult.ok ? (
+                  <>
+                    <IconCircleCheck size={14} /> Connected in {testResult.latencyMs} ms · {testResult.models.length} models
+                  </>
+                ) : (
+                  <>
+                    <IconAlertTriangle size={14} /> {testResult.error || "Connection failed"}
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+          {testResult && !testResult.ok && testResult.hint && <div className="provider-help">{testResult.hint}</div>}
+
+          {(modelItems.length > 0 || !isCustomOrLocal) && (
+            <label className="provider-field">
+              <span className="provider-label">Default model</span>
+              {modelItems.length > 0 ? (
+                <select className="text-input" value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}>
+                  <option value="">Choose a model…</option>
+                  {modelItems.map((item) => (
+                    <option key={item.id} value={item.id}>{item.name && item.name !== item.id ? `${item.id} — ${item.name}` : item.id}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className="text-input"
+                  value={defaultModel}
+                  onChange={(e) => setDefaultModel(e.target.value)}
+                  placeholder={preset?.id === "openai" ? "gpt-5.2" : "Model ID"}
+                  spellCheck={false}
+                />
+              )}
+              <span className="provider-help">Pi Nook will remember this as the default for new chats and apply it to the current idle chat.</span>
+            </label>
+          )}
+
+          {error && <div className="provider-error" role="alert"><IconAlertTriangle size={14} /> {error}</div>}
+
+          <div className="provider-form-actions">
+            <button className="btn btn-ghost btn-small" onClick={() => setEditing(null)}>
+              <IconArrowLeft size={14} /> Back
+            </button>
+            <button className="btn btn-accent btn-small" onClick={() => void save()} disabled={saving}>
+              {saving ? "Saving…" : "Save & use"}
+            </button>
+          </div>
+        </div>
+      </ModalShell>
+    );
+  }
+
+  return (
+    <ModalShell title="Providers & Models" subtitle={list?.defaultProvider ? `Default: ${list.defaultProvider}${list.defaultModel ? `/${list.defaultModel}` : ""}` : "Connect an LLM provider"} size="large" onClose={() => setModal(null)}>
+      <div className="provider-hub">
+        <div className="provider-toolbar">
+          <div className="modal-search">
+            <IconSearch size={15} />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search providers…" spellCheck={false} />
+          </div>
+          <button className="btn btn-ghost btn-small" onClick={() => void refresh()} disabled={loading}>
+            <IconRefresh size={14} /> Refresh
+          </button>
+        </div>
+
+        {error && <div className="provider-error" role="alert"><IconAlertTriangle size={14} /> {error}</div>}
+        {loading && !list ? (
+          <div className="modal-empty">Loading providers…</div>
+        ) : (
+          <div className="modal-scroll provider-list">
+            <section className="provider-section">
+              <div className="provider-section-title">Connected ({connected.length})</div>
+              {connected.length === 0 && (
+                <div className="provider-empty">
+                  <IconServer size={18} />
+                  <div>
+                    <div className="provider-empty-title">No provider configured yet</div>
+                    <div className="provider-empty-desc">Pick a provider below, paste an API key or connect a local server. It takes a few seconds.</div>
+                  </div>
+                </div>
+              )}
+              {connected.map((provider) => (
+                <div key={provider.id} className="provider-row">
+                  <div className="provider-row-main">
+                    <div className="provider-row-name">
+                      {provider.name}
+                      <span className={`badge ${provider.kind === "local" ? "badge-success" : "badge-accent"}`}>{kindLabel(provider.kind)}</span>
+                      {list?.defaultProvider === provider.id && <span className="badge">default</span>}
+                    </div>
+                    <div className="provider-row-desc">{provider.description}</div>
+                    <div className="provider-row-meta">{sourceLabel(provider)} · {provider.baseUrl || "built-in endpoint"}</div>
+                  </div>
+                  <div className="provider-row-actions">
+                    <button className="btn btn-ghost btn-small" onClick={() => startSetup(catalog.find((item) => item.id === provider.id), provider)}>Edit</button>
+                    <button className="btn btn-ghost btn-small provider-danger" onClick={() => void remove(provider)}>Remove</button>
+                  </div>
+                </div>
+              ))}
+            </section>
+
+            <section className="provider-section">
+              <div className="provider-section-title">Available providers</div>
+              <button className="provider-add-custom" onClick={() => startSetup(undefined)}>
+                <IconPlus size={15} />
+                <span>
+                  <strong>Custom endpoint</strong>
+                  <small>OpenAI / Anthropic / Google-compatible URL, Ollama, LM Studio, vLLM, gateway</small>
+                </span>
+              </button>
+              {filteredAvailable.length === 0 && <div className="provider-empty-desc">No other providers match.</div>}
+              {filteredAvailable.map((provider) => (
+                <div key={provider.id} className="provider-row is-available">
+                  <div className="provider-row-main">
+                    <div className="provider-row-name">
+                      {provider.name}
+                      <span className="badge">{kindLabel(provider.kind)}</span>
+                      {provider.envConfigured.length > 0 && <span className="badge badge-success">env detected</span>}
+                    </div>
+                    <div className="provider-row-desc">{provider.description}</div>
+                    {provider.envVars.length > 0 && <div className="provider-row-meta">Env: {provider.envVars.join(", ")}</div>}
+                  </div>
+                  <div className="provider-row-actions">
+                    <button className="btn btn-ghost btn-small" onClick={() => startSetup(catalog.find((item) => item.id === provider.id), provider)}>
+                      <IconPlus size={14} /> Connect
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </section>
+          </div>
+        )}
+        <div className="provider-footer">
+          <button className="btn btn-ghost btn-small" onClick={() => pushModal({ kind: "doctor" })}>
+            <IconSettings size={14} /> Run Doctor
+          </button>
+          <span className="provider-footer-note">Keys are stored only in the main process · auth.json 0600</span>
+        </div>
+      </div>
+    </ModalShell>
+  );
+}

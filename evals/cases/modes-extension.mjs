@@ -50,25 +50,25 @@ assert((await emit("tool_call", { toolName: "plan", input: {} }))?.block, "plan 
 await commands.mode.handler("ask", ctx);
 assert(entries.at(-1).data.mode === "ask" && entries.at(-1).data.active === false, "ask persisted");
 assert(!activeTools.includes("edit") && !activeTools.includes("write") && !activeTools.includes("plan"), "ask tools");
-assert(activeTools.includes("read") && activeTools.includes("bash"), "ask keeps read/bash");
+assert(activeTools.includes("read") && !activeTools.includes("bash"), "ask keeps read and hides bash");
 assert(statuses.plan === "○ ASK", "ask status");
 section = await promptSection();
-assert(section.includes("CURRENT MODE: ASK MODE — answer and inspect, edits are off the table"), "ask prompt");
-for (const name of ["edit", "write", "plan"]) {
+assert(section.includes("CURRENT MODE: ASK MODE — answer and inspect; editing is completely off the table"), "ask prompt");
+for (const name of ["edit", "write", "bash", "plan"]) {
   const verdict = await emit("tool_call", { toolName: name, input: {} });
   assert(verdict?.block, `ask blocks ${name}`);
 }
 assert((await emit("tool_call", { toolName: "read", input: {} })) === undefined, "ask allows read");
-assert((await emit("tool_call", { toolName: "bash", input: { command: "git status" } })) === undefined, "ask allows safe bash");
-assert((await emit("tool_call", { toolName: "bash", input: { command: "rm -rf /" } }))?.block, "ask blocks destructive bash");
 
 await commands.mode.handler("plan", ctx);
 assert(entries.at(-1).data.mode === "plan" && entries.at(-1).data.active === true, "plan persisted");
-assert(!activeTools.includes("edit") && !activeTools.includes("write") && activeTools.includes("plan"), "plan tools");
+assert(!activeTools.includes("edit") && !activeTools.includes("write") && !activeTools.includes("bash") && activeTools.includes("plan"), "plan tools");
 assert(statuses.plan === "● PLAN", "plan status");
 section = await promptSection();
-assert(section.includes("CURRENT MODE: PLAN MODE — plan first, edit/write are off the table"), "plan prompt");
-assert((await emit("tool_call", { toolName: "edit", input: {} }))?.block, "plan blocks edit");
+assert(section.includes("CURRENT MODE: PLAN MODE — plan first; editing is completely off the table"), "plan prompt");
+for (const name of ["edit", "write", "bash"]) {
+  assert((await emit("tool_call", { toolName: name, input: {} }))?.block, `plan blocks ${name}`);
+}
 assert((await emit("tool_call", { toolName: "plan", input: {} })) === undefined, "plan allows plan tool");
 
 await commands.mode.handler("ask", ctx);
@@ -100,11 +100,16 @@ process.env.PI_NOOK_SWARM_URL = "http://127.0.0.1:9";
 process.env.PI_NOOK_SWARM_TOKEN = "t";
 const sh = {}, sc = {}, st = {};
 let se = [];
+let sactive = ["read", "bash", "edit", "write", "todo", "memory"];
+const sall = [...sactive, "subagent", "swarm", "swarm_control"].map((name) => ({ name }));
 const spi = {
   on(e, h) { (sh[e] ||= []).push(h); },
   registerCommand(name, def) { sc[name] = def; },
   registerTool(def) { st[def.name] = def; },
   appendEntry(type, data) { se.push({ type, data }); },
+  getActiveTools() { return [...sactive]; },
+  setActiveTools(names) { sactive = [...names]; },
+  getAllTools() { return sall; },
 };
 const sctx = {
   hasUI: true, mode: "rpc", cwd: "/tmp/ws",
@@ -130,6 +135,20 @@ sev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
 await semit("before_agent_start", sev);
 assert((sev.systemPromptOptions.appendSystemPrompt || "").includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "swarm runtime note on");
 assert((await semit("tool_call", { toolName: "subagent", input: {} })) === undefined, "swarm mode allows subagent hook");
+// First-action nudge: one-time block before delegation for substantive tools.
+sev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
+await semit("before_agent_start", sev);
+const nudge = await semit("tool_call", { toolName: "bash", toolCallId: "n1", input: {} });
+assert(nudge?.block === true && /Delegation check/i.test(nudge.reason || ""), "swarm nudges first substantive tool before delegation");
+const retry = await semit("tool_call", { toolName: "bash", toolCallId: "n2", input: {} });
+assert(retry === undefined, "swarm nudge allows retry once for tiny/blocking work");
+sev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
+await semit("before_agent_start", sev);
+assert((await semit("tool_call", { toolName: "subagent", toolCallId: "d1", input: { task: "x" } })) === undefined, "subagent allowed as first action");
+assert((await semit("tool_call", { toolName: "bash", toolCallId: "n3", input: {} })) === undefined, "bash allowed after delegation");
+sev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
+await semit("before_agent_start", sev);
+assert((await semit("tool_call", { toolName: "todo", toolCallId: "t1", input: {} })) === undefined, "todo bookkeeping allowed before delegation");
 await sc.swarm.handler("off", sctx);
 assert(se.at(-1).data.active === false, "swarm off persisted");
 sev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };

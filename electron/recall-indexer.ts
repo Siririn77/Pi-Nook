@@ -227,6 +227,7 @@ export function extractRecallRows(entry: any, sessionPath: string, cwd: string |
     ];
   }
   if (entry.type === "custom" && typeof entry.customType === "string" && entry.customType.trim()) {
+    if (entry.customType === "nook-context-marker") return [];
     let dataText = "";
     try {
       dataText = typeof entry.data === "string" ? entry.data : JSON.stringify(entry.data ?? {});

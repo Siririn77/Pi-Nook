@@ -204,6 +204,29 @@ try {
   ok(sendEnabled, "send enabled with text");
   await evaluate(`(() => { const ta = document.querySelector('.composer-input'); const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; setter.call(ta, ''); ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await sleep(80);
+
+  // Prompt history: Up recalls sent prompts from this branch, Down restores the draft.
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await key("ArrowUp", "ArrowUp", 38);
+  await sleep(100);
+  const historyUp = await evaluate(`document.querySelector('.composer-input').value`);
+  ok(historyUp === "hello", "ArrowUp recalls previous prompt (" + JSON.stringify(historyUp) + ")");
+  await key("ArrowDown", "ArrowDown", 40);
+  await sleep(100);
+  const historyDown = await evaluate(`document.querySelector('.composer-input').value`);
+  ok(historyDown === "", "ArrowDown restores the empty draft");
+  await send("Input.insertText", { text: "draft in progress" });
+  await sleep(80);
+  await key("ArrowUp", "ArrowUp", 38);
+  await sleep(100);
+  const draftUp = await evaluate(`document.querySelector('.composer-input').value`);
+  ok(draftUp === "hello", "ArrowUp from a draft recalls history");
+  await key("ArrowDown", "ArrowDown", 40);
+  await sleep(100);
+  const draftBack = await evaluate(`document.querySelector('.composer-input').value`);
+  ok(draftBack === "draft in progress", "ArrowDown restores the typed draft");
+  await evaluate(`(() => { const ta = document.querySelector('.composer-input'); const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; setter.call(ta, ''); ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await sleep(80);
   await shot("/tmp/pinook-composer-ux.png");
 
   // Context menu opens upward and its entries open real modals.

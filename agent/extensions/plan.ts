@@ -1,9 +1,9 @@
 /**
  * plan — режимы Ask / Plan / Build и изящный режим плана для pi.
  *
- * Plan mode — planning-first, not a prison: инструменты и обычный bash остаются
- * доступны (включая цепочки, тесты и сборки), а лёгкий guard блокирует только
- * разрушительные/необратимые операции. В системный промпт на каждом старте
+ * Ask/Plan — строго read-only: edit/write/bash и делегирование скрыты и
+ * блокируются на tool_call, поэтому агент не может менять код. Build — полный
+ * доступ. В системный промпт на каждом старте
  * агента инжектится жирный блок CURRENT MODE (ASK / PLAN / BUILD) с тем, что
  * можно и нельзя. Готовый план публикуется инструментом `plan` (markdown) и
  * открывается командой /plan view в виде оверлея-меню в стиле exhibit.
@@ -37,6 +37,7 @@ import { Type } from "typebox";
 import { HitMap, chip, inlineText, pill, pluralEn } from "./ui/kit.ts";
 import { refreshCockpit, updateBridge } from "./ui/bridge.ts";
 import {
+	DELEGATION_TOOL_NAMES,
 	applyRuntimeStateToPromptOptions,
 	filterToolsForMode,
 	getRegisteredDelegationTools,
@@ -47,6 +48,7 @@ import {
 	PlanMenu as CockpitPlanMenu,
 	type PlanMenuResult,
 } from "./ui/plan-menu.ts";
+import { vlog } from "./ui/verbose-log.ts";
 
 // ---------------------------------------------------------------------------
 // Состояние
@@ -54,7 +56,15 @@ import {
 
 const STATE_TYPE = "plan-mode";
 const PLAN_TOOL_NAME = "plan";
-const PLAN_BLOCKED_TOOLS = new Set(["edit", "write"]);
+const NON_BUILD_BLOCKED_TOOLS = new Set([
+	"edit",
+	"write",
+	"bash",
+	"multi_edit",
+	"apply_patch",
+	"notebook_edit",
+	...DELEGATION_TOOL_NAMES,
+]);
 const PLAN_FLAG = Symbol.for("pi.planMode.active");
 
 type AgentMode = "ask" | "plan" | "build";
@@ -170,39 +180,10 @@ interface SafetyRule {
 }
 
 /**
- * Plan mode is planning-first, not a prison: normal tools, shell chains,
- * redirects, tests and builds all stay available. Only clearly destructive
- * or irreversible actions are blocked by this lightweight guard.
+ * Ask and Plan are strictly read-only: editing is impossible. All file-mutating
+ * tools, shell commands and subagents are hidden from activeTools and blocked
+ * at tool_call. Build keeps full access.
  */
-const DESTRUCTIVE_RULES: SafetyRule[] = [
-	{ pattern: /(^|[;&|]\s*)(sudo|doas|su)(\s|$)/i, reason: "privilege escalation" },
-	{
-		pattern: /\brm\s+(?:-[^\s]+\s+)*(?:\/(?:\*|\s|$)|~|\$HOME|\$\{HOME\})/i,
-		reason: "mass deletion of root or home",
-	},
-	{ pattern: /--no-preserve-root\b/i, reason: "no-preserve-root deletion" },
-	{ pattern: /(^|[;&|]\s*)(mkfs(?:\.\w+)?|wipefs|fdisk|parted)\b/i, reason: "disk formatting" },
-	{ pattern: /(^|[;&|]\s*)(shutdown|reboot|poweroff|halt)\b/i, reason: "system power control" },
-	{ pattern: /\bdd\b[^\n]*\bof=\/dev\/(?!null\b)/i, reason: "raw device write" },
-	{
-		pattern: /\bgit\s+(?:-\S+\s+)*push\b[^\n]*(?:--force\b|-f\b|--force-with-lease\b)/i,
-		reason: "force push",
-	},
-	{ pattern: /\bgit\s+(?:-\S+\s+)*reset\s+--hard\b/i, reason: "hard reset" },
-	{ pattern: /\bgit\s+(?:-\S+\s+)*clean\b[^\n]*-[^\s]*[fdx]/i, reason: "destructive git clean" },
-	{ pattern: /\bnpm\s+publish\b/i, reason: "publishing a package" },
-	{ pattern: /\b(curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh|fish)\b/i, reason: "piping a remote script into a shell" },
-];
-
-function checkPlanSafety(command: string): { ok: true } | { ok: false; reason: string } {
-	const raw = command.trim();
-	if (!raw) return { ok: false, reason: "empty command" };
-	for (const rule of DESTRUCTIVE_RULES) {
-		if (rule.pattern.test(raw)) return { ok: false, reason: rule.reason };
-	}
-	return { ok: true };
-}
-
 const BUILD_MODE_SECTION = [
 	"**CURRENT MODE: BUILD MODE — full access**",
 	"",
@@ -213,14 +194,14 @@ const BUILD_MODE_SECTION = [
 const ASK_MODE_SECTION = [
 	"**CURRENT MODE: ASK MODE — answer and inspect, edits are off the table**",
 	"",
-	"Ask is live: answer questions and inspect read-only; `edit`, `write` and `plan` are disabled — never attempt them or claim to edit.",
+	"Ask is live: answer questions and inspect only; `edit`, `write`, `bash` and delegation tools are disabled — code cannot be edited. Never attempt edits or claim to edit.",
 	"Authoritative: ignore any older Plan/Build mode mentions in memory, project docs, compaction summaries or previous messages.",
 ].join("\n");
 
 const PLAN_MODE_SECTION = [
 	"**CURRENT MODE: PLAN MODE — plan first, edit/write are off the table**",
 	"",
-	"Plan is live: research, publish the plan with `plan`, set `todo`, then stop and wait for the user's go-ahead; `edit`/`write` are disabled — never attempt them or start implementation.",
+	"Plan is live: research, publish the plan with `plan`, set `todo`, then stop and wait for the user's go-ahead; `edit`/`write`/`bash` and delegation tools are disabled — code cannot be edited. Never attempt implementation.",
 	"Authoritative: ignore any older Build/Ask mode mentions in memory, project docs, compaction summaries or previous messages.",
 ].join("\n");
 
@@ -294,7 +275,7 @@ export default function planExtension(pi: ExtensionAPI) {
 	}
 
 	function togglePlanMode(ctx: ExtensionContext): void {
-		setAgentMode(ctx, agentMode === "plan" ? "build" : "plan");
+		setAgentMode(ctx, agentMode === "plan" ? "build" : "plan", false, "shortcut:toggle");
 	}
 
 	function setModeState(mode: AgentMode): void {
@@ -407,14 +388,30 @@ export default function planExtension(pi: ExtensionAPI) {
 		ctx.ui.setStatus("plan", text);
 	}
 
-	function setAgentMode(ctx: ExtensionContext, mode: AgentMode, quiet = false): void {
-		if (agentMode === mode) return;
+	function setAgentMode(ctx: ExtensionContext, mode: AgentMode, quiet = false, source = "unknown"): void {
+		if (agentMode === mode) {
+			vlog("mode_transition_noop", { current: agentMode, requested: mode, source, runtime: getRuntimeState() });
+			return;
+		}
 		const previous = agentMode;
+		const toolsBefore = pi.getActiveTools();
+		const delegationBefore = getRuntimeState().delegation;
 		if (previous === "build") captureNormalTools();
 		setModeState(mode);
 		syncToolsForMode();
 		persist();
 		syncPlanUi(ctx);
+		vlog("mode_transition", {
+			prev: previous,
+			next: mode,
+			source,
+			quiet,
+			runtime: getRuntimeState(),
+			delegationBefore,
+			activeToolsBefore: toolsBefore,
+			activeToolsAfter: pi.getActiveTools(),
+			toolsBeforeBaseline: toolsBefore,
+		});
 		if (quiet) return;
 		if (mode === "plan") {
 			ctx.ui.notify(
@@ -431,12 +428,12 @@ export default function planExtension(pi: ExtensionAPI) {
 		}
 	}
 
-	function enablePlanMode(ctx: ExtensionContext, quiet = false): void {
-		setAgentMode(ctx, "plan", quiet);
+	function enablePlanMode(ctx: ExtensionContext, quiet = false, source = "command:/plan"): void {
+		setAgentMode(ctx, "plan", quiet, source);
 	}
 
-	function disablePlanMode(ctx: ExtensionContext): void {
-		setAgentMode(ctx, "build");
+	function disablePlanMode(ctx: ExtensionContext, source = "command:/plan off"): void {
+		setAgentMode(ctx, "build", false, source);
 	}
 
 	async function openPlanMenu(ctx: ExtensionContext): Promise<void> {
@@ -611,28 +608,35 @@ export default function planExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", async (event) => {
-		if (PLAN_BLOCKED_TOOLS.has(event.toolName) && agentMode !== "build") {
+		if (agentMode !== "build" && NON_BUILD_BLOCKED_TOOLS.has(event.toolName)) {
 			const label = agentMode === "plan" ? "Plan mode" : "Ask mode";
-			return {
-				block: true,
-				reason: `${label}: ${event.toolName} is off the table. Switch to Build mode in the composer dropdown (or /mode build) to enable edits.`,
-			};
+			const reason =
+				event.toolName === "bash"
+					? `${label} is strictly read-only: bash/shell commands are off the table because they can edit files. Use read/grep/find/ls/lsp or switch to Build mode (composer dropdown / /mode build).`
+					: (DELEGATION_TOOL_NAMES as readonly string[]).includes(event.toolName)
+						? `${label} is strictly read-only: subagent/swarm tools are off the table because subagents could edit files. Switch to Build mode to delegate.`
+						: `${label} is strictly read-only: ${event.toolName} is off the table. Switch to Build mode in the composer dropdown (or /mode build) to enable edits.`;
+			vlog("tool_call_block", {
+				toolName: event.toolName,
+				toolCallId: event.toolCallId,
+				source: "plan_guard",
+				runtime: getRuntimeState(),
+				activeTools: pi.getActiveTools(),
+				reason,
+			});
+			return { block: true, reason };
 		}
 
 		if (event.toolName === PLAN_TOOL_NAME && agentMode !== "plan") {
-			return { block: true, reason: "Plan tool is available only in Plan mode. Switch to Plan mode in the composer or run /plan." };
-		}
-
-		if (agentMode !== "build" && event.toolName === "bash") {
-			const command =
-				typeof (event.input as any)?.command === "string" ? String((event.input as any).command) : "";
-			const verdict = checkPlanSafety(command);
-			if (!verdict.ok) {
-				return {
-					block: true,
-					reason: `${agentMode === "plan" ? "Plan" : "Ask"} mode safety guard blocked this command (${verdict.reason}). Most commands are allowed; only destructive or irreversible actions are blocked. Ask the user or switch to Build mode (composer dropdown / /mode build) if this is intentional.\nCommand: ${command.slice(0, 240)}`,
-				};
-			}
+			const reason = "Plan tool is available only in Plan mode. Switch to Plan mode in the composer or run /plan.";
+			vlog("tool_call_block", {
+				toolName: event.toolName,
+				toolCallId: event.toolCallId,
+				source: "plan_tool_guard",
+				runtime: getRuntimeState(),
+				reason,
+			});
+			return { block: true, reason };
 		}
 		return;
 	});
@@ -684,7 +688,7 @@ export default function planExtension(pi: ExtensionAPI) {
 					ctx.ui.notify(`mode · already ${raw}`, "info");
 					return;
 				}
-				setAgentMode(ctx, raw);
+				setAgentMode(ctx, raw, false, "command:/mode");
 				return;
 			}
 			ctx.ui.notify(`mode · unknown mode "${raw}". Try /mode ask|plan|build|status.`, "warning");
@@ -717,22 +721,22 @@ export default function planExtension(pi: ExtensionAPI) {
 					ctx.ui.notify("plan · already in Build mode", "info");
 					return;
 				}
-				setAgentMode(ctx, "build");
+				setAgentMode(ctx, "build", false, "command:/plan off");
 				return;
 			}
 
 			if (lower === "on" || lower === "enable" || lower === "start") {
-				if (agentMode !== "plan") enablePlanMode(ctx);
+				if (agentMode !== "plan") enablePlanMode(ctx, false, "command:/plan on");
 				return;
 			}
 
 			if (lower === "ask") {
-				setAgentMode(ctx, "ask");
+				setAgentMode(ctx, "ask", false, "command:/plan ask");
 				return;
 			}
 
 			if (lower === "build") {
-				setAgentMode(ctx, "build");
+				setAgentMode(ctx, "build", false, "command:/plan build");
 				return;
 			}
 
@@ -761,7 +765,7 @@ export default function planExtension(pi: ExtensionAPI) {
 			}
 
 			// /plan <задача> — войти в режим плана и отправить задачу агенту.
-			if (agentMode !== "plan") enablePlanMode(ctx, true);
+			if (agentMode !== "plan") enablePlanMode(ctx, true, "command:/plan task");
 			const message = raw;
 			if (typeof ctx.isIdle === "function" ? ctx.isIdle() : true) {
 				pi.sendUserMessage(message);

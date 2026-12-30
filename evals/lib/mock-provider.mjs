@@ -83,18 +83,44 @@ export function sendSlowStream(res, payload, text, chunkCount = 5, delayMs = 40)
   }, delayMs);
 }
 
+const MODE_REMINDER_RE = /<!--\s*pi-nook:mode:start\s*-->[\s\S]*?<!--\s*pi-nook:mode:end\s*-->/g;
+
+function stripModeReminderContent(content) {
+  if (typeof content === "string") return content.replace(MODE_REMINDER_RE, "").trim();
+  if (Array.isArray(content)) {
+    return content.map((block) => {
+      if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string") {
+        return { ...block, text: block.text.replace(MODE_REMINDER_RE, "").trim() };
+      }
+      return block;
+    });
+  }
+  return content;
+}
+
 export function parseMessages(payload) {
   const messages = Array.isArray(payload.messages) ? payload.messages : [];
   const textOf = (content) => (typeof content === "string" ? content : JSON.stringify(content || ""));
+  // Dynamic Pi Nook context snapshots and request-time mode reminders are injected
+  // as user-role background data; test handlers expect the actual user prompts in
+  // userTexts/lastUserText.
+  const isContextSnapshot = (text) => /<!--\s*pi-nook:context:[^>]+-->/.test(text);
+  const isSnapshotMessage = (m) => m.role === "user" && isContextSnapshot(textOf(m.content));
+  const cleanContent = (m) => stripModeReminderContent(m.content);
+  const isReminderOnly = (m) => m.role === "user" && !textOf(cleanContent(m)).trim();
+  const userTexts = messages
+    .filter((m) => m.role === "user" && !isSnapshotMessage(m) && !isReminderOnly(m))
+    .map((m) => textOf(cleanContent(m)));
+  const filteredMessages = messages
+    .filter((m) => !isSnapshotMessage(m) && !isReminderOnly(m))
+    .map((m) => (m.role === "user" ? { ...m, content: cleanContent(m) } : m));
   return {
-    messages,
+    messages: filteredMessages,
+    allMessages: messages,
     systemText: messages.filter((m) => m.role === "system" || m.role === "developer").map((m) => textOf(m.content)).join("\n"),
     tools: (payload.tools || []).map((t) => t.function?.name || t.name).filter(Boolean),
-    userTexts: messages.filter((m) => m.role === "user").map((m) => textOf(m.content)),
-    lastUserText: (() => {
-      const users = messages.filter((m) => m.role === "user").map((m) => textOf(m.content));
-      return users[users.length - 1] || "";
-    })(),
+    userTexts,
+    lastUserText: userTexts[userTexts.length - 1] || "",
   };
 }
 

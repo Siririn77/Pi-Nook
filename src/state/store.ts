@@ -51,7 +51,7 @@ import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
 
-export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench";
+export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
 export type ModalState = {
   [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
 }[ModalKind];
@@ -296,6 +296,7 @@ export interface AppState {
   stopAgent: () => Promise<void>;
   setQueueMode: (mode: "steer" | "followUp") => void;
   setModel: (provider: string, modelId: string) => Promise<void>;
+  reloadAfterProviderChange: () => Promise<boolean>;
   setThinkingLevel: (level: string) => Promise<void>;
   togglePlanMode: () => Promise<void>;
   setAgentMode: (mode: AgentMode) => Promise<void>;
@@ -752,6 +753,31 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   setQueueMode: (mode) => set({ queueMode: mode }),
+
+  reloadAfterProviderChange: async () => {
+    const state = get();
+    if (state.busy || state.compacting) {
+      state.pushToast("Provider saved — finish or stop the current run before switching models", "warning");
+      return false;
+    }
+    const epoch = ++rpcEpoch;
+    try {
+      await window.piDesktop.rpc.stop();
+      await window.piDesktop.rpc.start({ cwd: state.cwd, sessionPath: state.activeSessionPath });
+      if (epoch !== rpcEpoch) return false;
+      await hydrateFromRpc(set, get, epoch, state.activeSessionPath);
+      if (epoch !== rpcEpoch) return false;
+      set({ rpcStatus: "ready", rpcError: null });
+      return true;
+    } catch (error) {
+      if (epoch === rpcEpoch) {
+        const message = error instanceof Error ? error.message : String(error);
+        set({ rpcStatus: "error", rpcError: message });
+        get().pushToast(`Provider reload failed: ${message}`, "error");
+      }
+      return false;
+    }
+  },
 
   setModel: async (provider, modelId) => {
     if (get().compacting) {

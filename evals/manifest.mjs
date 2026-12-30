@@ -29,6 +29,10 @@ export const cases = [
   { name: "tools-catalog", file: "cases/tools-catalog.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "project-map", file: "cases/project-map.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "prompt-lib", file: "cases/prompt-lib.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "composer-lib", file: "cases/composer-lib.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "verbose-log", file: "cases/verbose-log.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "providers", file: "cases/providers.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "doctor", file: "cases/doctor.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "checkpoints", file: "cases/checkpoints.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "swarm-apply", file: "cases/swarm-apply.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "mcp", file: "cases/mcp.mjs", suite: "unit", timeoutMs: 120_000 },
@@ -59,6 +63,7 @@ export const cases = [
   { name: "integrations-ui", file: "cases/integrations-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "command-deck", file: "cases/command-deck.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "workbench-ui", file: "cases/workbench-ui.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "provider-doctor-ui", file: "cases/provider-doctor-ui.mjs", suite: "ui", timeoutMs: 180_000 },
 ];
 
 export const suites = ["unit", "runtime", "ui"];

@@ -181,6 +181,7 @@ function childEnv() {
   const env = { ...process.env };
   env.XDG_CONFIG_HOME = xdg;
   env.PI_NOOK_LEGACY_AGENT_DIR = legacyDir;
+  env.PI_NOOK_EVAL_HEADLESS = "1";
   env.PI_NOOK_AGENT_DIR = agentDir;
   env.PI_NOOK_SESSION_DIR = path.join(agentDir, "sessions");
   delete env.ELECTRON_RUN_AS_NODE;

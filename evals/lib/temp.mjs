@@ -39,6 +39,7 @@ export function makeTempEnv(prefix = "pi-nook-eval-") {
     XDG_CONFIG_HOME: xdg,
     PI_NOOK_LEGACY_AGENT_DIR: legacyDir,
     PI_NOOK_SMOKE_CLEAN: "1",
+    PI_NOOK_EVAL_HEADLESS: "1",
   });
   return {
     tmp,

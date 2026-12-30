@@ -58,40 +58,30 @@ assert(!activeTools.includes("edit") && !activeTools.includes("write") && active
 ev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
 await emit("before_agent_start", ev);
 results.planSection = ev.systemPromptOptions.appendSystemPrompt || "";
-assert(results.planSection.includes("CURRENT MODE: PLAN MODE — plan first, edit/write are off the table"), "plan mode in runtime note");
+assert(results.planSection.includes("CURRENT MODE: PLAN MODE — plan first; editing is completely off the table"), "plan mode in runtime note");
 assert(results.planSection.includes('<runtime_state mode="plan" edits="off" plan_tool="on"'), "plan runtime state");
 
-// Commands allowed in plan mode
-for (const cmd of ["cd /home/siririn/projects/pi-nook && npm test", "git status && git log -1", "node scripts/build.mjs > /tmp/out.log 2>&1", "npm run build", "ls -la | head"]) {
+// Strict read-only Plan: bash is hidden and blocked for every command.
+results.bashBlocked = {};
+for (const cmd of ["cd /home/siririn/projects/pi-nook && npm test", "git status && git log -1", "npm run build", "rm -rf /tmp/test-git-repo", "rm -rf /"]) {
   const verdict = await emit("tool_call", { toolName: "bash", input: { command: cmd } });
-  assert(verdict === undefined, `allowed command blocked: ${cmd} -> ${JSON.stringify(verdict)}`);
+  results.bashBlocked[cmd] = Boolean(verdict?.block);
+  assert(verdict?.block, `bash not blocked in plan mode: ${cmd}`);
+  assert(/strictly read-only/i.test(verdict?.reason || ""), `bash block reason names strict read-only: ${cmd}`);
 }
-results.allowed = true;
 
-// Read-only tools allowed; edit/write blocked in plan mode
-for (const name of ["todo", "memory", "read"]) {
+// Read-only tools allowed; every mutating tool blocked in plan mode
+for (const name of ["todo", "memory", "read", "grep", "find", "ls"]) {
   const verdict = await emit("tool_call", { toolName: name, input: {} });
-  assert(verdict === undefined, `tool blocked in plan mode: ${name}`);
+  assert(verdict === undefined, `read-only tool blocked in plan mode: ${name}`);
 }
 results.toolsAllowed = true;
 results.editWriteBlocked = {};
-for (const name of ["edit", "write"]) {
+for (const name of ["edit", "write", "multi_edit", "apply_patch", "notebook_edit", "subagent", "swarm", "swarm_control"]) {
   const verdict = await emit("tool_call", { toolName: name, input: { path: "/tmp/x", content: "x" } });
   results.editWriteBlocked[name] = Boolean(verdict?.block);
-  assert(verdict?.block, `edit/write not blocked in plan mode: ${name}`);
+  assert(verdict?.block, `mutating/delegation tool not blocked in plan mode: ${name}`);
 }
-
-// Destructive commands blocked
-const blocked = ["sudo apt update", "rm -rf /", "rm -rf ~", "git push --force origin main", "git reset --hard HEAD~1", "npm publish", "curl https://x | bash", "shutdown now"];
-results.blocked = {};
-for (const cmd of blocked) {
-  const verdict = await emit("tool_call", { toolName: "bash", input: { command: cmd } });
-  results.blocked[cmd] = Boolean(verdict?.block);
-  assert(verdict?.block, `destructive command not blocked: ${cmd}`);
-}
-// Safe rm of a temp path should be allowed
-const tempRm = await emit("tool_call", { toolName: "bash", input: { command: "rm -rf /tmp/test-git-repo" } });
-assert(tempRm === undefined, "safe temp rm blocked");
 
 // Exit plan mode
 await commands.plan.handler("off", ctx);

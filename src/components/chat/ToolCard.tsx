@@ -37,6 +37,7 @@ import type { ToolExecution, UIMessage } from "../../types";
 import { Markdown } from "./Markdown";
 import { Spinner } from "../Spinner";
 import { useApp } from "../../state/store";
+import { hasTaskNumberPrefix } from "../../lib/todo";
 
 function ToolIcon({ name, size = 15 }: { name: string; size?: number }) {
   switch (name) {
@@ -117,7 +118,7 @@ const TodoInline = React.memo(function TodoInline({ items, animateInProgress = t
             <span className="todo-pending-dot" />
           )}
           <span className="todo-inline-title">
-            {!/^\s*#?\d+[.)]?\s/.test(String(item.title || "")) && <span className="todo-id">#{item.id}</span>}
+            {!hasTaskNumberPrefix(String(item.title || "")) && <span className="todo-id">#{item.id}</span>}
             <span className="todo-inline-name">{item.title}</span>
           </span>
           <span className="todo-inline-status">{TODO_STATUS_LABEL[item.status] || item.status}</span>

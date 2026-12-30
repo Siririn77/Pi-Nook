@@ -23,8 +23,10 @@ import { Type } from "typebox";
 import {
   applyDelegationToolVisibility,
   applyRuntimeStateToPromptOptions,
+  getRuntimeState,
   setRuntimeDelegation,
 } from "./ui/runtime-state.ts";
+import { vlog } from "./ui/verbose-log.ts";
 
 const BRIDGE_URL = String(process.env.PI_NOOK_SWARM_URL || "").trim().replace(/\/+$/, "");
 const BRIDGE_TOKEN = String(process.env.PI_NOOK_SWARM_TOKEN || "").trim();
@@ -126,6 +128,8 @@ interface SpawnResult {
 type ProgressCallback = (update: { content: Array<{ type: "text"; text: string }>; details: any }) => void;
 
 let swarmModeActive = false;
+let swarmDelegatedThisRun = false;
+let swarmNudgeIssuedThisRun = false;
 
 function reconstructMode(ctx: ExtensionContext): void {
   try {
@@ -587,11 +591,13 @@ export default function swarmExtension(pi: ExtensionAPI) {
         /abort/i.test(String(error)),
     );
 
-  function setMode(ctx: ExtensionContext, active: boolean): void {
+  function setMode(ctx: ExtensionContext, active: boolean, source = "command:/swarm"): void {
     if (active && !BRIDGE_AVAILABLE) {
       ctx.ui.notify("swarm · bridge unavailable — subagent tools work only inside Pi Nook.", "warning");
       return;
     }
+    const previous = swarmModeActive;
+    const toolsBefore = pi.getActiveTools();
     swarmModeActive = active;
     syncRuntimeDelegation();
     applyDelegationToolVisibility(pi, swarmModeActive);
@@ -600,6 +606,14 @@ export default function swarmExtension(pi: ExtensionAPI) {
     } catch {
       // ignore persistence failures
     }
+    vlog("delegation_transition", {
+      prev: previous ? "swarm" : "sole",
+      next: swarmModeActive ? "swarm" : "sole",
+      source,
+      runtime: getRuntimeState(),
+      activeToolsBefore: toolsBefore,
+      activeToolsAfter: pi.getActiveTools(),
+    });
     updateStatus(ctx);
     ctx.ui.notify(
       active
@@ -624,6 +638,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event: any) => {
     const options = event?.systemPromptOptions;
     if (!options) return;
+    swarmDelegatedThisRun = false;
+    swarmNudgeIssuedThisRun = false;
     options.sections = options.sections ?? {};
     syncRuntimeDelegation();
     applyDelegationToolVisibility(pi, swarmModeActive);
@@ -634,15 +650,41 @@ export default function swarmExtension(pi: ExtensionAPI) {
   });
 
   pi.on("tool_call", (event: any) => {
-    if (
-      (event.toolName === "subagent" || event.toolName === "swarm" || event.toolName === "swarm_control") &&
-      !swarmModeActive
-    ) {
-      return {
-        block: true,
-        reason:
-          "Sole Agent mode: subagent/swarm delegation is disabled. Switch to Swarm in the composer agent dropdown (or /swarm on) to delegate work.",
-      };
+    const toolName = String(event.toolName || "");
+    const isDelegation = toolName === "subagent" || toolName === "swarm" || toolName === "swarm_control";
+    if (isDelegation && !swarmModeActive) {
+      const reason =
+        "Sole Agent mode: subagent/swarm delegation is disabled. Switch to Swarm in the composer agent dropdown (or /swarm on) to delegate work.";
+      vlog("tool_call_block", {
+        toolName: event.toolName,
+        toolCallId: event.toolCallId,
+        source: "swarm_guard",
+        runtime: getRuntimeState(),
+        activeTools: typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [],
+        reason,
+      });
+      return { block: true, reason };
+    }
+    if (swarmModeActive && getRuntimeState().mode === "build") {
+      if (toolName === "subagent" || toolName === "swarm") {
+        swarmDelegatedThisRun = true;
+        return;
+      }
+      const bookkeepingTools = new Set(["todo", "memory", "swarm_control", "plan", "ask_user_question"]);
+      if (!swarmDelegatedThisRun && !swarmNudgeIssuedThisRun && !bookkeepingTools.has(toolName)) {
+        swarmNudgeIssuedThisRun = true;
+        const reason =
+          "Swarm Delegation check: delegation is the DEFAULT for substantive work in Swarm mode. You are the lead orchestrator — call `subagent` or `swarm` FIRST, with a self-contained brief, before reading, running bash or editing yourself. Proceed solo only if this is genuinely a tiny single-step task or one blocking context lookup; in that case retry this tool call once and continue.";
+        vlog("tool_call_block", {
+          toolName,
+          toolCallId: event.toolCallId,
+          source: "swarm_nudge",
+          runtime: getRuntimeState(),
+          activeTools: typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [],
+          reason,
+        });
+        return { block: true, reason };
+      }
     }
     return;
   });
@@ -668,11 +710,11 @@ export default function swarmExtension(pi: ExtensionAPI) {
       const action = (parts[0] || "status").toLowerCase();
 
       if (action === "on") {
-        setMode(ctx, true);
+        setMode(ctx, true, "command:/swarm on");
         return;
       }
       if (action === "off") {
-        setMode(ctx, false);
+        setMode(ctx, false, "command:/swarm off");
         return;
       }
       if (action === "roles") {

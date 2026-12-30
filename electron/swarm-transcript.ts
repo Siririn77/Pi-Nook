@@ -137,6 +137,7 @@ function entriesToEvents(entries: any[], baseTime: number): SwarmTranscriptEvent
     const timestamp = timestampOf(entry, baseTime + entryIndex);
     if (entry.type === "custom") {
       const customType = typeof entry.customType === "string" ? entry.customType : "custom";
+      if (customType === "nook-context-marker") continue;
       events.push({ id: `${entryId}:custom`, kind: "meta", timestamp, role: "custom", text: `${customType}`, toolName: customType });
       continue;
     }

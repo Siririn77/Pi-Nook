@@ -1,5 +1,5 @@
 import React from "react";
-import { IconArrowUpRight, IconFolder, IconMap, IconSparkles } from "@tabler/icons-react";
+import { IconArrowUpRight, IconFolder, IconMap, IconSettings, IconSparkles } from "@tabler/icons-react";
 import { useApp } from "../../state/store";
 import { basenameOf, homeShorten } from "../../lib/format";
 import { LogoMark } from "../LogoMark";
@@ -16,6 +16,8 @@ export function EmptyState() {
   const appInfo = useApp((s) => s.appInfo);
   const setComposerPatch = useApp((s) => s.setComposerPatch);
   const togglePlanMode = useApp((s) => s.togglePlanMode);
+  const availableModels = useApp((s) => s.availableModels);
+  const setModal = useApp((s) => s.setModal);
   const home = appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
 
   return (
@@ -60,6 +62,11 @@ export function EmptyState() {
           </button>
         ))}
       </div>
+      {availableModels.length === 0 && (
+        <button className="btn btn-accent btn-small empty-connect-provider" onClick={() => setModal({ kind: "providers" })}>
+          <IconSettings size={14} /> Connect an LLM provider
+        </button>
+      )}
       <div className="empty-hints" aria-label="Keyboard shortcuts">
         <span className="empty-hint"><kbd>F1</kbd> Command palette</span>
         <span className="empty-hint"><kbd>F3</kbd> Plan mode</span>

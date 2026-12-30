@@ -67,7 +67,7 @@ export function TopBar() {
             className="topbar-mode"
             title={
               agentMode === "ask"
-                ? "Ask mode is active — answer and inspect, edit/write are off the table"
+                ? "Ask mode is active — answer and inspect, edit/write/shell are off the table"
                 : "Plan mode is active — plan first, edit/write are off the table"
             }
           >
