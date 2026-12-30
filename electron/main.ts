@@ -42,6 +42,7 @@ import { BrowserBridge } from "./browser-bridge.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
+import { StageService } from "./stage.ts";
 import { FlightRecorder } from "./flight-recorder.ts";
 import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
@@ -87,6 +88,19 @@ const checkpoints = new CheckpointService({
   onChange: () => sendToRenderer("checkpoints:changed"),
   log: (message) => process.stderr.write(`[checkpoints] ${message}\n`),
 });
+
+let stageService: StageService | null = null;
+function getStageService(): StageService {
+  if (!stageService) {
+    stageService = new StageService({
+      stageRoot: path.join(app.getPath("userData"), "stage"),
+      checkpoints,
+      onChange: () => sendToRenderer("stage:changed"),
+      log: (message, fields) => vlog(message, fields || {}),
+    });
+  }
+  return stageService;
+}
 
 const swarm = new SwarmRuntime({
   getAgentDir: () => getAgentDir(),
@@ -725,6 +739,19 @@ function registerIpc(): void {
   ipcMain.handle("swarm:discard", (_event, payload: { groupId?: string; agentId?: string }) =>
     swarm.discardAgent(String(payload?.groupId || ""), String(payload?.agentId || "")),
   );
+
+  ipcMain.handle("stage:list", (_event, payload: { cwd?: string } = {}) => getStageService().listTakes(String(payload?.cwd || "")));
+  ipcMain.handle("stage:create", (_event, payload: { cwd?: string; label?: string } = {}) =>
+    getStageService().createTake({ cwd: String(payload?.cwd || ""), label: typeof payload?.label === "string" ? payload.label : undefined }),
+  );
+  ipcMain.handle("stage:diff", (_event, takeId: string) => getStageService().getTakeDiff(String(takeId || "")));
+  ipcMain.handle("stage:promote", (_event, payload: { takeId?: string; files?: string[]; sessionId?: string } = {}) =>
+    getStageService().promoteTake(String(payload?.takeId || ""), {
+      files: Array.isArray(payload?.files) ? payload.files.map(String) : undefined,
+      sessionId: typeof payload?.sessionId === "string" ? payload.sessionId : undefined,
+    }),
+  );
+  ipcMain.handle("stage:discard", (_event, takeId: string) => getStageService().discardTake(String(takeId || "")));
 
   ipcMain.handle("checkpoints:list", (_event, payload: { cwd?: string; sessionId?: string } = {}) =>
     checkpoints.listCheckpoints({

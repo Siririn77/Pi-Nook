@@ -418,6 +418,8 @@ Pi Nook не должен становиться «музеем фич». Его
 
 ## 3. Backlog: Nocturne Stage — флагманская «вау»-фича ⏳
 
+> **Stage v1 реализован в v0.3.6**: `electron/stage.ts` (`StageService`: createTake/listTakes/getTakeDiff/promoteTake/discardTake, до 5 активных репетиций, sidecar `0600` под `<userData>/stage`, path-guard), IPC `stage:list|create|diff|promote|discard` + preload + типы, модалка `StageModal` (старт репетиции, список, diff, Promote с safety checkpoint и конфликт-абортом, Discard), команда Command Deck `stage`, unit `stage`. Полная визуальная хроника/дерево и Takes/Multiverse — в v0.3.7+.
+
 > Частично реализовано в v0.2.8: shadow-снапшоты + Rewind UI (п. 12, включая restore with safety snapshot) и worktree Promote/Discard для Swarm (п. 11); Takes/Multiverse, визуальная лента-дерево и полноценный Stage UI остаются в backlog.
 
 **Идея.** Единый цикл «репетиция → хроника → дубли → премьера» вокруг реального workspace. Local-first; реальный workspace не меняется до явного **Promote**. Должно быть изящно и понятно, без превращения в отдельную IDE.

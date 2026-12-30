@@ -14674,3 +14674,31 @@ html[data-reduced-motion="true"] .office-scene * {
   border-top: 1px solid var(--hairline);
   padding-top: 10px;
 }
+
+/* Nocturne Stage */
+.stage-body { display: flex; flex-direction: column; gap: 12px; min-height: 460px; }
+.stage-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.stage-start { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 260px; }
+.stage-label-input { flex: 1; min-width: 160px; max-width: 340px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-soft); color: var(--text); font-size: 12.5px; }
+.stage-label-input:focus { outline: none; border-color: var(--accent); }
+.stage-error { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--rose); color: var(--rose); background: var(--panel-soft); font-size: 12.5px; }
+.stage-layout { display: grid; grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.3fr); gap: 12px; min-height: 380px; }
+.stage-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: 440px; padding-right: 2px; }
+.stage-take { display: flex; flex-direction: column; gap: 6px; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-soft); }
+.stage-take.is-selected { border-color: var(--accent); background: var(--panel-raised); }
+.stage-take.is-finished { opacity: 0.78; }
+.stage-take-main { display: flex; flex-direction: column; gap: 3px; text-align: left; background: transparent; border: none; padding: 0; color: inherit; cursor: pointer; }
+.stage-take-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.stage-take-meta { font-size: 11.5px; color: var(--muted); }
+.stage-take-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.stage-diff-pane { display: flex; flex-direction: column; gap: 8px; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-soft); padding: 10px; max-height: 440px; overflow: hidden; }
+.stage-diff-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--text); font-weight: 600; }
+.stage-diff-meta { font-size: 11.5px; color: var(--muted); font-weight: 400; }
+.stage-diff { margin: 0; flex: 1; overflow: auto; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--text); white-space: pre; padding: 6px 2px; }
+.stage-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 26px 16px; color: var(--muted); font-size: 12.5px; text-align: center; }
+.stage-empty-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.stage-empty-desc { max-width: 360px; line-height: 1.45; }
+@media (max-width: 900px) {
+  .stage-layout { grid-template-columns: 1fr; }
+  .stage-list, .stage-diff-pane { max-height: 260px; }
+}

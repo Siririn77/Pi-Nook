@@ -35,6 +35,7 @@ export interface ModalPayloadMap {
   swarm: Loose<{ view?: "list" | "board" | "office"; groupId?: string; agentId?: string }>;
   recall: Loose<{ query?: string; workspace?: string; onlyWorkspace?: boolean; onlyChat?: boolean; role?: string; kind?: string; tool?: string }>;
   rewind: Loose<{ checkpointId?: string }>;
+  stage: Loose<{ takeId?: string }>;
   flight: Loose<Record<string, any>>;
   mcp: Loose<Record<string, any>>;
   diagnostics: Loose<Record<string, any>>;
@@ -42,6 +43,59 @@ export interface ModalPayloadMap {
   workbench: Loose<{ tab?: WorkbenchTab; target?: WorkbenchTarget }>;
   providers: Loose<{ providerId?: string; add?: boolean }>;
   doctor: Loose<Record<string, any>>;
+}
+
+export interface StageTake {
+  id: string;
+  repoRoot: string;
+  baseCommit: string;
+  worktreePath: string;
+  label: string;
+  createdAt: string;
+  status: "rehearsing" | "promoted" | "discarded";
+  changedFiles?: number;
+  exists?: boolean;
+}
+
+export interface StageTakeListResult {
+  ok: boolean;
+  repoRoot?: string;
+  takes: StageTake[];
+  error?: string;
+}
+
+export interface StageCreateResult {
+  ok: boolean;
+  take?: StageTake;
+  error?: string;
+}
+
+export interface StageDiffResult {
+  ok: boolean;
+  diff: string;
+  binary: boolean;
+  truncated: boolean;
+  files: string[];
+  error?: string;
+  takeId?: string;
+  baseCommit?: string;
+}
+
+export interface StagePromoteResult {
+  ok: boolean;
+  appliedFiles: string[];
+  safetyCheckpointId?: string;
+  conflicts?: string[];
+  error?: string;
+  takeId?: string;
+  status?: "rehearsing" | "promoted" | "discarded";
+}
+
+export interface StageDiscardResult {
+  ok: boolean;
+  takeId: string;
+  status?: "rehearsing" | "promoted" | "discarded";
+  error?: string;
 }
 
 export interface LlmProviderPresetInfo {
@@ -1409,6 +1463,14 @@ declare global {
       migration: {
         info: () => Promise<MigrationInfo>;
         importSessions: () => Promise<MigrationResult>;
+      };
+      stage: {
+        list: (payload?: { cwd?: string }) => Promise<StageTakeListResult>;
+        create: (payload: { cwd: string; label?: string }) => Promise<StageCreateResult>;
+        diff: (takeId: string) => Promise<StageDiffResult>;
+        promote: (payload: { takeId: string; files?: string[]; sessionId?: string }) => Promise<StagePromoteResult>;
+        discard: (takeId: string) => Promise<StageDiscardResult>;
+        onChanged: (callback: () => void) => () => void;
       };
       checkpoints: {
         list: (payload?: { cwd?: string; sessionId?: string }) => Promise<CheckpointInfo[]>;

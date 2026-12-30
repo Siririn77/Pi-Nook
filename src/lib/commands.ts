@@ -75,6 +75,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { id: "context", label: "Open context", keywords: ["context", "tokens", "usage", "compaction"], shortcut: "Ctrl+4", group: "Panels" },
   { id: "git", label: "Open git repository", keywords: ["git", "repository", "branch", "commits"], shortcut: "Ctrl+5", group: "Panels" },
   { id: "rewind", label: "Open file checkpoints (Rewind)", keywords: ["rewind", "checkpoints", "restore", "files", "history"], shortcut: "Ctrl+6", group: "Panels" },
+  { id: "stage", label: "Open Nocturne Stage", keywords: ["stage", "rehearsal", "worktree", "promote", "discard", "take"], group: "Panels" },
   { id: "flight", label: "Open Flight Recorder", keywords: ["flight", "recorder", "timeline", "history", "trace"], shortcut: "Ctrl+7", group: "Panels" },
   { id: "mcp", label: "Open MCP servers", keywords: ["mcp", "servers", "integrations"], group: "Integrations" },
   { id: "diagnostics", label: "Open LSP diagnostics", keywords: ["diagnostics", "lsp", "errors", "warnings", "integrations"], group: "Integrations" },
