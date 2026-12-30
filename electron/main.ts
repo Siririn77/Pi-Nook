@@ -41,6 +41,10 @@ import { SearchService, getPublicSearchConfig, scrapeOptionsFromSearchConfig } f
 import { BrowserBridge } from "./browser-bridge.ts";
 import { scrapePage } from "./scrape.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
+import { McpService } from "./mcp.ts";
+import { LspBridge, LspService } from "./lsp.ts";
+import { SkillsService } from "./skills.ts";
+import { setProjectTrust } from "./project-trust.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -60,6 +64,10 @@ let browserManager: BrowserManager | null = null;
 let searchService: SearchService | null = null;
 let browserBridge: BrowserBridge | null = null;
 let checkpointBridge: CheckpointBridge | null = null;
+let mcpService: McpService | null = null;
+let lspService: LspService | null = null;
+let lspBridge: LspBridge | null = null;
+let skillsService: SkillsService | null = null;
 
 const checkpoints = new CheckpointService({
   onChange: () => sendToRenderer("checkpoints:changed"),
@@ -345,10 +353,21 @@ function registerIpc(): void {
       const checkpointEnv: Record<string, string> = checkpointBridge?.available
         ? { PI_NOOK_CHECKPOINT_URL: checkpointBridge.bridgeUrl, PI_NOOK_CHECKPOINT_TOKEN: checkpointBridge.bridgeToken }
         : {};
+      const lspEnv: Record<string, string> = lspBridge?.available
+        ? { PI_NOOK_LSP_URL: lspBridge.bridgeUrl, PI_NOOK_LSP_TOKEN: lspBridge.bridgeToken }
+        : {};
       await instance.start({
         executable: runtime.executable,
         args,
-        env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir, ...swarmEnv, ...browserEnv, ...checkpointEnv },
+        env: {
+          ...runtime.env,
+          PI_CODING_AGENT_DIR: agentDir,
+          PI_NOOK_MCP_CONTROL: "1",
+          ...swarmEnv,
+          ...browserEnv,
+          ...checkpointEnv,
+          ...lspEnv,
+        },
         cwd,
       });
       evictIdleRpc();
@@ -494,6 +513,58 @@ function registerIpc(): void {
     }),
   );
   ipcMain.handle("checkpoints:delete", (_event, id: string) => checkpoints.deleteCheckpoint(String(id || "")));
+
+  ipcMain.handle("mcp:state", async (_event, payload: { cwd?: string; refresh?: boolean } = {}) => {
+    if (!mcpService) throw new Error("MCP service is not available");
+    return await mcpService.getState(String(payload?.cwd || ""), { refresh: Boolean(payload?.refresh) });
+  });
+  ipcMain.handle("mcp:set-enabled", async (_event, payload: { cwd?: string; name?: string; enabled?: boolean }) => {
+    if (!mcpService) throw new Error("MCP service is not available");
+    return await mcpService.setEnabled(String(payload?.cwd || ""), String(payload?.name || ""), Boolean(payload?.enabled));
+  });
+  ipcMain.handle("mcp:reload", async (_event, payload: { cwd?: string } = {}) => {
+    if (!mcpService) throw new Error("MCP service is not available");
+    mcpService.clearCache();
+    return await mcpService.getState(String(payload?.cwd || ""), { refresh: true });
+  });
+  ipcMain.handle("mcp:open-config", async (_event, payload: { cwd?: string; scope?: string } = {}) => {
+    if (!mcpService) throw new Error("MCP service is not available");
+    const scope = payload?.scope === "project" ? "project" : "user";
+    const file = mcpService.ensureConfigFile(String(payload?.cwd || ""), scope);
+    const error = await shell.openPath(file);
+    return { path: file, ...(error ? { error } : {}) };
+  });
+  ipcMain.handle("project:set-trust", async (_event, payload: { cwd?: string; trusted?: boolean }) => {
+    const agentDir = getAgentDir();
+    const cwd = String(payload?.cwd || "");
+    setProjectTrust(agentDir, cwd, Boolean(payload?.trusted));
+    mcpService?.clearCache();
+    skillsService?.clearCache();
+    lspService?.clearDiagnostics(cwd);
+    sendToRenderer("project-trust:changed", { cwd, trusted: Boolean(payload?.trusted) });
+    return { cwd, trusted: Boolean(payload?.trusted) };
+  });
+  ipcMain.handle("lsp:state", async (_event, payload: { cwd?: string; refresh?: boolean } = {}) => {
+    if (!lspService) throw new Error("LSP service is not available");
+    return await lspService.getSummary(String(payload?.cwd || ""), { refresh: Boolean(payload?.refresh) });
+  });
+  ipcMain.handle("lsp:diagnostics", async (_event, payload: { cwd?: string; path?: string; refresh?: boolean } = {}) => {
+    if (!lspService) throw new Error("LSP service is not available");
+    if (!payload?.path) throw new Error("path is required");
+    return await lspService.checkFile(String(payload?.cwd || ""), String(payload.path), { refresh: Boolean(payload?.refresh) });
+  });
+  ipcMain.handle("skills:list", (_event, payload: { cwd?: string; refresh?: boolean } = {}) => {
+    if (!skillsService) throw new Error("Skills service is not available");
+    return skillsService.listSkills(String(payload?.cwd || ""), { refresh: Boolean(payload?.refresh) });
+  });
+  ipcMain.handle("skills:read", (_event, payload: { cwd?: string; path?: string } = {}) => {
+    if (!skillsService) throw new Error("Skills service is not available");
+    return skillsService.readSkill(String(payload?.cwd || ""), String(payload?.path || ""));
+  });
+  ipcMain.handle("skills:set-enabled", (_event, payload: { cwd?: string; path?: string; enabled?: boolean } = {}) => {
+    if (!skillsService) throw new Error("Skills service is not available");
+    return skillsService.setEnabled(String(payload?.cwd || ""), String(payload?.path || ""), Boolean(payload?.enabled));
+  });
 
   ipcMain.handle("terminal:create", (_event, options: { cwd?: string; cols?: number; rows?: number }) =>
     terminal.create({
@@ -847,6 +918,25 @@ app.whenReady().then(async () => {
     process.stderr.write(`[pi-nook] failed to start recall indexer: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   try {
+    mcpService = new McpService({
+      agentDir,
+      log: (message) => process.stderr.write(`[mcp] ${message}\n`),
+    });
+    skillsService = new SkillsService({ agentDir });
+    lspService = new LspService({
+      agentDir,
+      onChange: () => sendToRenderer("lsp:changed"),
+      log: (message) => process.stderr.write(`[lsp] ${message}\n`),
+    });
+    lspBridge = new LspBridge({
+      service: lspService,
+      log: (message) => process.stderr.write(`[lsp] ${message}\n`),
+    });
+    await lspBridge.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start LSP bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
     searchService = new SearchService(agentDir);
     browserManager = new BrowserManager({
       agentDir,
@@ -892,6 +982,16 @@ app.on("before-quit", () => {
     checkpointBridge.stop();
     checkpointBridge = null;
   }
+  if (lspBridge) {
+    lspBridge.stop();
+    lspBridge = null;
+  }
+  if (lspService) {
+    void lspService.shutdown();
+    lspService = null;
+  }
+  mcpService = null;
+  skillsService = null;
   if (browserBridge) {
     browserBridge.stop();
     browserBridge = null;

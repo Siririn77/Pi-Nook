@@ -32,6 +32,9 @@ window.piDesktop.sessions.onBusyChanged((paths) => {
 window.piDesktop.swarm.onState((groups) => {
   useApp.getState().applySwarmState(groups);
 });
+window.piDesktop.lsp?.onChanged?.(() => {
+  void useApp.getState().refreshLsp(false);
+});
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -13,6 +13,7 @@ import {
   IconChevronDown,
   IconSitemap,
   IconTerminal2,
+  IconStethoscope,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, homeShorten } from "../lib/format";
@@ -37,6 +38,9 @@ export function TopBar() {
   const browserOpen = useApp((s) => s.browserOpen);
   const toggleBrowser = useApp((s) => s.toggleBrowser);
   const swarmGroups = useApp((s) => s.swarmGroups);
+  const lspState = useApp((s) => s.lspState);
+  const diagErrors = lspState?.errors || 0;
+  const diagWarnings = lspState?.warnings || 0;
   const swampRunningGroups = swarmGroups.filter((group) => group.status === "running");
   const swarmActiveAgents = swampRunningGroups.reduce(
     (sum, group) => sum + group.agents.filter((agent) => agent.status === "running" || agent.status === "queued").length,
@@ -91,6 +95,17 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right">
+        {(diagErrors > 0 || diagWarnings > 0) && (
+          <button
+            className={`topbar-quiet topbar-diagnostics ${diagErrors > 0 ? "is-error" : "is-warning"}`}
+            onClick={() => setModal({ kind: "diagnostics" })}
+            title={`LSP diagnostics · ${diagErrors} error${diagErrors === 1 ? "" : "s"} · ${diagWarnings} warning${diagWarnings === 1 ? "" : "s"}`}
+          >
+            <IconStethoscope size={14} />
+            <span>Diagnostics</span>
+            <span className="topbar-diagnostics-count">{diagErrors > 0 ? diagErrors : diagWarnings}</span>
+          </button>
+        )}
         {swampRunningGroups.length > 0 && (
           <button
             className="topbar-quiet topbar-swarm"

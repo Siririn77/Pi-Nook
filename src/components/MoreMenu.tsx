@@ -17,6 +17,9 @@ import {
   IconSettings,
   IconSitemap,
   IconUsersGroup,
+  IconServer,
+  IconStethoscope,
+  IconBook2,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 
@@ -238,6 +241,39 @@ export function MoreMenu({
           >
             <IconSitemap size={14} /> Swarm mode
             <span className="menu-shortcut">{swarmModeActive ? "On" : "Off"}</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
+              setModal({ kind: "mcp" });
+            }}
+          >
+            <IconServer size={14} /> MCP servers
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
+              setModal({ kind: "diagnostics" });
+            }}
+          >
+            <IconStethoscope size={14} /> LSP diagnostics
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
+              setModal({ kind: "skills" });
+            }}
+          >
+            <IconBook2 size={14} /> Skills
           </button>
           <div className="popover-divider" />
           <button

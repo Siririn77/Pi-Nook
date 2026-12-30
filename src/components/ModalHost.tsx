@@ -28,6 +28,9 @@ import {
   IconExternalLink,
   IconSitemap,
   IconTerminal2,
+  IconServer,
+  IconStethoscope,
+  IconBook2,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
@@ -38,6 +41,9 @@ import { SwarmPanel } from "./SwarmPanel";
 import { RecallModal } from "./RecallModal";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { RewindModal } from "./RewindModal";
+import { McpPanel } from "./McpPanel";
+import { DiagnosticsPanel } from "./DiagnosticsPanel";
+import { SkillsPanel } from "./SkillsPanel";
 
 function ModalShell({
   title,
@@ -384,6 +390,37 @@ function SettingsModal() {
         </section>
 
         <section className="settings-section">
+          <div className="settings-section-title">Integrations</div>
+          <div className="settings-row">
+            <div>
+              <div className="settings-label">MCP servers</div>
+              <div className="settings-desc">Inspect stdio/HTTP servers, tools, trust and configuration.</div>
+            </div>
+            <button className="btn btn-ghost btn-small" onClick={() => setModal({ kind: "mcp" })}>
+              <IconServer size={14} /> Open MCP
+            </button>
+          </div>
+          <div className="settings-row">
+            <div>
+              <div className="settings-label">LSP diagnostics</div>
+              <div className="settings-desc">Auto-detected language servers and read-only diagnostics.</div>
+            </div>
+            <button className="btn btn-ghost btn-small" onClick={() => setModal({ kind: "diagnostics" })}>
+              <IconStethoscope size={14} /> Open diagnostics
+            </button>
+          </div>
+          <div className="settings-row">
+            <div>
+              <div className="settings-label">Skills</div>
+              <div className="settings-desc">Agent Skills from user, project, .agents and packages.</div>
+            </div>
+            <button className="btn btn-ghost btn-small" onClick={() => setModal({ kind: "skills" })}>
+              <IconBook2 size={14} /> Open skills
+            </button>
+          </div>
+        </section>
+
+        <section className="settings-section">
           <div className="settings-section-title">Paths</div>
           <div className="path-row">
             <span className="settings-label">Pi runtime</span>
@@ -532,6 +569,9 @@ function CommandPalette() {
       { id: "context", label: "Open context", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setModal({ kind: "context" }) },
       { id: "git", label: "Open git repository", hint: "Ctrl+5", icon: <IconGitBranch size={16} />, run: () => app.setModal({ kind: "git" }) },
       { id: "rewind", label: "Open file checkpoints (Rewind)", hint: "Ctrl+6", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "rewind" }) },
+      { id: "mcp", label: "Open MCP servers", hint: "", icon: <IconServer size={16} />, run: () => app.setModal({ kind: "mcp" }) },
+      { id: "diagnostics", label: "Open LSP diagnostics", hint: "", icon: <IconStethoscope size={16} />, run: () => app.setModal({ kind: "diagnostics" }) },
+      { id: "skills", label: "Open skills", hint: "", icon: <IconBook2 size={16} />, run: () => app.setModal({ kind: "skills" }) },
       { id: "terminal", label: app.terminalOpen ? "Hide terminal" : "Open terminal", hint: "Ctrl+`", icon: <IconTerminal2 size={16} />, run: () => app.toggleTerminal() },
       { id: "swarm", label: "Open Swarm Mission Control", hint: "F6", icon: <IconSitemap size={16} />, run: () => app.setModal({ kind: "swarm" }) },
       {
@@ -700,6 +740,58 @@ function GitModal() {
   );
 }
 
+function McpModal() {
+  const state = useApp((s) => s.mcpState);
+  const loading = useApp((s) => s.mcpLoading);
+  const setModal = useApp((s) => s.setModal);
+  const servers = state?.servers || [];
+  const connected = servers.filter((server) => server.status === "connected").length;
+  const subtitle = !state
+    ? loading
+      ? "Checking MCP servers…"
+      : "MCP servers, trust and tools"
+    : `${servers.length} server${servers.length === 1 ? "" : "s"} · ${connected} connected${state.hasProjectConfig ? (state.projectTrusted ? " · project trusted" : " · project needs trust") : ""}`;
+  return (
+    <ModalShell title="MCP servers" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+      <div className="mcp-modal-body">
+        <McpPanel />
+      </div>
+    </ModalShell>
+  );
+}
+
+function DiagnosticsModal() {
+  const state = useApp((s) => s.lspState);
+  const setModal = useApp((s) => s.setModal);
+  const subtitle = !state
+    ? "LSP diagnostics"
+    : `${state.errors} error${state.errors === 1 ? "" : "s"} · ${state.warnings} warning${state.warnings === 1 ? "" : "s"} · ${state.servers.filter((s) => s.availability === "available").length} server${state.servers.filter((s) => s.availability === "available").length === 1 ? "" : "s"} available`;
+  return (
+    <ModalShell title="Diagnostics" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+      <div className="diagnostics-modal-body">
+        <DiagnosticsPanel />
+      </div>
+    </ModalShell>
+  );
+}
+
+function SkillsModal() {
+  const state = useApp((s) => s.skillsState);
+  const setModal = useApp((s) => s.setModal);
+  const skills = state?.skills || [];
+  const active = skills.filter((skill) => skill.enabled && skill.status === "ok").length;
+  const subtitle = !state
+    ? "Agent Skills"
+    : `${skills.length} skill${skills.length === 1 ? "" : "s"} · ${active} active`;
+  return (
+    <ModalShell title="Skills" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+      <div className="skills-modal-body">
+        <SkillsPanel />
+      </div>
+    </ModalShell>
+  );
+}
+
 export function ModalHost() {
   const modal = useApp((s) => s.modal);
   if (!modal) return null;
@@ -733,6 +825,12 @@ export function ModalHost() {
       return <GitModal />;
     case "swarm":
       return <SwarmModal />;
+    case "mcp":
+      return <McpModal />;
+    case "diagnostics":
+      return <DiagnosticsModal />;
+    case "skills":
+      return <SkillsModal />;
     default:
       return null;
   }

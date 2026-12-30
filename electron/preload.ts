@@ -134,6 +134,31 @@ const api = {
       return () => ipcRenderer.removeListener("checkpoints:changed", listener);
     },
   },
+  mcp: {
+    state: (payload?: { cwd?: string; refresh?: boolean }) => ipcRenderer.invoke("mcp:state", payload || {}),
+    setEnabled: (payload: { cwd?: string; name: string; enabled: boolean }) => ipcRenderer.invoke("mcp:set-enabled", payload),
+    reload: (payload?: { cwd?: string }) => ipcRenderer.invoke("mcp:reload", payload || {}),
+    openConfig: (payload?: { cwd?: string; scope?: "user" | "project" }) => ipcRenderer.invoke("mcp:open-config", payload || {}),
+  },
+  project: {
+    setTrust: (payload: { cwd?: string; trusted: boolean }) => ipcRenderer.invoke("project:set-trust", payload),
+  },
+  lsp: {
+    state: (payload?: { cwd?: string; refresh?: boolean }) => ipcRenderer.invoke("lsp:state", payload || {}),
+    diagnostics: (payload: { cwd?: string; path: string; refresh?: boolean }) =>
+      ipcRenderer.invoke("lsp:diagnostics", payload),
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("lsp:changed", listener);
+      return () => ipcRenderer.removeListener("lsp:changed", listener);
+    },
+  },
+  skills: {
+    list: (payload?: { cwd?: string; refresh?: boolean }) => ipcRenderer.invoke("skills:list", payload || {}),
+    read: (payload: { cwd?: string; path: string }) => ipcRenderer.invoke("skills:read", payload),
+    setEnabled: (payload: { cwd?: string; path: string; enabled: boolean }) =>
+      ipcRenderer.invoke("skills:set-enabled", payload),
+  },
   swarm: {
     list: () => ipcRenderer.invoke("swarm:list"),
     cancel: (payload: { groupId?: string; agentId?: string }) => ipcRenderer.invoke("swarm:cancel", payload),

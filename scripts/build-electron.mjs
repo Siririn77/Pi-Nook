@@ -5,6 +5,13 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const watch = process.argv.includes("--watch");
 
+// Some bundled CJS dependencies (for example cross-spawn via @earendil-works/pi-mcp)
+// call require() for Node builtins. In an ESM bundle esbuild routes those through
+// __require, which throws unless a real require function exists in scope.
+const esmRequireBanner = {
+  js: 'import { createRequire as __piNookCreateRequire } from "node:module"; const require = __piNookCreateRequire(import.meta.url);',
+};
+
 const mainOptions = {
   entryPoints: [join(root, "electron/main.ts")],
   bundle: true,
@@ -13,6 +20,7 @@ const mainOptions = {
   target: "node22",
   external: ["electron"],
   outfile: join(root, "dist-electron/main.mjs"),
+  banner: esmRequireBanner,
   sourcemap: false,
   logLevel: "info",
 };
@@ -25,6 +33,7 @@ const workerOptions = {
   target: "node22",
   external: ["electron"],
   outfile: join(root, "dist-electron/recall-worker.mjs"),
+  banner: esmRequireBanner,
   sourcemap: false,
   logLevel: "info",
 };

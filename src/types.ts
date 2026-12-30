@@ -767,6 +767,165 @@ export interface CompactionSettingsResult {
   };
 }
 
+export type McpScope = "user" | "project";
+export type McpTransportKind = "stdio" | "http";
+export type McpServerStatus = "connected" | "error" | "disabled" | "needs-trust";
+
+export interface McpServerInfo {
+  name: string;
+  scope: McpScope;
+  transport: McpTransportKind;
+  command?: string;
+  args?: string[];
+  cwd?: string;
+  url?: string;
+  envKeys: string[];
+  headerKeys: string[];
+  hasAuth: boolean;
+  enabled: boolean;
+  exposure: string;
+  toolExposure?: string;
+  status: McpServerStatus;
+  toolCount: number;
+  tools: string[];
+  error?: string;
+  sourcePath: string;
+  overriddenByProject?: boolean;
+  missingEnv?: string[];
+}
+
+export interface McpState {
+  cwd: string;
+  agentDir: string;
+  configPath: string;
+  projectConfigPath: string;
+  projectTrusted: boolean;
+  hasProjectConfig: boolean;
+  servers: McpServerInfo[];
+  errors: string[];
+  autoEnableCodemode?: boolean;
+  logTail: string[];
+  checkedAt: number;
+}
+
+export interface McpSetEnabledResult {
+  state: McpState;
+  changed: boolean;
+  error?: string;
+}
+
+export interface LspServerInfo {
+  name: string;
+  source: "config" | "auto";
+  command: string;
+  args: string[];
+  extensions: string[];
+  enabled: boolean;
+  availability: "available" | "missing" | "disabled" | "needs-trust";
+  hint?: string;
+  scope: "user" | "project";
+}
+
+export interface LspDiagnosticRange {
+  start: { line: number; character: number };
+  end: { line: number; character: number };
+}
+
+export interface LspDiagnostic {
+  range?: LspDiagnosticRange;
+  severity: number;
+  code?: string | number;
+  source?: string;
+  message: string;
+}
+
+export interface LspFileDiagnostics {
+  path: string;
+  relativePath: string;
+  server: string;
+  diagnostics: LspDiagnostic[];
+  errors: number;
+  warnings: number;
+  infos: number;
+  updatedAt: number;
+  timedOut?: boolean;
+}
+
+export interface LspDiagnosticsSummary {
+  cwd: string;
+  servers: LspServerInfo[];
+  files: LspFileDiagnostics[];
+  errors: number;
+  warnings: number;
+  infos: number;
+  updatedAt: number;
+  projectTrusted: boolean;
+  hasProjectConfig: boolean;
+  configPath: string;
+  projectConfigPath: string;
+  configErrors: string[];
+}
+
+export interface LspFileCheckResult extends LspFileDiagnostics {
+  available: boolean;
+  reason?: string;
+  tookMs: number;
+}
+
+export interface SkillEntry {
+  id: string;
+  name: string;
+  description: string;
+  path: string;
+  dir: string;
+  source: "user" | "project" | "package" | "agents" | "settings";
+  sourceLabel: string;
+  scope: "user" | "project" | "package";
+  enabled: boolean;
+  disableModelInvocation: boolean;
+  license?: string;
+  compatibility?: string;
+  status: "ok" | "invalid";
+  errors: string[];
+  warnings: string[];
+  size: number;
+  mtimeMs: number;
+}
+
+export interface SkillSourceInfo {
+  label: string;
+  path: string;
+  kind: SkillEntry["source"];
+  exists: boolean;
+  trusted: boolean;
+  count: number;
+}
+
+export interface SkillsState {
+  cwd: string;
+  skills: SkillEntry[];
+  sources: SkillSourceInfo[];
+  errors: string[];
+  projectTrusted: boolean;
+  hasUntrustedProjectSkills: boolean;
+  scannedAt: number;
+  tookMs: number;
+  cacheHits: number;
+}
+
+export interface SkillFileResult {
+  path: string;
+  content: string;
+  truncated: boolean;
+  bytes: number;
+}
+
+export interface SkillSetEnabledResult {
+  state: SkillsState;
+  changed: boolean;
+  error?: string;
+}
+
 declare global {
   interface Window {
     piDesktop: {
@@ -872,6 +1031,25 @@ declare global {
         restore: (payload: { id: string; sessionId?: string; label?: string }) => Promise<RestoreCheckpointResult>;
         delete: (id: string) => Promise<boolean>;
         onChanged: (callback: () => void) => () => void;
+      };
+      mcp: {
+        state: (payload?: { cwd?: string; refresh?: boolean }) => Promise<McpState>;
+        setEnabled: (payload: { cwd?: string; name: string; enabled: boolean }) => Promise<McpSetEnabledResult>;
+        reload: (payload?: { cwd?: string }) => Promise<McpState>;
+        openConfig: (payload?: { cwd?: string; scope?: "user" | "project" }) => Promise<{ path: string; error?: string }>;
+      };
+      project: {
+        setTrust: (payload: { cwd?: string; trusted: boolean }) => Promise<{ cwd: string; trusted: boolean }>;
+      };
+      lsp: {
+        state: (payload?: { cwd?: string; refresh?: boolean }) => Promise<LspDiagnosticsSummary>;
+        diagnostics: (payload: { cwd?: string; path: string; refresh?: boolean }) => Promise<LspFileCheckResult>;
+        onChanged: (callback: () => void) => () => void;
+      };
+      skills: {
+        list: (payload?: { cwd?: string; refresh?: boolean }) => Promise<SkillsState>;
+        read: (payload: { cwd?: string; path: string }) => Promise<SkillFileResult>;
+        setEnabled: (payload: { cwd?: string; path: string; enabled: boolean }) => Promise<SkillSetEnabledResult>;
       };
       swarm: {
         list: () => Promise<SwarmGroupState[]>;

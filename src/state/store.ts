@@ -5,6 +5,8 @@ import type {
   CompactionSettingsResult,
   ExtensionDialog,
   GitInfo,
+  LspDiagnosticsSummary,
+  McpState,
   MemoryFileInfo,
   MigrationResult,
   ModelInfo,
@@ -20,6 +22,7 @@ import type {
   RpcRecord,
   SessionInfo,
   SessionStats,
+  SkillsState,
   StatusItem,
   SwarmApplyResult,
   SwarmGroupState,
@@ -41,7 +44,7 @@ import {
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 
-type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind";
+type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "mcp" | "diagnostics" | "skills";
 
 export interface AppSettings {
   notifications: boolean;
@@ -233,6 +236,12 @@ export interface AppState {
   compactionSettings: CompactionSettingsResult | null;
   compactionLoading: boolean;
   compactionSaving: boolean;
+  mcpState: McpState | null;
+  mcpLoading: boolean;
+  lspState: LspDiagnosticsSummary | null;
+  lspLoading: boolean;
+  skillsState: SkillsState | null;
+  skillsLoading: boolean;
   statuses: Record<string, string>;
   toasts: ToastItem[];
   dialogs: ExtensionDialog[];
@@ -277,6 +286,13 @@ export interface AppState {
   loadCompactionSettings: (silent?: boolean) => Promise<CompactionSettingsResult | null>;
   setAutoCompaction: (enabled: boolean) => Promise<void>;
   updateCompactionSettings: (input: { limit?: number; keepRecentTokens?: number; reset?: boolean }) => Promise<boolean>;
+  refreshMcp: (refresh?: boolean) => Promise<void>;
+  setMcpEnabled: (name: string, enabled: boolean) => Promise<void>;
+  reloadMcp: () => Promise<void>;
+  refreshLsp: (refresh?: boolean) => Promise<void>;
+  refreshSkills: (refresh?: boolean) => Promise<void>;
+  setSkillEnabled: (path: string, enabled: boolean) => Promise<void>;
+  setProjectTrust: (trusted: boolean) => Promise<void>;
   flushContextReload: () => Promise<void>;
   respondDialog: (dialog: ExtensionDialog, payload: Record<string, unknown>) => Promise<void>;
   pushToast: (message: string, type?: ToastItem["type"]) => void;
@@ -462,6 +478,12 @@ export const useApp = create<AppState>((set, get) => ({
   compactionSettings: null,
   compactionLoading: false,
   compactionSaving: false,
+  mcpState: null,
+  mcpLoading: false,
+  lspState: null,
+  lspLoading: false,
+  skillsState: null,
+  skillsLoading: false,
   statuses: {},
   toasts: [],
   dialogs: [],
@@ -594,6 +616,9 @@ export const useApp = create<AppState>((set, get) => ({
       gitLoading: false,
       gitError: null,
       swarmModeActive: false,
+      mcpState: null,
+      lspState: null,
+      skillsState: null,
       dialogs: [],
       modal: null,
       composerPatch: null,
@@ -608,6 +633,9 @@ export const useApp = create<AppState>((set, get) => ({
       set({ rpcStatus: "ready" });
       void get().refreshGitQuick(true);
       void get().refreshSwarm();
+      void get().refreshMcp(false);
+      void get().refreshLsp(false);
+      void get().refreshSkills(false);
       await get().refreshSessions();
     } catch (error) {
       if (epoch !== rpcEpoch) return;
@@ -1101,6 +1129,129 @@ export const useApp = create<AppState>((set, get) => ({
       set({ compactionSaving: false, compactionSettings: previous });
       get().pushToast(error instanceof Error ? error.message : String(error), "error");
       return false;
+    }
+  },
+
+  refreshMcp: async (refresh = false) => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    set({ mcpLoading: true });
+    try {
+      const state = await window.piDesktop.mcp.state({ cwd, refresh });
+      if (get().cwd !== cwd) return;
+      set({ mcpState: state, mcpLoading: false });
+    } catch (error) {
+      if (get().cwd !== cwd) return;
+      set({ mcpLoading: false });
+      get().pushToast(`MCP state failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+    }
+  },
+
+  reloadMcp: async () => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    set({ mcpLoading: true });
+    try {
+      const state = await window.piDesktop.mcp.reload({ cwd });
+      if (get().cwd !== cwd) return;
+      set({ mcpState: state, mcpLoading: false });
+      get().pushToast(`MCP servers refreshed · ${state.servers.filter((s) => s.status === "connected").length} connected`, "info");
+    } catch (error) {
+      if (get().cwd !== cwd) return;
+      set({ mcpLoading: false });
+      get().pushToast(`MCP reload failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  setMcpEnabled: async (name, enabled) => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    set({ mcpLoading: true });
+    try {
+      const result = await window.piDesktop.mcp.setEnabled({ cwd, name, enabled });
+      if (get().cwd !== cwd) return;
+      set({ mcpState: result.state, mcpLoading: false });
+      if (result.error) {
+        get().pushToast(result.error, "error");
+        return;
+      }
+      if (result.changed) {
+        get().pushToast(`MCP server "${name}" ${enabled ? "enabled" : "disabled"}`, "info");
+        await get().flushContextReload();
+      }
+    } catch (error) {
+      if (get().cwd !== cwd) return;
+      set({ mcpLoading: false });
+      get().pushToast(`MCP update failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  refreshLsp: async (refresh = false) => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    set({ lspLoading: true });
+    try {
+      const state = await window.piDesktop.lsp.state({ cwd, refresh });
+      if (get().cwd !== cwd) return;
+      set({ lspState: state, lspLoading: false });
+    } catch (error) {
+      if (get().cwd !== cwd) return;
+      set({ lspLoading: false });
+      if (refresh) get().pushToast(`Diagnostics refresh failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+    }
+  },
+
+  refreshSkills: async (refresh = false) => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    set({ skillsLoading: true });
+    try {
+      const state = await window.piDesktop.skills.list({ cwd, refresh });
+      if (get().cwd !== cwd) return;
+      set({ skillsState: state, skillsLoading: false });
+    } catch (error) {
+      if (get().cwd !== cwd) return;
+      set({ skillsLoading: false });
+      get().pushToast(`Skills scan failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+    }
+  },
+
+  setSkillEnabled: async (path, enabled) => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    set({ skillsLoading: true });
+    try {
+      const result = await window.piDesktop.skills.setEnabled({ cwd, path, enabled });
+      if (get().cwd !== cwd) return;
+      set({ skillsState: result.state, skillsLoading: false });
+      if (result.error) {
+        get().pushToast(result.error, "error");
+        return;
+      }
+      if (result.changed) {
+        get().pushToast(`Skill ${enabled ? "enabled" : "disabled"}`, "info");
+        await get().flushContextReload();
+      }
+    } catch (error) {
+      if (get().cwd !== cwd) return;
+      set({ skillsLoading: false });
+      get().pushToast(`Skill update failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  setProjectTrust: async (trusted) => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    try {
+      await window.piDesktop.project.setTrust({ cwd, trusted: Boolean(trusted) });
+      get().pushToast(
+        trusted ? "Project trusted — project MCP, LSP and skills settings will load" : "Project trust revoked",
+        "info",
+      );
+      await Promise.all([get().refreshMcp(true), get().refreshLsp(false), get().refreshSkills(false)]);
+      await get().flushContextReload();
+    } catch (error) {
+      get().pushToast(`Project trust update failed: ${error instanceof Error ? error.message : String(error)}`, "error");
     }
   },
 

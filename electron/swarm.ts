@@ -1238,6 +1238,9 @@ export class SwarmRuntime {
         PI_NOOK_BROWSER_TOKEN: "",
         PI_NOOK_CHECKPOINT_URL: "",
         PI_NOOK_CHECKPOINT_TOKEN: "",
+        PI_NOOK_MCP_CONTROL: "",
+        PI_NOOK_LSP_URL: "",
+        PI_NOOK_LSP_TOKEN: "",
       };
       handle = {
         child,
