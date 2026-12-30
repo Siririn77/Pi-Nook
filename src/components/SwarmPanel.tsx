@@ -14,6 +14,7 @@ import {
   IconCircleX,
   IconClock,
   IconCode,
+  IconCopy,
   IconExternalLink,
   IconFileDiff,
   IconFolder,
@@ -838,6 +839,8 @@ function SwarmGroupCard({
   const cancelSwarmGroup = useApp((s) => s.cancelSwarmGroup);
   const applySwarmGroup = useApp((s) => s.applySwarmGroup);
   const diffSwarmAgent = useApp((s) => s.diffSwarmAgent);
+  const pushToast = useApp((s) => s.pushToast);
+  const [summaryCopied, setSummaryCopied] = useState(false);
   const [groupApplying, setGroupApplying] = useState(false);
   const [groupApplyError, setGroupApplyError] = useState<string | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -858,6 +861,31 @@ function SwarmGroupCard({
   const failed = group.agents.filter((agent) => ["failed", "aborted", "skipped"].includes(agent.status)).length;
   const workspaceShort = basenameOf(group.cwd);
   const progressPct = total > 0 ? Math.round(((done + recalled + failed + group.agents.filter((a) => ["cancelled"].includes(a.status)).length) / total) * 100) : 0;
+
+  const copyGroupSummary = async () => {
+    const lines = [
+      `# Swarm group: ${group.title}`,
+      "",
+      `- Status: ${group.status}${group.partial ? " (partial)" : ""}${group.awaitingDecision ? " (needs decision)" : ""}`,
+      `- Workspace: ${group.cwd}`,
+      `- Created: ${new Date(group.createdAt).toISOString()}`,
+      `- Tokens: ${formatNumber(group.tokens.total)} · cost: ${formatCost(group.cost)}`,
+      `- Agents: ${done}/${total} done, ${recalled} recalled, ${failed} failed, ${running} running, ${queued} queued`,
+      "",
+      "| Agent | Role | Status | Tokens | Cost | Changed files |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...group.agents.map((agent) => `| ${(agent.displayName || agent.id).replace(/\|/g, "/")} | ${agent.role || "worker"} | ${agent.status} | ${formatNumber(agent.tokens?.total || 0)} | ${formatCost(agent.cost || 0)} | ${(agent.changedFiles || []).join(", ") || "—"} |`),
+      ...(group.error ? ["", `Error: ${group.error}`] : []),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setSummaryCopied(true);
+      setTimeout(() => setSummaryCopied(false), 1600);
+      pushToast("Swarm summary copied", "info");
+    } catch (err) {
+      pushToast(`Copy failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  };
 
   const handleGroupApply = async () => {
     if (groupApplying || applyCandidates.length === 0) return;
@@ -969,6 +997,14 @@ function SwarmGroupCard({
               <IconArrowsExchange size={13} /> Compare
             </button>
           )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-small swarm-group-copy-btn"
+            onClick={() => void copyGroupSummary()}
+            title="Copy a Markdown summary of this swarm (status, tokens, cost, changed files)"
+          >
+            <IconCopy size={13} /> {summaryCopied ? "Copied" : "Copy summary"}
+          </button>
           {group.status === "running" && (
             <button
               type="button"
