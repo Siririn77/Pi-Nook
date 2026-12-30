@@ -125,10 +125,7 @@ export function Sidebar() {
       <div className="sidebar-top">
         <div className="sidebar-brand">
           <LogoMark size={28} />
-          <div>
-            <div className="sidebar-brand-name">Pi Nook</div>
-            <div className="sidebar-brand-version">Nocturne · v{appInfo?.version || "0.1.0"}</div>
-          </div>
+          <div className="sidebar-brand-name">Pi Nook</div>
         </div>
         <button className="btn btn-new-chat" onClick={() => void newChat(cwd)} title="New chat (Ctrl/Cmd+N)">
           <IconPlus size={16} />

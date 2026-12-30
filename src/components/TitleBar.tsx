@@ -23,6 +23,7 @@ export function TitleBar() {
   });
   const rpcStatus = useApp((s) => s.rpcStatus);
   const cwd = useApp((s) => s.cwd);
+  const appInfo = useApp((s) => s.appInfo);
   const reloadApp = useApp((s) => s.reloadApp);
   const [elapsed, setElapsed] = useState(0);
   const startRef = useRef<number | null>(null);
@@ -59,6 +60,9 @@ export function TitleBar() {
       <div className="titlebar-brand" title="Pi Nook">
         <LogoMark size={28} active={busy} />
         <span className="titlebar-name">Pi Nook</span>
+        <span className="titlebar-version" title={`Version ${appInfo?.version || "0.2.0"}`}>
+          v{appInfo?.version || "0.2.0"}
+        </span>
       </div>
       <div className="titlebar-drag">
         <div className="titlebar-session">

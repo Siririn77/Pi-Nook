@@ -1571,13 +1571,6 @@ kbd,
   letter-spacing: -0.012em;
 }
 
-.sidebar-brand-version {
-  color: var(--faint);
-  font-family: var(--font-mono);
-  font-size: 0.57rem;
-  letter-spacing: 0.07em;
-}
-
 .btn-new-chat {
   height: 40px;
   padding: 0 11px 0 13px;

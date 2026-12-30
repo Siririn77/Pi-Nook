@@ -56,6 +56,19 @@
   color: var(--text);
 }
 
+.titlebar-version {
+  font-family: var(--font-mono);
+  font-size: 0.57rem;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  padding: 2px 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background: var(--glass-soft);
+  white-space: nowrap;
+}
+
 .titlebar-drag {
   flex: 1;
   min-width: 0;
@@ -347,11 +360,6 @@
   font-size: 0.95rem;
   font-weight: 600;
   letter-spacing: -0.005em;
-}
-.sidebar-brand-version {
-  font-size: 0.68rem;
-  color: var(--faint);
-  margin-top: 1px;
 }
 
 .btn-new-chat {
@@ -3405,13 +3413,6 @@
   font-size: 1.02rem;
   font-weight: 650;
   letter-spacing: -0.01em;
-}
-.sidebar-brand-version {
-  color: var(--faint);
-  letter-spacing: 0.035em;
-  text-transform: uppercase;
-  font-size: 0.6rem;
-  margin-top: 2px;
 }
 .btn-new-chat {
   height: 40px;
