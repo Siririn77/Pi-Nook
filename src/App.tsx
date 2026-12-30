@@ -5,6 +5,7 @@ import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { MessageList } from "./components/chat/MessageList";
+import { TodoStrip } from "./components/TodoStrip";
 import { Composer } from "./components/Composer";
 import { ModalHost } from "./components/ModalHost";
 import { ExtensionDialogHost } from "./components/ExtensionDialogHost";
@@ -156,6 +157,7 @@ export default function App() {
               </button>
             </div>
           )}
+          <TodoStrip />
           <MessageList />
           <Composer />
           {terminalEverOpened && (

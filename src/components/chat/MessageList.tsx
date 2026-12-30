@@ -91,9 +91,11 @@ export function MessageList() {
   // finish measuring and change the thread height asynchronously.
   useEffect(() => {
     const content = contentRef.current;
-    if (!content || typeof ResizeObserver === "undefined") return;
+    const scroller = scrollRef.current;
+    if ((!content && !scroller) || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => scheduleScroll());
-    observer.observe(content);
+    if (content) observer.observe(content);
+    if (scroller) observer.observe(scroller);
     return () => observer.disconnect();
   }, [scheduleScroll]);
 
