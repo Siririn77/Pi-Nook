@@ -670,6 +670,14 @@ async function main() {
 
     // Workspace switch via session click: existing tabs keep running; a new tab
     // opens in the newly selected workspace.
+    // Sidebar is workspace-first: expand the workspace B group if it is collapsed.
+    await cdp.evaluate(`(() => {
+      const sections = Array.from(document.querySelectorAll('.workspace-group'));
+      const sec = sections.find((el) => (el.dataset.workspace || '').endsWith('workspace-b'));
+      const toggle = sec?.querySelector('.workspace-group-toggle');
+      if (sec && toggle && !sec.querySelector('.session-item')) toggle.click();
+    })()`);
+    await sleep(180);
     const clickedSessionB = await cdp.evaluate(`(() => {
       const items = Array.from(document.querySelectorAll('.session-item'));
       const target = items.find((el) => (el.title || '').startsWith('Workspace B chat') || (el.textContent || '').includes('Workspace B chat'));
@@ -680,7 +688,7 @@ async function main() {
     assert(clickedSessionB, "Workspace B session item not found in sidebar");
     await waitFor(
       cdp,
-      `(document.querySelector('.titlebar-workspace')?.textContent || '').includes('workspace-b') &&
+      `(document.querySelector('.topbar-workspace')?.textContent || '').includes('workspace-b') &&
         (document.querySelector('.titlebar-status')?.innerText || '').includes('Ready')`,
       "workspace B active",
       12000,

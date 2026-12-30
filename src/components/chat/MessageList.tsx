@@ -125,6 +125,8 @@ export function MessageList() {
   const atBottomRef = useRef(true);
   const scrollRafRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
+  const userScrollUpRef = useRef(0);
   const toolResultsRef = useRef<Record<string, any>>({});
   const [showJump, setShowJump] = useState(false);
   const lastUserKeyRef = useRef<string | null>(null);
@@ -320,25 +322,38 @@ export function MessageList() {
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) userScrollUpRef.current = Date.now();
+    };
     const onScroll = () => {
       const top = el.scrollTop;
-      const distance = el.scrollHeight - top - el.clientHeight;
+      const height = el.scrollHeight;
+      const distance = height - top - el.clientHeight;
       const atBottom = distance < 100;
+      const scrolledUp = top < lastScrollTopRef.current - 2;
+      const grew = height > lastScrollHeightRef.current + 1;
+      const shrank = height < lastScrollHeightRef.current - 1;
+      const wheelUp = Date.now() - userScrollUpRef.current < 700;
       if (atBottom) {
         atBottomRef.current = true;
         setShowJump(false);
-      } else if (top < lastScrollTopRef.current - 2) {
-        // Only an upward scroll is a user opting out of follow-mode. Content
-        // growth (streaming text, content-visibility rows) must not unpin it.
+      } else if (scrolledUp && !shrank && (!grew || wheelUp)) {
+        // Only an upward scroll is a user opting out of follow-mode. Streaming
+        // growth and content-visibility remeasurement must not unpin the view.
         atBottomRef.current = false;
         setShowJump(true);
       } else if (!atBottomRef.current) {
         setShowJump(true);
       }
       lastScrollTopRef.current = top;
+      lastScrollHeightRef.current = height;
     };
+    el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("scroll", onScroll);
+    };
   }, []);
 
   const openPlan = useCallback(() => setModal({ kind: "plan" }), [setModal]);

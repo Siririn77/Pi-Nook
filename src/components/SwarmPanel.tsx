@@ -311,14 +311,19 @@ function SwarmAgentRow({
           <span className="swarm-agent-id">{agent.id}</span>
           <span className="swarm-agent-task">{agent.task || "(no task)"}</span>
         </button>
-        <div className="swarm-agent-meta">
-          <span className={`swarm-iso-chip iso-${agent.isolation}`} title={isolationNote}>
-            {ISOLATION_LABEL[agent.isolation] || agent.isolation}
+        <div
+          className="swarm-agent-meta"
+          title={`${ISOLATION_LABEL[agent.isolation] || agent.isolation}${agent.model ? ` · ${modelShort(agent.model)}` : ""}${agent.durationMs != null ? ` · ${formatDuration(agent.durationMs)}` : ""}${agent.tokens.total > 0 ? ` · ${formatNumber(agent.tokens.total)} tok` : ""}${agent.cost > 0 ? ` · ${formatCost(agent.cost)}` : ""}`}
+        >
+          <span className="swarm-agent-meta-extra">
+            <span className={`swarm-iso-chip iso-${agent.isolation}`} title={isolationNote}>
+              {ISOLATION_LABEL[agent.isolation] || agent.isolation}
+            </span>
+            {agent.model && <span className="swarm-meta-text">{modelShort(agent.model)}</span>}
+            {agent.durationMs != null && <span>{formatDuration(agent.durationMs)}</span>}
+            {agent.tokens.total > 0 && <span>{formatNumber(agent.tokens.total)} tok</span>}
+            {agent.cost > 0 && <span>{formatCost(agent.cost)}</span>}
           </span>
-          {agent.model && <span className="swarm-meta-text">{modelShort(agent.model)}</span>}
-          {agent.durationMs != null && <span>{formatDuration(agent.durationMs)}</span>}
-          {agent.tokens.total > 0 && <span>{formatNumber(agent.tokens.total)} tok</span>}
-          {agent.cost > 0 && <span>{formatCost(agent.cost)}</span>}
           {agent.awaitingDecision && (
             <span className="swarm-decision-chip" title="Soft deadline reached — the subagent is still running and waiting for your decision">
               <IconAlertTriangle size={12} /> Needs decision
@@ -920,7 +925,10 @@ function SwarmGroupCard({
                 {group.id.replace(/^swarm-/, "")}
               </span>
             </div>
-            <div className="swarm-group-sub">
+            <div
+              className="swarm-group-sub"
+              title={`${group.cwd} · ${formatTime(group.createdAt)} · concurrency ${group.concurrency}${group.tokenBudget != null ? ` · budget ${formatNumber(group.tokenBudget)} tok` : ""}${group.costBudgetUsd != null ? ` · budget ${formatCost(group.costBudgetUsd)}` : ""}`}
+            >
               <span>
                 {done}/{total} done
                 {recalled > 0 ? ` · ${recalled} recalled` : ""}
@@ -928,16 +936,6 @@ function SwarmGroupCard({
                 {queued > 0 ? ` · ${queued} queued` : ""}
                 {failed > 0 ? ` · ${failed} failed` : ""}
               </span>
-              <span className="dot-sep">·</span>
-              <span title={group.cwd}>
-                <IconFolder size={11} /> {workspaceShort}
-              </span>
-              <span className="dot-sep">·</span>
-              <span>{formatTime(group.createdAt)}</span>
-              <span className="dot-sep">·</span>
-              <span>concurrency {group.concurrency}</span>
-              {group.tokenBudget != null && <span> · budget {formatNumber(group.tokenBudget)} tok</span>}
-              {group.costBudgetUsd != null && <span> · budget {formatCost(group.costBudgetUsd)}</span>}
             </div>
           </div>
         </div>
@@ -1174,12 +1172,7 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
           <span className="swarm-hero-icon">
             <IconSitemap size={20} />
           </span>
-          <div>
-            <div className="swarm-hero-title">Mission Control</div>
-            <div className="swarm-hero-sub">
-              Isolated Pi subagents with their own context, roles, budgets and worktrees.
-            </div>
-          </div>
+          <div className="swarm-hero-title">Mission Control</div>
         </div>
         <div className="swarm-hero-actions">
           <button
@@ -1262,12 +1255,6 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
             </button>
           ))}
         </div>
-        <div className="swarm-toolbar-note">
-          <kbd>subagent</kbd> and <kbd>swarm</kbd> tool calls show up here automatically.
-        </div>
-      </div>
-
-      <div className="swarm-toolbar swarm-view-toolbar">
         <div className="segmented swarm-view-switch" role="tablist" aria-label="Swarm view">
           {(
             [
@@ -1288,9 +1275,6 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
               {label}
             </button>
           ))}
-        </div>
-        <div className="swarm-toolbar-note">
-          Board shows the dependency graph · Office hosts every subagent as a Nook.
         </div>
       </div>
 

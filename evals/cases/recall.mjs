@@ -326,7 +326,7 @@ try {
           threadHasUser: thread.includes('Zephyr quartz beacon question'),
           threadHasReply: thread.includes('The zephyr quartz beacon sits'),
           highlightText: highlight.textContent || '',
-          title: document.querySelector('.topbar-title')?.textContent?.trim() || '',
+          title: document.querySelector('.titlebar-session-title')?.textContent?.trim() || '',
           scrollTop: document.querySelector('.chat-scroll')?.scrollTop || 0,
         };
       })()`),

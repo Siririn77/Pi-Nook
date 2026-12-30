@@ -3,14 +3,11 @@ import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconFolder,
-  IconPencil,
-  IconCpu,
   IconMap,
   IconMessageCircleQuestion,
   IconGitBranch,
   IconHistory,
   IconWorld,
-  IconChevronDown,
   IconSitemap,
   IconTerminal2,
   IconStethoscope,
@@ -21,16 +18,12 @@ import { ContextRing } from "./ContextRing";
 import { MoreMenu } from "./MoreMenu";
 
 export function TopBar() {
-  const activeTitle = useApp((s) => s.activeTitle);
-  const sessionName = useApp((s) => s.sessionName);
   const cwd = useApp((s) => s.cwd);
   const sidebarOpen = useApp((s) => s.sidebarOpen);
   const setSidebarOpen = useApp((s) => s.setSidebarOpen);
   const planState = useApp((s) => s.planState);
   const agentMode = planState.mode || (planState.active ? "plan" : "build");
-  const model = useApp((s) => s.model);
   const setModal = useApp((s) => s.setModal);
-  const activeSessionPath = useApp((s) => s.activeSessionPath);
   const appInfo = useApp((s) => s.appInfo);
   const gitInfo = useApp((s) => s.gitInfo);
   const terminalOpen = useApp((s) => s.terminalOpen);
@@ -63,16 +56,6 @@ export function TopBar() {
           aria-label="Toggle sidebar"
         >
           {sidebarOpen ? <IconLayoutSidebarLeftCollapse size={18} /> : <IconLayoutSidebarLeftExpand size={18} />}
-        </button>
-        <button
-          className="topbar-title"
-          onClick={() => {
-            if (activeSessionPath || sessionName) setModal({ kind: "rename" });
-          }}
-          title={sessionName ? "Rename chat" : "Rename chat after first message"}
-        >
-          <span>{sessionName || activeTitle}</span>
-          {(activeSessionPath || sessionName) && <IconPencil size={13} className="topbar-title-edit" />}
         </button>
         <span className="topbar-workspace" title={cwd}>
           <IconFolder size={14} />
@@ -154,11 +137,6 @@ export function TopBar() {
         </button>
         <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
           <ContextRing />
-        </button>
-        <button className="topbar-quiet topbar-model" onClick={() => setModal({ kind: "model" })} title="Switch model">
-          <IconCpu size={14} />
-          <span>{model?.id || "No model"}</span>
-          <IconChevronDown size={13} />
         </button>
         <MoreMenu placement="down" buttonClassName="topbar-more-btn" />
       </div>

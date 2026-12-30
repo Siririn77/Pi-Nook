@@ -93,7 +93,7 @@ try {
   ok(ctxModal.head.length > 0 || ctxModal.text.includes('Context'), "Context modal renders usage details");
   ok(ctxModal.hasCompaction, "Context modal includes compaction controls");
 
-  const beforeSwitch = await app.evaluate(`document.querySelector('.topbar-title')?.textContent?.trim() || ''`);
+  const beforeSwitch = await app.evaluate(`document.querySelector('.titlebar-session-title')?.textContent?.trim() || ''`);
   const switchTiming = await app.evaluate(`(async () => {
     const items = [...document.querySelectorAll('.session-item-wrap')];
     const target = items.find((el) => (el.querySelector('.session-item-title')?.textContent || '').includes('Other session')) || items.find((el) => !el.classList.contains('is-active'));
@@ -103,10 +103,10 @@ try {
     for (let i = 0; i < 400; i++) {
       await new Promise((r) => setTimeout(r, 25));
       const status = document.querySelector('.titlebar-status')?.textContent || '';
-      const title = document.querySelector('.topbar-title')?.textContent || '';
+      const title = document.querySelector('.titlebar-session-title')?.textContent || '';
       if (status.includes('Ready') && title.includes('Other session')) { readyMs = Math.round(performance.now() - t); break; }
     }
-    return { count: items.length, readyMs, title: document.querySelector('.topbar-title')?.textContent?.trim() || '', thread: document.querySelector('.thread')?.textContent || '' };
+    return { count: items.length, readyMs, title: document.querySelector('.titlebar-session-title')?.textContent?.trim() || '', thread: document.querySelector('.thread')?.textContent || '' };
   })()`);
   ok(switchTiming.count === 2, "sidebar lists two sessions");
   ok(switchTiming.title.includes('Other session'), "switching sessions updates title: " + switchTiming.title);

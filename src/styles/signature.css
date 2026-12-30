@@ -12301,3 +12301,2002 @@ html[data-reduced-motion="true"] .office-scene * {
     padding-bottom: 8px;
   }
 }
+
+/* ============================================================
+   Cohesion & UI overhaul (v0.3.0) — calm Claude Code minimalism
+   ============================================================ */
+
+/* ---------- Chat stream: dense, quiet, no repeated assistant chrome ---------- */
+
+.chat-scroll {
+  padding: 20px 24px 10px;
+}
+
+.thread {
+  max-width: var(--thread-max);
+  gap: 16px;
+  padding-bottom: 6px;
+}
+
+.message-row {
+  animation: none;
+}
+
+.message-assistant {
+  gap: 2px;
+}
+
+.assistant-head {
+  display: none !important;
+}
+
+.assistant-body {
+  gap: 2px;
+}
+
+.assistant-body > .markdown {
+  margin: 5px 0;
+}
+
+.assistant-body > .markdown:first-child {
+  margin-top: 0;
+}
+
+.assistant-actions {
+  min-height: 0;
+  height: 20px;
+  margin-top: -1px;
+  gap: 2px;
+}
+
+.assistant-typing {
+  padding: 2px 0;
+  color: var(--faint);
+  font-size: 0.78rem;
+}
+
+.user-bubble {
+  max-width: 78%;
+  padding: 9px 13px 7px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--panel);
+  box-shadow: none;
+}
+
+.user-text {
+  font-size: 0.92rem;
+  line-height: 1.58;
+}
+
+.user-actions {
+  margin-top: 4px;
+  height: 16px;
+  gap: 2px;
+}
+
+.message-action-btn {
+  padding: 2px 5px;
+  border-radius: 5px;
+  font-size: 0.64rem;
+  gap: 4px;
+  color: var(--faint);
+}
+
+.message-action-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---------- Markdown: clean typography, no decorative gradients ---------- */
+
+.markdown {
+  font-size: 0.96rem;
+  line-height: 1.68;
+  color: var(--text);
+}
+
+.markdown p {
+  margin: 0 0 0.72em;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 1.25em 0 0.5em;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  line-height: 1.3;
+}
+
+.markdown h1 {
+  font-size: 1.38em;
+  letter-spacing: -0.02em;
+}
+
+.markdown h2 {
+  font-size: 1.18em;
+  padding-bottom: 0;
+}
+
+.markdown h2::after {
+  display: none;
+}
+
+.markdown h3 {
+  font-size: 1.04em;
+  padding-left: 0;
+}
+
+.markdown h3::before {
+  display: none;
+}
+
+.markdown h4 {
+  font-size: 0.76em;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+}
+
+.markdown ul,
+.markdown ol {
+  margin: 0 0 0.72em;
+  padding-left: 1.35em;
+}
+
+.markdown li {
+  margin: 0.18em 0;
+}
+
+.markdown li > p {
+  margin-bottom: 0.28em;
+}
+
+.markdown li > ul,
+.markdown li > ol {
+  margin-top: 0.18em;
+  margin-bottom: 0.24em;
+}
+
+.markdown li::marker {
+  color: var(--faint);
+}
+
+.markdown strong {
+  font-weight: 650;
+}
+
+.markdown em {
+  color: var(--muted);
+}
+
+.markdown a {
+  color: var(--accent-strong);
+  text-decoration-color: rgba(143, 180, 255, 0.32);
+  text-underline-offset: 2px;
+}
+
+.markdown blockquote {
+  margin: 0 0 0.8em;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--hairline-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.markdown blockquote::before {
+  display: none;
+}
+
+.markdown hr {
+  margin: 1.1em 0;
+  background: var(--hairline);
+}
+
+.inline-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 0;
+  background: rgba(143, 180, 255, 0.08);
+  box-shadow: none;
+  color: var(--accent-strong);
+  font-size: 0.86em;
+}
+
+.table-wrap {
+  margin: 0 0 0.8em;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.markdown th,
+.markdown td {
+  padding: 6px 10px;
+  border-bottom-color: var(--hairline-soft);
+}
+
+.markdown th {
+  background: transparent;
+  color: var(--faint);
+  font-size: 0.86em;
+  font-weight: 600;
+}
+
+.markdown tbody tr:nth-child(even) td {
+  background: transparent;
+}
+
+.code-block {
+  margin: 0 0 0.8em;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 8px;
+  background: var(--stage-deep);
+  box-shadow: none;
+}
+
+.code-block-head {
+  padding: 4px 8px 4px 10px;
+  background: transparent;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.code-lang {
+  font-size: 0.64rem;
+  color: var(--faint);
+}
+
+.code-lang::before {
+  display: none;
+}
+
+.code-copy {
+  padding: 2px 6px;
+  font-size: 0.64rem;
+}
+
+.code-pre {
+  padding: 10px 12px;
+  font-size: 0.78rem;
+  line-height: 1.58;
+}
+
+/* ---------- Thinking: one quiet inline line, body only on demand ---------- */
+
+.thinking-block {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.thinking-block::before {
+  display: none;
+}
+
+.thinking-head {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 6px;
+  color: var(--faint);
+  font-size: 0.75rem;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+
+.thinking-head:hover {
+  background: var(--soft-tint);
+  color: var(--muted);
+}
+
+.thinking-head svg:nth-of-type(2) {
+  color: var(--faint);
+  opacity: 0.8;
+}
+
+.thinking-label {
+  font-weight: 500;
+}
+
+.thinking-live {
+  margin-left: 4px;
+  color: var(--lavender);
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+}
+
+.thinking-live::before {
+  display: none;
+}
+
+.thinking-body {
+  margin: 4px 0 6px 3px;
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--hairline-soft);
+  color: var(--dim);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  max-height: 220px;
+}
+
+/* ---------- Tool rows: compact timeline lines, details on click ---------- */
+
+.tool-card {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  transition: background 120ms var(--ease);
+}
+
+.tool-card:hover {
+  border-color: transparent;
+  background: rgba(143, 180, 255, 0.045);
+}
+
+.tool-card.is-open {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tool-card.is-error {
+  border-color: transparent;
+  background: rgba(255, 150, 169, 0.05);
+}
+
+.tool-card-head {
+  min-height: 26px;
+  padding: 1px 4px 1px 0;
+  gap: 4px;
+}
+
+.tool-card-toggle {
+  gap: 5px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.tool-card-toggle:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.tool-chevron {
+  color: var(--faint);
+  opacity: 0.55;
+}
+
+.tool-icon {
+  width: 17px;
+  height: 17px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--faint);
+}
+
+.tool-name {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.75rem;
+}
+
+.tool-summary {
+  color: var(--faint);
+  font-size: 0.67rem;
+}
+
+.tool-card-meta {
+  gap: 5px;
+}
+
+.tool-duration {
+  font-size: 0.6rem;
+}
+
+.tool-check-icon {
+  width: 13px;
+  height: 13px;
+  opacity: 0.75;
+}
+
+.tool-error-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.tool-card-preview {
+  padding: 0 6px 4px 25px;
+}
+
+.tool-card-body {
+  padding: 4px 6px 6px 25px;
+  border-top: 0;
+  border-left: 1px solid var(--hairline-soft);
+  margin-left: 11px;
+  padding-left: 13px;
+  background: transparent;
+  gap: 7px;
+}
+
+.tool-output-pre {
+  padding: 8px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--stage-deep);
+  font-size: 0.71rem;
+  line-height: 1.52;
+}
+
+.tool-more-note {
+  font-size: 0.64rem;
+}
+
+.todo-progress-mini {
+  height: 1px;
+  margin: 0 6px 4px 25px;
+  background: var(--hairline-soft);
+}
+
+.todo-progress-mini span {
+  background: var(--cobalt);
+  box-shadow: none;
+}
+
+.swarm-tool-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 25px;
+}
+
+.swarm-tool-agent-line {
+  padding: 1px 0;
+  gap: 5px;
+  font-size: 0.68rem;
+}
+
+.swarm-tool-preview .swarm-role-chip {
+  height: 16px;
+  padding: 0 4px;
+  border: 0;
+  background: var(--soft-tint);
+  font-size: 0.58rem;
+}
+
+.swarm-tool-preview .swarm-iso-chip {
+  display: none;
+}
+
+.swarm-tool-line-task {
+  font-size: 0.67rem;
+  color: var(--faint);
+}
+
+.swarm-tool-body {
+  gap: 6px;
+}
+
+.swarm-tool-head {
+  gap: 6px;
+  font-size: 0.68rem;
+}
+
+.swarm-tool-agents {
+  gap: 4px;
+}
+
+.swarm-tool-agent {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  padding: 4px 6px;
+}
+
+.swarm-tool-agent-actions {
+  gap: 3px;
+}
+
+.swarm-tool-agent-actions .btn {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 0.64rem;
+}
+
+.swarm-tool-agent-output {
+  margin-top: 4px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: var(--stage-deep);
+  font-size: 0.69rem;
+  max-height: 200px;
+}
+
+/* ---------- Composer: flat, calm surface ---------- */
+
+.composer-wrap {
+  padding: 0 24px 12px;
+  background: linear-gradient(to top, var(--stage) 70%, rgba(8, 21, 46, 0));
+}
+
+.composer-wrap::before {
+  display: none;
+}
+
+.composer {
+  padding: 10px 12px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: rgba(13, 28, 55, 0.88);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.18);
+}
+
+.composer.is-focused {
+  border-color: var(--hairline-strong);
+  background: rgba(15, 32, 62, 0.94);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.22);
+}
+
+.composer.is-drag {
+  border-color: rgba(143, 180, 255, 0.55);
+  background: rgba(15, 32, 62, 0.96);
+}
+
+.composer.is-compacting {
+  border-color: var(--accent-strong);
+  background: rgba(15, 32, 62, 0.96);
+  box-shadow: 0 0 0 1px rgba(143, 180, 255, 0.22);
+}
+
+.composer-input {
+  font-size: 0.94rem;
+  line-height: 1.55;
+  padding: 3px 4px 2px;
+}
+
+.composer-chips {
+  padding: 4px 0 2px;
+  gap: 2px 0;
+}
+
+.composer-chip-group {
+  gap: 1px;
+}
+
+.composer-chip-divider {
+  height: 12px;
+  margin: 0 3px;
+  background: var(--hairline-soft);
+}
+
+.composer-chip {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 0.68rem;
+}
+
+.composer-chip:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(143, 180, 255, 0.075);
+  color: var(--text);
+}
+
+.composer-chip.is-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--dim);
+}
+
+.composer-chip.is-ghost:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(143, 180, 255, 0.075);
+}
+
+.composer-chip svg {
+  color: var(--faint);
+  opacity: 0.85;
+}
+
+.composer-chip:hover:not(:disabled) svg {
+  color: var(--muted);
+}
+
+.composer-chip-mode.is-active,
+.composer-chip-agent.is-active {
+  background: var(--soft-tint);
+  color: var(--accent-strong);
+}
+
+.composer-chip-context {
+  padding: 0 6px 0 4px;
+}
+
+.composer-chip-context .context-ring {
+  opacity: 0.88;
+}
+
+.composer-chip-context:hover .context-ring {
+  opacity: 1;
+}
+
+.composer-chip-icon.composer-chip-icon-only {
+  width: 28px;
+  padding: 0;
+}
+
+.composer-send-btn {
+  background: var(--cobalt);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.composer-send-btn:hover:not(:disabled) {
+  background: var(--accent-strong);
+  box-shadow: none;
+}
+
+/* Nook stays centered in the gap between sidebar and the narrower thread column. */
+.nook-companion {
+  left: calc((100% - var(--thread-max)) / 4);
+  width: clamp(80px, calc((100% - var(--thread-max)) / 2 - 8px), 180px);
+}
+
+/* ---------- Sidebar: workspace-first, quiet list ---------- */
+
+.sidebar {
+  background: var(--panel-soft);
+  border-right: 1px solid var(--hairline-soft);
+  box-shadow: none;
+}
+
+.sidebar-top {
+  padding: 12px 12px 8px;
+  gap: 8px;
+}
+
+.sidebar-brand {
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.sidebar-brand-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.btn-new-chat {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--soft-tint);
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.btn-new-chat:hover {
+  background: rgba(143, 180, 255, 0.12);
+  border-color: var(--hairline);
+}
+
+.btn-new-chat-kbd {
+  font-size: 0.58rem;
+  opacity: 0.6;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.sidebar-search {
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-soft);
+  background: transparent;
+  gap: 7px;
+}
+
+.sidebar-search:focus-within {
+  border-color: var(--hairline-strong);
+  background: rgba(8, 21, 46, 0.45);
+}
+
+.sidebar-search input {
+  font-size: 0.78rem;
+}
+
+.sidebar-workspace-wrap {
+  padding: 0 12px 4px;
+}
+
+.workspace-card {
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  gap: 6px;
+}
+
+.workspace-card:hover {
+  background: var(--soft-tint);
+  border-color: transparent;
+}
+
+.workspace-card-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--faint);
+}
+
+.workspace-card-text {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+
+.workspace-card-name {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.workspace-card-path {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  color: var(--faint);
+  opacity: 0.8;
+}
+
+.workspace-popover {
+  top: calc(100% + 2px);
+  left: 12px;
+  right: 12px;
+  padding: 5px;
+  border-radius: 10px;
+  box-shadow: var(--shadow-soft);
+}
+
+.workspace-option {
+  padding: 6px 8px;
+  font-size: 0.76rem;
+  border-radius: 7px;
+}
+
+.popover-label {
+  font-size: 0.58rem;
+  padding: 5px 8px 3px;
+}
+
+.sidebar-list {
+  padding: 2px 8px 8px;
+}
+
+.sidebar-empty {
+  padding: 18px 12px;
+  font-size: 0.75rem;
+}
+
+.session-group {
+  margin-bottom: 7px;
+}
+
+.session-group-label {
+  padding: 5px 6px 3px;
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+}
+
+.workspace-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-size: 0.66rem;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.workspace-group-toggle:hover {
+  background: var(--soft-tint);
+  color: var(--muted);
+}
+
+.workspace-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-group-count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 500;
+  color: var(--faint);
+}
+
+.workspace-group-toggle .logo-mark {
+  flex: 0 0 auto;
+}
+
+.session-item-wrap {
+  border-radius: 8px;
+}
+
+.session-item-wrap:hover {
+  background: rgba(143, 180, 255, 0.055);
+}
+
+.session-item-wrap.is-active {
+  background: rgba(143, 180, 255, 0.09);
+  box-shadow: none;
+}
+
+.session-item {
+  gap: 7px;
+  padding: 6px 6px 6px 8px;
+}
+
+.session-item-icon {
+  margin-top: 1px;
+}
+
+.session-item-title {
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.session-item-sub {
+  font-size: 0.62rem;
+  gap: 4px;
+}
+
+.session-named-tag {
+  display: none;
+}
+
+.session-menu-btn {
+  width: 24px;
+  height: 24px;
+  margin-right: 2px;
+}
+
+.sidebar-bottom {
+  padding: 7px 8px 9px;
+  gap: 1px;
+  border-top: 1px solid var(--hairline-soft);
+}
+
+.sidebar-bottom-btn {
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 0.76rem;
+  gap: 8px;
+}
+
+.sidebar-shortcut {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  color: var(--faint);
+  opacity: 0.8;
+}
+
+/* ---------- TopBar: session header only ---------- */
+
+.topbar {
+  height: 44px;
+  flex: 0 0 44px;
+  padding: 0 12px;
+  background: transparent;
+  border-bottom: 1px solid var(--hairline-soft);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.topbar-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.topbar-title-edit {
+  opacity: 0;
+  transition: opacity 140ms var(--ease);
+}
+
+.topbar-title:hover .topbar-title-edit {
+  opacity: 0.7;
+}
+
+.topbar-workspace {
+  font-size: 0.68rem;
+  color: var(--faint);
+  gap: 4px;
+}
+
+.topbar-workspace small {
+  display: none;
+}
+
+.topbar-mode {
+  padding: 1px 6px;
+  border: 1px solid var(--hairline-soft);
+  background: transparent;
+  font-size: 0.63rem;
+}
+
+.topbar-quiet {
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--faint);
+  font-size: 0.68rem;
+  gap: 5px;
+}
+
+.topbar-quiet:hover {
+  background: var(--soft-tint);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.topbar-git-label {
+  font-size: 0.64rem;
+}
+
+.topbar-git-count,
+.topbar-swarm-count,
+.topbar-diagnostics-count {
+  height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  font-size: 0.56rem;
+  border: 0;
+  background: var(--soft-tint);
+}
+
+.topbar-terminal span {
+  display: none;
+}
+
+.topbar-right {
+  gap: 1px;
+}
+
+/* ---------- Menus: grouped, compact ---------- */
+
+.dropdown-menu,
+.session-menu {
+  padding: 5px;
+  border-radius: 10px;
+  border-color: var(--hairline);
+  background: var(--panel);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+  min-width: 204px;
+}
+
+.menu-item {
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 0.75rem;
+  gap: 8px;
+}
+
+.menu-shortcut {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  color: var(--faint);
+  opacity: 0.75;
+}
+
+.menu-section-label {
+  padding: 6px 8px 2px;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+  opacity: 0.75;
+}
+
+.menu-section-label:first-child {
+  padding-top: 3px;
+}
+
+.popover-divider {
+  margin: 4px 2px;
+  background: var(--hairline-soft);
+}
+
+/* ---------- Modals: calmer shell ---------- */
+
+.modal-overlay {
+  background: rgba(4, 10, 22, 0.6);
+  backdrop-filter: blur(3px);
+}
+
+.modal-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border-color: var(--hairline);
+  background: var(--panel);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.42);
+}
+
+.modal-head {
+  margin-bottom: 10px;
+}
+
+.modal-title {
+  font-size: 0.94rem;
+  font-weight: 650;
+}
+
+.modal-subtitle {
+  font-size: 0.7rem;
+  margin-top: 2px;
+}
+
+.modal-search {
+  height: 34px;
+  border-radius: 8px;
+  border-color: var(--hairline-soft);
+  background: var(--stage);
+  margin-bottom: 8px;
+}
+
+.palette-item {
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 0.78rem;
+  gap: 8px;
+}
+
+.modal-empty {
+  padding: 16px 12px;
+  font-size: 0.75rem;
+}
+
+/* ---------- Swarm Mission Control: compact one-line hero, flat groups ---------- */
+
+.swarm-panel {
+  gap: 6px;
+}
+
+.swarm-hero {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  min-height: 28px;
+  gap: 8px;
+}
+
+.swarm-hero-main {
+  gap: 0;
+}
+
+.swarm-hero-icon {
+  display: none;
+}
+
+.swarm-hero-title {
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+
+.swarm-hero-actions {
+  gap: 4px;
+}
+
+.swarm-mode-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  font-size: 0.68rem;
+  gap: 5px;
+}
+
+.swarm-mode-btn:hover {
+  background: var(--soft-tint);
+}
+
+.swarm-mode-btn.is-on {
+  border-color: var(--hairline-soft);
+  background: var(--soft-tint);
+  color: var(--accent-strong);
+  box-shadow: none;
+}
+
+.swarm-mode-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.swarm-mode-btn.is-on .swarm-mode-dot {
+  box-shadow: none;
+}
+
+.swarm-mode-state {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  font-size: 0.58rem;
+}
+
+.swarm-hero-actions .btn {
+  height: 26px;
+  padding: 0 7px;
+  font-size: 0.66rem;
+}
+
+.swarm-stats-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 1px;
+}
+
+.swarm-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.swarm-stat-label {
+  font-size: 0.56rem;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+}
+
+.swarm-stat-value {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.swarm-stat-value small {
+  font-size: 0.56rem;
+  margin-left: 2px;
+}
+
+.swarm-toolbar {
+  min-height: 24px;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.swarm-toolbar .segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.swarm-toolbar .segmented button {
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 0.67rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.swarm-toolbar .segmented button:hover {
+  color: var(--muted);
+  background: var(--soft-tint);
+}
+
+.swarm-toolbar .segmented button.is-active {
+  color: var(--accent-strong);
+  background: var(--soft-tint);
+  border: 0;
+}
+
+.swarm-filter-count {
+  font-size: 0.56rem;
+  margin-left: 1px;
+}
+
+.swarm-toolbar-note,
+.swarm-footnote {
+  display: none;
+}
+
+.swarm-scroll {
+  gap: 6px;
+  padding-right: 2px;
+}
+
+.swarm-groups {
+  gap: 6px;
+}
+
+.swarm-group {
+  border: 1px solid var(--hairline-soft);
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.swarm-group.status-running {
+  border-color: rgba(143, 180, 255, 0.2);
+  box-shadow: none;
+}
+
+.swarm-group-head {
+  padding: 7px 9px 5px;
+  gap: 8px;
+  align-items: center;
+}
+
+.swarm-group-heading {
+  gap: 0;
+  align-items: center;
+}
+
+.swarm-group-glyph {
+  display: none;
+}
+
+.swarm-group-title-row {
+  gap: 5px;
+}
+
+.swarm-group-title {
+  font-size: 0.79rem;
+  font-weight: 600;
+}
+
+.swarm-current-tag,
+.swarm-partial-chip,
+.swarm-decision-chip {
+  padding: 0 5px;
+  font-size: 0.56rem;
+  height: 16px;
+  border-radius: 4px;
+}
+
+.swarm-group-id {
+  font-size: 0.58rem;
+}
+
+.swarm-group-sub {
+  margin-top: 1px;
+  gap: 4px;
+  font-size: 0.62rem;
+}
+
+.swarm-group-side {
+  gap: 5px;
+}
+
+.swarm-group-metrics {
+  gap: 5px;
+  font-size: 0.6rem;
+}
+
+.swarm-group-side .btn {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 0.64rem;
+}
+
+.swarm-progress-track {
+  height: 1px;
+  margin: 0 9px;
+  background: var(--hairline-soft);
+}
+
+.swarm-progress-track span {
+  background: var(--cobalt);
+}
+
+.swarm-agents {
+  padding: 3px 5px 5px;
+  gap: 1px;
+}
+
+.swarm-agent {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+}
+
+.swarm-agent:hover {
+  border-color: transparent;
+  background: rgba(143, 180, 255, 0.045);
+}
+
+.swarm-agent.is-open {
+  border-color: transparent;
+  background: rgba(8, 21, 46, 0.36);
+}
+
+.swarm-agent.status-running,
+.swarm-agent.status-failed {
+  border-color: transparent;
+}
+
+.swarm-agent-head {
+  min-height: 27px;
+  padding: 1px 3px 1px 1px;
+  gap: 5px;
+}
+
+.swarm-agent-toggle {
+  height: 25px;
+  gap: 5px;
+  padding: 0 3px;
+}
+
+.swarm-agent-toggle:hover {
+  background: transparent;
+}
+
+.swarm-agent-glyph {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.swarm-agent.status-completed .swarm-agent-glyph,
+.swarm-agent.status-failed .swarm-agent-glyph,
+.swarm-agent.status-aborted .swarm-agent-glyph,
+.swarm-agent.status-cancelled .swarm-agent-glyph,
+.swarm-agent.status-skipped .swarm-agent-glyph {
+  background: transparent;
+}
+
+.swarm-role-chip {
+  height: 17px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--soft-tint);
+  font-size: 0.58rem;
+  font-weight: 550;
+}
+
+.swarm-agent-name {
+  font-size: 0.74rem;
+  font-weight: 550;
+}
+
+.swarm-agent-id {
+  font-size: 0.58rem;
+}
+
+.swarm-agent-task {
+  font-size: 0.68rem;
+  color: var(--dim);
+}
+
+.swarm-agent-meta {
+  gap: 4px;
+  font-size: 0.58rem;
+}
+
+.swarm-iso-chip {
+  height: 16px;
+  padding: 0 4px;
+  border-color: var(--hairline-soft);
+  background: transparent;
+  font-size: 0.55rem;
+  color: var(--faint);
+}
+
+.swarm-iso-chip.iso-readonly,
+.swarm-iso-chip.iso-worktree,
+.swarm-iso-chip.iso-shared {
+  border-color: var(--hairline-soft);
+  background: transparent;
+  color: var(--faint);
+}
+
+.swarm-status-text {
+  font-size: 0.58rem;
+}
+
+.swarm-agent-stop {
+  width: 20px;
+  height: 20px;
+}
+
+.swarm-agent-live {
+  padding: 0 6px 4px 23px;
+  gap: 6px;
+}
+
+.swarm-agent-activity {
+  font-size: 0.65rem;
+}
+
+.swarm-agent-live-meta {
+  font-size: 0.6rem;
+}
+
+.swarm-agent-preview {
+  padding: 0 6px 4px 23px;
+  font-size: 0.64rem;
+}
+
+.swarm-agent-body {
+  padding: 4px 6px 6px 23px;
+  gap: 6px;
+}
+
+.swarm-agent-details {
+  gap: 2px;
+  font-size: 0.67rem;
+}
+
+.swarm-detail-row {
+  gap: 6px;
+}
+
+.swarm-detail-label {
+  font-size: 0.58rem;
+}
+
+.swarm-agent-output {
+  max-height: 220px;
+  padding: 8px 9px;
+  border-radius: 6px;
+  background: var(--stage-deep);
+  font-size: 0.69rem;
+}
+
+.swarm-agent-actions {
+  gap: 4px;
+}
+
+.swarm-agent-actions .btn {
+  height: 23px;
+  padding: 0 6px;
+  font-size: 0.63rem;
+}
+
+.swarm-decision-bar {
+  padding: 6px 8px;
+  border-radius: 7px;
+}
+
+.swarm-attention-bar {
+  padding: 5px 8px;
+  border-radius: 8px;
+  border-color: rgba(232, 201, 138, 0.22);
+  background: rgba(232, 201, 138, 0.05);
+  gap: 8px;
+}
+
+.swarm-attention-head {
+  font-size: 0.66rem;
+  gap: 5px;
+}
+
+.swarm-attention-item {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  gap: 4px;
+}
+
+.swarm-attention-who {
+  font-size: 0.68rem;
+}
+
+.swarm-attention-extend,
+.swarm-attention-recall {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 0.62rem;
+}
+
+.swarm-empty {
+  padding: 24px 16px;
+  border-radius: 10px;
+  border-color: var(--hairline-soft);
+  background: transparent;
+}
+
+.swarm-role-card {
+  border: 1px solid var(--hairline-soft);
+  border-radius: 8px;
+  background: transparent;
+}
+
+/* ---------- Nook Office: calmer drawer ---------- */
+
+.office-drawer {
+  border-left: 1px solid var(--hairline-soft);
+  background: rgba(10, 23, 48, 0.94);
+}
+
+.office-drawer-head {
+  padding: 10px 12px 8px;
+}
+
+.office-drawer-tabs {
+  gap: 2px;
+  padding: 0 10px 6px;
+}
+
+.office-tab {
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 0.68rem;
+  color: var(--faint);
+  background: transparent;
+}
+
+.office-tab.is-active {
+  color: var(--accent-strong);
+  background: var(--soft-tint);
+  border: 0;
+}
+
+.office-drawer-body {
+  padding: 8px 12px 12px;
+}
+
+.office-brief-text,
+.office-report-output,
+.office-chat-entry {
+  font-size: 0.7rem;
+  line-height: 1.55;
+}
+
+/* ---------- Toasts: quieter ---------- */
+
+.toast {
+  max-width: 320px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 0.72rem;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- Compact 1024x600 ---------- */
+
+@media (max-width: 1120px) {
+  .sidebar-top {
+    padding: 10px 10px 6px;
+    gap: 6px;
+  }
+  .chat-scroll {
+    padding: 14px 16px 8px;
+  }
+  .composer-wrap {
+    padding: 0 14px 10px;
+  }
+}
+
+@media (max-height: 640px) {
+  .thread {
+    gap: 12px;
+  }
+  .composer-wrap {
+    padding-bottom: 8px;
+  }
+  .composer {
+    padding: 7px 10px 5px;
+  }
+}
+
+/* ---------- UI overhaul refinements: compact swarm rows & toasts ---------- */
+
+.swarm-agent-task {
+  display: none;
+}
+
+.swarm-agent-preview {
+  display: none;
+}
+
+.swarm-agent.is-awaiting-decision .swarm-agent-preview {
+  display: flex;
+}
+
+.swarm-agent-meta-extra {
+  display: none;
+}
+
+.swarm-agent.is-open .swarm-agent-meta-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swarm-group-title-wrap {
+  cursor: default;
+}
+
+.swarm-current-tag {
+  opacity: 0.7;
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+}
+
+.swarm-group-id {
+  opacity: 0.45;
+}
+
+.swarm-agent-id {
+  opacity: 0.5;
+}
+
+.toasts {
+  gap: 6px;
+  right: 14px;
+  bottom: 12px;
+  max-width: 300px;
+}
+
+.toast {
+  max-width: 300px;
+  padding: 7px 9px;
+  gap: 7px;
+  border-radius: 9px;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+}
+
+.toast-icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+}
+
+.toast-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.toast-close {
+  width: 18px;
+  height: 18px;
+}
+
+/* ---------- UI overhaul: aligned quiet Session Strip + destructive hovers ---------- */
+
+.todo-strip-wrap {
+  padding: 8px 24px 0;
+}
+
+.todo-strip {
+  max-width: var(--thread-max);
+  border-radius: 10px;
+  border: 1px solid var(--hairline-soft);
+  background: rgba(10, 23, 48, 0.35);
+  box-shadow: none;
+}
+
+.todo-strip::before {
+  display: none;
+}
+
+.todo-strip-head {
+  padding: 5px 8px 5px 10px;
+  gap: 8px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.todo-strip-heading {
+  gap: 6px;
+}
+
+.todo-strip-heading > svg {
+  color: var(--faint);
+}
+
+.todo-strip-eyebrow {
+  color: var(--faint);
+  font-size: 0.55rem;
+  letter-spacing: 0.1em;
+}
+
+.todo-strip-count {
+  padding-left: 6px;
+  border-left-color: var(--hairline-soft);
+  font-size: 0.57rem;
+  color: var(--faint);
+}
+
+.todo-strip-open {
+  padding: 2px 4px 2px 6px;
+  font-size: 0.63rem;
+  color: var(--faint);
+}
+
+.session-strip-plan {
+  max-width: min(44%, 320px);
+  gap: 5px;
+  padding: 2px 5px;
+  margin: -2px 0;
+}
+
+.session-strip-plan > svg {
+  color: var(--faint);
+}
+
+.session-strip-plan-title {
+  font-size: 0.72rem;
+  font-weight: 550;
+}
+
+.session-strip-plan-meta {
+  font-size: 0.55rem;
+  color: var(--faint);
+}
+
+.session-strip-sep,
+.session-strip-current {
+  border-left-color: var(--hairline-soft);
+  background-color: var(--hairline-soft);
+}
+
+.session-strip-current {
+  padding-left: 7px;
+  font-size: 0.68rem;
+  gap: 5px;
+}
+
+.session-strip-current-label {
+  font-size: 0.52rem;
+  color: var(--faint);
+}
+
+.todo-strip-head-actions {
+  gap: 4px;
+}
+
+.session-strip-attention {
+  padding: 2px 6px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 0.63rem;
+  color: var(--faint);
+}
+
+.session-strip-attention:hover,
+.session-strip-attention:focus-visible {
+  border-color: transparent;
+  background: var(--soft-tint);
+  color: var(--text);
+}
+
+.session-strip-attention.is-decision {
+  border-color: rgba(232, 201, 138, 0.2);
+  background: rgba(232, 201, 138, 0.06);
+  font-size: 0.62rem;
+}
+
+.session-strip-office {
+  padding: 2px 7px;
+  font-size: 0.6rem;
+  border-color: var(--hairline-soft);
+  background: transparent;
+}
+
+.todo-strip-grid {
+  padding: 4px;
+  gap: 2px;
+}
+
+.todo-strip-task {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.todo-strip-status {
+  flex: 0 0 auto;
+  gap: 3px;
+  font-size: 0.52rem;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+
+.todo-strip-title {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  font-size: 0.71rem;
+  line-height: 1.3;
+}
+
+.todo-strip-item.status-in_progress .todo-strip-task {
+  border-color: transparent;
+  background: rgba(143, 180, 255, 0.07);
+}
+
+.todo-strip-item.status-done .todo-strip-title {
+  color: var(--dim);
+}
+
+.todo-strip-wrap + .chat-area .chat-scroll {
+  padding-top: 14px;
+}
+
+@media (max-width: 1120px) {
+  .todo-strip-wrap {
+    padding: 6px 14px 0;
+  }
+  .todo-strip {
+    max-width: var(--thread-max);
+  }
+}
+
+.swarm-group-side .swarm-danger-btn,
+.swarm-hero-actions .swarm-danger-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--faint);
+}
+
+.swarm-group-side .swarm-danger-btn:hover,
+.swarm-hero-actions .swarm-danger-btn:hover {
+  border-color: rgba(255, 150, 169, 0.25);
+  background: rgba(255, 150, 169, 0.07);
+  color: var(--rose);
+}
+
+.swarm-group-side .swarm-danger-btn svg,
+.swarm-hero-actions .swarm-danger-btn svg {
+  color: currentColor;
+}
+
+.swarm-modal-body:has(.swarm-empty) {
+  height: auto;
+  min-height: 0;
+}
+
+.swarm-modal-body:has(.swarm-empty) .swarm-panel {
+  flex: 0 1 auto;
+}
+
+.swarm-modal-body:has(.swarm-empty) .swarm-scroll {
+  overflow: visible;
+}
+
+/* Tool-only turns are part of one continuous flow: no reserved hidden action bar. */
+.thread {
+  gap: 13px;
+}
+
+.message-assistant.has-overlay-actions {
+  position: relative;
+}
+
+.assistant-actions.is-overlay {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  z-index: 3;
+  height: 20px;
+  margin: 0;
+  padding: 0 3px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 6px;
+  background: var(--panel);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.message-assistant.has-overlay-actions:hover .assistant-actions.is-overlay,
+.message-assistant.has-overlay-actions:focus-within .assistant-actions.is-overlay {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Hover actions never reserve vertical space between turns. */
+.message-assistant {
+  position: relative;
+  gap: 0;
+}
+
+.assistant-actions,
+.assistant-actions.is-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 4;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 3px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 6px;
+  background: var(--panel);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.message-assistant:hover .assistant-actions,
+.message-assistant:focus-within .assistant-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.user-actions {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 3px;
+  padding: 0 3px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 6px;
+  background: var(--panel);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.user-bubble:hover .user-actions,
+.user-bubble:focus-within .user-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.thread {
+  gap: 12px;
+}
+
+/* Chat follow-mode: compact row estimates and instant programmatic scroll. */
+.chat-scroll {
+  scroll-behavior: auto;
+}
+
+.message-row {
+  contain-intrinsic-size: auto 64px;
+}
+
+.message-row.message-user {
+  contain-intrinsic-size: auto 46px;
+}

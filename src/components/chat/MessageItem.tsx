@@ -14,7 +14,6 @@ import {
 import type { ToolExecution, UIMessage } from "../../types";
 import { contentImages, contentTextBlocks, contentToText } from "../../lib/messages";
 import { isImagePath, parsePromptAttachments } from "../../lib/attachments";
-import { LogoMark } from "../LogoMark";
 import { MarkdownImage } from "../MarkdownImage";
 import { Markdown } from "./Markdown";
 import { PacedMarkdown } from "./PacedMarkdown";
@@ -210,6 +209,9 @@ function AssistantMessage({
           (block.name === "edit" || block.name === "write" || block.name === "bash"),
       ),
   );
+  const hasImageBlock = blocks.some((block: any) => block && block.type === "image");
+  const hasFinalContent = Boolean(finalText || hasImageBlock);
+  const overlayActions = !hasFinalContent && canRestoreFiles;
   const renderedBlocks: React.ReactNode[] = [];
   const lastBlockIndex = blocks.length - 1;
   for (let idx = 0; idx < blocks.length; idx++) {
@@ -287,20 +289,13 @@ function AssistantMessage({
 
   return (
     <div
-      className={`message-row message-assistant ${message.streaming ? "is-streaming" : ""} ${isError ? "is-error" : ""} ${highlighted ? "is-recall-highlight" : ""}`}
+      className={`message-row message-assistant ${message.streaming ? "is-streaming" : ""} ${isError ? "is-error" : ""} ${overlayActions ? "has-overlay-actions" : ""} ${highlighted ? "is-recall-highlight" : ""}`}
       data-message-key={message.key}
     >
-      <div className="assistant-head">
-        <LogoMark size={20} active={Boolean(message.streaming)} />
-        <span className="assistant-name">Pi Nook</span>
-        {message.model && <span className="assistant-model">{message.model}</span>}
-        {message.thinkingLevel && <span className="assistant-thinking">{message.thinkingLevel}</span>}
-      </div>
       <div className="assistant-body">
         {renderedBlocks}
         {message.streaming && !hasVisibleBlocks && (
           <div className="assistant-typing">
-            <LogoMark size={22} />
             <span>Thinking…</span>
           </div>
         )}
@@ -318,8 +313,8 @@ function AssistantMessage({
         )}
         {message.stopReason === "aborted" && <div className="notice-card">Stopped by user.</div>}
       </div>
-      {!message.streaming && (finalText || blocks.length > 0) && (
-        <div className="assistant-actions">
+      {!message.streaming && (hasFinalContent || overlayActions) && (
+        <div className={`assistant-actions ${overlayActions ? "is-overlay" : ""}`}>
           {ordinal > 0 && onRetryMessage && (
             <button
               type="button"

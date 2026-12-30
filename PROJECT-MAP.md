@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T19:53:58.344Z.
+> Сгенерировано командой `/init` в 2026-12-30T20:35:48.425Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (123 файлов, 53824 строк), CSS (4 файлов, 18393 строк), JavaScript (71 файлов, 16900 строк), Markdown (7 файлов, 3340 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 84 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
+- Языки: TypeScript (123 файлов, 53631 строк), JavaScript (71 файлов, 16908 строк), CSS (4 файлов, 6091 строк), Markdown (7 файлов, 3402 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 84 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,10 +19,10 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 123 | 53824 |
-| CSS | 4 | 18393 |
-| JavaScript | 71 | 16900 |
-| Markdown | 7 | 3340 |
+| TypeScript | 123 | 53631 |
+| JavaScript | 71 | 16908 |
+| CSS | 4 | 6091 |
+| Markdown | 7 | 3402 |
 | HTML | 1 | 329 |
 | JSON | 3 | 84 |
 | YAML | 2 | 73 |
@@ -111,7 +111,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **220** · прочитано текстовых: **213** · исходных: **195** · строк: **93024** · элементов: **2802**.
+Файлов: **220** · прочитано текстовых: **212** · исходных: **195** · строк: **80599** · элементов: **2802**.
 
 ```text
 pi-nook/
@@ -264,7 +264,7 @@ pi-nook/
 │   ├── install-linux.sh — Shell · 43 LOC
 │   ├── perf-smoke.mjs — JavaScript · 1098 LOC
 │   ├── rpc-smoke.mjs — JavaScript · 175 LOC
-│   ├── terminal-smoke.mjs — JavaScript · 805 LOC
+│   ├── terminal-smoke.mjs — JavaScript · 813 LOC
 │   └── vendor-pi.mjs — JavaScript · 55 LOC
 ├── src/
 │   ├── components/
@@ -272,8 +272,8 @@ pi-nook/
 │   │   │   ├── chat-scroll-context.ts — TypeScript · 16 LOC
 │   │   │   ├── EmptyState.tsx — TypeScript · 70 LOC
 │   │   │   ├── Markdown.tsx — TypeScript · 220 LOC
-│   │   │   ├── MessageItem.tsx — TypeScript · 462 LOC
-│   │   │   ├── MessageList.tsx — TypeScript · 390 LOC
+│   │   │   ├── MessageItem.tsx — TypeScript · 457 LOC
+│   │   │   ├── MessageList.tsx — TypeScript · 405 LOC
 │   │   │   ├── PacedMarkdown.tsx — TypeScript · 23 LOC
 │   │   │   ├── ThinkingBlock.tsx — TypeScript · 111 LOC
 │   │   │   ├── ToolCard.tsx — TypeScript · 788 LOC
@@ -297,24 +297,24 @@ pi-nook/
 │   │   ├── MermaidBlock.tsx — TypeScript · 286 LOC
 │   │   ├── ModalHost.tsx — TypeScript · 710 LOC
 │   │   ├── ModalShell.tsx — TypeScript · 100 LOC
-│   │   ├── MoreMenu.tsx — TypeScript · 351 LOC
+│   │   ├── MoreMenu.tsx — TypeScript · 135 LOC
 │   │   ├── NookCompanion.tsx — TypeScript · 141 LOC
 │   │   ├── NookFigure.tsx — TypeScript · 466 LOC
 │   │   ├── NookOffice.tsx — TypeScript · 697 LOC
 │   │   ├── Panels.tsx — TypeScript · 1052 LOC
 │   │   ├── RecallModal.tsx — TypeScript · 789 LOC
 │   │   ├── RewindModal.tsx — TypeScript · 701 LOC
-│   │   ├── Sidebar.tsx — TypeScript · 420 LOC
+│   │   ├── Sidebar.tsx — TypeScript · 471 LOC
 │   │   ├── SkillsPanel.tsx — TypeScript · 305 LOC
 │   │   ├── Spinner.tsx — TypeScript · 28 LOC
 │   │   ├── SwarmBoard.tsx — TypeScript · 148 LOC
-│   │   ├── SwarmPanel.tsx — TypeScript · 1399 LOC
+│   │   ├── SwarmPanel.tsx — TypeScript · 1383 LOC
 │   │   ├── TerminalPanel.tsx — TypeScript · 285 LOC
 │   │   ├── TerminalSession.tsx — TypeScript · 372 LOC
 │   │   ├── TitleBar.tsx — TypeScript · 106 LOC
 │   │   ├── Toasts.tsx — TypeScript · 29 LOC
 │   │   ├── TodoStrip.tsx — TypeScript · 184 LOC
-│   │   ├── TopBar.tsx — TypeScript · 167 LOC
+│   │   ├── TopBar.tsx — TypeScript · 145 LOC
 │   │   └── Workbench.tsx — TypeScript · 543 LOC
 │   ├── lib/
 │   │   ├── attachments.ts — TypeScript · 426 LOC
@@ -336,22 +336,22 @@ pi-nook/
 │   ├── styles/
 │   │   ├── app.css — CSS · 5855 LOC · style
 │   │   ├── base.css — CSS · 157 LOC · style
-│   │   ├── signature.css — CSS · 12303 LOC · style
-│   │   └── tokens.css — CSS · 78 LOC · style
+│   │   ├── signature.css — CSS · style
+│   │   └── tokens.css — CSS · 79 LOC · style
 │   ├── App.tsx — TypeScript · 210 LOC
 │   ├── main.tsx — TypeScript · 46 LOC
 │   ├── types.ts — TypeScript · 1377 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
 ├── .gitignore — Other · 17 LOC · config
-├── AGENTS.md — Markdown · 211 LOC · docs
+├── AGENTS.md — Markdown · 213 LOC · docs
 ├── electron-builder.yml — YAML · 37 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 64 LOC · config
-├── PROJECT-MAP.md — Markdown · 2120 LOC · docs
-├── README.md — Markdown · 237 LOC · docs
-├── ROADMAP.md — Markdown · 498 LOC · docs
+├── PROJECT-MAP.md — Markdown · 2171 LOC · docs
+├── README.md — Markdown · 239 LOC · docs
+├── ROADMAP.md — Markdown · 505 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 96 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -372,7 +372,7 @@ pi-nook/
 ### `./`
 
 #### `AGENTS.md`
-_Markdown · 211 LOC · docs_
+_Markdown · 213 LOC · docs_
 
 - **Исходящие связи:** → `relative/path.png` (markdown link, не найден), → `src` (markdown link, не найден)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
@@ -388,18 +388,18 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 2120 LOC · docs_
+_Markdown · 2171 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `README.md`
-_Markdown · 237 LOC · docs_
+_Markdown · 239 LOC · docs_
 
 - **Исходящие связи:** → `src` (markdown link, не найден), → `THIRD_PARTY_NOTICES.md` (markdown link), → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `evals/README.md` (markdown link), → `docs/nook-constitution.md` (markdown link), → `LICENSE` (markdown link)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 498 LOC · docs_
+_Markdown · 505 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -1312,7 +1312,7 @@ _JavaScript · 175 LOC · source · 19 элементов_
 - **Внешние импорты:** `node:child_process`, `node:string_decoder`, `node:fs`, `node:path`, `node:url`
 
 #### `scripts/terminal-smoke.mjs`
-_JavaScript · 805 LOC · source · 28 элементов_
+_JavaScript · 813 LOC · source · 28 элементов_
 
 - **Элементы:** `function log`, `function assert`, `function approx`, `function makeFixtureSession`, `function writeFixture`, `function childEnv`, `function connectCdp`, `function waitFor`, `function pressKey`, `function typeTerminalCommand`, `function terminalRowsText`, `function findTerminalProcesses`, `function main`, `const root`, `const electronBin`, `const cdpPort`, `const keepTemp`, `const screenshotPath`, `const sleep`, `const tmpRoot`, `const xdg`, `const profile`, `const workspaceA`, `const workspaceB`, `const legacyDir`, `const agentDir`, `const sessionIdA`, `const sessionIdB`
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:os`, `node:path`, `node:url`
@@ -1453,7 +1453,7 @@ _TypeScript · 185 LOC · source · 17 элементов_
 
 - **Элементы:** `function addWaveTicker`, `function removeWaveTicker`, `function sample`, `function prefersReducedMotion`, `interface LogoMarkProps`, `interface CubeDef`, `type WaveTicker`, `const FILLS`, `const CUBES`, `const WAVE_MS`, `const waveTickers`, `const waveTimer`, `const OPACITY_POINTS`, `const SCALE_POINTS`, `const LIFT_POINTS`, `const GLOW_POINTS`, `const LogoMark`
 - **Внешние импорты:** `react`
-- **Входящие ссылки:** ← `src/components/chat/EmptyState.tsx` (import), ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/ModalHost.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/TitleBar.tsx` (import)
+- **Входящие ссылки:** ← `src/components/chat/EmptyState.tsx` (import), ← `src/components/ModalHost.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/TitleBar.tsx` (import)
 
 #### `src/components/MarkdownImage.tsx`
 _TypeScript · 216 LOC · source · 6 элементов_
@@ -1503,7 +1503,7 @@ _TypeScript · 100 LOC · source · 1 элементов_
 - **Входящие ссылки:** ← `src/components/CommandDeck.tsx` (import), ← `src/components/ModalHost.tsx` (import), ← `src/components/Workbench.tsx` (import)
 
 #### `src/components/MoreMenu.tsx`
-_TypeScript · 351 LOC · source · 2 элементов_
+_TypeScript · 135 LOC · source · 2 элементов_
 
 - **Элементы:** `function MoreMenu`, `interface MoreMenuProps`
 - **Исходящие связи:** → `src/state/store.ts` (import)
@@ -1559,7 +1559,7 @@ _TypeScript · 701 LOC · source · 5 элементов_
 - **Входящие ссылки:** ← `src/components/ModalHost.tsx` (import)
 
 #### `src/components/Sidebar.tsx`
-_TypeScript · 420 LOC · source · 3 элементов_
+_TypeScript · 471 LOC · source · 3 элементов_
 
 - **Элементы:** `function loadPinned`, `function Sidebar`, `const PINNED_KEY`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/types.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/components/ConfirmDialog.tsx` (import)
@@ -1590,7 +1590,7 @@ _TypeScript · 148 LOC · source · 3 элементов_
 - **Входящие ссылки:** ← `src/components/SwarmPanel.tsx` (import)
 
 #### `src/components/SwarmPanel.tsx`
-_TypeScript · 1399 LOC · source · 13 элементов_
+_TypeScript · 1383 LOC · source · 13 элементов_
 
 - **Элементы:** `function roleIcon`, `function StatusGlyph`, `function modelShort`, `function isAgentActive`, `function SwarmAgentRow`, `function SwarmGroupCard`, `function SwarmPanel`, `interface SwarmPanelProps`, `type SwarmFilter`, `type SwarmView`, `const STATUS_LABEL`, `const ISOLATION_LABEL`, `const ROLE_GUIDE`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/types.ts` (import), → `src/components/Spinner.tsx` (import), → `src/components/GitPanel.tsx` (import), → `src/components/NookOffice.tsx` (import), → `src/components/SwarmBoard.tsx` (import), → `src/lib/swarm-review.ts` (import)
@@ -1638,7 +1638,7 @@ _TypeScript · 184 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `src/App.tsx` (import)
 
 #### `src/components/TopBar.tsx`
-_TypeScript · 167 LOC · source · 1 элементов_
+_TypeScript · 145 LOC · source · 1 элементов_
 
 - **Элементы:** `function TopBar`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/components/ContextRing.tsx` (import), → `src/components/MoreMenu.tsx` (import)
@@ -1679,15 +1679,15 @@ _TypeScript · 220 LOC · source · 14 элементов_
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/PacedMarkdown.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Panels.tsx` (import)
 
 #### `src/components/chat/MessageItem.tsx`
-_TypeScript · 462 LOC · source · 9 элементов_
+_TypeScript · 457 LOC · source · 9 элементов_
 
 - **Элементы:** `function CopyButton`, `function renderUserText`, `function UserMessage`, `function AssistantMessage`, `function NoticeMessage`, `function MessageItemInner`, `function sameMessageItemProps`, `interface MessageItemProps`, `const MessageItem`
-- **Исходящие связи:** → `src/types.ts` (import), → `src/lib/messages.ts` (import), → `src/lib/attachments.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/components/MarkdownImage.tsx` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/chat/PacedMarkdown.tsx` (import), → `src/components/chat/ThinkingBlock.tsx` (import), → `src/components/chat/ToolCard.tsx` (import)
+- **Исходящие связи:** → `src/types.ts` (import), → `src/lib/messages.ts` (import), → `src/lib/attachments.ts` (import), → `src/components/MarkdownImage.tsx` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/chat/PacedMarkdown.tsx` (import), → `src/components/chat/ThinkingBlock.tsx` (import), → `src/components/chat/ToolCard.tsx` (import)
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/components/chat/MessageList.tsx` (import)
 
 #### `src/components/chat/MessageList.tsx`
-_TypeScript · 390 LOC · source · 5 элементов_
+_TypeScript · 405 LOC · source · 5 элементов_
 
 - **Элементы:** `function normalizeMatch`, `function messageSearchText`, `function findRecallTarget`, `function MessageList`, `const PAGE_SIZE`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/chat/MessageItem.tsx` (import), → `src/components/chat/EmptyState.tsx` (import), → `src/lib/messages.ts` (import), → `src/components/chat/chat-scroll-context.ts` (import), → `src/types.ts` (import)
@@ -1842,18 +1842,18 @@ _CSS · 157 LOC · style_
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/signature.css`
-_CSS · 12303 LOC · style_
+_CSS · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/tokens.css`
-_CSS · 78 LOC · style_
+_CSS · 79 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **697** · внутренних разрешённых: **270** · внешних пакетов: **46** · неразрешённых: **35**.
+Всего связей: **696** · внутренних разрешённых: **269** · внешних пакетов: **46** · неразрешённых: **35**.
 
 ### Неразрешённые внутренние ссылки
 
@@ -2162,6 +2162,10 @@ _CSS · 78 LOC · style_
 
 - При изменении архитектуры, зависимостей или публичных связей обновляйте эту карту (`/init`) и `AGENTS.md`.
 - Данные карты получены автоматическим сканированием; неразрешённые ссылки и динамические импорты проверяйте по исходникам.
+
+Предупреждения сканера:
+
+- src/styles/signature.css больше 256 KB — содержимое не разбиралось (только метаданные).
 
 ## 11. Обслуживание карты
 

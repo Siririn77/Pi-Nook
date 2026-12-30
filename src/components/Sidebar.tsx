@@ -14,12 +14,12 @@ import {
   IconMessage2,
   IconX,
   IconChevronDown,
-  IconExternalLink,
+  IconChevronRight,
   IconCommand,
   IconPin,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import { basenameOf, dayGroup, formatTime, homeShorten } from "../lib/format";
+import { basenameOf, formatTime, homeShorten } from "../lib/format";
 import type { SessionInfo } from "../types";
 import { LogoMark } from "./LogoMark";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -54,12 +54,13 @@ export function Sidebar() {
   const workingSessions = useApp((s) => s.workingSessions);
   const appInfo = useApp((s) => s.appInfo);
   const prefs = useApp((s) => s.prefs);
-  const rpcStatus = useApp((s) => s.rpcStatus);
   const importPiSessions = useApp((s) => s.importPiSessions);
   const [importingSessions, setImportingSessions] = useState(false);
 
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [workspaceMenu, setWorkspaceMenu] = useState(false);
+  const [workspaceScope, setWorkspaceScope] = useState<string | null>(null);
+  const [workspaceOpen, setWorkspaceOpen] = useState<Record<string, boolean>>({});
   const [pendingDelete, setPendingDelete] = useState<SessionInfo | null>(null);
   const [renaming, setRenaming] = useState<{ session: SessionInfo; value: string } | null>(null);
   const [pinned, setPinned] = useState<string[]>(() => loadPinned());
@@ -87,7 +88,7 @@ export function Sidebar() {
     });
   }, [sessions, search]);
 
-  const groups = useMemo(() => {
+  const workspaceGroups = useMemo(() => {
     const pinnedItems: SessionInfo[] = [];
     const map = new Map<string, SessionInfo[]>();
     for (const session of filtered) {
@@ -95,15 +96,36 @@ export function Sidebar() {
         pinnedItems.push(session);
         continue;
       }
-      const group = dayGroup(session.updatedAt);
-      if (!map.has(group)) map.set(group, []);
-      map.get(group)!.push(session);
+      const key = session.cwd || "";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(session);
     }
-    const dayGroups = ["Today", "Yesterday", "Earlier"]
-      .map((label) => ({ label, items: map.get(label) || [] }))
-      .filter((g) => g.items.length > 0);
-    return [...(pinnedItems.length > 0 ? [{ label: "Pinned", items: pinnedItems }] : []), ...dayGroups];
-  }, [filtered, pinnedSet]);
+    const stamp = (value: string) => {
+      const parsed = Date.parse(value);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const sections = Array.from(map.entries())
+      .map(([workspace, items]) => {
+        const sorted = [...items].sort((a, b) => stamp(b.updatedAt) - stamp(a.updatedAt));
+        return {
+          workspace,
+          items: sorted,
+          latest: sorted[0] ? stamp(sorted[0].updatedAt) : 0,
+          active: workspace === cwd,
+          hasActive: sorted.some((item) => item.path === activeSessionPath),
+          working: sorted.some((item) => workingSet.has(item.path)),
+        };
+      })
+      .filter((section) => !workspaceScope || section.workspace === workspaceScope)
+      .sort((a, b) => Number(b.active) - Number(a.active) || b.latest - a.latest);
+    return { pinnedItems, sections };
+  }, [filtered, pinnedSet, cwd, activeSessionPath, workingSet, workspaceScope]);
+
+  const sectionIsOpen = (section: { workspace: string; active: boolean; hasActive: boolean }) => {
+    const override = workspaceOpen[section.workspace];
+    if (override !== undefined) return override;
+    return Boolean(search.trim()) || workspaceScope === section.workspace || section.active || section.hasActive;
+  };
 
   const activeSession = sessions.find((s) => s.path === activeSessionPath) || null;
   const recentWorkspaces = Array.from(new Set([cwd, ...(prefs?.recentWorkspaces || []), ...sessions.map((s) => s.cwd)].filter(Boolean))).slice(0, 8);
@@ -118,6 +140,108 @@ export function Sidebar() {
       await openSession(target);
     }
     await useApp.getState().renameSession(value);
+  };
+
+
+  const renderSessionItem = (session: SessionInfo) => {
+    const active = session.path === activeSessionPath;
+    const working = workingSet.has(session.path) || (active && (busy || compacting));
+    return (
+      <div key={session.path} className={`session-item-wrap ${active ? "is-active" : ""} ${working ? "is-working" : ""}`}>
+        <button
+          className="session-item"
+          onClick={() => {
+            if (!active) void openSession(session);
+          }}
+          title={`${session.title}${working ? " — working" : ""}\n${session.cwd}`}
+          aria-busy={working || undefined}
+        >
+          <span className="session-item-icon">
+            {working ? <LogoMark size={17} active={!active} /> : <IconMessage2 size={15} />}
+          </span>
+          <span className="session-item-main">
+            <span className="session-item-title-line">
+              <span className="session-item-title">{session.title}</span>
+              {working && <span className="session-working-tag">Working</span>}
+              {pinnedSet.has(session.path) && <IconPin size={11} className="session-pin-mark" />}
+            </span>
+            <span className="session-item-sub">
+              {formatTime(session.updatedAt)}
+              <span className="dot-sep">·</span>
+              {session.messageCount.toLocaleString()} {session.messageCount === 1 ? "msg" : "msgs"}
+              {session.name ? <span className="session-named-tag">named</span> : null}
+            </span>
+          </span>
+        </button>
+        <button
+          className="icon-btn session-menu-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMenuFor((cur) => (cur === session.path ? null : session.path));
+          }}
+          aria-label="Chat actions"
+        >
+          <IconDots size={15} />
+        </button>
+        {menuFor === session.path && (
+          <>
+            <div className="popover-backdrop" onClick={() => setMenuFor(null)} />
+            <div className="session-menu">
+              <button
+                className="menu-item"
+                onClick={() => {
+                  setMenuFor(null);
+                  togglePinned(session.path);
+                }}
+              >
+                <IconPin size={14} /> {pinnedSet.has(session.path) ? "Unpin chat" : "Pin chat"}
+              </button>
+              <button
+                className="menu-item"
+                onClick={() => {
+                  setMenuFor(null);
+                  setRenaming({ session, value: session.name || session.title });
+                }}
+              >
+                <IconPencil size={14} /> Rename
+              </button>
+              {active && (
+                <>
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      setMenuFor(null);
+                      void cloneSession();
+                    }}
+                  >
+                    <IconGitBranch size={14} /> Clone session
+                  </button>
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      setMenuFor(null);
+                      void exportSessionHtml();
+                    }}
+                  >
+                    <IconDownload size={14} /> Export HTML
+                  </button>
+                </>
+              )}
+              <div className="popover-divider" />
+              <button
+                className="menu-item menu-item-danger"
+                onClick={() => {
+                  setMenuFor(null);
+                  setPendingDelete(session);
+                }}
+              >
+                <IconTrash size={14} /> Delete
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -157,28 +281,46 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar-workspace-wrap">
-        <button className="workspace-card" onClick={() => setWorkspaceMenu((v) => !v)} title={cwd}>
+        <button
+          className="workspace-card workspace-scope-btn"
+          onClick={() => setWorkspaceMenu((v) => !v)}
+          title={workspaceScope ? workspaceScope : "Showing chats from all workspaces"}
+        >
           <span className="workspace-card-icon">
-            <IconFolder size={16} />
+            <IconFolder size={14} />
           </span>
           <span className="workspace-card-text">
-            <span className="workspace-card-name">{basenameOf(cwd)}</span>
-            <span className="workspace-card-path">{homeShorten(cwd, appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, ""))}</span>
+            <span className="workspace-card-name">{workspaceScope ? basenameOf(workspaceScope) : "All chats"}</span>
+            <span className="workspace-card-path">{filtered.length} {filtered.length === 1 ? "chat" : "chats"}</span>
           </span>
-          <IconChevronDown size={14} className={workspaceMenu ? "rotated" : ""} />
+          <IconChevronDown size={13} className={workspaceMenu ? "rotated" : ""} />
         </button>
         {workspaceMenu && (
           <>
             <div className="popover-backdrop" onClick={() => setWorkspaceMenu(false)} />
             <div className="workspace-popover">
-              <div className="popover-label">Workspaces</div>
+              <div className="popover-label">Filter by workspace</div>
+              <button
+                className={`workspace-option ${workspaceScope === null ? "is-current" : ""}`}
+                onClick={() => {
+                  setWorkspaceMenu(false);
+                  setWorkspaceScope(null);
+                }}
+                title="Show chats from all workspaces"
+              >
+                <IconFolder size={14} />
+                <span className="workspace-option-text">
+                  <span>All chats</span>
+                  <small>{sessions.length} total</small>
+                </span>
+              </button>
               {recentWorkspaces.map((workspace) => (
                 <button
                   key={workspace}
-                  className={`workspace-option ${workspace === cwd ? "is-current" : ""}`}
+                  className={`workspace-option ${workspace === (workspaceScope || cwd) ? "is-current" : ""}`}
                   onClick={() => {
                     setWorkspaceMenu(false);
-                    void newChat(workspace);
+                    setWorkspaceScope(workspace);
                   }}
                   title={workspace}
                 >
@@ -194,6 +336,7 @@ export function Sidebar() {
                 className="workspace-option"
                 onClick={() => {
                   setWorkspaceMenu(false);
+                  setWorkspaceScope(null);
                   void chooseWorkspace();
                 }}
               >
@@ -227,111 +370,38 @@ export function Sidebar() {
             )}
           </div>
         )}
-        {groups.map((group) => (
-          <section key={group.label} className={`session-group ${group.label === "Pinned" ? "is-pinned" : ""}`}>
-            <div className="session-group-label">{group.label}</div>
-            {group.items.map((session) => {
-              const active = session.path === activeSessionPath;
-              const working = workingSet.has(session.path) || (active && (busy || compacting));
-              return (
-                <div key={session.path} className={`session-item-wrap ${active ? "is-active" : ""} ${working ? "is-working" : ""}`}>
-                  <button
-                    className="session-item"
-                    onClick={() => {
-                      if (!active) void openSession(session);
-                    }}
-                    title={`${session.title}${working ? " — working" : ""}\n${session.cwd}`}
-                    aria-busy={working || undefined}
-                  >
-                    <span className="session-item-icon">
-                      {working ? <LogoMark size={17} active={!active} /> : <IconMessage2 size={15} />}
-                    </span>
-                    <span className="session-item-main">
-                      <span className="session-item-title-line">
-                        <span className="session-item-title">{session.title}</span>
-                        {working && <span className="session-working-tag">Working</span>}
-                        {pinnedSet.has(session.path) && <IconPin size={11} className="session-pin-mark" />}
-                      </span>
-                      <span className="session-item-sub">
-                        {formatTime(session.updatedAt)}
-                        <span className="dot-sep">·</span>
-                        {session.messageCount.toLocaleString()} {session.messageCount === 1 ? "msg" : "msgs"}
-                        {session.name ? <span className="session-named-tag">named</span> : null}
-                      </span>
-                    </span>
-                  </button>
-                  <button
-                    className="icon-btn session-menu-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMenuFor((cur) => (cur === session.path ? null : session.path));
-                    }}
-                    aria-label="Chat actions"
-                  >
-                    <IconDots size={15} />
-                  </button>
-                  {menuFor === session.path && (
-                    <>
-                      <div className="popover-backdrop" onClick={() => setMenuFor(null)} />
-                      <div className="session-menu">
-                        <button
-                          className="menu-item"
-                          onClick={() => {
-                            setMenuFor(null);
-                            togglePinned(session.path);
-                          }}
-                        >
-                          <IconPin size={14} /> {pinnedSet.has(session.path) ? "Unpin chat" : "Pin chat"}
-                        </button>
-                        <button
-                          className="menu-item"
-                          onClick={() => {
-                            setMenuFor(null);
-                            setRenaming({ session, value: session.name || session.title });
-                          }}
-                        >
-                          <IconPencil size={14} /> Rename
-                        </button>
-                        {active && (
-                          <>
-                            <button
-                              className="menu-item"
-                              onClick={() => {
-                                setMenuFor(null);
-                                void cloneSession();
-                              }}
-                            >
-                              <IconGitBranch size={14} /> Clone session
-                            </button>
-                            <button
-                              className="menu-item"
-                              onClick={() => {
-                                setMenuFor(null);
-                                void exportSessionHtml();
-                              }}
-                            >
-                              <IconDownload size={14} /> Export HTML
-                            </button>
-                          </>
-                        )}
-                        <div className="popover-divider" />
-                        <button
-                          className="menu-item menu-item-danger"
-                          onClick={() => {
-                            setMenuFor(null);
-                            setPendingDelete(session);
-                          }}
-                        >
-                          <IconTrash size={14} /> Delete
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
+        {workspaceGroups.pinnedItems.length > 0 && (
+          <section className="session-group is-pinned">
+            <div className="session-group-label">Pinned</div>
+            {workspaceGroups.pinnedItems.map(renderSessionItem)}
           </section>
-        ))}
+        )}
+        {workspaceGroups.sections.map((section) => {
+          const open = sectionIsOpen(section);
+          const label = basenameOf(section.workspace) || "Workspace";
+          return (
+            <section
+              key={section.workspace}
+              className={`session-group workspace-group ${section.active ? "is-current-workspace" : ""}`}
+              data-workspace={section.workspace}
+            >
+              <button
+                type="button"
+                className="session-group-label workspace-group-toggle"
+                onClick={() => setWorkspaceOpen((prev) => ({ ...prev, [section.workspace]: !open }))}
+                aria-expanded={open}
+                title={section.workspace}
+              >
+                {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+                <IconFolder size={12} />
+                <span className="workspace-group-name">{label}</span>
+                {section.working && <LogoMark size={12} active />}
+                <span className="workspace-group-count">{section.items.length}</span>
+              </button>
+              {open && section.items.map(renderSessionItem)}
+            </section>
+          );
+        })}
       </div>
 
       <div className="sidebar-bottom">
@@ -341,37 +411,18 @@ export function Sidebar() {
             setModal({ kind: "memory" });
           }}
         >
-          <IconBrain size={16} />
+          <IconBrain size={15} />
           <span>Memory</span>
         </button>
         <button className="sidebar-bottom-btn" onClick={() => setModal({ kind: "settings" })}>
-          <IconSettings size={16} />
+          <IconSettings size={15} />
           <span>Settings</span>
         </button>
         <button className="sidebar-bottom-btn sidebar-bottom-command" onClick={() => setModal({ kind: "command" })}>
-          <IconCommand size={16} />
-          <span>Command palette</span>
+          <IconCommand size={15} />
+          <span>Command Deck</span>
           <span className="sidebar-shortcut">Ctrl K</span>
         </button>
-        <button
-          className="sidebar-bottom-btn sidebar-built-on"
-          onClick={() => void window.piDesktop.openExternal("https://pi.dev")}
-          title={`Built on Pi${appInfo?.piVersion ? ` ${appInfo.piVersion}` : ""} — open pi.dev`}
-        >
-          <span className="built-on-mark">π</span>
-          <span>Built on Pi</span>
-          <IconExternalLink size={12} className="built-on-arrow" />
-        </button>
-        <div className={`sidebar-status ${rpcStatus === "error" || rpcStatus === "exited" ? "is-error" : ""}`} title={rpcStatus}>
-          <span className="status-dot" />
-          {rpcStatus === "ready"
-            ? appInfo?.piRuntime === "embedded"
-              ? `Pi runtime · ${appInfo?.piVersion || "embedded"}`
-              : "pi connected"
-            : rpcStatus === "starting"
-              ? "connecting…"
-              : rpcStatus}
-        </div>
       </div>
 
       {renaming && (

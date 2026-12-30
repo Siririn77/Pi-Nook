@@ -63,7 +63,8 @@
   --topbar-h: 50px;
   --sidebar-w: 272px;
   --rail-w: 364px;
-  --content-max: 840px;
+  --content-max: 780px;
+  --thread-max: 780px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
