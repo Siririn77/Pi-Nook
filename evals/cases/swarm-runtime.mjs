@@ -74,6 +74,31 @@ function sendToolCall(res, payload, name, args) {
   }, 20);
 }
 
+function sendPartialSlow(res, payload) {
+  res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
+  res.flushHeaders();
+  res.socket?.setNoDelay(true);
+  let done = false;
+  const finishActive = () => {
+    if (done) return;
+    done = true;
+    active = Math.max(0, active - 1);
+  };
+  res.on("close", finishActive);
+  res.write(chunk(payload, { role: "assistant", content: "" }));
+  setTimeout(() => {
+    if (!res.destroyed) res.write(chunk(payload, { content: "Preliminary result: partial findings" }));
+  }, 200);
+  setTimeout(() => {
+    if (res.destroyed) { finishActive(); return; }
+    res.write(chunk(payload, {}, "stop", { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 }));
+    setTimeout(() => {
+      if (!res.destroyed) { res.write("data: [DONE]\n\n"); res.end(); }
+      finishActive();
+    }, 20);
+  }, 6000);
+}
+
 const server = http.createServer((req, res) => {
   if (req.method !== "POST") {
     res.writeHead(200, { "content-type": "application/json" });
@@ -93,6 +118,10 @@ const server = http.createServer((req, res) => {
     requests.push({ text: userText, tools, hasTool });
     active += 1;
     maxActive = Math.max(maxActive, active);
+    if (/PARTIAL/.test(text)) {
+      sendPartialSlow(res, payload);
+      return;
+    }
     const delay = /SLOW/.test(text) ? 350 : /TIMEOUT/.test(text) ? 3000 : /CANCEL/.test(text) ? 2500 : 0;
     const respond = () => {
       if (res.destroyed) { active = Math.max(0, active - 1); return; }
@@ -184,7 +213,7 @@ try {
   const reqS = requests.filter((r) => /SLOW/.test(r.text));
   results.dag = {
     status: dag.status,
-    agents: dag.agents.map((a) => ({ id: a.id, role: a.role, isolation: a.isolation, status: a.status, output: a.output, tools: a.tools })),
+    agents: dag.agents.map((a) => ({ id: a.id, role: a.role, isolation: a.isolation, status: a.status, output: a.output, tools: a.tools, provisional: a.provisionalText, summaries: a.interimSummaries?.length || 0 })),
     maxActive,
     reqA: reqA?.tools,
     reqB: reqB?.tools,
@@ -218,9 +247,78 @@ try {
   const cancelled = await cancelPromise;
   results.cancel = { cancelOk, status: cancelled.status, agentStatuses: cancelled.agents.map((a) => a.status), error: cancelled.error };
 
-  // 6) per-task timeout
-  const timed = await runtime.run({ ...base, title: "timeout", tasks: [{ id: "t", task: "TIMEOUT", role: "researcher", timeoutMs: 1200 }], timeoutMs: 1200 });
-  results.timeout = { status: timed.status, agentStatus: timed.agents[0].status, error: timed.agents[0].error, groupError: timed.error, tokens: timed.tokens.total };
+  // 6) soft timeout: detached stream does not cancel; provisional results queryable; extend resets deadline; recall keeps partial
+  const softRes = await fetch(`${runtime.bridgeUrl}/spawn`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${runtime.bridgeToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...base, title: "soft-timeout", tasks: [{ id: "p", task: "PARTIAL", role: "researcher", timeoutMs: 1200 }], timeoutMs: 1200 }),
+  });
+  const softReader = softRes.body.getReader();
+  const softDecoder = new TextDecoder();
+  let softBuf = "";
+  let timeoutEvent = null;
+  const softDeadline = Date.now() + 5000;
+  while (!timeoutEvent && Date.now() < softDeadline) {
+    const { done, value } = await softReader.read();
+    if (done) break;
+    softBuf += softDecoder.decode(value, { stream: true });
+    let nl = softBuf.indexOf("\n");
+    while (nl >= 0) {
+      const line = softBuf.slice(0, nl).trim();
+      softBuf = softBuf.slice(nl + 1);
+      if (line) {
+        const ev = JSON.parse(line);
+        if (ev.type === "timeout") timeoutEvent = ev;
+      }
+      nl = softBuf.indexOf("\n");
+    }
+  }
+  await softReader.cancel().catch(() => {});
+  await sleep(250);
+  const softGroupId = timeoutEvent?.group?.id || "";
+  const groupFetch = async (gid) => {
+    const r = await fetch(`${runtime.bridgeUrl}/group?groupId=${encodeURIComponent(gid)}`, { headers: { Authorization: `Bearer ${runtime.bridgeToken}` } });
+    return await r.json();
+  };
+  const softAfterDetach = softGroupId ? (await groupFetch(softGroupId)).group : null;
+  let softExtend = null;
+  if (softGroupId) {
+    const extRes = await fetch(`${runtime.bridgeUrl}/extend`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${runtime.bridgeToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ groupId: softGroupId, agentId: "p", extensionMs: 1000, wait: false }),
+    });
+    const extData = await extRes.json();
+    softExtend = { ok: extData.ok, awaiting: extData.group?.agents?.[0]?.awaitingDecision, extensions: extData.group?.agents?.[0]?.extensionCount, deadlineReset: Boolean(extData.group?.agents?.[0]?.deadlineAt) };
+  }
+  await sleep(1200);
+  const softSecondTimeout = softGroupId ? (await groupFetch(softGroupId)).group : null;
+  let softRecall = null;
+  let softFinal = null;
+  if (softGroupId) {
+    const recallRes = await fetch(`${runtime.bridgeUrl}/recall`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${runtime.bridgeToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ groupId: softGroupId, agentId: "p" }),
+    });
+    softRecall = await recallRes.json();
+    for (let i = 0; i < 50; i++) {
+      await sleep(100);
+      const g = (await groupFetch(softGroupId)).group;
+      if (g && (g.status === "completed" || g.status === "failed" || g.agents?.[0]?.status === "recalled")) { softFinal = g; break; }
+    }
+  }
+  results.softTimeout = {
+    timeoutType: timeoutEvent?.type,
+    timeoutAgentId: timeoutEvent?.agentId,
+    deadlineExceeded: Boolean(timeoutEvent?.deadlineExceededAt),
+    afterDetach: softAfterDetach ? { status: softAfterDetach.status, agentStatus: softAfterDetach.agents[0].status, awaiting: softAfterDetach.agents[0].awaitingDecision, provisional: softAfterDetach.agents[0].provisionalText, error: softAfterDetach.agents[0].error } : null,
+    extend: softExtend,
+    secondAwaiting: softSecondTimeout?.agents?.[0]?.awaitingDecision,
+    extensionCount: softSecondTimeout?.agents?.[0]?.extensionCount,
+    recall: softRecall ? { ok: softRecall.ok, recalled: softRecall.recalled } : null,
+    final: softFinal ? { status: softFinal.status, partial: softFinal.partial, awaiting: softFinal.awaitingDecision, agentStatus: softFinal.agents[0].status, error: softFinal.agents[0].error, recallReason: softFinal.agents[0].recallReason, provisional: softFinal.agents[0].provisionalText } : null,
+  };
 
   results.events = { stateEvents, recordEvents };
   results.groups = runtime.listGroups().map((g) => ({ id: g.id, title: g.title, status: g.status, agents: g.agents.length }));
@@ -231,7 +329,7 @@ try {
   console.log("BUDGET:", JSON.stringify(results.budget));
 
   console.log("CANCEL:", JSON.stringify(results.cancel));
-  console.log("TIMEOUT:", JSON.stringify(results.timeout));
+  console.log("SOFT_TIMEOUT:", JSON.stringify(results.softTimeout));
   console.log("EVENTS_GROUPS:", JSON.stringify({ events: results.events, groups: results.groups }));
 
   const assert = (cond, message) => { if (!cond) throw new Error("ASSERT: " + message); };
@@ -240,6 +338,8 @@ try {
   assert(results.dag.status === "completed", "DAG completed");
   assert(results.dag.maxActive <= 2 && results.dag.maxActive >= 1, "DAG concurrency bounded: " + results.dag.maxActive);
   assert(results.dag.bSawA === true, "dependsOn context passed to dependent task");
+  assert(results.dag.agents.every((a) => (a.provisional || "").length > 0), "completed agents keep provisionalText");
+  assert(results.dag.agents.every((a) => a.summaries >= 1), "completed agents record interimSummaries");
   const agentA = results.dag.agents.find((a) => a.id === "a");
   const agentB = results.dag.agents.find((a) => a.id === "b");
   const agentS = results.dag.agents.find((a) => a.id === "s1");
@@ -254,7 +354,16 @@ try {
   assert(results.worktree.effectiveCwdIsWorktree === true && results.worktree.changedFiles.includes("marker.txt"), "worktree changed files detected");
   assert(results.budget.status === "failed" && results.budget.agentStatus === "cancelled", "budget exceeded stops agent");
   assert(results.cancel.cancelOk === true && results.cancel.status === "cancelled", "cancel group");
-  assert(results.timeout.status === "failed" && results.timeout.agentStatus === "aborted", "timeout stops agent");
+  const soft = results.softTimeout;
+  assert(soft.timeoutType === "timeout" && soft.timeoutAgentId === "p" && soft.deadlineExceeded === true, "soft timeout emits timeout event");
+  assert(soft.afterDetach && soft.afterDetach.status === "running" && soft.afterDetach.agentStatus === "running" && soft.afterDetach.awaiting === true && !soft.afterDetach.error, "detached stream does not cancel; agent awaits decision");
+  assert((soft.afterDetach?.provisional || "").includes("Preliminary result: partial findings"), "provisional result queryable after soft timeout");
+  assert(soft.extend?.ok === true && soft.extend.awaiting === false && soft.extend.extensions === 1 && soft.extend.deadlineReset === true, "extend clears awaiting decision and resets deadline");
+  assert(soft.secondAwaiting === true && soft.extensionCount === 1, "extended deadline triggers a new soft timeout");
+  assert(soft.recall?.ok === true && soft.recall.recalled === 1, "recall reports recalled agent");
+  assert(soft.final && soft.final.status === "completed" && soft.final.partial === true && soft.final.awaiting === false && soft.final.agentStatus === "recalled", "recall keeps partial result and finalizes group as completed/partial");
+  assert(soft.final && !soft.final.error && /Recalled by orchestrator/i.test(soft.final.recallReason || ""), "recall is not an error and keeps reason");
+  assert((soft.final?.provisional || "").includes("Preliminary result: partial findings"), "recalled partial output retained");
   // 7) review / apply / discard retained worktree
   const wrAgent = wr.agents[0];
   const agentDiff = await runtime.getAgentDiff(wr.id, wrAgent.id);

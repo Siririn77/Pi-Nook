@@ -177,18 +177,21 @@ for (const [mode, delegation, label] of order) {
 
   // Delegation tool contract.
   if (delegation === "swarm") {
-    assert(active.includes("subagent") && active.includes("swarm"), `${key}: Swarm exposes subagent/swarm`);
+    assert(active.includes("subagent") && active.includes("swarm") && active.includes("swarm_control"), `${key}: Swarm exposes subagent/swarm/swarm_control`);
   } else {
     // Sole hides delegation tools from active tools AND keeps the hook guard.
-    assert(!active.includes("subagent") && !active.includes("swarm"), `${key}: Sole hides subagent/swarm from active tools`);
+    assert(!active.includes("subagent") && !active.includes("swarm") && !active.includes("swarm_control"), `${key}: Sole hides delegation tools from active tools`);
     const subBlock = await blockOf("subagent", { task: "x" });
     const swBlock = await blockOf("swarm", { tasks: [{ task: "x" }] });
+    const ctlBlock = await blockOf("swarm_control", { action: "status", groupId: "g" });
     assert(subBlock?.block === true && /Sole Agent mode/i.test(subBlock.reason || ""), `${key}: subagent blocked in Sole`);
     assert(swBlock?.block === true && /Sole Agent mode/i.test(swBlock.reason || ""), `${key}: swarm blocked in Sole`);
+    assert(ctlBlock?.block === true && /Sole Agent mode/i.test(ctlBlock.reason || ""), `${key}: swarm_control blocked in Sole`);
   }
   if (delegation === "swarm") {
     assert((await blockOf("subagent", { task: "x" })) === undefined, `${key}: subagent allowed in Swarm`);
     assert((await blockOf("swarm", { tasks: [{ task: "x" }] })) === undefined, `${key}: swarm allowed in Swarm`);
+    assert((await blockOf("swarm_control", { action: "status" })) === undefined, `${key}: swarm_control allowed in Swarm`);
   }
 
   // Mode tool_call guards.
@@ -219,13 +222,13 @@ for (const [mode, delegation, label] of order) {
   for (const name of active) {
     assert(catalog.includes(`## ${name}`), `${key}: catalog includes active tool ${name}`);
   }
-  for (const name of ["plan", "edit", "write", "subagent", "swarm"]) {
+  for (const name of ["plan", "edit", "write", "subagent", "swarm", "swarm_control"]) {
     if (!active.includes(name)) assert(!catalog.includes(`## ${name}\n`) && !catalog.includes(`## ${name} —`), `${key}: catalog excludes inactive ${name}`);
   }
   if (delegation === "swarm") {
-    assert(catalog.includes("## subagent") && catalog.includes("## swarm"), `${key}: Swarm catalog includes delegation tools`);
+    assert(catalog.includes("## subagent") && catalog.includes("## swarm") && catalog.includes("## swarm_control"), `${key}: Swarm catalog includes delegation tools`);
   } else {
-    assert(!catalog.includes("## subagent") && !catalog.includes("## swarm"), `${key}: Sole catalog excludes delegation tools`);
+    assert(!catalog.includes("## subagent") && !catalog.includes("## swarm") && !catalog.includes("## swarm_control"), `${key}: Sole catalog excludes delegation tools`);
   }
 
   combos[key] = {
@@ -244,13 +247,14 @@ for (const [mode, delegation, label] of order) {
 const finalPrompt = await promptFor("build", "swarm");
 assert(finalPrompt.active.includes("edit") && finalPrompt.active.includes("write"), "cycle: edit/write restored in Build/Swarm");
 assert(!finalPrompt.active.includes("plan"), "cycle: plan hidden in Build/Swarm");
-assert(finalPrompt.active.includes("subagent") && finalPrompt.active.includes("swarm"), "cycle: delegation tools preserved with Swarm");
+assert(finalPrompt.active.includes("subagent") && finalPrompt.active.includes("swarm") && finalPrompt.active.includes("swarm_control"), "cycle: delegation tools preserved with Swarm");
+assert((finalPrompt.options.sections.swarm_mode || "").includes("Preliminary result:") && (finalPrompt.options.sections.swarm_mode || "").includes("swarm_control"), "Swarm prompt documents provisional results and control tool");
 
 // Back to Sole/Build still has normal tools and runtime_state says sole.
 await setCombo("build", "sole");
 const solePrompt = await promptFor("build", "sole");
 assert(solePrompt.active.includes("edit") && solePrompt.active.includes("write"), "Sole/Build keeps edit/write");
-assert(!solePrompt.active.includes("subagent") && !solePrompt.active.includes("swarm"), "Sole/Build hides delegation tools again");
+assert(!solePrompt.active.includes("subagent") && !solePrompt.active.includes("swarm") && !solePrompt.active.includes("swarm_control"), "Sole/Build hides delegation tools again");
 assert(solePrompt.text.includes('delegation="sole"'), "Sole/Build runtime_state sole");
 const finalBlock = await blockOf("subagent", { task: "x" });
 assert(finalBlock?.block === true, "Sole hook still blocks after cycles");
@@ -258,15 +262,15 @@ assert(finalBlock?.block === true, "Sole hook still blocks after cycles");
 // Toggle Swarm on while in Ask/Plan and back to Build: delegation tools come back
 // and the plan baseline still contains edit/write.
 await commands.mode.handler("plan", ctx);
-assert(!pi.getActiveTools().includes("subagent") && !pi.getActiveTools().includes("swarm"), "Plan/Sole hides delegation tools");
+assert(!pi.getActiveTools().includes("subagent") && !pi.getActiveTools().includes("swarm") && !pi.getActiveTools().includes("swarm_control"), "Plan/Sole hides delegation tools");
 await commands.swarm.handler("on", ctx);
-assert(pi.getActiveTools().includes("subagent") && pi.getActiveTools().includes("swarm"), "Swarm on during Plan restores delegation tools");
+assert(pi.getActiveTools().includes("subagent") && pi.getActiveTools().includes("swarm") && pi.getActiveTools().includes("swarm_control"), "Swarm on during Plan restores delegation tools");
 assert(pi.getActiveTools().includes("plan") && !pi.getActiveTools().includes("edit"), "Swarm on during Plan keeps plan mode restrictions");
 await commands.mode.handler("build", ctx);
 assert(pi.getActiveTools().includes("edit") && pi.getActiveTools().includes("write"), "Build restores edit/write after Plan+Swarm");
-assert(pi.getActiveTools().includes("subagent") && pi.getActiveTools().includes("swarm"), "Build keeps delegation tools after Plan+Swarm");
+assert(pi.getActiveTools().includes("subagent") && pi.getActiveTools().includes("swarm") && pi.getActiveTools().includes("swarm_control"), "Build keeps delegation tools after Plan+Swarm");
 await commands.swarm.handler("off", ctx);
-assert(!pi.getActiveTools().includes("subagent") && !pi.getActiveTools().includes("swarm"), "Sole off hides delegation tools in Build");
+assert(!pi.getActiveTools().includes("subagent") && !pi.getActiveTools().includes("swarm") && !pi.getActiveTools().includes("swarm_control"), "Sole off hides delegation tools in Build");
 
 // Persisted plan-mode entries carry the normal tool baseline.
 const planEntries = entries.filter((entry) => entry.type === "plan-mode");
@@ -274,6 +278,6 @@ assert(planEntries.length > 0, "plan-mode entries persisted");
 const lastPlanEntry = planEntries[planEntries.length - 1].data;
 assert(Array.isArray(lastPlanEntry.toolsBefore), "toolsBefore persisted");
 assert(lastPlanEntry.toolsBefore.includes("edit") && lastPlanEntry.toolsBefore.includes("write"), "toolsBefore keeps normal edit/write");
-assert(lastPlanEntry.toolsBefore.includes("subagent") && lastPlanEntry.toolsBefore.includes("swarm"), "toolsBefore keeps registered delegation tools for later Swarm restore");
+assert(lastPlanEntry.toolsBefore.includes("subagent") && lastPlanEntry.toolsBefore.includes("swarm") && lastPlanEntry.toolsBefore.includes("swarm_control"), "toolsBefore keeps registered delegation tools for later Swarm restore");
 
 console.log("SWARM_CONTRACT_OK", JSON.stringify({ combos, entries: entries.length }));

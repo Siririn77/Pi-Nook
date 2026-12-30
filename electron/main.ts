@@ -484,8 +484,23 @@ function registerIpc(): void {
     if (groupId) return swarm.cancel(groupId, agentId);
     return swarm.cancelAll();
   });
-  ipcMain.handle("swarm:steer", (_event, payload: { agentId?: string; message?: string }) =>
-    swarm.steer(String(payload?.agentId || ""), String(payload?.message || "")),
+  ipcMain.handle("swarm:steer", (_event, payload: { agentId?: string; message?: string; extensionMs?: number }) =>
+    swarm.steer(String(payload?.agentId || ""), String(payload?.message || ""), {
+      extensionMs: typeof payload?.extensionMs === "number" ? payload.extensionMs : undefined,
+    }),
+  );
+  ipcMain.handle("swarm:extend", (_event, payload: { groupId?: string; agentId?: string; extensionMs?: number }) =>
+    swarm.extendDeadline(
+      String(payload?.groupId || ""),
+      typeof payload?.agentId === "string" && payload.agentId ? payload.agentId : undefined,
+      typeof payload?.extensionMs === "number" ? payload.extensionMs : undefined,
+    ),
+  );
+  ipcMain.handle("swarm:recall", (_event, payload: { groupId?: string; agentId?: string }) =>
+    swarm.recall(
+      String(payload?.groupId || ""),
+      typeof payload?.agentId === "string" && payload.agentId ? payload.agentId : undefined,
+    ),
   );
   ipcMain.handle("swarm:agent-diff", (_event, payload: { groupId?: string; agentId?: string }) =>
     swarm.getAgentDiff(String(payload?.groupId || ""), String(payload?.agentId || "")),

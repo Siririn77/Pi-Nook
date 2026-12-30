@@ -66,10 +66,10 @@ function modeSummary(mode: RuntimeAgentMode): string {
 
 function delegationSummary(delegation: RuntimeDelegation): string {
 	if (delegation === "swarm") {
-		return "CURRENT DELEGATION: SWARM MODE — recommended, not mandatory: delegate parallel, fresh-context or isolated work when it adds value; follow <swarm_mode>. DELEGATION CHECK: if the request has 2+ independent parts, separate files/areas, parallel implementation slices, or would benefit from a fresh-context review, your FIRST substantive action is a `subagent` or `swarm` call — before reading, editing or running bash on the subtasks yourself. Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish before the independent parts can be defined.";
+		return "CURRENT DELEGATION: SWARM MODE — recommended, not mandatory: delegate parallel, fresh-context or isolated work when it adds value; follow <swarm_mode>. DELEGATION CHECK: if the request has 2+ independent parts, separate files/areas, parallel implementation slices, or would benefit from a fresh-context review, your FIRST substantive action is a `subagent` or `swarm` call — before reading, editing or running bash on the subtasks yourself. Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish before the independent parts can be defined. Soft deadlines never kill subagents: on awaiting_decision with provisional results, use `swarm_control` to status, extend, steer, recall (keep partial) or cancel.";
 	}
 	if (delegation === "sole") {
-		return "CURRENT DELEGATION: SOLE AGENT — no delegation: complete the work yourself; do not call `subagent`/`swarm`.";
+		return "CURRENT DELEGATION: SOLE AGENT — no delegation: complete the work yourself; do not call `subagent`/`swarm`/`swarm_control`.";
 	}
 	return "CURRENT DELEGATION: UNAVAILABLE — delegation tools are unavailable in this environment.";
 }
@@ -103,7 +103,7 @@ export function applyRuntimeStateToPromptOptions(options: any): void {
 // Delegation tool visibility (shared by plan.ts and swarm.ts)
 // ---------------------------------------------------------------------------
 
-export const DELEGATION_TOOL_NAMES = ["subagent", "swarm"] as const;
+export const DELEGATION_TOOL_NAMES = ["subagent", "swarm", "swarm_control"] as const;
 
 export function getRegisteredDelegationTools(pi: any): string[] {
 	try {

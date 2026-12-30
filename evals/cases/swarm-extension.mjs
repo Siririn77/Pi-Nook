@@ -5,6 +5,9 @@ let bridgeUrl = "";
 let bridgeToken = "test-token";
 let spawnBodies = [];
 let cancelBodies = [];
+let extendBodies = [];
+let steerBodies = [];
+let recallBodies = [];
 let hangRes = null;
 if (WITH) {
   server = http.createServer((req, res) => {
@@ -17,15 +20,89 @@ if (WITH) {
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       const parsed = body ? JSON.parse(body) : {};
-      if (req.url === "/state") {
+      const pathname = String(req.url || "").split("?")[0];
+      const query = new URL(String(req.url || "/"), "http://mock").searchParams;
+      const groupFor = (id) => {
+        if (id === "g-timeout") {
+          return {
+            id: "g-timeout",
+            title: "Timeout",
+            status: "running",
+            awaitingDecision: true,
+            partial: false,
+            tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 },
+            cost: 0.0001,
+            agents: [{
+              id: "t1", groupId: "g-timeout", role: "coder", status: "running", awaitingDecision: true,
+              task: "Time out", timeoutMs: 1200, deadlineExceededAt: Date.now(), extensionCount: 0,
+              provisionalText: "Preliminary result: partial findings", lastText: "Preliminary result: partial findings",
+              output: "", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001,
+              changedFiles: [], dependsOn: [], tools: ["read", "bash"],
+            }],
+          };
+        }
+        if (id === "g-extended") {
+          const g = groupFor("g-timeout");
+          g.status = "completed";
+          g.awaitingDecision = false;
+          g.partial = true;
+          g.agents[0].status = "recalled";
+          g.agents[0].awaitingDecision = false;
+          g.agents[0].extensionCount = 1;
+          return g;
+        }
+        if (id === "g-live") {
+          return { id: "g-live", title: "Live", status: "running", agents: [{ id: "t1", role: "coder", status: "running" }] };
+        }
+        return { id, title: "Group", status: "completed", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001, agents: [{ id: "t1", role: "coder", status: "completed", output: "OUTPUT_t1", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }, cost: 0.0001, changedFiles: [], dependsOn: [], tools: ["read"] }] };
+      };
+      if (pathname === "/state") {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, groups: [{ id: "g-live", title: "Live", status: "running", agents: [{ id: "t1", role: "coder", status: "running" }] }] }));
-      } else if (req.url === "/cancel") {
+        res.end(JSON.stringify({ ok: true, groups: [groupFor("g-live")] }));
+      } else if (pathname === "/group") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, group: groupFor(query.get("groupId") || "g-test") }));
+      } else if (pathname === "/extend") {
+        extendBodies.push(parsed);
+        if (parsed.wait === false) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, group: { ...groupFor("g-timeout"), awaitingDecision: false, extensionCount: 1 } }));
+        } else {
+          res.writeHead(200, { "content-type": "application/x-ndjson" });
+          res.write(JSON.stringify({ type: "state", group: { ...groupFor("g-timeout"), awaitingDecision: false, extensionCount: 1 } }) + "\n");
+          res.write(JSON.stringify({ type: "result", group: groupFor("g-extended"), text: "extended done" }) + "\n");
+          res.end();
+        }
+      } else if (pathname === "/follow") {
+        res.writeHead(200, { "content-type": "application/x-ndjson" });
+        res.write(JSON.stringify({ type: "state", group: { ...groupFor("g-timeout"), awaitingDecision: false, extensionCount: 1 } }) + "\n");
+        res.write(JSON.stringify({ type: "result", group: groupFor("g-extended"), text: "followed done" }) + "\n");
+        res.end();
+      } else if (pathname === "/steer") {
+        steerBodies.push(parsed);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, steered: true }));
+      } else if (pathname === "/recall") {
+        recallBodies.push(parsed);
+        const g = groupFor("g-timeout");
+        g.status = "completed"; g.awaitingDecision = false; g.partial = true; g.agents[0].status = "recalled"; g.agents[0].awaitingDecision = false;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, recalled: 1, group: g }));
+      } else if (pathname === "/cancel") {
         cancelBodies.push(parsed);
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: true, cancelled: true }));
-      } else if (req.url === "/spawn") {
+      } else if (pathname === "/spawn") {
         spawnBodies.push(parsed);
+        if (parsed.title === "timeout") {
+          const g = groupFor("g-timeout");
+          res.writeHead(200, { "content-type": "application/x-ndjson" });
+          res.flushHeaders();
+          res.write(JSON.stringify({ type: "state", group: g }) + "\n");
+          res.write(JSON.stringify({ type: "timeout", group: g, agentId: "t1", timeoutMs: 1200, deadlineExceededAt: Date.now(), provisional: "Preliminary result: partial findings" }) + "\n");
+          res.end();
+          return;
+        }
         if (parsed.title === "hang") {
           hangRes = res;
           res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -104,7 +181,7 @@ try {
     assert(notices.at(-1).kind === "warning", "on blocked without bridge");
     console.log("EXT_NOENV:", JSON.stringify(results));
   } else {
-    assert(tools.subagent && tools.swarm, "tools registered with bridge");
+    assert(tools.subagent && tools.swarm && tools.swarm_control, "tools registered with bridge");
     const ev0 = { systemPromptOptions: { sections: {} } };
     await emit("before_agent_start", ev0);
     assert(ev0.systemPromptOptions.sections.swarm_mode?.includes("CURRENT MODE: SOLE AGENT — no delegation"), "sole section by default");
@@ -118,6 +195,8 @@ try {
     assert(section && section.includes("SWARM MODE — ON"), "mode section present");
     assert(section.includes("readonly") && section.includes("worktree") && section.includes("dependsOn"), "section guidance");
     assert(section.includes("RECOMMENDED, not mandatory") && section.includes("When NOT to delegate:"), "delegation recommended not forced");
+    assert(section.includes("Timeouts, preliminary results and decisions:") && section.includes("Preliminary result:") && section.includes("swarm_control"), "timeout/provisional guidance in swarm section");
+    assert(section.includes("900000") && section.includes("awaiting_decision"), "soft timeout defaults and decision protocol in section");
     assert(ev1.systemPromptOptions.appendSystemPrompt?.includes('delegation="swarm"'), "runtime_state swarm on");
     assert((ev1.systemPromptOptions.appendSystemPrompt.match(/<runtime_state /g) || []).length === 1, "single runtime_state");
 
@@ -166,6 +245,45 @@ try {
     for (const h of hooks.tool_result || []) hookRes = await h({ toolName: "swarm", details: failed.details });
     assert(hookRes?.isError === true, "tool_result isError hook");
 
+    // soft timeout -> awaiting_decision result with provisional text (does not fail)
+    const timed = await tools.subagent.execute("callTimeout", { title: "timeout", task: "Long task", role: "researcher", timeoutMs: 1200 }, undefined, () => {}, ctx);
+    assert(timed.details.status === "awaiting_decision" && timed.details.awaitingDecision === true, "timeout returns awaiting_decision details");
+    assert(timed.details.isError === false, "awaiting_decision is not an error");
+    assert(timed.content[0].text.includes("awaiting your decision") && timed.content[0].text.includes("Preliminary result: partial findings"), "timeout result includes provisional output");
+    assert(timed.content[0].text.includes("swarm_control") && timed.details.timeoutAgentId === "t1", "timeout result points to swarm_control and agentId");
+    assert(timed.details.agents[0].awaitingDecision === true && timed.details.agents[0].provisionalText.includes("Preliminary"), "timeout details carry provisional agent state");
+
+    // swarm_control status: query provisional results without stopping
+    const ctlStatus = await tools.swarm_control.execute("ctl1", { action: "status", groupId: "g-timeout" }, undefined, () => {}, ctx);
+    assert(ctlStatus.details.action === "status" && ctlStatus.details.awaitingDecision === true, "control status details");
+    assert(ctlStatus.content[0].text.includes("awaiting decision") && ctlStatus.content[0].text.includes("Preliminary result: partial findings"), "control status content");
+    assert(ctlStatus.content[0].text.includes("swarm_control"), "status points at decision protocol");
+
+    // swarm_control extend (wait false + wait true)
+    const ctlExtend = await tools.swarm_control.execute("ctl2", { action: "extend", groupId: "g-timeout", agentId: "t1", extensionMs: 300000, wait: false }, undefined, () => {}, ctx);
+    assert(extendBodies.at(-1)?.groupId === "g-timeout" && extendBodies.at(-1)?.agentId === "t1" && extendBodies.at(-1)?.extensionMs === 300000 && extendBodies.at(-1)?.wait === false, "control extend wait=false request");
+    assert(ctlExtend.details.awaitingDecision === false && ctlExtend.details.action === "extend", "control extend immediate details");
+    const ctlExtendWait = await tools.swarm_control.execute("ctl2b", { action: "extend", groupId: "g-timeout", extensionMs: 300000 }, undefined, () => {}, ctx);
+    assert(extendBodies.at(-1)?.wait !== false, "control extend wait defaults to true");
+    assert(ctlExtendWait.details.status === "completed" && ctlExtendWait.details.partial === true && ctlExtendWait.content[0].text.includes("recalled"), "control extend follows to result");
+
+    // swarm_control steer (wait false + wait true via /follow)
+    const ctlSteer = await tools.swarm_control.execute("ctl3", { action: "steer", groupId: "g-timeout", agentId: "t1", message: "wrap up", wait: false }, undefined, () => {}, ctx);
+    assert(steerBodies.at(-1)?.agentId === "t1" && steerBodies.at(-1)?.message === "wrap up", "control steer request");
+    assert(ctlSteer.content[0].text.includes("Steered t1"), "control steer immediate text");
+    const ctlSteerWait = await tools.swarm_control.execute("ctl3b", { action: "steer", groupId: "g-timeout", message: "wrap up" }, undefined, () => {}, ctx);
+    assert(steerBodies.at(-1)?.agentId === "t1" && steerBodies.at(-1)?.message === "wrap up", "control steer resolves single running agent");
+    assert(ctlSteerWait.details.status === "completed" && ctlSteerWait.details.action === "steer", "control steer follows via /follow");
+
+    // swarm_control recall (keeps partial) and cancel
+    const ctlRecall = await tools.swarm_control.execute("ctl4", { action: "recall", groupId: "g-timeout", agentId: "t1" }, undefined, () => {}, ctx);
+    assert(recallBodies.at(-1)?.groupId === "g-timeout" && recallBodies.at(-1)?.agentId === "t1", "control recall request");
+    assert(ctlRecall.details.partial === true && ctlRecall.details.agents[0].status === "recalled" && ctlRecall.content[0].text.includes("partial results retained"), "control recall keeps partial result");
+    const cancelBefore = cancelBodies.length;
+    const ctlCancel = await tools.swarm_control.execute("ctl5", { action: "cancel", groupId: "g-timeout" }, undefined, () => {}, ctx);
+    assert(cancelBodies.length === cancelBefore + 1 && cancelBodies.at(-1)?.groupId === "g-timeout", "control cancel request");
+    assert(ctlCancel.details.action === "cancel" && ctlCancel.details.isError === false, "control cancel details");
+
     // abort -> cancelled result
     const controller = new AbortController();
     const hangPromise = tools.swarm.execute("call5", { title: "hang", tasks: [{ id: "h", task: "H" }] }, controller.signal, () => {}, ctx);
@@ -181,7 +299,7 @@ try {
     await emit("before_agent_start", ev2);
     assert(ev2.systemPromptOptions.sections.swarm_mode?.includes("CURRENT MODE: SOLE AGENT — no delegation"), "sole section restored");
     assert(ev2.systemPromptOptions.appendSystemPrompt?.includes('delegation="sole"'), "runtime_state sole restored");
-    console.log("EXT_BRIDGE:", JSON.stringify({ ...results, toolsReg: Object.keys(tools), notices: notices.length, spawns: spawnBodies.length, entries: entries.length }));
+    console.log("EXT_BRIDGE:", JSON.stringify({ ...results, toolsReg: Object.keys(tools), notices: notices.length, spawns: spawnBodies.length, extends: extendBodies.length, steers: steerBodies.length, recalls: recallBodies.length, entries: entries.length }));
   }
 } finally {
   if (server) { server.closeAllConnections?.(); server.close(); }

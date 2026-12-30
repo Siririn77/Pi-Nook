@@ -361,8 +361,9 @@ try {
   ok(req.systemText.includes("When to delegate:") && req.systemText.includes("When NOT to delegate:"), "Swarm conventions when/when-not sent");
   ok(req.systemText.includes("self-contained") && req.systemText.includes("file:line") && req.systemText.includes("2–4 tasks typical"), "Swarm brief/verification/DAG conventions sent");
   ok(req.systemText.includes("SWARM MODE — ON (subagents enabled)") && !/actively delegate/i.test(req.systemText), "Swarm prompt has no forced-delegation wording");
-  ok(req.tools.includes("subagent") && req.tools.includes("swarm"), "Swarm request exposes subagent and swarm tools");
-  ok(req.systemText.includes("## subagent") && req.systemText.includes("## swarm"), "tools_catalog lists subagent/swarm in Swarm");
+  ok(req.tools.includes("subagent") && req.tools.includes("swarm") && req.tools.includes("swarm_control"), "Swarm request exposes subagent, swarm and swarm_control tools");
+  ok(req.systemText.includes("## subagent") && req.systemText.includes("## swarm") && req.systemText.includes("## swarm_control"), "tools_catalog lists delegation and control tools in Swarm");
+  ok(req.systemText.includes("Preliminary result:") && req.systemText.includes("awaiting_decision") && req.systemText.includes("900000"), "Swarm prompt carries soft-timeout/provisional protocol");
 
   // Switch back to Sole Agent and verify subagent tool_call is blocked
   await evaluate(`document.querySelector('.composer-chip-agent').click()`);
@@ -394,8 +395,8 @@ try {
   ok(subReq.systemText.includes("CURRENT MODE: SOLE AGENT — no delegation"), "Sole Agent prompt section sent to model");
   ok(subReq.systemText.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "Sole CURRENT DELEGATION mention in runtime note");
   ok(subReq.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "Sole runtime_state sent to model");
-  ok(!subReq.tools.includes("subagent") && !subReq.tools.includes("swarm"), "Sole request excludes subagent/swarm tools");
-  ok(!subReq.systemText.includes("## subagent") && !subReq.systemText.includes("## swarm"), "Sole tools_catalog excludes delegation tools");
+  ok(!subReq.tools.includes("subagent") && !subReq.tools.includes("swarm") && !subReq.tools.includes("swarm_control"), "Sole request excludes delegation and control tools");
+  ok(!subReq.systemText.includes("## subagent") && !subReq.systemText.includes("## swarm") && !subReq.systemText.includes("## swarm_control"), "Sole tools_catalog excludes delegation tools");
   ok(subState.groups === 0 && !subState.hasToolResult, "no delegation call or swarm group spawned in Sole Agent");
 
   // Outside click closes menu + F3 still toggles Plan/Build

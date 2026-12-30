@@ -307,6 +307,8 @@ export interface AppState {
   cancelSwarmAgent: (groupId: string, agentId: string) => Promise<void>;
   cancelAllSwarms: () => Promise<void>;
   steerSwarmAgent: (agentId: string, message: string) => Promise<boolean>;
+  extendSwarmAgent: (groupId: string, agentId?: string) => Promise<boolean>;
+  recallSwarmAgent: (groupId: string, agentId?: string) => Promise<boolean>;
   diffSwarmAgent: (groupId: string, agentId: string) => Promise<WorktreeDiffResult>;
   applySwarmAgent: (groupId: string, agentId: string, files?: string[]) => Promise<SwarmApplyResult>;
   discardSwarmAgent: (groupId: string, agentId: string) => Promise<boolean>;
@@ -1539,6 +1541,40 @@ export const useApp = create<AppState>((set, get) => ({
       return Boolean(ok);
     } catch (error) {
       get().pushToast(`Steer failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return false;
+    }
+  },
+
+  extendSwarmAgent: async (groupId, agentId) => {
+    try {
+      const result = await window.piDesktop.swarm.extend({ groupId, agentId, extensionMs: 300_000 });
+      if (!result.ok) {
+        get().pushToast(`Extend swarm failed: ${result.error || "unknown error"}`, "error");
+        return false;
+      }
+      if (result.group) get().applySwarmState([result.group]);
+      else await get().refreshSwarm();
+      get().pushToast(`Extended ${agentId ? `subagent ${agentId}` : "active subagents"} by 5 min`, "info");
+      return true;
+    } catch (error) {
+      get().pushToast(`Extend swarm failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return false;
+    }
+  },
+
+  recallSwarmAgent: async (groupId, agentId) => {
+    try {
+      const result = await window.piDesktop.swarm.recall({ groupId, agentId });
+      if (result.group) get().applySwarmState([result.group]);
+      else await get().refreshSwarm();
+      if (!result.ok && result.error) {
+        get().pushToast(`Recall failed: ${result.error}`, "error");
+        return false;
+      }
+      get().pushToast(`Recalled ${agentId ? `subagent ${agentId}` : "active subagents"} — partial result retained`, "info");
+      return true;
+    } catch (error) {
+      get().pushToast(`Recall failed: ${error instanceof Error ? error.message : String(error)}`, "error");
       return false;
     }
   },

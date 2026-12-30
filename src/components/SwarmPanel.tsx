@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   IconActivity,
   IconAlertTriangle,
+  IconArrowBackUp,
   IconArrowForwardUp,
+  IconClockPlus,
   IconBan,
   IconCheck,
   IconChevronDown,
@@ -37,6 +39,7 @@ const STATUS_LABEL: Record<string, string> = {
   completed: "Completed",
   failed: "Failed",
   cancelled: "Cancelled",
+  recalled: "Recalled",
   aborted: "Aborted",
   skipped: "Skipped",
 };
@@ -91,6 +94,7 @@ function StatusGlyph({ status, size = 15 }: { status: string; size?: number }) {
   if (status === "completed") return <IconCheck size={size} />;
   if (status === "failed") return <IconCircleX size={size} />;
   if (status === "aborted") return <IconAlertTriangle size={size} />;
+  if (status === "recalled") return <IconArrowBackUp size={size} />;
   if (status === "cancelled" || status === "skipped") return <IconBan size={size} />;
   return <IconCircleDot size={size} />;
 }
@@ -116,6 +120,8 @@ function SwarmAgentRow({
 }) {
   const cancelSwarmAgent = useApp((s) => s.cancelSwarmAgent);
   const steerSwarmAgent = useApp((s) => s.steerSwarmAgent);
+  const extendSwarmAgent = useApp((s) => s.extendSwarmAgent);
+  const recallSwarmAgent = useApp((s) => s.recallSwarmAgent);
   const diffSwarmAgent = useApp((s) => s.diffSwarmAgent);
   const applySwarmAgent = useApp((s) => s.applySwarmAgent);
   const discardSwarmAgent = useApp((s) => s.discardSwarmAgent);
@@ -132,15 +138,36 @@ function SwarmAgentRow({
   const [selectedFiles, setSelectedFiles] = useState<Record<string, boolean>>({});
   const [applying, setApplying] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [decisionBusy, setDecisionBusy] = useState<"extend" | "recall" | null>(null);
 
   const running = agent.status === "running";
   const active = isAgentActive(agent);
-  const output = (agent.output || agent.lastText || "").trim();
-  const previewSource = agent.error || (running ? agent.activity || output : output);
+  const output = (agent.provisionalText || agent.output || agent.lastText || "").trim();
+  const previewSource = agent.error || (agent.awaitingDecision ? output || "Soft deadline reached — awaiting decision" : running ? agent.activity || output : output);
   const preview = previewSource ? previewSource.replace(/\s+/g, " ").slice(0, 170) : "";
 
   const handleStop = () => {
     void cancelSwarmAgent(group.id, agent.id);
+  };
+
+  const handleExtend = async () => {
+    if (decisionBusy) return;
+    setDecisionBusy("extend");
+    try {
+      await extendSwarmAgent(group.id, agent.id);
+    } finally {
+      setDecisionBusy(null);
+    }
+  };
+
+  const handleRecall = async () => {
+    if (decisionBusy) return;
+    setDecisionBusy("recall");
+    try {
+      await recallSwarmAgent(group.id, agent.id);
+    } finally {
+      setDecisionBusy(null);
+    }
   };
 
   const loadReview = async () => {
@@ -246,7 +273,7 @@ function SwarmAgentRow({
         : "Shared isolation — changes apply directly to the workspace.";
 
   return (
-    <div className={`swarm-agent status-${agent.status} ${open ? "is-open" : ""}`}>
+    <div className={`swarm-agent status-${agent.status} ${agent.awaitingDecision ? "is-awaiting-decision" : ""} ${open ? "is-open" : ""}`}>
       <div className="swarm-agent-head">
         <button
           type="button"
@@ -274,6 +301,11 @@ function SwarmAgentRow({
           {agent.durationMs != null && <span>{formatDuration(agent.durationMs)}</span>}
           {agent.tokens.total > 0 && <span>{formatNumber(agent.tokens.total)} tok</span>}
           {agent.cost > 0 && <span>{formatCost(agent.cost)}</span>}
+          {agent.awaitingDecision && (
+            <span className="swarm-decision-chip" title="Soft deadline reached — the subagent is still running and waiting for your decision">
+              <IconAlertTriangle size={12} /> Needs decision
+            </span>
+          )}
           <span className={`swarm-status-text status-${agent.status}`}>{STATUS_LABEL[agent.status] || agent.status}</span>
           {running && (
             <button
@@ -299,6 +331,43 @@ function SwarmAgentRow({
             {agent.turns} turn{agent.turns === 1 ? "" : "s"} · {agent.toolCalls} tool call{agent.toolCalls === 1 ? "" : "s"}
             {agent.dependsOn.length > 0 ? ` · after ${agent.dependsOn.join(", ")}` : ""}
           </span>
+          {agent.awaitingDecision && (
+            <div className="swarm-decision-bar">
+              <div className="swarm-decision-head">
+                <IconAlertTriangle size={14} />
+                <span>Soft deadline reached — the subagent is still running and provisional results are saved.</span>
+              </div>
+              <div className="swarm-decision-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small swarm-decision-extend"
+                  onClick={() => void handleExtend()}
+                  disabled={decisionBusy !== null}
+                  title="Extend this subagent's soft deadline by 5 minutes and keep running"
+                >
+                  {decisionBusy === "extend" ? <Spinner size={13} /> : <IconClockPlus size={13} />} Extend +5 min
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-small swarm-decision-recall"
+                  onClick={() => void handleRecall()}
+                  disabled={decisionBusy !== null}
+                  title="Stop now and keep the best partial result (not a failure; worktree changes retained)"
+                >
+                  {decisionBusy === "recall" ? <Spinner size={13} /> : <IconArrowBackUp size={13} />} Recall partial
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small swarm-decision-steer"
+                  onClick={() => setSteerOpen(true)}
+                  disabled={decisionBusy !== null}
+                  title="Send guidance to this subagent"
+                >
+                  <IconArrowForwardUp size={13} /> Steer
+                </button>
+              </div>
+            </div>
+          )}
           {running && (
             <div className="swarm-steer-wrap">
               {steerOpen ? (
@@ -364,6 +433,23 @@ function SwarmAgentRow({
               <span className="swarm-detail-label">Task</span>
               <span className="swarm-detail-value">{agent.task}</span>
             </div>
+            {agent.timeoutMs != null && (
+              <div className="swarm-detail-row">
+                <span className="swarm-detail-label">Soft deadline</span>
+                <span className="swarm-detail-value">
+                  {formatDuration(agent.timeoutMs)}
+                  {agent.deadlineAt && running ? ` · until ${new Date(agent.deadlineAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : ""}
+                  {agent.extensionCount ? ` · extended ${agent.extensionCount}×` : ""}
+                  {agent.awaitingDecision ? " · awaiting decision" : ""}
+                </span>
+              </div>
+            )}
+            {agent.interimSummaries && agent.interimSummaries.length > 0 && (
+              <div className="swarm-detail-row">
+                <span className="swarm-detail-label">Preliminary updates</span>
+                <span className="swarm-detail-value">{agent.interimSummaries.length} captured</span>
+              </div>
+            )}
             {agent.dependsOn.length > 0 && (
               <div className="swarm-detail-row">
                 <span className="swarm-detail-label">Depends on</span>
@@ -651,11 +737,12 @@ function SwarmGroupCard({
   const cancelSwarmGroup = useApp((s) => s.cancelSwarmGroup);
   const total = group.agents.length;
   const done = group.agents.filter((agent) => agent.status === "completed").length;
+  const recalled = group.agents.filter((agent) => agent.status === "recalled").length;
   const running = group.agents.filter((agent) => agent.status === "running").length;
   const queued = group.agents.filter((agent) => agent.status === "queued").length;
   const failed = group.agents.filter((agent) => ["failed", "aborted", "skipped"].includes(agent.status)).length;
   const workspaceShort = basenameOf(group.cwd);
-  const progressPct = total > 0 ? Math.round(((done + failed + group.agents.filter((a) => ["cancelled"].includes(a.status)).length) / total) * 100) : 0;
+  const progressPct = total > 0 ? Math.round(((done + recalled + failed + group.agents.filter((a) => ["cancelled"].includes(a.status)).length) / total) * 100) : 0;
 
   return (
     <section className={`swarm-group status-${group.status}`}>
@@ -675,6 +762,7 @@ function SwarmGroupCard({
             <div className="swarm-group-sub">
               <span>
                 {done}/{total} done
+                {recalled > 0 ? ` · ${recalled} recalled` : ""}
                 {running > 0 ? ` · ${running} running` : ""}
                 {queued > 0 ? ` · ${queued} queued` : ""}
                 {failed > 0 ? ` · ${failed} failed` : ""}
@@ -696,6 +784,8 @@ function SwarmGroupCard({
           <div className="swarm-group-metrics">
             {group.tokens.total > 0 && <span>{formatNumber(group.tokens.total)} tok</span>}
             {group.cost > 0 && <span>{formatCost(group.cost)}</span>}
+            {group.awaitingDecision && <span className="swarm-decision-chip"><IconAlertTriangle size={12} /> Needs decision</span>}
+            {group.partial && !group.awaitingDecision && <span className="swarm-partial-chip">Partial</span>}
             <span className={`swarm-status-text status-${group.status}`}>{STATUS_LABEL[group.status] || group.status}</span>
           </div>
           {group.status === "running" && (

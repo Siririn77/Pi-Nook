@@ -166,6 +166,7 @@ export type SwarmAgentStatus =
   | "failed"
   | "aborted"
   | "cancelled"
+  | "recalled"
   | "skipped";
 export type SwarmGroupStatus = "running" | "completed" | "failed" | "cancelled" | "aborted";
 
@@ -175,6 +176,12 @@ export interface SwarmUsage {
   cacheRead: number;
   cacheWrite: number;
   total: number;
+}
+
+export interface SwarmInterimSummary {
+  at: number;
+  turns: number;
+  text: string;
 }
 
 export interface SwarmAgentState {
@@ -214,9 +221,17 @@ export interface SwarmAgentState {
   error?: string;
   stopReason?: string;
   errorMessage?: string;
+  recallReason?: string;
   sessionPath?: string;
   changedFiles: string[];
   activity?: string;
+  timeoutMs?: number;
+  deadlineAt?: number;
+  deadlineExceededAt?: number;
+  awaitingDecision?: boolean;
+  extensionCount?: number;
+  provisionalText?: string;
+  interimSummaries?: SwarmInterimSummary[];
 }
 
 export interface SwarmGroupState {
@@ -237,6 +252,8 @@ export interface SwarmGroupState {
   tokens: SwarmUsage;
   cost: number;
   error?: string;
+  awaitingDecision?: boolean;
+  partial?: boolean;
   agents: SwarmAgentState[];
 }
 
@@ -1068,7 +1085,9 @@ declare global {
       swarm: {
         list: () => Promise<SwarmGroupState[]>;
         cancel: (payload: { groupId?: string; agentId?: string }) => Promise<boolean>;
-        steer: (payload: { agentId: string; message: string }) => Promise<boolean>;
+        steer: (payload: { agentId: string; message: string; extensionMs?: number }) => Promise<boolean>;
+        extend: (payload: { groupId: string; agentId?: string; extensionMs?: number }) => Promise<{ ok: boolean; error?: string; group?: SwarmGroupState }>;
+        recall: (payload: { groupId: string; agentId?: string }) => Promise<{ ok: boolean; recalled: number; error?: string; group?: SwarmGroupState }>;
         agentDiff: (payload: { groupId: string; agentId: string }) => Promise<WorktreeDiffResult>;
         apply: (payload: { groupId: string; agentId: string; files?: string[] }) => Promise<SwarmApplyResult>;
         discard: (payload: { groupId: string; agentId: string }) => Promise<{ ok: boolean; error?: string }>;

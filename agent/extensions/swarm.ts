@@ -80,6 +80,14 @@ interface SwarmAgentSnapshot {
   changedFiles?: string[];
   sessionPath?: string;
   worktreePath?: string;
+  timeoutMs?: number;
+  deadlineAt?: number;
+  deadlineExceededAt?: number;
+  awaitingDecision?: boolean;
+  extensionCount?: number;
+  provisionalText?: string;
+  lastText?: string;
+  interimSummaries?: Array<{ at: number; turns: number; text: string }>;
 }
 
 interface SwarmGroupSnapshot {
@@ -89,12 +97,17 @@ interface SwarmGroupSnapshot {
   error?: string;
   tokens?: SwarmUsage;
   cost?: number;
+  awaitingDecision?: boolean;
+  partial?: boolean;
   agents: SwarmAgentSnapshot[];
 }
 
 interface SpawnResult {
   group: SwarmGroupSnapshot;
   text: string;
+  awaitingDecision?: boolean;
+  timeoutAgentId?: string;
+  timeoutMs?: number;
 }
 
 type ProgressCallback = (update: { content: Array<{ type: "text"; text: string }>; details: any }) => void;
@@ -137,7 +150,7 @@ function swarmModeSection(): string {
   return [
     "**CURRENT MODE: SWARM MODE — ON (subagents enabled) — delegation recommended, not mandatory**",
     "Delegation is RECOMMENDED, not mandatory: delegate when it clearly improves speed, context isolation or verification; otherwise do the work yourself. You remain the lead — own the plan, decomposition, integration and final verification.",
-    "Tools: `subagent` (one focused task) and `swarm` (DAG via dependsOn, concurrency up to 8, token/cost budgets).",
+    "Tools: `subagent` (one focused task), `swarm` (DAG via dependsOn, concurrency up to 8, token/cost budgets), and `swarm_control` (status/extend/steer/recall/cancel for a running group).",
     "",
     "Delegation check — do this before your first substantive tool call:",
     "- If the request has 2+ independent parts (two questions, separate files/areas, parallel implementation slices, a security review + a correctness review, or anything where fresh context helps), your FIRST substantive action is a `subagent` or `swarm` call — not solo reading, editing or bash first.",
@@ -157,14 +170,26 @@ function swarmModeSection(): string {
     "- Roles/isolation: researcher/reviewer readonly (no edit/write); tester bash without edit/write; coder edit/write/bash in an isolated worktree; shared only when explicitly safe. worktree changes are returned as changed files, not applied.",
     "- Keep the DAG small and purposeful (2–4 tasks typical, max 8); parallelize independent tasks; dependsOn only for real handoffs; pass compact outputs.",
     "- Ask for evidence: findings with file:line, changed files, tests run, remaining risks. Read diffs/outputs yourself before accepting; never trust a summary blindly.",
-    "- Nested spawning is disabled; budgets/timeouts apply. Summarize what each subagent found/changed and keep your own todo list for the overall plan.",
+    "",
+    "Timeouts, preliminary results and decisions:",
+    "- Default soft deadline is 900000 ms (15 min); max 3600000 ms (60 min). For broad codebase audits, multi-file research, or any task likely to take more than a few minutes, pass a generous timeoutMs (900000–1800000) and split huge work into narrower subagents; never use a 240000 ms timeout for a full-repository audit.",
+    "- A soft deadline does NOT kill the subagent. When it expires, the tool returns `awaiting_decision` together with provisional results and the agents keep running in the background; budgets still apply.",
+    "- Subagents write `Preliminary result:` updates after each major milestone; these are captured live and returned in `provisionalText` / `interimSummaries`.",
+    "- On `awaiting_decision` (or whenever you need the current state), call `swarm_control` with groupId and the agentId from the timeout result:",
+    "  - `status` — query provisional and final results at any time, without stopping work;",
+    "  - `extend` — grant more time (`extensionMs`, default the agent's timeoutMs) and wait for completion or the next timeout;",
+    "  - `steer` — send guidance / ask to wrap up (`message`, optional `extensionMs`) and wait; use it for course correction or partial wrap-up;",
+    "  - `recall` — stop now and collect the best partial result (not a failure; worktree changes are retained when present);",
+    "  - `cancel` — hard-cancel the group or agent (dependents are cancelled/skipped).",
+    "- Never treat `awaiting_decision` as a failure and never discard provisional output: inspect it first, then decide to extend, steer, recall or cancel.",
+    "- Nested spawning is disabled; budgets still cancel runs when exceeded. Summarize what each subagent found/changed and keep your own todo list for the overall plan.",
   ].join("\n");
 }
 
 function soleAgentSection(): string {
   return [
     "**CURRENT MODE: SOLE AGENT — no delegation**",
-    "Work as a single agent and complete the task yourself. The `subagent` and `swarm` tools are hidden and blocked while Sole Agent is selected.",
+    "Work as a single agent and complete the task yourself. The `subagent`, `swarm` and `swarm_control` tools are hidden and blocked while Sole Agent is selected.",
     "Delegation is never forced; if the work would clearly benefit from parallel research, isolated worktrees or independent review, tell the user they can switch to Swarm in the composer agent dropdown.",
   ].join("\n");
 }
@@ -180,12 +205,13 @@ function groupProgressText(group: SwarmGroupSnapshot): string {
   const running = agents.filter((agent) => agent.status === "running").length;
   const queued = agents.filter((agent) => agent.status === "queued").length;
   const lines = [
-    `Swarm ${group.status}: ${done}/${agents.length} done · ${running} running · ${queued} queued${failed ? ` · ${failed} failed` : ""}`,
+    `Swarm ${group.status}${group.awaitingDecision ? " · awaiting decision" : ""}${group.partial ? " · partial" : ""}: ${done}/${agents.length} done · ${running} running · ${queued} queued${failed ? ` · ${failed} failed` : ""}`,
   ];
   for (const agent of agents.slice(0, 8)) {
     const activity = agent.activity && agent.activity !== agent.status ? ` · ${agent.activity}` : "";
     const usage = agent.tokens?.total ? ` · ${agent.tokens.total} tok` : "";
-    lines.push(`  ${agent.id} [${agent.role}] ${agent.status}${activity}${usage}`);
+    const decision = agent.awaitingDecision ? " · NEEDS DECISION" : "";
+    lines.push(`  ${agent.id} [${agent.role}] ${agent.status}${decision}${activity}${usage}`);
   }
   if (agents.length > 8) lines.push(`  … +${agents.length - 8} more`);
   return lines.join("\n");
@@ -214,6 +240,14 @@ function compactAgents(group: SwarmGroupSnapshot): any[] {
     sessionPath: agent.sessionPath,
     worktreePath: agent.worktreePath,
     output: typeof agent.output === "string" ? agent.output.slice(0, 4000) : agent.output,
+    lastText: typeof agent.lastText === "string" ? agent.lastText.slice(-2000) : agent.lastText,
+    provisionalText: typeof agent.provisionalText === "string" ? agent.provisionalText.slice(0, 4000) : agent.provisionalText,
+    timeoutMs: agent.timeoutMs,
+    deadlineAt: agent.deadlineAt,
+    deadlineExceededAt: agent.deadlineExceededAt,
+    awaitingDecision: Boolean(agent.awaitingDecision),
+    extensionCount: agent.extensionCount ?? 0,
+    interimSummaries: Array.isArray(agent.interimSummaries) ? agent.interimSummaries.slice(-4) : undefined,
   }));
 }
 
@@ -226,17 +260,23 @@ function summarizeGroupForModel(group: SwarmGroupSnapshot, mode: "subagent" | "s
   const agents = Array.isArray(group.agents) ? group.agents : [];
   if (mode === "subagent" && agents.length === 1) {
     const agent = agents[0];
-    const output = (agent.output || agent.lastText || "").trim();
+    const output = (agent.provisionalText || agent.output || agent.lastText || "").trim();
+    if (agent.awaitingDecision) {
+      return truncateText(`Subagent ${agent.status} · awaiting decision (soft deadline reached; still running)\n\nProvisional result:\n${output || "(no output yet)"}`);
+    }
     if (agent.status === "completed") return truncateText(output || "(no output)");
+    if (agent.status === "recalled") return truncateText(`Subagent recalled (partial result retained):\n\n${output || "(no output)"}`);
     const reason = agent.error || agent.errorMessage || output || `status ${agent.status}`;
     return truncateText(`Subagent ${agent.status}: ${reason}`);
   }
   const lines: string[] = [];
   const done = agents.filter((agent) => agent.status === "completed").length;
-  const failed = agents.filter((agent) => agent.status !== "completed").length;
+  const recalled = agents.filter((agent) => agent.status === "recalled").length;
+  const failed = agents.filter((agent) => agent.status !== "completed" && agent.status !== "recalled").length;
   const usage = group.tokens;
   lines.push(
-    `Swarm ${group.status}: ${done}/${agents.length} completed` +
+    `Swarm ${group.status}${group.awaitingDecision ? " · awaiting decision" : ""}${group.partial || recalled ? " · partial" : ""}: ${done}/${agents.length} completed` +
+      (recalled ? `, ${recalled} recalled` : "") +
       (failed ? `, ${failed} not completed` : "") +
       (usage?.total ? ` · ${usage.total} tokens` : "") +
       (typeof group.cost === "number" && group.cost > 0 ? ` · $${group.cost.toFixed(4)}` : "") +
@@ -244,10 +284,10 @@ function summarizeGroupForModel(group: SwarmGroupSnapshot, mode: "subagent" | "s
   );
   let budget = MAX_OUTPUT_CHARS - lines[0].length;
   for (const agent of agents) {
-    const header = `\n\n### [${agent.id}] ${agent.role} · ${agent.status}${agent.changedFiles?.length ? ` · changed: ${agent.changedFiles.join(", ")}` : ""}`;
+    const header = `\n\n### [${agent.id}] ${agent.role} · ${agent.status}${agent.awaitingDecision ? " · awaiting decision" : ""}${agent.changedFiles?.length ? ` · changed: ${agent.changedFiles.join(", ")}` : ""}`;
     let body = "";
     if (agent.error) body += `Error: ${agent.error}\n`;
-    body += (agent.output || agent.lastText || "(no output)").trim();
+    body += (agent.provisionalText || agent.output || agent.lastText || "(no output)").trim();
     const block = `${header}\n\n${body}`;
     if (block.length > budget) {
       lines.push(`${block.slice(0, Math.max(0, budget))}\n\n[Swarm output truncated]`);
@@ -282,13 +322,14 @@ async function bridgeJson(path: string, init: RequestInit, signal?: AbortSignal)
   return data;
 }
 
-async function spawnSwarm(
+async function streamSwarmRequest(
+  path: string,
   payload: Record<string, unknown>,
   signal: AbortSignal | undefined,
   onUpdate: ProgressCallback | undefined,
-  mode: "subagent" | "swarm",
+  mode: "subagent" | "swarm" | "control",
 ): Promise<SpawnResult> {
-  const response = await fetch(`${BRIDGE_URL}/spawn`, {
+  const response = await fetch(`${BRIDGE_URL}${path}`, {
     method: "POST",
     signal,
     headers: {
@@ -311,9 +352,11 @@ async function spawnSwarm(
   const decoder = new TextDecoder();
   let buffer = "";
   let result: SpawnResult | null = null;
+  let timeoutResult: SpawnResult | null = null;
+  let detached = false;
   let lastUpdateAt = 0;
   const handleLine = (line: string) => {
-    if (!line.trim()) return;
+    if (!line.trim() || detached) return;
     const event = JSON.parse(line);
     if (event.type === "state" && event.group) {
       const now = Date.now();
@@ -325,31 +368,139 @@ async function spawnSwarm(
             mode,
             groupId: event.group.id,
             status: event.group.status,
+            awaitingDecision: Boolean(event.group.awaitingDecision),
             agents: compactAgents(event.group),
           },
         });
       }
+    } else if (event.type === "timeout" && event.group) {
+      timeoutResult = {
+        group: event.group,
+        text: String(event.text || ""),
+        awaitingDecision: true,
+        timeoutAgentId: typeof event.agentId === "string" ? event.agentId : undefined,
+        timeoutMs: typeof event.timeoutMs === "number" ? event.timeoutMs : undefined,
+      };
+      detached = true;
     } else if (event.type === "result" && event.group) {
       result = { group: event.group, text: String(event.text || "") };
     } else if (event.type === "error") {
       throw new Error(String(event.error || "Swarm failed"));
     }
   };
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let newline = buffer.indexOf("\n");
-    while (newline >= 0) {
-      handleLine(buffer.slice(0, newline));
-      buffer = buffer.slice(newline + 1);
-      newline = buffer.indexOf("\n");
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        handleLine(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        if (detached) break;
+        newline = buffer.indexOf("\n");
+      }
+      if (detached) break;
+    }
+  } finally {
+    if (detached) {
+      try {
+        await reader.cancel();
+      } catch {}
     }
   }
-  buffer += decoder.decode();
-  if (buffer.trim()) handleLine(buffer);
+  if (timeoutResult) return timeoutResult;
+  if (!detached) {
+    buffer += decoder.decode();
+    if (buffer.trim()) handleLine(buffer);
+  }
   if (!result) throw new Error("Swarm bridge stream ended without a result");
   return result;
+}
+
+async function spawnSwarm(
+  payload: Record<string, unknown>,
+  signal: AbortSignal | undefined,
+  onUpdate: ProgressCallback | undefined,
+  mode: "subagent" | "swarm",
+): Promise<SpawnResult> {
+  return await streamSwarmRequest("/spawn", payload, signal, onUpdate, mode);
+}
+
+function formatGroupStatusText(group: SwarmGroupSnapshot, action: string): string {
+  const summary = summarizeGroupForModel(group, "swarm");
+  if (action === "recall") {
+    return `Swarm ${group.id} recalled — partial results retained.\n\n${summary}`;
+  }
+  if (action === "cancel") {
+    return `Swarm ${group.id} cancelled.\n\n${summary}`;
+  }
+  if (group.awaitingDecision) {
+    return `${summary}\n\nDecision required (group ${group.id}): call \`swarm_control\` with action "status" | "extend" | "steer" | "recall" | "cancel" and groupId ${group.id} (plus agentId if needed). Provisional results are shown above.`;
+  }
+  return summary;
+}
+
+function controlDetails(group: SwarmGroupSnapshot, action: string, extra?: Record<string, unknown>) {
+  return {
+    mode: "control",
+    action,
+    groupId: group.id,
+    status: group.awaitingDecision ? "awaiting_decision" : group.status,
+    awaitingDecision: Boolean(group.awaitingDecision),
+    partial: Boolean(group.partial),
+    isError: false,
+    agents: compactAgents(group),
+    usage: group.tokens,
+    cost: group.cost,
+    ...(extra || {}),
+  };
+}
+
+function controlToolResult(group: SwarmGroupSnapshot, action: string, text: string, extra?: Record<string, unknown>) {
+  return {
+    content: [{ type: "text" as const, text }],
+    details: controlDetails(group, action, extra),
+  };
+}
+
+function spawnResultToControl(
+  result: SpawnResult,
+  action: string,
+  extra?: Record<string, unknown>,
+) {
+  const group = result.group;
+  if (result.awaitingDecision) {
+    const text = `${action === "extend" ? "Extended" : "Steered"} — the subagent reached its soft deadline again and is still running; awaiting your decision.\nGroup: ${group.id}${result.timeoutAgentId ? `\nAgent: ${result.timeoutAgentId}` : ""}\n\n${summarizeGroupForModel(group, "swarm")}\n\nProvisional results are above. Decide with swarm_control: status | extend | steer | recall | cancel.`;
+    return {
+      content: [{ type: "text" as const, text }],
+      details: {
+        ...controlDetails(group, action, { ...(extra || {}), timeoutAgentId: result.timeoutAgentId }),
+        status: "awaiting_decision",
+        awaitingDecision: true,
+      },
+    };
+  }
+  return controlToolResult(group, action, formatGroupStatusText(group, action), extra);
+}
+
+function awaitingDecisionDetails(group: SwarmGroupSnapshot, mode: string, timeoutAgentId?: string) {
+  return {
+    mode,
+    groupId: group.id,
+    status: "awaiting_decision",
+    awaitingDecision: true,
+    timeoutAgentId,
+    isError: false,
+    agents: compactAgents(group),
+    usage: group.tokens,
+    cost: group.cost,
+  };
+}
+
+function awaitingDecisionText(group: SwarmGroupSnapshot, mode: "subagent" | "swarm", timeoutAgentId?: string): string {
+  const label = mode === "subagent" ? "Subagent" : "Swarm";
+  return `${label} reached its soft deadline and is still running — awaiting your decision.\nGroup: ${group.id}${timeoutAgentId ? `\nAgent: ${timeoutAgentId}` : ""}\n\n${summarizeGroupForModel(group, mode)}\n\nProvisional results are above. Call \`swarm_control\` with groupId "${group.id}"${timeoutAgentId ? ` and agentId "${timeoutAgentId}"` : ""}: action "status" (query anytime), "extend" (more time), "steer" (guidance), "recall" (stop and keep partial), or "cancel".`;
 }
 
 function commonRequestFields(ctx: ExtensionContext): Record<string, unknown> {
@@ -446,7 +597,10 @@ export default function swarmExtension(pi: ExtensionAPI) {
   });
 
   pi.on("tool_call", (event: any) => {
-    if ((event.toolName === "subagent" || event.toolName === "swarm") && !swarmModeActive) {
+    if (
+      (event.toolName === "subagent" || event.toolName === "swarm" || event.toolName === "swarm_control") &&
+      !swarmModeActive
+    ) {
       return {
         block: true,
         reason:
@@ -457,7 +611,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", (event: any) => {
-    if (event.toolName !== "subagent" && event.toolName !== "swarm") return;
+    if (event.toolName !== "subagent" && event.toolName !== "swarm" && event.toolName !== "swarm_control") return;
     const details = event.details as any;
     if (details?.isError) return { isError: true };
   });
@@ -491,7 +645,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       }
       if (action === "help") {
         ctx.ui.notify(
-          "swarm · /swarm [status|on|off|roles|stop [groupId]|help]\nTools: subagent (single), swarm (DAG, dependsOn, concurrency ≤8, budgets). Bridge: " +
+          "swarm · /swarm [status|on|off|roles|stop [groupId]|help]\nTools: subagent (single), swarm (DAG, dependsOn, concurrency ≤8, budgets), swarm_control (status/extend/steer/recall/cancel). Soft timeout asks the orchestrator for a decision and keeps provisional results. Bridge: " +
             (BRIDGE_AVAILABLE ? "connected" : "unavailable (only inside Pi Nook)"),
           "info",
         );
@@ -542,7 +696,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
         const lines = groups.slice(0, 5).map((group) => {
           const agents = group.agents || [];
           const done = agents.filter((agent) => agent.status === "completed").length;
-          return `• ${group.id} ${group.status} · ${done}/${agents.length} done${group.title ? ` · ${group.title}` : ""}`;
+          const awaiting = group.awaitingDecision ? " · awaiting decision" : group.partial ? " · partial" : "";
+          return `• ${group.id} ${group.status}${awaiting} · ${done}/${agents.length} done${group.title ? ` · ${group.title}` : ""}`;
         });
         ctx.ui.notify(
           `swarm · mode ${swarmModeActive ? "on" : "off"} · ${active.length} running / ${groups.length} total\n${lines.join("\n")}`,
@@ -574,7 +729,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     ),
     cwd: Type.Optional(Type.String({ description: "Working directory relative to the workspace" })),
     tools: Type.Optional(Type.Array(Type.String(), { description: "Optional explicit tool allowlist" })),
-    timeoutMs: Type.Optional(Type.Number({ description: "Task timeout in milliseconds (default 300000)" })),
+    timeoutMs: Type.Optional(Type.Number({ description: "Soft task deadline in milliseconds (default 900000 = 15 min; max 3600000 = 60 min). On expiry the subagent keeps running and the tool returns awaiting_decision with provisional results for swarm_control." })),
     title: Type.Optional(Type.String({ description: "Short run title" })),
   });
 
@@ -588,7 +743,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     cwd: Type.Optional(Type.String({ description: "Working directory relative to the workspace" })),
     dependsOn: Type.Optional(Type.Array(Type.String(), { description: "Task ids that must complete before this task starts" })),
     tools: Type.Optional(Type.Array(Type.String(), { description: "Optional explicit tool allowlist" })),
-    timeoutMs: Type.Optional(Type.Number({ description: "Task timeout in milliseconds" })),
+    timeoutMs: Type.Optional(Type.Number({ description: "Soft task deadline in milliseconds (default 900000 = 15 min; max 3600000)" })),
   });
 
   const SwarmParams = Type.Object({
@@ -601,7 +756,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     maxDepth: Type.Optional(Type.Number({ description: "Max nesting depth (default 2; nested spawn disabled)" })),
     budgetTokens: Type.Optional(Type.Number({ description: "Optional total token budget; exceeds -> cancel/fail" })),
     budgetCostUsd: Type.Optional(Type.Number({ description: "Optional total cost budget in USD" })),
-    timeoutMs: Type.Optional(Type.Number({ description: "Default per-task timeout in milliseconds (default 300000)" })),
+    timeoutMs: Type.Optional(Type.Number({ description: "Default soft per-task deadline in milliseconds (default 900000 = 15 min; max 3600000). On expiry agents keep running and the tool returns awaiting_decision for swarm_control." })),
     model: Type.Optional(Type.String({ description: "Default model override for tasks (id or provider/id)" })),
     thinking: Type.Optional(Type.String({ description: "Default thinking level for tasks" })),
   });
@@ -615,6 +770,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish before independent parts can be defined.",
       "The subagent runs in its own Pi session with its own tools; coder/tester roles default to an isolated git worktree (changes are not applied to the workspace; only the changed-file list is returned).",
       "Use readonly roles (researcher/reviewer) for investigation and review; use coder for scoped implementation in a worktree.",
+      "Soft deadline: a timeout never kills the subagent. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and the subagent keeps running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
     ].join(" "),
     promptSnippet: "Delegate a focused task to an isolated subagent (first step for multi-part work)",
     promptGuidelines: [
@@ -623,6 +779,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Brief the subagent self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done.",
       "Use readonly roles (researcher/reviewer) when no files should change; coder/tester run in an isolated worktree by default (only changed files are returned, not applied).",
       "Ask for evidence (file:line, changed files, checks run) and verify important results yourself; a subagent summary is not proof.",
+      "Give large codebase tasks a generous timeoutMs (900000–1800000, default 900000); subagents write `Preliminary result:` updates after each milestone. Never treat awaiting_decision as failure — inspect provisional output and use swarm_control to status, extend, steer, recall (keep partial) or cancel.",
       "Nested spawning is disabled; subagents cannot spawn other subagents.",
     ],
     parameters: SubagentParams,
@@ -647,8 +804,14 @@ export default function swarmExtension(pi: ExtensionAPI) {
         };
         const result = await spawnSwarm(payload, signal, onUpdate, "subagent");
         const group = result.group;
+        if (result.awaitingDecision) {
+          return {
+            content: [{ type: "text" as const, text: awaitingDecisionText(group, "subagent", result.timeoutAgentId) }],
+            details: awaitingDecisionDetails(group, "subagent", result.timeoutAgentId),
+          };
+        }
         const agent = group.agents?.[0];
-        const isError = !agent || agent.status !== "completed";
+        const isError = !agent || (agent.status !== "completed" && agent.status !== "recalled");
         const text = summarizeGroupForModel(group, "subagent");
         return {
           content: [{ type: "text" as const, text }],
@@ -656,6 +819,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
             mode: "subagent",
             groupId: group.id,
             status: group.status,
+            awaitingDecision: false,
             isError,
             agents: compactAgents(group),
             usage: group.tokens,
@@ -684,6 +848,22 @@ export default function swarmExtension(pi: ExtensionAPI) {
     },
   });
 
+  const SwarmControlParams = Type.Object({
+    action: Type.Union(
+      [Type.Literal("status"), Type.Literal("extend"), Type.Literal("steer"), Type.Literal("recall"), Type.Literal("cancel")],
+      { description: "Control action: status (query provisional/final), extend (more time + wait), steer (guidance + wait), recall (stop now, keep partial), cancel (hard cancel)" },
+    ),
+    groupId: Type.Optional(Type.String({ description: "Swarm group id (from a timeout/control result; optional for status to list groups)" })),
+    agentId: Type.Optional(Type.String({ description: "Target subagent id (required for steer when multiple agents run; optional for extend/recall/cancel)" })),
+    message: Type.Optional(Type.String({ description: "Guidance message for action=steer" })),
+    extensionMs: Type.Optional(
+      Type.Number({ description: "Extra soft deadline in milliseconds for action=extend or steer (default: the agent's current timeoutMs; max 3600000)" }),
+    ),
+    wait: Type.Optional(
+      Type.Boolean({ description: "For extend/steer: wait for completion or the next timeout (default true)" }),
+    ),
+  });
+
   pi.registerTool({
     name: "swarm",
     label: "Swarm",
@@ -693,6 +873,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Tasks run in parallel when ready; dependency outputs are passed as context. Failures skip dependents; cancellation cascades.",
       "Roles: researcher/reviewer (read-only), tester (bash without edit/write, worktree), coder (edit/write/bash, worktree default). Isolation: worktree/readonly/shared.",
       "Tasks may be objects ({ id?, task, role?, dependsOn?, ... }) or plain strings shorthand (equivalent to { task }).",
+      "Soft deadline: a timeout never kills agents. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and agents keep running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
     ].join(" "),
     promptSnippet: "Run a DAG of isolated subagents in parallel (first step for multi-part work)",
     promptGuidelines: [
@@ -701,6 +882,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Brief every task self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done so parallel agents cannot make conflicting assumptions.",
       "Respect role policies: researcher/reviewer read-only; tester/coder isolated worktree by default (changes returned as changed files, not applied); shared writes to the workspace and must be explicit.",
       "Verify results yourself (diffs, tests, file:line evidence) — summaries are not proof. Nested spawning is disabled; budgets cancel the run when exceeded.",
+      "Use generous timeoutMs (900000–1800000 for broad codebase audits; default 900000); subagents write `Preliminary result:` updates after each milestone. On awaiting_decision, inspect provisional results and call swarm_control: status (query anytime), extend (more time, waits), steer (guidance, waits), recall (stop and keep partial), or cancel.",
     ],
     parameters: SwarmParams,
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
@@ -737,7 +919,15 @@ export default function swarmExtension(pi: ExtensionAPI) {
         }
         const result = await spawnSwarm(payload, signal, onUpdate, "swarm");
         const group = result.group;
-        const isError = group.status !== "completed" || (group.agents || []).some((agent) => agent.status !== "completed");
+        if (result.awaitingDecision) {
+          return {
+            content: [{ type: "text" as const, text: awaitingDecisionText(group, "swarm", result.timeoutAgentId) }],
+            details: awaitingDecisionDetails(group, "swarm", result.timeoutAgentId),
+          };
+        }
+        const isError =
+          group.status !== "completed" ||
+          (group.agents || []).some((agent) => agent.status !== "completed" && agent.status !== "recalled");
         const text = summarizeGroupForModel(group, "swarm");
         return {
           content: [{ type: "text" as const, text }],
@@ -745,6 +935,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
             mode: "swarm",
             groupId: group.id,
             status: group.status,
+            awaitingDecision: false,
             isError,
             agents: compactAgents(group),
             usage: group.tokens,
@@ -765,6 +956,189 @@ export default function swarmExtension(pi: ExtensionAPI) {
     renderResult(result: any, { expanded }: any, theme: any) {
       const text = result?.content?.[0]?.type === "text" ? result.content[0].text : "(no output)";
       const clipped = expanded ? text : text.split("\n").slice(0, 12).join("\n");
+      return new Text(result?.details?.isError ? theme.fg("error", clipped) : clipped, 0, 0);
+    },
+  });
+  pi.registerTool({
+    name: "swarm_control",
+    label: "Swarm Control",
+    description: [
+      "Inspect, extend, steer, recall or cancel a running Pi Nook swarm group and query provisional results at any time.",
+      "Soft deadlines never kill subagents: on expiry the subagent tool returns awaiting_decision with provisionalText/interimSummaries and agents keep running; decide with swarm_control.",
+      "Actions: status (query provisional/final results anytime, no side effects), extend (grant more time with extensionMs, default the agent's timeoutMs; waits for completion or the next timeout), steer (send message to a running agent; optional extensionMs; waits by default), recall (stop now and collect the best partial result — not a failure; worktree changes retained), cancel (hard-cancel group or agent).",
+      "Always pass groupId from the timeout/tool result; pass agentId for steer when multiple agents run (optional for extend/recall/cancel to target one agent).",
+    ].join(" "),
+    promptSnippet: "Inspect/extend/steer/recall/cancel a running swarm and query provisional results",
+    promptGuidelines: [
+      "Use swarm_control on awaiting_decision or whenever you need provisional results: status queries without stopping work; extend gives more time and waits; steer sends guidance (optional extensionMs) and waits; recall stops now and keeps the best partial result; cancel hard-cancels.",
+      "Never treat a soft timeout as failure: inspect provisionalText/interimSummaries, then extend for large work that is making progress, steer to refocus or ask for a wrap-up, recall to collect partial results safely, or cancel only when the work is wrong or obsolete.",
+      "Default soft deadline is 900000 ms (15 min); use generous extensionMs up to 3600000 ms for broad codebase tasks and split huge work into narrower subagents instead of setting tiny timeouts.",
+    ],
+    parameters: SwarmControlParams,
+    async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
+      const action = String(params?.action || "").trim().toLowerCase();
+      const groupId = typeof params?.groupId === "string" ? params.groupId.trim() : "";
+      const agentId = typeof params?.agentId === "string" && params.agentId.trim() ? params.agentId.trim() : undefined;
+      const extensionMs =
+        typeof params?.extensionMs === "number" && Number.isFinite(params.extensionMs) && params.extensionMs > 0
+          ? Math.floor(params.extensionMs)
+          : undefined;
+      const wait = params?.wait !== false;
+      try {
+        if (action === "status") {
+          const query = groupId ? `?groupId=${encodeURIComponent(groupId)}` : "";
+          const data = await bridgeJson(`/group${query}`, { method: "GET" }, signal);
+          if (groupId) {
+            const group = data?.group as SwarmGroupSnapshot | undefined;
+            if (!group) return failedResult(`Swarm group ${groupId} not found.`, "control");
+            return controlToolResult(group, "status", formatGroupStatusText(group, "status"));
+          }
+          const groups = (Array.isArray(data?.groups) ? data.groups : []) as SwarmGroupSnapshot[];
+          if (groups.length === 0) {
+            const text = "No swarm groups yet.";
+            return { content: [{ type: "text" as const, text }], details: { mode: "control", action: "status", status: "none", isError: false, groups: [], agents: [] } };
+          }
+          const lines = [`Swarm groups: ${groups.length}`];
+          for (const group of groups.slice(0, 10)) {
+            const agents = group.agents || [];
+            const awaiting = group.awaitingDecision ? " · awaiting decision" : group.partial ? " · partial" : "";
+            lines.push(`• ${group.id} ${group.status}${awaiting} · ${agents.length} agent${agents.length === 1 ? "" : "s"}${group.title ? ` · ${group.title}` : ""}`);
+          }
+          const first = groups[0];
+          return {
+            content: [{ type: "text" as const, text: lines.join("\n") }],
+            details: controlDetails(first, "status", {
+              groups: groups.slice(0, 10).map((group) => ({
+                id: group.id,
+                title: group.title,
+                status: group.status,
+                awaitingDecision: Boolean(group.awaitingDecision),
+                partial: Boolean(group.partial),
+                agents: (group.agents || []).length,
+              })),
+            }),
+          };
+        }
+
+        if (action === "extend") {
+          if (!groupId) return failedResult("swarm_control extend requires groupId.", "control");
+          if (!wait) {
+            const data = await bridgeJson(
+              "/extend",
+              { method: "POST", body: JSON.stringify({ groupId, agentId, extensionMs, wait: false }) },
+              signal,
+            );
+            if (!data?.ok || !data.group) return failedResult(`Extend failed: ${data?.error || "unknown error"}`, "control");
+            return controlToolResult(data.group, "extend", `Extended swarm ${groupId}.\n\n${summarizeGroupForModel(data.group, "swarm")}`);
+          }
+          const result = await streamSwarmRequest(
+            "/extend",
+            { groupId, agentId, extensionMs, wait: true },
+            signal,
+            onUpdate,
+            "control",
+          );
+          return spawnResultToControl(result, "extend");
+        }
+
+        if (action === "steer") {
+          const message = typeof params?.message === "string" ? params.message.trim() : "";
+          if (!message) return failedResult("swarm_control steer requires a non-empty message.", "control");
+          let targetGroupId = groupId;
+          let targetAgentId = agentId;
+          if (!targetAgentId && targetGroupId) {
+            const data = await bridgeJson(`/group?groupId=${encodeURIComponent(targetGroupId)}`, { method: "GET" }, signal);
+            const active = ((data?.group?.agents || []) as SwarmAgentSnapshot[]).filter((agent) => agent.status === "running");
+            if (active.length === 1) targetAgentId = active[0].id;
+            else if (active.length === 0) return failedResult(`No running subagent in group ${targetGroupId} to steer.`, "control");
+            else return failedResult(`Multiple running subagents in ${targetGroupId}; pass agentId (${active.map((a) => a.id).join(", ")}).`, "control");
+          }
+          if (!targetAgentId) return failedResult("swarm_control steer requires agentId (or a groupId with one running subagent).", "control");
+          if (!targetGroupId) {
+            const state = await bridgeJson("/state", { method: "GET" }, signal);
+            const found = (Array.isArray(state?.groups) ? state.groups : []).find((group: SwarmGroupSnapshot) =>
+              (group.agents || []).some((agent) => agent.id === targetAgentId),
+            ) as SwarmGroupSnapshot | undefined;
+            if (!found) return failedResult(`Subagent ${targetAgentId} not found in any swarm group.`, "control");
+            targetGroupId = found.id;
+          }
+          const data = await bridgeJson(
+            "/steer",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                agentId: targetAgentId,
+                message,
+                ...(extensionMs !== undefined ? { extensionMs } : {}),
+              }),
+            },
+            signal,
+          );
+          if (!data?.ok) return failedResult(`Steer failed for subagent ${targetAgentId}.`, "control");
+          if (!wait) {
+            const groupData = await bridgeJson(`/group?groupId=${encodeURIComponent(targetGroupId)}`, { method: "GET" }, signal);
+            const group = groupData?.group as SwarmGroupSnapshot | undefined;
+            if (!group) return failedResult(`Steered ${targetAgentId}, but group ${targetGroupId} could not be loaded.`, "control");
+            return controlToolResult(group, "steer", `Steered ${targetAgentId}.\n\n${summarizeGroupForModel(group, "swarm")}`, { agentId: targetAgentId });
+          }
+          const result = await streamSwarmRequest("/follow", { groupId: targetGroupId }, signal, onUpdate, "control");
+          return spawnResultToControl(result, "steer", { agentId: targetAgentId });
+        }
+
+        if (action === "recall") {
+          if (!groupId) return failedResult("swarm_control recall requires groupId.", "control");
+          const data = await bridgeJson(
+            "/recall",
+            { method: "POST", body: JSON.stringify({ groupId, ...(agentId ? { agentId } : {}) }) },
+            signal,
+          );
+          const group = data?.group as SwarmGroupSnapshot | undefined;
+          if (!group) return failedResult(`Recall failed: ${data?.error || "group not found"}`, "control");
+          return controlToolResult(group, "recall", formatGroupStatusText(group, "recall"), {
+            recalled: data?.recalled ?? 0,
+            isError: !data?.ok,
+          });
+        }
+
+        if (action === "cancel") {
+          if (!groupId) return failedResult("swarm_control cancel requires groupId.", "control");
+          const data = await bridgeJson(
+            "/cancel",
+            { method: "POST", body: JSON.stringify({ groupId, ...(agentId ? { agentId } : {}) }) },
+            signal,
+          );
+          let group: SwarmGroupSnapshot | undefined;
+          try {
+            const groupData = await bridgeJson(`/group?groupId=${encodeURIComponent(groupId)}`, { method: "GET" }, signal);
+            group = groupData?.group;
+          } catch {}
+          if (!group) {
+            const text = `Cancel requested (${data?.cancelled ? "cancelled" : "nothing active"}).`;
+            return { content: [{ type: "text" as const, text }], details: { mode: "control", action: "cancel", groupId, status: "cancelled", isError: false, cancelled: Boolean(data?.cancelled), agents: [] } };
+          }
+          return controlToolResult(
+            group,
+            "cancel",
+            `${formatGroupStatusText(group, "cancel")}\n\nCancelled: ${data?.cancelled ? "yes" : "no"}`,
+            { cancelled: Boolean(data?.cancelled) },
+          );
+        }
+
+        return failedResult(`Unknown swarm_control action "${action}". Use status|extend|steer|recall|cancel.`, "control");
+      } catch (error) {
+        if (signal?.aborted || isAbortError(error)) return cancelledResult("control");
+        const message = error instanceof Error ? error.message : String(error);
+        return failedResult(`Swarm control failed: ${message}`, "control");
+      }
+    },
+    renderCall(args: any, theme: any) {
+      const action = String(args?.action || "status");
+      const group = args?.groupId ? ` ${String(args.groupId).slice(0, 18)}` : "";
+      return new Text(`${theme.fg("toolTitle", theme.bold("swarm_control "))}${theme.fg("accent", action)}${theme.fg("dim", group)}`, 0, 0);
+    },
+    renderResult(result: any, { expanded }: any, theme: any) {
+      const text = result?.content?.[0]?.type === "text" ? result.content[0].text : "(no output)";
+      const clipped = expanded ? text : text.split("\n").slice(0, 10).join("\n");
       return new Text(result?.details?.isError ? theme.fg("error", clipped) : clipped, 0, 0);
     },
   });

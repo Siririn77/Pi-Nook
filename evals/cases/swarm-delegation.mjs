@@ -51,6 +51,40 @@ function childReply(res, payload, helpers, text, delay, usage) {
   else send();
 }
 
+function childStreamingReply(res, payload, helpers, prelim, holdMs) {
+  activeChildren += 1;
+  maxActiveChildren = Math.max(maxActiveChildren, activeChildren);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    activeChildren = Math.max(0, activeChildren - 1);
+  };
+  res.on("close", release);
+  helpers.startStream(res);
+  res.write(helpers.chunk(payload, { role: "assistant", content: "" }));
+  const t1 = setTimeout(() => {
+    if (!res.destroyed && !res.writableEnded) res.write(helpers.chunk(payload, { content: prelim }));
+  }, 150);
+  const t2 = setTimeout(() => {
+    if (res.destroyed || res.writableEnded) return;
+    res.write(helpers.chunk(payload, { content: " final" }));
+    res.write(helpers.chunk(payload, {}, "stop", { prompt_tokens: 80, completion_tokens: 20, total_tokens: 100 }));
+    setTimeout(() => {
+      if (!res.destroyed && !res.writableEnded) {
+        res.write("data: [DONE]\n\n");
+        res.end();
+      }
+      release();
+    }, 20);
+  }, holdMs);
+  const cleanup = () => {
+    clearTimeout(t1);
+    clearTimeout(t2);
+  };
+  res.on("close", cleanup);
+}
+
 function isChildRequest(record) {
   return /(?:^|["\\])Task:\s/.test(String(record.lastUserText || ""));
 }
@@ -208,6 +242,10 @@ try {
         childReply(res, payload, helpers, sawAlpha ? "BETA_OUT_SAW_A" : "BETA_OUT_NO_A", 80, { prompt_tokens: 110, completion_tokens: 35, total_tokens: 145 });
         return;
       }
+      if (/Task: CHILD_SOFT/.test(last)) {
+        childStreamingReply(res, payload, helpers, "Preliminary result: soft partial", 8000);
+        return;
+      }
       if (/Task: CHILD_SHOULD_NOT_RUN/.test(last)) {
         forbiddenChildSeen = true;
         childReply(res, payload, helpers, "FORBIDDEN_CHILD_RAN", 60, { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 });
@@ -247,6 +285,14 @@ try {
     if (/PLAN_DELEGATE/.test(last)) {
       if (!hasToolResult) helpers.sendToolCall(res, payload, "subagent", { task: "PLAN_DELEGATE_CHILD inspect", role: "researcher" });
       else helpers.sendText(res, payload, "PARENT_PLAN_DONE", { delayMs: 15, usage: { prompt_tokens: 180, completion_tokens: 18, total_tokens: 198 } });
+      return;
+    }
+    if (/SOFT_TIMEOUT/.test(last)) {
+      if (!hasToolResult) {
+        helpers.sendToolCall(res, payload, "subagent", { task: "CHILD_SOFT investigate slowly", role: "researcher", title: "Soft Decision", timeoutMs: 1200 });
+      } else {
+        helpers.sendText(res, payload, "PARENT_SAW_DECISION", { delayMs: 15, usage: { prompt_tokens: 170, completion_tokens: 16, total_tokens: 186 } });
+      }
       return;
     }
     if (/CHECK_ASK_SWARM|CHECK_BUILD_SWARM/.test(last)) {
@@ -307,11 +353,11 @@ try {
   const parentSub = parentRequestsFor("DELEGATE_SUBAGENT");
   const firstSubReq = parentSub[0];
   const childSub = childRequestsFor("CHILD_SUBAGENT").at(-1);
-  ok(Boolean(firstSubReq) && firstSubReq.tools.includes("subagent") && firstSubReq.tools.includes("swarm"), "Swarm parent request exposes subagent/swarm tools");
+  ok(Boolean(firstSubReq) && firstSubReq.tools.includes("subagent") && firstSubReq.tools.includes("swarm") && firstSubReq.tools.includes("swarm_control"), "Swarm parent request exposes subagent/swarm/swarm_control tools");
   ok(Boolean(firstSubReq) && firstSubReq.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="swarm"/>'), "Swarm parent gets runtime_state delegation=swarm");
   ok(Boolean(childSub), "embedded Pi spawned a real child process that called the mock provider");
   ok(Boolean(childSub) && childSub.tools.includes("read") && !childSub.tools.includes("edit") && !childSub.tools.includes("write"), "researcher child gets read-only tools");
-  ok(Boolean(childSub) && !childSub.tools.includes("subagent") && !childSub.tools.includes("swarm"), "nested delegation tools are absent in child");
+  ok(Boolean(childSub) && !childSub.tools.includes("subagent") && !childSub.tools.includes("swarm") && !childSub.tools.includes("swarm_control"), "nested delegation tools are absent in child");
   ok(Boolean(childSub) && childSub.systemText.includes("Role: researcher") && /READ-ONLY/.test(childSub.systemText), "child Pi receives researcher role prompt");
   ok(Boolean(childSub) && /CHILD_SUBAGENT investigate README/.test(childSub.lastUserText), "child prompt carries the delegated task");
 
@@ -410,8 +456,8 @@ try {
   const soleParent = parentRequestsFor("TRY_SOLE_SUBAGENT")[0];
   ok(Boolean(soleParent) && soleParent.systemText.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "Sole request prompt says no delegation");
   ok(Boolean(soleParent) && soleParent.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "Sole request runtime_state delegation=sole");
-  ok(Boolean(soleParent) && !soleParent.tools.includes("subagent") && !soleParent.tools.includes("swarm"), "Sole request hides subagent/swarm tools");
-  ok(Boolean(soleParent) && !soleParent.systemText.includes("## subagent") && !soleParent.systemText.includes("## swarm"), "Sole tools_catalog excludes delegation tools");
+  ok(Boolean(soleParent) && !soleParent.tools.includes("subagent") && !soleParent.tools.includes("swarm") && !soleParent.tools.includes("swarm_control"), "Sole request hides delegation and control tools");
+  ok(Boolean(soleParent) && !soleParent.systemText.includes("## subagent") && !soleParent.systemText.includes("## swarm") && !soleParent.systemText.includes("## swarm_control"), "Sole tools_catalog excludes delegation tools");
   ok(forbiddenChildSeen === false && childRequestsFor("CHILD_SHOULD_NOT_RUN").length === 0, "Sole Agent never spawns a child Pi process");
   ok((await swarmGroups()).length === groupsBeforeSole, "Sole Agent creates no swarm group");
 
@@ -429,9 +475,9 @@ try {
   const askReq = parentRequestsFor("CHECK_ASK_SWARM")[0];
   ok(Boolean(askReq) && askReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="swarm"/>'), "Ask+Swarm runtime_state combines both");
   ok(Boolean(askReq) && askReq.systemText.includes("CURRENT MODE: ASK MODE") && askReq.systemText.includes("CURRENT DELEGATION: SWARM MODE"), "Ask+Swarm prompt sections agree");
-  ok(Boolean(askReq) && askReq.tools.includes("subagent") && askReq.tools.includes("swarm"), "Ask+Swarm keeps delegation tools active");
+  ok(Boolean(askReq) && askReq.tools.includes("subagent") && askReq.tools.includes("swarm") && askReq.tools.includes("swarm_control"), "Ask+Swarm keeps delegation and control tools active");
   ok(Boolean(askReq) && !askReq.tools.includes("edit") && !askReq.tools.includes("write") && !askReq.tools.includes("plan"), "Ask+Swarm still hides edit/write/plan");
-  ok(Boolean(askReq) && askReq.systemText.includes("## subagent") && askReq.systemText.includes("## swarm") && !/## edit\b/.test(askReq.systemText), "Ask+Swarm tools_catalog matches active tools");
+  ok(Boolean(askReq) && askReq.systemText.includes("## subagent") && askReq.systemText.includes("## swarm") && askReq.systemText.includes("## swarm_control") && !/## edit\b/.test(askReq.systemText), "Ask+Swarm tools_catalog matches active tools");
 
   await selectMode("Plan");
   const planChildBefore = childRequestsFor("PLAN_DELEGATE_CHILD").length;
@@ -446,10 +492,10 @@ try {
   const planResult = await toolResultFor("subagent");
   ok(Boolean(planReq) && planReq.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="swarm"/>'), "Plan+Swarm runtime_state combines mode and delegation");
   ok(Boolean(planReq) && planReq.tools.includes("plan") && !planReq.tools.includes("edit") && !planReq.tools.includes("write"), "Plan+Swarm keeps plan tool and hides edit/write");
-  ok(Boolean(planReq) && planReq.tools.includes("subagent") && planReq.tools.includes("swarm"), "Plan+Swarm keeps delegation tools active");
+  ok(Boolean(planReq) && planReq.tools.includes("subagent") && planReq.tools.includes("swarm") && planReq.tools.includes("swarm_control"), "Plan+Swarm keeps delegation and control tools active");
   ok(childRequestsFor("PLAN_DELEGATE_CHILD").length > planChildBefore && Boolean(planChild), "Plan+Swarm really spawns a child Pi process");
   ok(Boolean(planResult) && planResult.isError === false && planResult.text.includes("PLAN_CHILD_RESULT"), "Plan+Swarm delegation returns child output");
-  ok(Boolean(planReq) && planReq.systemText.includes("## plan") && planReq.systemText.includes("## subagent") && !/## write\b/.test(planReq.systemText), "Plan+Swarm tools_catalog matches active tools");
+  ok(Boolean(planReq) && planReq.systemText.includes("## plan") && planReq.systemText.includes("## subagent") && planReq.systemText.includes("## swarm_control") && !/## write\b/.test(planReq.systemText), "Plan+Swarm tools_catalog matches active tools");
 
   // 5) Plan+Swarm → Build+Swarm preserves edit/write and delegation baseline.
   await selectMode("Build");
@@ -462,7 +508,52 @@ try {
   const buildReq = parentRequestsFor("CHECK_BUILD_SWARM")[0];
   ok(Boolean(buildReq) && buildReq.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="swarm"/>'), "Build+Swarm runtime_state after mode switches");
   ok(Boolean(buildReq) && buildReq.tools.includes("edit") && buildReq.tools.includes("write") && !buildReq.tools.includes("plan"), "Build+Swarm restores edit/write and hides plan");
-  ok(Boolean(buildReq) && buildReq.tools.includes("subagent") && buildReq.tools.includes("swarm"), "Build+Swarm keeps delegation tools after switching");
+  ok(Boolean(buildReq) && buildReq.tools.includes("subagent") && buildReq.tools.includes("swarm") && buildReq.tools.includes("swarm_control"), "Build+Swarm keeps delegation and control tools after switching");
+
+  // 6) Soft timeout: awaiting_decision + provisional output + Mission Control Recall partial.
+  await submit("SOFT_TIMEOUT");
+  await waitFor(() => parentRequestsFor("SOFT_TIMEOUT").length >= 2, 30000, 80);
+  await waitReady(app, 20000);
+  await sleep(250);
+  const softReq = parentRequestsFor("SOFT_TIMEOUT")[0];
+  const softResult = await toolResultFor("subagent");
+  ok(Boolean(softReq) && softReq.systemText.includes("Preliminary result:") && softReq.systemText.includes("swarm_control") && softReq.systemText.includes("awaiting_decision"), "soft-timeout prompt carries provisional and decision protocol");
+  ok(Boolean(softResult) && softResult.isError === false && softResult.text.includes("awaiting your decision") && softResult.text.includes("Preliminary result: soft partial"), "subagent returns awaiting_decision with provisional output");
+  ok(softResult?.details?.status === "awaiting_decision" && softResult?.details?.awaitingDecision === true, "tool result details mark awaiting_decision");
+
+  await openMissionControl();
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.swarm-agent.is-awaiting-decision'))`), 5000);
+  const decision = await app.evaluate(`(() => {
+    const row = document.querySelector('.swarm-agent.is-awaiting-decision');
+    if (!row) return null;
+    return {
+      chip: row.querySelector('.swarm-decision-chip')?.innerText.replace(/\\s+/g, ' ').trim() || '',
+      bar: Boolean(row.querySelector('.swarm-decision-bar')),
+      buttons: [...row.querySelectorAll('.swarm-decision-actions button')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()),
+      text: row.innerText.replace(/\\s+/g, ' ').slice(0, 900),
+    };
+  })()`);
+  ok(Boolean(decision) && decision.chip.includes("Needs decision") && decision.bar, "Mission Control shows Needs decision state");
+  ok(Boolean(decision) && decision.buttons.some((b) => b.includes("Extend")) && decision.buttons.some((b) => b.includes("Recall")) && decision.buttons.some((b) => b.includes("Steer")), "Mission Control exposes extend/recall/steer actions");
+  ok(Boolean(decision) && decision.text.includes("Preliminary result: soft partial"), "Mission Control shows provisional output");
+  await app.screenshot(artifactPath("swarm-delegation-awaiting-decision.png"));
+
+  await app.evaluate(`document.querySelector('.swarm-agent.is-awaiting-decision .swarm-decision-recall')?.click()`);
+  await waitFor(
+    () =>
+      app.evaluate(`(async () => {
+        const groups = await window.piDesktop.swarm.list();
+        const g = groups.find((x) => x.title === 'Soft Decision');
+        return Boolean(g && g.status === 'completed' && g.partial === true && g.agents?.[0]?.status === 'recalled');
+      })()`),
+    8000,
+  );
+  const softGroup = (await swarmGroups()).find((g) => g.title === "Soft Decision");
+  ok(Boolean(softGroup) && softGroup.status === "completed" && softGroup.partial === true && softGroup.agents[0].status === "recalled", "Recall finalizes soft-timeout group as completed/partial");
+  ok(Boolean(softGroup) && String(softGroup.agents[0].provisionalText || "").includes("Preliminary result: soft partial") && !softGroup.agents[0].error, "Recall keeps provisional result without marking an error");
+  await waitFor(() => app.evaluate(`(document.querySelector('.swarm-panel')?.innerText || '').includes('Recalled')`), 5000);
+  await app.screenshot(artifactPath("swarm-delegation-recalled.png"));
+  await closeModal();
 
   const errors = app.consoleEvents.filter((entry) => entry.type === "error" || entry.type === "exception" || entry.type === "log-error");
   ok(errors.length === 0, "no renderer errors during delegation flow: " + JSON.stringify(errors.slice(0, 3)));

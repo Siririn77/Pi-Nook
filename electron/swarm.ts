@@ -32,6 +32,7 @@ export type SwarmAgentStatus =
   | "failed"
   | "aborted"
   | "cancelled"
+  | "recalled"
   | "skipped";
 export type SwarmGroupStatus = "running" | "completed" | "failed" | "cancelled" | "aborted";
 
@@ -74,6 +75,12 @@ export interface SwarmRunRequest {
   thinking?: string;
 }
 
+export interface SwarmInterimSummary {
+  at: number;
+  turns: number;
+  text: string;
+}
+
 export interface SwarmAgentState {
   id: string;
   groupId: string;
@@ -111,9 +118,17 @@ export interface SwarmAgentState {
   error?: string;
   stopReason?: string;
   errorMessage?: string;
+  recallReason?: string;
   sessionPath?: string;
   changedFiles: string[];
   activity?: string;
+  timeoutMs?: number;
+  deadlineAt?: number;
+  deadlineExceededAt?: number;
+  awaitingDecision?: boolean;
+  extensionCount?: number;
+  provisionalText?: string;
+  interimSummaries?: SwarmInterimSummary[];
 }
 
 export interface SwarmGroupState {
@@ -134,6 +149,8 @@ export interface SwarmGroupState {
   tokens: SwarmUsage;
   cost: number;
   error?: string;
+  awaitingDecision?: boolean;
+  partial?: boolean;
   agents: SwarmAgentState[];
 }
 
@@ -155,8 +172,10 @@ interface InternalGroup extends SwarmGroupState {
   _finished?: boolean;
   _stateTimer?: ReturnType<typeof setTimeout>;
   _response?: ServerResponse;
+  _streamOwner?: boolean;
   _resolveRun?: (group: SwarmGroupState) => void;
   _activeCount: number;
+  _recalled?: boolean;
 }
 
 interface RunningHandle {
@@ -183,8 +202,8 @@ const MAX_TASKS = 64;
 const MAX_CONCURRENCY = 8;
 const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_MAX_DEPTH = 2;
-const DEFAULT_TASK_TIMEOUT_MS = 300_000;
-const MAX_TASK_TIMEOUT_MS = 1_800_000;
+const DEFAULT_TASK_TIMEOUT_MS = 900_000;
+const MAX_TASK_TIMEOUT_MS = 3_600_000;
 const MAX_OUTPUT_CHARS = 50_000;
 const SNAPSHOT_OUTPUT_CHARS = 12_000;
 const MAX_GROUPS = 30;
@@ -354,16 +373,21 @@ function parseModelSpec(spec: unknown): { provider?: string; model?: string } {
 function roleSystemPrompt(agent: InternalAgent): string {
   const policy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
   const readonly = policy.isolation === "readonly" || agent.isolation === "readonly";
+  const timeoutMs = Math.max(1000, Math.floor(num(agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)));
+  const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
   const lines = [
     "You are a Pi Nook swarm subagent working autonomously inside a delegated task.",
     "",
     `Role: ${agent.role} — ${policy.description}`,
     `Isolation: ${agent.isolation}`,
     `Working directory: ${agent.effectiveCwd || agent.cwd}`,
+    `Soft time budget: ~${minutes} min (the orchestrator can extend, steer, recall or cancel you at any time).`,
     "",
     "Rules:",
     "- Work autonomously on the task; do not ask the user questions. Make reasonable assumptions and state them.",
     "- Do not spawn or delegate to other subagents; nested spawning is disabled.",
+    "- Write a short `Preliminary result:` update after each major milestone (or before a long-running command/exploration), not only at the end. Keep each update to 2–10 lines: what you found/did, files touched, and the next step. These interim updates are captured live and shown to the orchestrator if time runs out.",
+    "- If you receive a steer message asking to wrap up, recall or stop, stop exploring immediately and return the best partial result: what is done, what is missing, changed files and verification status.",
     "- Keep the final answer concise but complete: findings, files changed, commands run, verification results, and any remaining risks.",
   ];
   if (readonly) {
@@ -536,9 +560,17 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean): SwarmAgen
     error: agent.error,
     stopReason: agent.stopReason,
     errorMessage: agent.errorMessage,
+    recallReason: agent.recallReason,
     sessionPath: agent.sessionPath,
     changedFiles: [...agent.changedFiles],
     activity: agent.activity,
+    timeoutMs: agent._timeoutMs ?? agent.timeoutMs,
+    deadlineAt: agent.deadlineAt,
+    deadlineExceededAt: agent.deadlineExceededAt,
+    awaitingDecision: Boolean(agent.awaitingDecision && !agent._finished),
+    extensionCount: agent.extensionCount ?? 0,
+    provisionalText: agent.provisionalText,
+    interimSummaries: Array.isArray(agent.interimSummaries) ? agent.interimSummaries.slice(-8).map((item) => ({ ...item })) : undefined,
   };
 }
 
@@ -561,8 +593,23 @@ function serializeGroup(group: InternalGroup, includeOutput: boolean): SwarmGrou
     tokens: cloneUsage(group.tokens),
     cost: group.cost,
     error: group.error,
+    awaitingDecision: group.agents.some((agent) => Boolean(agent.awaitingDecision && !agent._finished)),
+    partial: Boolean(group.partial || group.agents.some((agent) => agent.status === "recalled")),
     agents: group.agents.map((agent) => serializeAgent(agent, includeOutput)),
   };
+}
+
+function groupHasAwaitingDecision(group: InternalGroup): boolean {
+  return group.agents.some((agent) => Boolean(agent.awaitingDecision && !agent._finished && !agent._finishing));
+}
+
+function ndjsonHeaders(res: ServerResponse): void {
+  res.writeHead(200, {
+    "content-type": "application/x-ndjson; charset=utf-8",
+    "cache-control": "no-store",
+    "x-accel-buffering": "no",
+  });
+  res.flushHeaders?.();
 }
 
 function buildSummaryText(group: SwarmGroupState): string {
@@ -574,10 +621,10 @@ function buildSummaryText(group: SwarmGroupState): string {
   );
   for (const agent of group.agents) {
     lines.push("");
-    lines.push(`### [${agent.id}] ${agent.role} · ${agent.status}`);
+    lines.push(`### [${agent.id}] ${agent.role} · ${agent.status}${agent.awaitingDecision ? " · awaiting decision" : ""}`);
     if (agent.error) lines.push(`Error: ${agent.error}`);
     if (agent.changedFiles.length > 0) lines.push(`Changed files: ${agent.changedFiles.join(", ")}`);
-    const output = (agent.output || agent.lastText || "").trim();
+    const output = (agent.provisionalText || agent.output || agent.lastText || "").trim();
     lines.push(output || "(no output)");
   }
   return lines.join("\n");
@@ -759,6 +806,72 @@ export class SwarmRuntime {
     return any;
   }
 
+  extendDeadline(
+    groupId: string,
+    agentId?: string,
+    extensionMs?: number,
+  ): { ok: boolean; error?: string; group?: SwarmGroupState } {
+    this.loadHistory();
+    const group = this.groups.get(String(groupId || ""));
+    if (!group) return { ok: false, error: "Swarm group not found" };
+    if (group._finished) return { ok: false, error: "Swarm group already finished", group: serializeGroup(group, true) };
+    const targets = agentId
+      ? group.agents.filter((agent) => agent.id === agentId)
+      : group.agents.filter((agent) => agent.status === "running");
+    if (targets.length === 0) {
+      return { ok: false, error: agentId ? `Subagent ${agentId} not found in group` : "No running subagents to extend", group: serializeGroup(group, true) };
+    }
+    let extended = 0;
+    for (const agent of targets) {
+      if (agent._finished || agent._finishing || agent.status !== "running") continue;
+      if (this.extendAgentInternal(group, agent, extensionMs)) extended += 1;
+    }
+    if (extended === 0) return { ok: false, error: "No running subagents to extend", group: serializeGroup(group, true) };
+    group.updatedAt = Date.now();
+    this.emitState(group, true);
+    this.log(`group ${group.id}: extended ${extended} subagent(s)`);
+    return { ok: true, group: serializeGroup(group, true) };
+  }
+
+  recall(
+    groupId: string,
+    agentId?: string,
+  ): { ok: boolean; recalled: number; error?: string; group?: SwarmGroupState } {
+    this.loadHistory();
+    const group = this.groups.get(String(groupId || ""));
+    if (!group) return { ok: false, recalled: 0, error: "Swarm group not found" };
+    if (group._finished) return { ok: true, recalled: 0, group: serializeGroup(group, true) };
+    const targets = agentId
+      ? group.agents.filter((agent) => agent.id === agentId)
+      : group.agents.filter((agent) => agent.status === "running" || agent.status === "queued");
+    const activeTargets = targets.filter((agent) => !agent._finished && !agent._finishing && (agent.status === "running" || agent.status === "queued"));
+    if (activeTargets.length === 0) {
+      return { ok: false, recalled: 0, error: "No active subagents to recall", group: serializeGroup(group, true) };
+    }
+    group._recalled = true;
+    const reason = "Recalled by orchestrator — partial result retained";
+    let recalled = 0;
+    for (const agent of activeTargets) {
+      agent.awaitingDecision = false;
+      if (agent.status === "queued") {
+        agent.status = "recalled";
+        agent.activity = "recalled";
+        agent.endedAt = Date.now();
+        agent.durationMs = 0;
+        agent.stopReason = "recalled";
+        recalled += 1;
+        this.cascadeCancellation(group, agent.id, reason);
+      } else if (agent.status === "running") {
+        if (this.cancelAgentById(group, agent.id, "recalled", reason, true)) recalled += 1;
+      }
+    }
+    group.updatedAt = Date.now();
+    this.emitState(group, true);
+    this.pump(group);
+    this.log(`group ${group.id}: recalled ${recalled} subagent(s), partial results retained`);
+    return { ok: recalled > 0, recalled, group: serializeGroup(group, true) };
+  }
+
   async getAgentDiff(groupId: string, agentId: string): Promise<WorktreeDiffResult> {
     this.loadHistory();
     const group = this.groups.get(String(groupId || ""));
@@ -841,7 +954,7 @@ export class SwarmRuntime {
     return { ok: true };
   }
 
-  async steer(agentId: string, message: string): Promise<boolean> {
+  async steer(agentId: string, message: string, options?: { extensionMs?: number }): Promise<boolean> {
     const text = String(message ?? "").trim();
     if (!text) return false;
     const handle = this.running.get(agentId);
@@ -849,6 +962,19 @@ export class SwarmRuntime {
     try {
       await handle.child.command({ type: "steer", message: text }, 5000);
       handle.agent.activity = "steered";
+      if (handle.agent.awaitingDecision || options?.extensionMs !== undefined) {
+        const timeout = clamp(
+          Math.floor(num(options?.extensionMs ?? handle.agent._timeoutMs ?? handle.agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
+          1000,
+          MAX_TASK_TIMEOUT_MS,
+        );
+        handle.agent.awaitingDecision = false;
+        handle.agent.deadlineExceededAt = undefined;
+        handle.agent.extensionCount = (handle.agent.extensionCount ?? 0) + 1;
+        handle.agent._timeoutMs = timeout;
+        handle.agent.timeoutMs = timeout;
+        this.armTimeoutTimer(handle, timeout);
+      }
       this.scheduleEmit(handle.group);
       return true;
     } catch {
@@ -1043,6 +1169,10 @@ export class SwarmRuntime {
         lastText: "",
         output: "",
         changedFiles: [],
+        timeoutMs: task.timeoutMs,
+        extensionCount: 0,
+        provisionalText: "",
+        interimSummaries: [],
         _timeoutMs: task.timeoutMs,
       })),
       _activeCount: 0,
@@ -1065,6 +1195,7 @@ export class SwarmRuntime {
     }
     if (res) {
       group._response = res;
+      group._streamOwner = true;
       res.writeHead(200, {
         "content-type": "application/x-ndjson; charset=utf-8",
         "cache-control": "no-store",
@@ -1072,7 +1203,12 @@ export class SwarmRuntime {
       });
       res.flushHeaders?.();
       res.on("close", () => {
-        if (!res.writableEnded && !group._finished) {
+        const wasOwner = group._response === res && Boolean(group._streamOwner);
+        if (group._response === res) {
+          group._response = undefined;
+          group._streamOwner = false;
+        }
+        if (!res.writableEnded && !group._finished && wasOwner && !groupHasAwaitingDecision(group)) {
           this.cancelGroupInternal(group, "Client disconnected");
         }
       });
@@ -1289,17 +1425,13 @@ export class SwarmRuntime {
         return;
       }
       const taskTimeout = clamp(
-        Math.floor(num(agent._timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
+        Math.floor(num(agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
         1000,
         MAX_TASK_TIMEOUT_MS,
       );
-      handle.timeoutTimer = setTimeout(() => {
-        if (agent._finished || agent._finishing) return;
-        const seconds = taskTimeout >= 1000 ? `${taskTimeout / 1000 >= 10 ? Math.round(taskTimeout / 1000) : (taskTimeout / 1000).toFixed(1).replace(/\.0$/, "")}s` : `${taskTimeout}ms`;
-        this.cancelAgentById(group, agent.id, "aborted", `Timed out after ${seconds}`, false);
-      }, taskTimeout);
-
-      handle.timeoutTimer.unref?.();
+      agent._timeoutMs = taskTimeout;
+      agent.timeoutMs = taskTimeout;
+      this.armTimeoutTimer(handle, taskTimeout);
       const prompt = buildTaskPrompt(group, agent);
       const promptResult = await child.command<any>({ type: "prompt", message: prompt }, 60_000);
       if (promptResult?.disposition === "handled") {
@@ -1359,6 +1491,7 @@ export class SwarmRuntime {
           agent._partialText = `${agent._partialText || ""}${event.delta}`;
           if (agent._partialText.length > 6000) agent._partialText = agent._partialText.slice(-6000);
           agent.lastText = agent._partialText;
+          agent.provisionalText = agent._partialText.slice(-4000);
           this.scheduleEmit(group);
         } else if (event?.type === "thinking_delta") {
           agent.activity = "thinking";
@@ -1394,9 +1527,17 @@ export class SwarmRuntime {
           if (text) {
             agent.output = text.slice(0, MAX_OUTPUT_CHARS);
             agent.lastText = text.slice(-2000);
+            agent.provisionalText = text.slice(-4000);
+            const summaryText = text.trim().slice(0, 2000);
+            const summaries = Array.isArray(agent.interimSummaries) ? [...agent.interimSummaries] : [];
+            if (summaryText && summaries[summaries.length - 1]?.text !== summaryText) {
+              summaries.push({ at: Date.now(), turns: agent.turns, text: summaryText });
+              while (summaries.length > 8) summaries.shift();
+              agent.interimSummaries = summaries;
+            }
             agent._partialText = "";
           }
-          agent.activity = "thinking";
+          agent.activity = agent.awaitingDecision ? "awaiting decision" : "thinking";
           this.recomputeTotals(group);
           this.scheduleEmit(group);
           this.options.onRecord?.({
@@ -1518,6 +1659,92 @@ export class SwarmRuntime {
   // Completion and cancellation
   // -------------------------------------------------------------------------
 
+  private armTimeoutTimer(handle: RunningHandle, timeoutMs: number): void {
+    if (handle.timeoutTimer) {
+      clearTimeout(handle.timeoutTimer);
+      handle.timeoutTimer = undefined;
+    }
+    const bounded = clamp(Math.floor(num(timeoutMs)), 1000, MAX_TASK_TIMEOUT_MS);
+    handle.agent.timeoutMs = bounded;
+    handle.agent.deadlineAt = Date.now() + bounded;
+    handle.timeoutTimer = setTimeout(() => {
+      if (handle.agent._finished || handle.agent._finishing) return;
+      this.handleSoftTimeout(handle);
+    }, bounded);
+    handle.timeoutTimer.unref?.();
+  }
+
+  private extendAgentInternal(group: InternalGroup, agent: InternalAgent, extensionMs?: number): boolean {
+    if (agent._finished || agent._finishing || agent.status !== "running") return false;
+    const timeout = clamp(
+      Math.floor(num(extensionMs ?? agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
+      1000,
+      MAX_TASK_TIMEOUT_MS,
+    );
+    agent.awaitingDecision = false;
+    agent.deadlineExceededAt = undefined;
+    agent.extensionCount = (agent.extensionCount ?? 0) + 1;
+    agent._timeoutMs = timeout;
+    agent.timeoutMs = timeout;
+    agent.activity = "extended";
+    const handle = this.running.get(agent.id) || agent._handle;
+    if (handle) this.armTimeoutTimer(handle, timeout);
+    group.updatedAt = Date.now();
+    return true;
+  }
+
+  private handleSoftTimeout(handle: RunningHandle): void {
+    const { group, agent } = handle;
+    if (agent._finished || agent._finishing || agent.awaitingDecision) return;
+    handle.timeoutTimer = undefined;
+    agent.awaitingDecision = true;
+    agent.deadlineExceededAt = Date.now();
+    agent.activity = "awaiting decision";
+    agent.provisionalText = (agent._partialText || agent.lastText || agent.output || agent.provisionalText || "").slice(-4000) || undefined;
+    group.updatedAt = Date.now();
+    const snapshot = serializeGroup(group, true);
+    this.emitState(group, true);
+    this.writeStream(group, {
+      type: "timeout",
+      group: snapshot,
+      agentId: agent.id,
+      timeoutMs: agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS,
+      deadlineExceededAt: agent.deadlineExceededAt,
+      provisional: agent.provisionalText || "",
+    });
+    this.options.onRecord?.({
+      type: "swarm:record",
+      groupId: group.id,
+      agentId: agent.id,
+      recordType: "timeout",
+      timeoutMs: agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS,
+      timestamp: Date.now(),
+    });
+    this.log(`group ${group.id}: subagent ${agent.id} reached soft deadline; awaiting orchestrator decision`);
+  }
+
+  private attachFollowStream(group: InternalGroup, res: ServerResponse): void {
+    const snapshot = serializeGroup(group, true);
+    if (group._finished) {
+      ndjsonHeaders(res);
+      try {
+        res.write(`${JSON.stringify({ type: "result", group: snapshot, text: buildSummaryText(snapshot) })}\n`);
+      } catch {}
+      res.end();
+      return;
+    }
+    group._response = res;
+    group._streamOwner = false;
+    ndjsonHeaders(res);
+    res.on("close", () => {
+      if (group._response === res) {
+        group._response = undefined;
+        group._streamOwner = false;
+      }
+    });
+    this.writeStream(group, { type: "state", group: serializeGroup(group, false) });
+  }
+
   private cancelRunningHandle(handle: RunningHandle, reason: string): void {
     if (handle.aborting) return;
     handle.aborting = true;
@@ -1561,6 +1788,8 @@ export class SwarmRuntime {
       status = agent._cancel.status;
       error = agent._cancel.reason;
     }
+    agent.awaitingDecision = false;
+    if (agent.deadlineAt !== undefined) agent.deadlineAt = undefined;
     const finish = async () => {
       try {
         if (handle) {
@@ -1596,8 +1825,13 @@ export class SwarmRuntime {
         // best-effort cleanup
       } finally {
         agent.status = status;
-        agent.error = error;
-        if (error && !agent.errorMessage) agent.errorMessage = error;
+        if (status === "recalled") {
+          agent.stopReason = agent.stopReason || "recalled";
+          if (!agent.provisionalText) agent.provisionalText = (agent._partialText || agent.lastText || agent.output || "").slice(-4000);
+        }
+        agent.error = status === "recalled" ? undefined : error;
+        if (status === "recalled" && error) agent.recallReason = error;
+        if (error && status !== "recalled" && !agent.errorMessage) agent.errorMessage = error;
         agent.endedAt = Date.now();
         agent.durationMs = Math.max(0, agent.endedAt - (agent.startedAt || agent.createdAt));
         agent.activity = status;
@@ -1709,17 +1943,18 @@ export class SwarmRuntime {
     }
     const now = Date.now();
     const statuses = group.agents.map((agent) => agent.status);
+    const hardFailure = statuses.some((status) => status === "failed" || status === "aborted");
+    const skippedOnly = statuses.some((status) => status === "skipped");
+    group.partial = statuses.some((status) => status === "recalled");
     if (group._cancelled) {
       group.status = "cancelled";
       group.error = group.error || group._cancelReason || "Cancelled";
     } else if (group._budgetError) {
       group.status = "failed";
       group.error = group._budgetError;
-    } else if (statuses.some((status) => status === "failed" || status === "aborted" || status === "skipped")) {
+    } else if (hardFailure || (skippedOnly && !group._recalled)) {
       group.status = "failed";
       group.error = group.error || "One or more subagents failed";
-    } else if (statuses.every((status) => status === "completed")) {
-      group.status = "completed";
     } else {
       group.status = "completed";
     }
@@ -1885,6 +2120,64 @@ export class SwarmRuntime {
         sendJson(res, 200, { ok: true, groups, active: this.running.size });
         return;
       }
+      if (req.method === "GET" && url.pathname === "/group") {
+        const groupId = url.searchParams.get("groupId") || "";
+        if (!groupId) {
+          sendJson(res, 200, { ok: true, groups: this.listGroups() });
+          return;
+        }
+        this.loadHistory();
+        const group = this.groups.get(groupId);
+        if (!group) {
+          sendJson(res, 404, { ok: false, error: "Swarm group not found" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, group: serializeGroup(group, true) });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/extend") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const result = this.extendDeadline(
+          String(body?.groupId || ""),
+          typeof body?.agentId === "string" && body.agentId ? body.agentId : undefined,
+          body?.extensionMs !== undefined ? Number(body.extensionMs) : undefined,
+        );
+        if (!result.ok || !result.group) {
+          sendJson(res, 400, { ok: false, error: result.error || "Unable to extend swarm deadline", group: result.group });
+          return;
+        }
+        if (body?.wait === false) {
+          sendJson(res, 200, { ok: true, group: result.group });
+          return;
+        }
+        const group = this.groups.get(String(body?.groupId || ""));
+        if (!group) {
+          sendJson(res, 404, { ok: false, error: "Swarm group not found" });
+          return;
+        }
+        this.attachFollowStream(group, res);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/follow") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        this.loadHistory();
+        const group = this.groups.get(String(body?.groupId || ""));
+        if (!group) {
+          sendJson(res, 404, { ok: false, error: "Swarm group not found" });
+          return;
+        }
+        this.attachFollowStream(group, res);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/recall") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const result = this.recall(
+          String(body?.groupId || ""),
+          typeof body?.agentId === "string" && body.agentId ? body.agentId : undefined,
+        );
+        sendJson(res, result.ok ? 200 : 400, result);
+        return;
+      }
       if (req.method === "POST" && url.pathname === "/spawn") {
         let body: SwarmRunRequest;
         try {
@@ -1922,7 +2215,8 @@ export class SwarmRuntime {
       }
       if (req.method === "POST" && url.pathname === "/steer") {
         const body = await readJsonBody(req).catch(() => ({}));
-        const ok = await this.steer(String(body?.agentId || ""), String(body?.message || ""));
+        const options = body?.extensionMs !== undefined ? { extensionMs: Number(body.extensionMs) } : undefined;
+        const ok = await this.steer(String(body?.agentId || ""), String(body?.message || ""), options);
         sendJson(res, 200, { ok, steered: ok });
         return;
       }
