@@ -2590,15 +2590,6 @@ kbd,
 
 /* ---------- Sidebar polish: pins, shortcuts and active light ---------- */
 
-.sidebar-brand {
-  padding: 2px 4px 4px;
-}
-
-.sidebar-brand-name {
-  font-size: 1.04rem;
-  letter-spacing: -0.012em;
-}
-
 .btn-new-chat {
   height: 40px;
   padding: 0 11px 0 13px;
@@ -12964,16 +12955,6 @@ html[data-reduced-motion="true"] .office-scene * {
 .sidebar-top {
   padding: 12px 12px 8px;
   gap: 8px;
-}
-
-.sidebar-brand {
-  gap: 8px;
-  padding: 0 2px;
-}
-
-.sidebar-brand-name {
-  font-size: 0.86rem;
-  font-weight: 600;
 }
 
 .btn-new-chat {

@@ -350,18 +350,6 @@
   gap: 11px;
 }
 
-.sidebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 2px;
-}
-.sidebar-brand-name {
-  font-size: 0.95rem;
-  font-weight: 600;
-  letter-spacing: -0.005em;
-}
-
 .btn-new-chat {
   width: 100%;
   justify-content: flex-start;
@@ -3419,15 +3407,6 @@
 .sidebar-top {
   padding: 16px 14px 11px;
   gap: 11px;
-}
-.sidebar-brand {
-  padding: 2px 3px 3px;
-  gap: 11px;
-}
-.sidebar-brand-name {
-  font-size: 1.02rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
 }
 .btn-new-chat {
   height: 40px;
