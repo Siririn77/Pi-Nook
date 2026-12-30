@@ -2,20 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconArrowUp,
   IconBolt,
-  IconBrain,
   IconChevronDown,
-  IconCommand,
   IconCpu,
-  IconFile,
+  IconEye,
   IconFileText,
-  IconFolder,
-  IconGitBranch,
   IconHammer,
-  IconListCheck,
   IconMap,
   IconMessageCircleQuestion,
-  IconEye,
   IconPaperclip,
+  IconPhoto,
   IconPlayerStop,
   IconRotateClockwise,
   IconSitemap,
@@ -24,7 +19,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import type { AgentMode, PromptAttachment, PromptImageAttachment } from "../types";
-import { basenameOf, formatBytes } from "../lib/format";
+import { formatBytes } from "../lib/format";
 import {
   MAX_ATTACHMENTS,
   MAX_TEXT_TOTAL_CHARS,
@@ -32,12 +27,14 @@ import {
   extractMentionTokens,
   filterWorkspaceFiles,
   findMentionContext,
-  formatMentionText,
+  isImagePath,
   readBrowserFileAsAttachment,
+  stripResolvedMentions,
   type MentionContext,
 } from "../lib/attachments";
 import { ContextRing } from "./ContextRing";
 import { ChipSelect, type ChipSelectOption } from "./ChipSelect";
+import { ComposerContextMenu } from "./ComposerContextMenu";
 import { MoreMenu } from "./MoreMenu";
 import { NookCompanion } from "./NookCompanion";
 import { Spinner } from "./Spinner";
@@ -60,10 +57,26 @@ function clampTextBudget(files: PromptAttachment[]): PromptAttachment[] {
   });
 }
 
-function queuedLabel(item: { text: string; files?: PromptAttachment[] }): string {
+function mergeAttachments(prev: ComposerAttachment[], additions: ComposerAttachment[]): ComposerAttachment[] {
+  const combined = [...prev, ...additions].slice(0, MAX_ATTACHMENTS);
+  const filesOnly = combined.filter((item): item is PromptAttachment => item.kind !== "image");
+  const budgeted = clampTextBudget(filesOnly);
+  let fileIndex = 0;
+  return combined.map((item) => (item.kind === "image" ? item : budgeted[fileIndex++]));
+}
+
+function queuedLabel(item: {
+  text: string;
+  images?: { type: "image"; data: string; mimeType: string }[];
+  files?: PromptAttachment[];
+}): string {
   if (item.text) return item.text;
-  if (item.files && item.files.length > 0) return item.files.map((file) => file.name).join(", ");
-  return "Image attachment";
+  const parts: string[] = [];
+  if (item.images && item.images.length > 0) {
+    parts.push(item.images.length === 1 ? "Image attachment" : `${item.images.length} images`);
+  }
+  if (item.files && item.files.length > 0) parts.push(...item.files.map((file) => file.name));
+  return parts.join(", ") || "Attachment";
 }
 
 type AgentChoice = "sole" | "swarm";
@@ -118,16 +131,13 @@ export function Composer() {
   const planState = useApp((s) => s.planState);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const composerBusySending = useApp((s) => s.composerBusySending);
-  const todoItems = useApp((s) => s.todoItems);
   const model = useApp((s) => s.model);
   const thinkingLevel = useApp((s) => s.thinkingLevel);
   const cwd = useApp((s) => s.cwd);
-  const gitInfo = useApp((s) => s.gitInfo);
   const setModal = useApp((s) => s.setModal);
   const setAgentMode = useApp((s) => s.setAgentMode);
   const swarmModeActive = useApp((s) => s.swarmModeActive);
   const setSwarmMode = useApp((s) => s.setSwarmMode);
-  const chooseWorkspace = useApp((s) => s.chooseWorkspace);
   const compactSession = useApp((s) => s.compactSession);
 
   const [text, setText] = useState("");
@@ -238,17 +248,10 @@ export function Composer() {
 
   const activeMentionIndex = mentionMatches.length > 0 ? Math.min(mentionIndex, mentionMatches.length - 1) : 0;
 
-  const todoDone = todoItems.filter((item) => item.status === "done").length;
   const mode: AgentMode = planState.mode || (planState.active ? "plan" : "build");
-  const workspaceName = basenameOf(cwd);
-  const gitBranch = gitInfo?.isRepo ? (gitInfo.detached ? "HEAD" : gitInfo.branch) : "Git";
-  const gitDirty = Boolean(gitInfo?.isRepo && gitInfo.changedCount > 0);
-  const gitTitle = gitInfo?.isRepo
-    ? `Git · ${gitBranch}${gitDirty ? ` · ${gitInfo.changedCount} changed file${gitInfo.changedCount === 1 ? "" : "s"}` : " · working tree clean"}`
-    : "Open git repository";
 
-  const syncMention = (value: string, caret: number) => {
-    const next = findMentionContext(value, caret);
+  const syncMention = (value: string, caret: number, allowSpaces = false) => {
+    const next = findMentionContext(value, caret, { allowSpaces });
     setMention(next);
     if (!next) setMentionIndex(0);
   };
@@ -279,29 +282,53 @@ export function Composer() {
     for (const error of errors.slice(0, 3)) useApp.getState().pushToast(error, "error");
     if (errors.length > 3) useApp.getState().pushToast(`${errors.length - 3} more file(s) could not be attached`, "warning");
     if (next.length > 0) {
-      setAttachments((prev) => {
-        const combined = [...prev, ...next].slice(0, MAX_ATTACHMENTS);
-        const filesOnly = combined.filter((item): item is PromptAttachment => item.kind !== "image");
-        const budgeted = clampTextBudget(filesOnly);
-        let fileIndex = 0;
-        return combined.map((item) => (item.kind === "image" ? item : budgeted[fileIndex++]));
-      });
+      setAttachments((prev) => mergeAttachments(prev, next));
     }
   };
 
-  const chooseMention = (filePath: string) => {
+  const chooseMention = async (filePath: string) => {
     if (!mention) return;
-    const insert = `${formatMentionText(filePath)} `;
-    const next = `${text.slice(0, mention.start)}${insert}${text.slice(mention.end)}`;
-    setText(next);
+    if (attachments.length >= MAX_ATTACHMENTS) {
+      useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+      return;
+    }
+    const context = mention;
+    const nextText = `${text.slice(0, context.start)}${text.slice(context.end)}`
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/^[ \t]+/, "");
+    const caret = Math.min(context.start, nextText.length);
+    setText(nextText);
     setMention(null);
     setMentionIndex(0);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
       el.focus();
-      el.setSelectionRange(next.length, next.length);
+      el.setSelectionRange(caret, caret);
     });
+    if (!cwd) return;
+    try {
+      const result = await window.piDesktop.files.read({ cwd, path: filePath });
+      const resolved = attachmentFromWorkspaceRead(result);
+      let added: ComposerAttachment | null = null;
+      if (resolved.image) added = resolved.image;
+      else if (resolved.file) added = resolved.file;
+      if (!added) {
+        if (resolved.error) useApp.getState().pushToast(`Could not attach @${filePath}: ${resolved.error}`, "warning");
+        return;
+      }
+      const item = added;
+      setAttachments((prev) => {
+        if (prev.length >= MAX_ATTACHMENTS) return prev;
+        if (prev.some((existing) => existing.kind === item.kind && existing.name === item.name && existing.size === item.size)) {
+          return prev;
+        }
+        return mergeAttachments(prev, [item]);
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      useApp.getState().pushToast(`Could not attach @${filePath}: ${message}`, "warning");
+    }
   };
 
   const handleSend = async () => {
@@ -322,6 +349,7 @@ export function Composer() {
         total++;
       }
 
+      const resolvedTokens: string[] = [];
       const tokens = extractMentionTokens(trimmed);
       for (const token of tokens) {
         if (total >= MAX_ATTACHMENTS) {
@@ -331,15 +359,20 @@ export function Composer() {
         const already =
           files.some((file) => file.relativePath === token || file.path === token || file.name === token) ||
           attachments.some((att) => att.kind === "image" && att.name === token);
-        if (already) continue;
+        if (already) {
+          resolvedTokens.push(token);
+          continue;
+        }
         try {
           const result = await window.piDesktop.files.read({ cwd, path: token });
           const resolved = attachmentFromWorkspaceRead(result);
           if (resolved.image) {
             images.push({ type: "image", data: resolved.image.data, mimeType: resolved.image.mimeType });
+            resolvedTokens.push(token);
             total++;
           } else if (resolved.file) {
             files.push(resolved.file);
+            resolvedTokens.push(token);
             total++;
           } else if (resolved.error) {
             useApp.getState().pushToast(`@${token}: ${resolved.error}`, "warning");
@@ -350,8 +383,9 @@ export function Composer() {
         }
       }
 
+      const cleaned = resolvedTokens.length > 0 ? stripResolvedMentions(trimmed, resolvedTokens) : trimmed;
       const budgeted = clampTextBudget(files);
-      const ok = await sendPrompt(trimmed, images.length > 0 ? images : undefined, budgeted.length > 0 ? budgeted : undefined);
+      const ok = await sendPrompt(cleaned, images.length > 0 ? images : undefined, budgeted.length > 0 ? budgeted : undefined);
       if (ok) {
         setText("");
         setAttachments([]);
@@ -451,7 +485,10 @@ export function Composer() {
 
         {mention && (
           <div className="mention-popover" role="listbox" aria-label="Workspace files">
-            <div className="mention-popover-head">Workspace files</div>
+            <div className="mention-popover-head">
+              <span>Mention a file</span>
+              <span className="mention-popover-hint">Images attach instantly</span>
+            </div>
             {filesLoading && workspaceFiles.length === 0 ? (
               <div className="mention-empty">Loading files…</div>
             ) : mentionMatches.length === 0 ? (
@@ -461,27 +498,30 @@ export function Composer() {
                 const slash = file.lastIndexOf("/");
                 const base = slash >= 0 ? file.slice(slash + 1) : file;
                 const dir = slash >= 0 ? file.slice(0, slash + 1) : "";
+                const isImage = isImagePath(file);
                 return (
                   <button
                     key={file}
                     type="button"
                     role="option"
                     aria-selected={idx === activeMentionIndex}
-                    className={`mention-item ${idx === activeMentionIndex ? "is-active" : ""}`}
+                    className={`mention-item ${isImage ? "is-image" : ""} ${idx === activeMentionIndex ? "is-active" : ""}`}
                     onMouseDown={(e) => e.preventDefault()}
                     onMouseEnter={() => setMentionIndex(idx)}
-                    onClick={() => chooseMention(file)}
+                    onClick={() => void chooseMention(file)}
                     title={file}
                   >
-                    <IconFile size={14} />
+                    {isImage ? <IconPhoto size={14} /> : <IconFileText size={14} />}
                     <span className="mention-item-path">
                       {dir && <span className="mention-item-dir">{dir}</span>}
                       <span className="mention-item-name">{base}</span>
                     </span>
+                    <span className="mention-item-kind">{isImage ? "image" : "file"}</span>
                   </button>
                 );
               })
             )}
+            <div className="mention-popover-foot">Enter attach · Esc close</div>
           </div>
         )}
 
@@ -495,7 +535,7 @@ export function Composer() {
                     type="button"
                     className="attachment-remove"
                     onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
-                    aria-label="Remove attachment"
+                    aria-label={`Remove ${att.name}`}
                     disabled={disabled}
                   >
                     <IconX size={11} />
@@ -514,7 +554,7 @@ export function Composer() {
                     type="button"
                     className="attachment-remove"
                     onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
-                    aria-label="Remove attachment"
+                    aria-label={`Remove ${att.name}`}
                     disabled={disabled}
                   >
                     <IconX size={11} />
@@ -541,12 +581,12 @@ export function Composer() {
                   ? queueMode === "steer"
                     ? "Steer the current run…"
                     : "Queue a follow-up…"
-                  : "Ask anything… (@ files, / commands)"
+                  : "Ask anything…"
           }
           onChange={(e) => {
             const value = e.target.value;
             setText(value);
-            syncMention(value, e.target.selectionStart ?? value.length);
+            syncMention(value, e.target.selectionStart ?? value.length, mention !== null);
           }}
           onFocus={() => setFocused(true)}
           onBlur={() => {
@@ -555,12 +595,14 @@ export function Composer() {
           }}
           onClick={(e) => {
             const el = e.currentTarget;
-            syncMention(el.value, el.selectionStart ?? el.value.length);
+            syncMention(el.value, el.selectionStart ?? el.value.length, mention !== null);
           }}
           onSelect={(e) => {
             const el = e.currentTarget;
             if (document.activeElement !== el) return;
-            if (el.selectionStart === el.selectionEnd) syncMention(el.value, el.selectionStart ?? 0);
+            if (el.selectionStart === el.selectionEnd) {
+              syncMention(el.value, el.selectionStart ?? 0, mention !== null);
+            }
           }}
           onPaste={(e) => {
             const files = e.clipboardData?.files;
@@ -585,7 +627,7 @@ export function Composer() {
               }
               if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (mentionMatches.length > 0) chooseMention(mentionMatches[activeMentionIndex]);
+                if (mentionMatches.length > 0) void chooseMention(mentionMatches[activeMentionIndex]);
                 else setMention(null);
                 return;
               }
@@ -602,163 +644,8 @@ export function Composer() {
           }}
         />
 
-        <div className="composer-chips">
-          <div className="composer-chip-group">
-            <button
-              type="button"
-              className="composer-chip composer-chip-workspace is-ghost"
-              onClick={() => void chooseWorkspace()}
-              title={`Change workspace · ${cwd}`}
-              disabled={disabled}
-            >
-              <IconFolder size={14} />
-              <span className="composer-chip-label">{workspaceName}</span>
-            </button>
-            <button
-              type="button"
-              className={`composer-chip composer-chip-git is-ghost ${gitDirty ? "is-dirty" : ""}`}
-              onClick={() => setModal({ kind: "git" })}
-              title={gitTitle}
-              disabled={disabled}
-            >
-              <IconGitBranch size={14} />
-              <span className="composer-chip-label">{gitBranch}</span>
-              {gitDirty && <span className="composer-chip-count">{gitInfo?.changedCount}</span>}
-            </button>
-            <button
-              type="button"
-              className="composer-chip composer-chip-context is-ghost"
-              onClick={() => setModal({ kind: "context" })}
-              title="Context usage · open context (Ctrl+4)"
-              aria-label="Context usage"
-              disabled={disabled}
-            >
-              <ContextRing compact />
-            </button>
-            <button
-              type="button"
-              className="composer-chip composer-chip-todo is-ghost"
-              onClick={() => setModal({ kind: "todo" })}
-              title="Open todo list (F2 / Ctrl+2)"
-              disabled={disabled}
-            >
-              <IconListCheck size={14} />
-              <span className="composer-chip-label">
-                {todoItems.length > 0 ? `Todo ${todoDone}/${todoItems.length}` : "Todo"}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="composer-chip composer-chip-memory is-ghost"
-              onClick={() => setModal({ kind: "memory" })}
-              title="Open memory (Ctrl+3)"
-              disabled={disabled}
-            >
-              <IconBrain size={14} />
-              <span className="composer-chip-label">Memory</span>
-            </button>
-          </div>
-
-          <span className="composer-chip-divider" aria-hidden="true" />
-
-          <div className="composer-chip-group">
-            <ChipSelect<AgentMode>
-              value={mode}
-              options={MODE_OPTIONS}
-              onSelect={(next) => void setAgentMode(next)}
-              icon={MODE_ICONS[mode]}
-              label={MODE_META[mode].label}
-              title={`Mode · ${MODE_META[mode].label}: ${MODE_META[mode].hint}`}
-              ariaLabel={`Mode: ${MODE_META[mode].label}`}
-              buttonClassName={`composer-chip composer-chip-mode is-ghost ${mode === "plan" ? "is-active" : ""}`}
-              menuLabel="Mode"
-              disabled={disabled}
-            />
-            <button
-              type="button"
-              className="composer-chip composer-chip-view-plan"
-              onClick={() => setModal({ kind: "plan" })}
-              title="View plan (F4 / Ctrl+1)"
-              disabled={disabled}
-            >
-              <IconEye size={14} />
-              <span className="composer-chip-label">View plan</span>
-            </button>
-            <ChipSelect<AgentChoice>
-              value={swarmModeActive ? "swarm" : "sole"}
-              options={AGENT_OPTIONS}
-              onSelect={(next) => void setSwarmMode(next === "swarm")}
-              icon={swarmModeActive ? <IconSitemap size={14} /> : <IconUser size={14} />}
-              label={swarmModeActive ? "Swarm" : "Sole Agent"}
-              title={
-                swarmModeActive
-                  ? "Agent · Swarm: the agent delegates independent work to isolated subagents. Click to switch."
-                  : "Agent · Sole Agent: one agent handles everything without delegation. Click to switch."
-              }
-              ariaLabel={`Agent: ${swarmModeActive ? "Swarm" : "Sole Agent"}`}
-              buttonClassName={`composer-chip composer-chip-agent is-ghost ${swarmModeActive ? "is-active" : ""}`}
-              menuLabel="Agent"
-              disabled={disabled}
-            />
-          </div>
-
-          <span className="composer-chip-divider" aria-hidden="true" />
-
-          <div className="composer-chip-group">
-            <button
-              type="button"
-              className="composer-chip composer-chip-model is-ghost"
-              onClick={() => setModal({ kind: "model" })}
-              title={model ? `Switch model · ${model.provider}/${model.id}` : "Switch model"}
-              disabled={disabled}
-            >
-              <IconCpu size={14} />
-              <span className="composer-chip-value">{model?.id || "No model"}</span>
-              <IconChevronDown size={12} />
-            </button>
-            <button
-              type="button"
-              className="composer-chip composer-chip-thinking is-ghost"
-              onClick={() => setModal({ kind: "thinking" })}
-              title="Reasoning level"
-              disabled={disabled}
-            >
-              <IconBolt size={14} />
-              <span className="composer-chip-value">{thinkingLevel}</span>
-              <IconChevronDown size={12} />
-            </button>
-          </div>
-
-          <span className="composer-chip-divider" aria-hidden="true" />
-
-          <div className="composer-chip-group">
-            <button
-              type="button"
-              className={`composer-chip composer-chip-compact ${compacting ? "is-compacting" : ""}`}
-              onClick={() => void compactSession()}
-              title={
-                compacting
-                  ? "Compacting context — new messages go to the queue"
-                  : "Compact context — summarize older messages to free context"
-              }
-              disabled={disabled || compacting}
-              aria-busy={compacting}
-            >
-              <IconRotateClockwise size={14} className={compacting ? "spin" : undefined} />
-              <span className="composer-chip-label">{compacting ? "Compacting…" : "Compact context"}</span>
-            </button>
-            <MoreMenu
-              placement="up"
-              buttonClassName="composer-chip composer-chip-icon is-ghost"
-              buttonTitle={compacting ? "Compacting context…" : "More actions"}
-              ariaLabel="More actions"
-              disabled={disabled}
-            />
-          </div>
-        </div>
-
-        <div className="composer-toolbar">
-          <div className="composer-tools-left">
+        <div className="composer-chips composer-toolbar-row">
+          <div className="composer-chip-group composer-tools-left">
             <input
               ref={fileInputRef}
               type="file"
@@ -771,40 +658,122 @@ export function Composer() {
             />
             <button
               type="button"
-              className="composer-icon-btn"
+              className="composer-icon-btn composer-attach-btn"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach files (images, text, any file — max 8)"
+              title="Attach files — paperclip, @, drag & drop or paste (max 8)"
+              aria-label="Attach files"
               disabled={disabled}
             >
               <IconPaperclip size={17} />
             </button>
-            <button
-              type="button"
-              className="composer-icon-btn"
-              onClick={() => {
-                if (!text.startsWith("/")) setText(`/${text}`);
-                setMention(null);
-                textareaRef.current?.focus();
-              }}
-              title="Slash commands"
+            <ComposerContextMenu disabled={disabled} />
+            <ChipSelect<AgentMode>
+              value={mode}
+              options={MODE_OPTIONS}
+              onSelect={(next) => void setAgentMode(next)}
+              icon={MODE_ICONS[mode]}
+              label={MODE_META[mode].label}
+              title={`Mode · ${MODE_META[mode].label}: ${MODE_META[mode].hint}`}
+              ariaLabel={`Mode: ${MODE_META[mode].label}`}
+              buttonClassName={`composer-chip composer-chip-mode ${mode === "plan" ? "is-active" : ""}`}
+              menuLabel="Mode"
               disabled={disabled}
-            >
-              <IconCommand size={17} />
-            </button>
+            />
             {mode !== "build" && (
               <span
                 className={`composer-plan-badge ${mode === "ask" ? "is-ask" : ""}`}
                 title={
                   mode === "ask"
-                    ? "Ask mode is active — answer and inspect, edit/write are off the table"
-                    : "Plan mode is active — plan first, edit/write are off the table"
+                    ? "Ask mode is active — answer and inspect; edit/write are off the table"
+                    : "Plan mode is active — plan first; edit/write are off the table"
                 }
               >
-                {mode === "ask" ? "Ask mode · edits off" : "Plan mode · edits off"}
+                Edits off
               </span>
             )}
+            <ChipSelect<AgentChoice>
+              value={swarmModeActive ? "swarm" : "sole"}
+              options={AGENT_OPTIONS}
+              onSelect={(next) => void setSwarmMode(next === "swarm")}
+              icon={swarmModeActive ? <IconSitemap size={14} /> : <IconUser size={14} />}
+              label={swarmModeActive ? "Swarm" : "Sole Agent"}
+              title={
+                swarmModeActive
+                  ? "Agent · Swarm: the agent delegates independent work to isolated subagents. Click to switch."
+                  : "Agent · Sole Agent: one agent handles everything without delegation. Click to switch."
+              }
+              ariaLabel={`Agent: ${swarmModeActive ? "Swarm" : "Sole Agent"}`}
+              buttonClassName={`composer-chip composer-chip-agent ${swarmModeActive ? "is-active" : ""}`}
+              menuLabel="Agent"
+              disabled={disabled}
+            />
+            <button
+              type="button"
+              className="composer-chip composer-chip-view-plan composer-chip-icon-only"
+              onClick={() => setModal({ kind: "plan" })}
+              title="View plan (F4 / Ctrl+1)"
+              aria-label="View plan"
+              disabled={disabled}
+            >
+              <IconEye size={15} />
+            </button>
           </div>
-          <div className="composer-tools-right">
+
+          <div className="composer-chip-group composer-tools-right">
+            <button
+              type="button"
+              className="composer-chip composer-chip-context"
+              onClick={() => setModal({ kind: "context" })}
+              title="Context usage · open context (Ctrl+4)"
+              aria-label="Context usage"
+              disabled={disabled}
+            >
+              <ContextRing compact />
+            </button>
+            <button
+              type="button"
+              className="composer-chip composer-chip-model"
+              onClick={() => setModal({ kind: "model" })}
+              title={model ? `Switch model · ${model.provider}/${model.id}` : "Switch model"}
+              disabled={disabled}
+            >
+              <IconCpu size={14} />
+              <span className="composer-chip-value">{model?.id || "No model"}</span>
+              <IconChevronDown size={12} />
+            </button>
+            <button
+              type="button"
+              className="composer-chip composer-chip-thinking"
+              onClick={() => setModal({ kind: "thinking" })}
+              title="Reasoning level"
+              aria-label={`Reasoning level: ${thinkingLevel}`}
+              disabled={disabled}
+            >
+              <IconBolt size={14} />
+              <span className="composer-chip-value">{thinkingLevel}</span>
+            </button>
+            <button
+              type="button"
+              className={`composer-chip composer-chip-compact composer-chip-icon-only ${compacting ? "is-compacting" : ""}`}
+              onClick={() => void compactSession()}
+              title={
+                compacting
+                  ? "Compacting context — new messages go to the queue"
+                  : "Compact context — summarize older messages to free context"
+              }
+              aria-label={compacting ? "Compacting context" : "Compact context"}
+              disabled={disabled || compacting}
+              aria-busy={compacting}
+            >
+              {compacting ? <Spinner size={14} /> : <IconRotateClockwise size={15} />}
+            </button>
+            <MoreMenu
+              placement="up"
+              buttonClassName="composer-chip composer-chip-icon composer-chip-icon-only"
+              buttonTitle={compacting ? "Compacting context…" : "More actions"}
+              ariaLabel="More actions"
+              disabled={disabled}
+            />
             {busy && (
               <button
                 type="button"
@@ -822,9 +791,9 @@ export function Composer() {
                 className="composer-stop-btn"
                 onClick={() => void stopAgent()}
                 title="Stop (Esc)"
+                aria-label="Stop"
               >
                 <IconPlayerStop size={15} />
-                <span>Stop</span>
               </button>
             )}
             <button
@@ -835,41 +804,10 @@ export function Composer() {
               title={compacting ? "Queue message" : busy ? (queueMode === "steer" ? "Steer run" : "Queue follow-up") : "Send (Enter)"}
               aria-label={sendLabel}
             >
-              {composerBusySending ? (
-                <Spinner size={16} />
-              ) : (
-                <IconArrowUp size={16} />
-              )}
-              <span>{sendLabel}</span>
+              {composerBusySending ? <Spinner size={16} /> : <IconArrowUp size={16} />}
             </button>
           </div>
         </div>
-      </div>
-      <div className="composer-hint">
-        <span className="composer-hint-left">
-          {compacting ? (
-            <span>Compacting context — new messages go to the queue</span>
-          ) : (
-            <>
-              <kbd>Enter</kbd>
-              <span>Send</span>
-              <span className="hint-sep">·</span>
-              <kbd>Shift</kbd>
-              <span>+</span>
-              <kbd>Enter</kbd>
-              <span>Newline</span>
-              <span className="hint-sep">·</span>
-              <kbd>/</kbd>
-              <span>Commands</span>
-              <span className="hint-sep">·</span>
-              <kbd>@</kbd>
-              <span>Files</span>
-            </>
-          )}
-        </span>
-        <span className={`composer-hint-right ${compacting ? "is-compacting" : ""}`}>
-          {compacting ? "Compacting context…" : busy ? "Working — type to steer or queue" : "All changes are saved to the pi session"}
-        </span>
       </div>
     </div>
   );

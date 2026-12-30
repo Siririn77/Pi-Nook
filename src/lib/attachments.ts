@@ -77,6 +77,10 @@ export function isImageFile(file: { name: string; type: string }): boolean {
   return IMAGE_EXTENSIONS.has(extensionOf(file.name));
 }
 
+export function isImagePath(filePath: string): boolean {
+  return IMAGE_EXTENSIONS.has(extensionOf(filePath));
+}
+
 function isTextExtension(ext: string): boolean {
   return TEXT_EXTENSIONS.has(ext);
 }
@@ -364,20 +368,74 @@ export function extractMentionTokens(text: string): string[] {
   return result;
 }
 
+/**
+ * Remove mention tokens that were resolved into attachments, leaving unresolved
+ * tokens and surrounding prose untouched. Quoted mentions (`@"a b.png"`) and
+ * trailing punctuation are handled like in extractMentionTokens.
+ */
+export function stripResolvedMentions(text: string, tokens: string[]): string {
+  const input = String(text || "");
+  const resolved = new Set(
+    (tokens || [])
+      .map((token) => String(token || "").replace(/^@/, "").replace(/^"|"$/g, ""))
+      .filter(Boolean),
+  );
+  if (resolved.size === 0) return input;
+  const re = /(^|[\s(])@(?:"([^"\n]+)"|([^\s@<>]+))/g;
+  let out = "";
+  let last = 0;
+  let changed = false;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(input))) {
+    let token = match[2] || "";
+    let suffix = "";
+    if (!match[2]) {
+      const raw = match[3] || "";
+      const punctuation = /[.,;:!?]+$/.exec(raw);
+      suffix = punctuation ? punctuation[0] : "";
+      token = raw.slice(0, raw.length - suffix.length);
+    }
+    if (!resolved.has(token)) continue;
+    out += input.slice(last, match.index);
+    if (match[1] === "(") out += "(";
+    out += suffix;
+    last = re.lastIndex;
+    changed = true;
+  }
+  if (!changed) return input;
+  out += input.slice(last);
+  return out
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/^[ \t]+|[ \t]+$/g, "");
+}
+
 export interface MentionContext {
   start: number;
   end: number;
   query: string;
 }
 
-export function findMentionContext(value: string, caret: number): MentionContext | null {
+export function findMentionContext(
+  value: string,
+  caret: number,
+  options?: { allowSpaces?: boolean },
+): MentionContext | null {
   const text = String(value || "");
   const pos = Math.max(0, Math.min(text.length, caret));
   const before = text.slice(0, pos);
-  const match = /(^|[\s(])@([^\s@"\n]*)$/.exec(before);
+  const quoted = /(^|[\s(])@"([^"\n]*)$/.exec(before);
+  if (quoted) {
+    const query = quoted[2];
+    return { start: before.length - query.length - 2, end: pos, query };
+  }
+  const pattern = options?.allowSpaces ? /(^|[\s(])@([^@"\n]*)$/ : /(^|[\s(])@([^\s@"\n]*)$/;
+  const match = pattern.exec(before);
   if (!match) return null;
-  const start = before.length - match[2].length - 1;
-  return { start, end: pos, query: match[2] };
+  const query = match[2];
+  const start = before.length - query.length - 1;
+  return { start, end: pos, query };
 }
 
 function isSubsequence(haystack: string, needle: string): boolean {
