@@ -94,6 +94,18 @@ try {
   assert(list.takes.find((t) => t.id === second.take.id)?.status === "discarded", "take marked discarded");
   assert(readFileSync(path.join(repo, "README.md"), "utf8") === "main local edit\n", "main untouched by discard");
 
+  // Takes comparison summary (Multiverse lite)
+  const third = await stage.createTake({ cwd: repo, label: "Compare take", model: "mock/model-a", prompt: "Try approach A" });
+  assert(third.ok && third.take.model === "mock/model-a" && third.take.prompt === "Try approach A", "take metadata model/prompt stored");
+  writeFileSync(path.join(third.take.worktreePath, "README.md"), "variant A\n");
+  const compared = await stage.compareTakes([second.take.id, third.take.id]);
+  assert(compared.ok && compared.takes.length === 2, "compare returns takes");
+  assert(compared.takes.find((t) => t.id === third.take.id)?.files.includes("README.md"), "compare reports changed files");
+  assert(compared.takes.find((t) => t.id === second.take.id)?.status === "discarded", "compare reports statuses");
+  const tooFew = await stage.compareTakes([third.take.id]);
+  assert(!tooFew.ok && tooFew.error, "compare requires 2+ takes");
+  await stage.discardTake(third.take.id);
+
   // unknown / invalid take ids
   const missing = await stage.getTakeDiff("take-nope-000000");
   assert(!missing.ok && missing.error, "unknown take rejected");

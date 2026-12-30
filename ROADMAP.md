@@ -418,6 +418,8 @@ Pi Nook не должен становиться «музеем фич». Его
 
 ## 3. Backlog: Nocturne Stage — флагманская «вау»-фича ⏳
 
+> **Chronicle tree + Takes compare добавлены в v0.3.7**: `electron/chronicle.ts` (`buildChronicle`: дерево ходов сессии из JSONL — user/assistant/tool с parentId/depth, длительности tool-вызовов, ошибки, mode/compaction события, токены; read-only), IPC `chronicle:tree`, модалка `ChronicleModal` (статистика, scrub-таймлайн, detail-панель, Branch from here через forkSession), команда `chronicle`, unit `chronicle`; Stage: `compareTakes` + IPC `stage:compare` + UI Compare (2–4 take side-by-side: файлы, diff chars, model/prompt/status). Полная визуальная хроника-граф и исполняемые параллельные дубли с разными моделями — в следующих инкрементах.
+>
 > **Stage v1 реализован в v0.3.6**: `electron/stage.ts` (`StageService`: createTake/listTakes/getTakeDiff/promoteTake/discardTake, до 5 активных репетиций, sidecar `0600` под `<userData>/stage`, path-guard), IPC `stage:list|create|diff|promote|discard` + preload + типы, модалка `StageModal` (старт репетиции, список, diff, Promote с safety checkpoint и конфликт-абортом, Discard), команда Command Deck `stage`, unit `stage`. Полная визуальная хроника/дерево и Takes/Multiverse — в v0.3.7+.
 
 > Частично реализовано в v0.2.8: shadow-снапшоты + Rewind UI (п. 12, включая restore with safety snapshot) и worktree Promote/Discard для Swarm (п. 11); Takes/Multiverse, визуальная лента-дерево и полноценный Stage UI остаются в backlog.

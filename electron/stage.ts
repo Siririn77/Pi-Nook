@@ -23,6 +23,8 @@ export interface StageTake {
   status: StageTakeStatus;
   changedFiles?: number;
   exists?: boolean;
+  model?: string;
+  prompt?: string;
 }
 
 export interface StageTakeListResult {
@@ -220,7 +222,7 @@ export class StageService {
     return { ok: true, repoRoot: repo.root, takes };
   }
 
-  async createTake(input: { cwd: string; label?: string }): Promise<StageCreateResult> {
+  async createTake(input: { cwd: string; label?: string; model?: string; prompt?: string }): Promise<StageCreateResult> {
     const repo = await resolveGitRepoRoot(input.cwd);
     if ("error" in repo) return { ok: false, error: repo.error };
     const head = await runGitCheckpoint(repo.root, ["rev-parse", "--verify", "HEAD"], { timeoutMs: GIT_TIMEOUT_MS });
@@ -253,6 +255,8 @@ export class StageService {
       createdAt: new Date().toISOString(),
       status: "rehearsing",
       changedFiles: 0,
+      ...(input.model ? { model: String(input.model).slice(0, 120) } : {}),
+      ...(input.prompt ? { prompt: String(input.prompt).slice(0, 500) } : {}),
     };
     state.takes.push(take);
     this.pruneTakes(state);
@@ -300,6 +304,33 @@ export class StageService {
     this.log?.("stage_promoted", { takeId: take.id, appliedFiles: result.appliedFiles.length, safetyCheckpointId: result.safetyCheckpointId });
     this.notify();
     return { ...result, takeId: take.id, status: take.status };
+  }
+
+  async compareTakes(takeIds: string[]): Promise<{ ok: boolean; takes: Array<{ id: string; label: string; status: StageTakeStatus; model?: string; prompt?: string; files: string[]; diffChars: number; truncated: boolean; binary: boolean; error?: string }>; error?: string }> {
+    const ids = [...new Set((Array.isArray(takeIds) ? takeIds : []).map(String).filter(Boolean))].slice(0, 4);
+    if (ids.length < 2) return { ok: false, takes: [], error: "Select at least two takes to compare" };
+    const takes: Array<{ id: string; label: string; status: StageTakeStatus; model?: string; prompt?: string; files: string[]; diffChars: number; truncated: boolean; binary: boolean; error?: string }> = [];
+    for (const id of ids) {
+      const found = this.findTake(id);
+      if (!found) {
+        takes.push({ id, label: id, status: "discarded", files: [], diffChars: 0, truncated: false, binary: false, error: "Unknown Stage take" });
+        continue;
+      }
+      const diff = await getWorktreeDiff(found.take.worktreePath);
+      takes.push({
+        id: found.take.id,
+        label: found.take.label,
+        status: found.take.status,
+        ...(found.take.model ? { model: found.take.model } : {}),
+        ...(found.take.prompt ? { prompt: found.take.prompt } : {}),
+        files: diff.files,
+        diffChars: diff.diff.length,
+        truncated: diff.truncated,
+        binary: diff.binary,
+        ...(diff.error ? { error: diff.error } : {}),
+      });
+    }
+    return { ok: true, takes };
   }
 
   async discardTake(takeId: string): Promise<StageDiscardResult> {

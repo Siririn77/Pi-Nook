@@ -36,6 +36,7 @@ export interface ModalPayloadMap {
   recall: Loose<{ query?: string; workspace?: string; onlyWorkspace?: boolean; onlyChat?: boolean; role?: string; kind?: string; tool?: string }>;
   rewind: Loose<{ checkpointId?: string }>;
   stage: Loose<{ takeId?: string }>;
+  chronicle: Loose<Record<string, any>>;
   flight: Loose<Record<string, any>>;
   mcp: Loose<Record<string, any>>;
   diagnostics: Loose<Record<string, any>>;
@@ -55,6 +56,8 @@ export interface StageTake {
   status: "rehearsing" | "promoted" | "discarded";
   changedFiles?: number;
   exists?: boolean;
+  model?: string;
+  prompt?: string;
 }
 
 export interface StageTakeListResult {
@@ -95,6 +98,68 @@ export interface StageDiscardResult {
   ok: boolean;
   takeId: string;
   status?: "rehearsing" | "promoted" | "discarded";
+  error?: string;
+}
+
+export interface StageCompareTake {
+  id: string;
+  label: string;
+  status: "rehearsing" | "promoted" | "discarded";
+  model?: string;
+  prompt?: string;
+  files: string[];
+  diffChars: number;
+  truncated: boolean;
+  binary: boolean;
+  error?: string;
+}
+
+export interface StageCompareResult {
+  ok: boolean;
+  takes: StageCompareTake[];
+  error?: string;
+}
+
+export type ChronicleNodeKind = "user" | "assistant" | "tool" | "event" | "compaction";
+
+export interface ChronicleNode {
+  id: string;
+  parentId: string | null;
+  depth: number;
+  kind: ChronicleNodeKind;
+  label: string;
+  detail: string;
+  timestamp: string | null;
+  timestampMs: number | null;
+  durationMs: number | null;
+  status: "ok" | "error" | "running" | "info";
+  entryId: string | null;
+  toolCallId?: string;
+  toolName?: string;
+  tokensIn?: number;
+  tokensOut?: number;
+  checkpointId?: string;
+  error?: string;
+}
+
+export interface ChronicleStats {
+  entries: number;
+  nodes: number;
+  userTurns: number;
+  assistantTurns: number;
+  toolCalls: number;
+  errors: number;
+  totalDurationMs: number;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+export interface ChronicleResult {
+  ok: boolean;
+  sessionPath: string;
+  nodes: ChronicleNode[];
+  roots: string[];
+  stats: ChronicleStats;
   error?: string;
 }
 
@@ -1466,11 +1531,15 @@ declare global {
       };
       stage: {
         list: (payload?: { cwd?: string }) => Promise<StageTakeListResult>;
-        create: (payload: { cwd: string; label?: string }) => Promise<StageCreateResult>;
+        create: (payload: { cwd: string; label?: string; model?: string; prompt?: string }) => Promise<StageCreateResult>;
         diff: (takeId: string) => Promise<StageDiffResult>;
         promote: (payload: { takeId: string; files?: string[]; sessionId?: string }) => Promise<StagePromoteResult>;
+        compare: (takeIds: string[]) => Promise<StageCompareResult>;
         discard: (takeId: string) => Promise<StageDiscardResult>;
         onChanged: (callback: () => void) => () => void;
+      };
+      chronicle: {
+        tree: (payload: { sessionPath: string }) => Promise<ChronicleResult>;
       };
       checkpoints: {
         list: (payload?: { cwd?: string; sessionId?: string }) => Promise<CheckpointInfo[]>;

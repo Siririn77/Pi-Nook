@@ -44,6 +44,7 @@ import { RecallModal } from "./RecallModal";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { RewindModal } from "./RewindModal";
 import { StageModal } from "./StageModal";
+import { ChronicleModal } from "./ChronicleModal";
 import { FlightRecorderModal } from "./FlightRecorderModal";
 import { McpPanel } from "./McpPanel";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
@@ -727,6 +728,8 @@ export function ModalHost() {
       return <RewindModal />;
     case "stage":
       return <StageModal />;
+    case "chronicle":
+      return <ChronicleModal />;
     case "flight":
       return <FlightRecorderModal />;
     case "plan":

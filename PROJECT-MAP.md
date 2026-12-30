@@ -4,11 +4,11 @@
 
 ## Stack
 
-- **Languages:** TypeScript (136 files, 58080 LOC), JavaScript (80 files, 19199 LOC), CSS (4 files, 6070 LOC), Markdown (7 files, 1364 LOC), HTML (1 files, 329 LOC), JSON (3 files, 85 LOC), YAML (2 files, 73 LOC), Shell (1 files, 43 LOC), Other (2 files, 38 LOC), Binary (4 files, 0 LOC)
+- **Languages:** TypeScript (140 files, 59617 LOC), JavaScript (82 files, 19412 LOC), CSS (4 files, 6070 LOC), Markdown (7 files, 1371 LOC), HTML (1 files, 329 LOC), JSON (3 files, 85 LOC), YAML (2 files, 73 LOC), Shell (1 files, 43 LOC), Other (2 files, 38 LOC), Binary (4 files, 0 LOC)
 - **Frameworks/tools:** Electron, React, Vite, Zustand
 - **Project kind:** electron-desktop, web-frontend
 - **Package managers:** npm
-- **Size:** 242 files scanned (234 text, 217 source), 85281 LOC, 3190 symbols, 27 dependencies.
+- **Size:** 248 files scanned (240 text, 223 source), 87038 LOC, 3247 symbols, 27 dependencies.
 
 ## Commands
 
@@ -48,14 +48,14 @@ pi-nook/
 ├── docs/ (6 files, 340 LOC)
 │   ├── archive/ (1 files, 213 LOC)
 │   └── screenshots/ (3 files, 0 LOC)
-├── electron/ (34 files, 19205 LOC)
-├── evals/ (73 files, 15287 LOC)
-│   ├── cases/ (61 files, 14104 LOC)
+├── electron/ (36 files, 20130 LOC)
+├── evals/ (75 files, 15500 LOC)
+│   ├── cases/ (63 files, 14315 LOC)
 │   └── lib/ (9 files, 801 LOC)
 ├── scripts/ (9 files, 4011 LOC)
-└── src/ (74 files, 30810 LOC)
-    ├── components/ (49 files, 17887 LOC)
-    ├── lib/ (16 files, 2367 LOC)
+└── src/ (76 files, 31422 LOC)
+    ├── components/ (51 files, 18355 LOC)
+    ├── lib/ (16 files, 2369 LOC)
     ├── state/ (1 files, 2753 LOC)
     └── styles/ (4 files, 6070 LOC)
 ```
@@ -65,36 +65,36 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 | Manifest | Ecosystem | Name | Workspaces | Dependencies |
 | --- | --- | --- | --- | ---: |
-| `package.json` | npm | pi-nook@0.3.4 | — | 27 |
+| `package.json` | npm | pi-nook@0.3.7 | — | 27 |
 
 ## Key Modules
 
-- `src/state/store.ts` — TypeScript · 2753 LOC · refs in 35 / out 3 · `function workbenchForModal`, `function clampTerminalHeight`, `function loadTerminalHeight`, `function loadLocalSettings`, `function saveLocalSettings`
-- `src/types.ts` — TypeScript · 1476 LOC · refs in 27 / out 0 · `interface WorkbenchTarget`, `interface WorkbenchState`, `interface ModalPayloadMap`, `interface LlmProviderPresetInfo`, `interface LlmProviderModelInfo`
+- `src/state/store.ts` — TypeScript · 2753 LOC · refs in 37 / out 3 · `function workbenchForModal`, `function clampTerminalHeight`, `function loadTerminalHeight`, `function loadLocalSettings`, `function saveLocalSettings`
+- `src/types.ts` — TypeScript · 1618 LOC · refs in 29 / out 0 · `interface WorkbenchTarget`, `interface WorkbenchState`, `interface ModalPayloadMap`, `interface StageTake`, `interface StageTakeListResult`
+- `electron/main.ts` — TypeScript · 1366 LOC · refs in 0 / out 28 · `function getFlightRecorder`, `function getStageService`, `function getAgentDir`, `function describeRpcCommand`, `function truncateLogValue`
 - `src/lib/format.ts` — TypeScript · 72 LOC · refs in 22 / out 0 · `function formatTime`, `function dayGroup`, `function basenameOf`, `function homeShorten`, `function formatBytes`
-- `electron/main.ts` — TypeScript · 1326 LOC · refs in 0 / out 26 · `function getFlightRecorder`, `function getAgentDir`, `function describeRpcCommand`, `function truncateLogValue`, `function summarizeRpcRecord`
 - `src/App.tsx` — TypeScript · 210 LOC · refs in 1 / out 13 · `function App`, `const TerminalPanel`, `const BrowserPanel`, `const PANEL_KEYS`
-- `electron/preload.ts` — TypeScript · 274 LOC · refs in 0 / out 0 · `const api`
+- `electron/preload.ts` — TypeScript · 291 LOC · refs in 0 / out 0 · `const api`
 - `src/components/Spinner.tsx` — TypeScript · 28 LOC · refs in 10 / out 0 · `function Spinner`
 - `src/main.tsx` — TypeScript · 46 LOC · refs in 1 / out 6 · `const sessionsRefreshTimer`, `const scheduleSessionsRefresh`
-- `src/components/ModalHost.tsx` — TypeScript · 751 LOC · refs in 1 / out 19 · `function ModelPicker`, `function ThinkingPicker`, `function RenameModal`, `function ForkPicker`, `function SettingsModal`
+- `src/components/ModalHost.tsx` — TypeScript · 757 LOC · refs in 1 / out 21 · `function ModelPicker`, `function ThinkingPicker`, `function RenameModal`, `function ForkPicker`, `function SettingsModal`
 - `scripts/delegation-eval.mjs` — JavaScript · 527 LOC · refs in 0 / out 0 · `function readJson`, `function findFreePort`, `function writeIsolatedWorkspace`, `function prepareAgentDir`, `function selectAgent`
 - `scripts/mode-awareness-eval.mjs` — JavaScript · 1185 LOC · refs in 0 / out 0 · `function redactText`, `function truncate`, `function startFakeSwarmBridge`, `function writeFixture`, `function createModelEnv`
 - `scripts/perf-smoke.mjs` — JavaScript · 1099 LOC · refs in 0 / out 0 · `function log`, `function readTextIfExists`, `function makeFixtureSession`, `function writeIsolatedConfig`, `function startMockProvider`
 - `scripts/terminal-smoke.mjs` — JavaScript · 814 LOC · refs in 0 / out 0 · `function log`, `function assert`, `function approx`, `function makeFixtureSession`, `function writeFixture`
 - `evals/run.mjs` — JavaScript · 256 LOC · refs in 0 / out 2 · `function latestReport`, `function printReport`, `function markdownReport`, `function findFreePort`, `function runCase`
+- `src/components/ModalShell.tsx` — TypeScript · 100 LOC · refs in 7 / out 1 · `function ModalShell`
+- `electron/checkpoints.ts` — TypeScript · 878 LOC · refs in 5 / out 1 · `function gitEnv`, `function runGitCheckpoint`, `function gitOk`, `function resolveGitRepoRoot`, `function sanitizeSessionId`
 - `electron/swarm.ts` — TypeScript · 2726 LOC · refs in 1 / out 6 · `function emptyUsage`, `function num`, `function clamp`, `function normalizeRole`, `function normalizeIsolation`
 - `agent/extensions/init/scan.ts` — TypeScript · 1632 LOC · refs in 3 / out 0 · `function readJsonLoose`, `function escapeRegExp`, `function compileIgnorePattern`, `function loadGitignore`, `function matchIgnore`
 - `src/components/GitPanel.tsx` — TypeScript · 849 LOC · refs in 4 / out 4 · `function splitPath`, `function relativeDate`, `function parseDiffRows`, `function DiffViewer`, `function statusBadge`
 - `agent/extensions/ui/verbose-log.ts` — TypeScript · 230 LOC · refs in 5 / out 0 · `function truthyFlag`, `function verboseAgentDir`, `function isVerboseEnabled`, `function dateStamp`, `function verboseLogFile`
-- `electron/checkpoints.ts` — TypeScript · 878 LOC · refs in 4 / out 1 · `function gitEnv`, `function runGitCheckpoint`, `function gitOk`, `function resolveGitRepoRoot`, `function sanitizeSessionId`
 - `src/components/chat/Markdown.tsx` — TypeScript · 220 LOC · refs in 4 / out 3 · `function escapeHtml`, `function highlightCode`, `function codeText`, `function markdownUrlTransform`, `function MarkdownImageRenderer`
 - `index.html` — HTML · 329 LOC · docs · refs in 0 / out 1
 - `agent/extensions/ui/bridge.ts` — TypeScript · 133 LOC · refs in 5 / out 0 · `function root`, `function getBridge`, `function updateBridge`, `function refreshCockpit`, `function emptyTodoStats`
 - `evals/lib/jiti.mjs` — JavaScript · 44 LOC · refs in 5 / out 1 · `function createRepoJiti`, `function loadRepoModule`, `function makeExtensionRecorder`
-- `src/components/ModalShell.tsx` — TypeScript · 100 LOC · refs in 5 / out 1 · `function ModalShell`
 - `src/components/Composer.tsx` — TypeScript · 1097 LOC · refs in 1 / out 10 · `function clampTextBudget`, `function mergeAttachments`, `function queuedLabel`, `function attachmentMatchesMention`, `function insertMentionToken`
-- 206 additional modules omitted (see full facts).
+- 212 additional modules omitted (see full facts).
 
 ## Entry Points
 
@@ -112,18 +112,19 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 ## Integrations
 
-### IPC channels (234)
+### IPC channels (251)
 
 | Namespace | Channels | Files | Examples |
 | --- | ---: | ---: | --- |
 | `browser` | 39 | 2 | `browser:activate-tab`, `browser:activate-tab`, `browser:bridge-info` |
 | `swarm` | 26 | 2 | `swarm:agent-diff`, `swarm:agent-diff`, `swarm:agent-transcript` |
 | `memory` | 20 | 2 | `memory:facts:add`, `memory:facts:add`, `memory:facts:delete` |
+| `stage` | 13 | 2 | `stage:changed`, `stage:compare`, `stage:compare` |
+| `providers` | 12 | 2 | `providers:catalog`, `providers:catalog`, `providers:list` |
 | `rpc` | 12 | 2 | `rpc:command`, `rpc:command`, `rpc:exit` |
 | `checkpoints` | 11 | 2 | `checkpoints:changed`, `checkpoints:delete`, `checkpoints:delete` |
 | `recall` | 11 | 2 | `recall:export`, `recall:export`, `recall:index-progress` |
 | `app` | 10 | 2 | `app:info`, `app:info`, `app:notify` |
-| `providers` | 10 | 2 | `providers:catalog`, `providers:catalog`, `providers:list` |
 | `search` | 10 | 2 | `search:clear-cache`, `search:clear-cache`, `search:config:get` |
 | `sessions` | 10 | 2 | `sessions:branch-state`, `sessions:branch-state`, `sessions:busy` |
 | `terminal` | 10 | 2 | `terminal:create`, `terminal:create`, `terminal:data` |
@@ -135,9 +136,8 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 | `lsp` | 5 | 2 | `lsp:changed`, `lsp:diagnostics`, `lsp:diagnostics` |
 | `flight` | 4 | 2 | `flight:event`, `flight:event`, `flight:timeline` |
 | `migration` | 4 | 2 | `migration:import-sessions`, `migration:import-sessions`, `migration:info` |
-| `prefs` | 4 | 2 | `prefs:get`, `prefs:get`, `prefs:update` |
 
-- 6 additional IPC namespaces omitted.
+- 8 additional IPC namespaces omitted.
 
 ## Environment
 
@@ -162,7 +162,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 - Scanner limits: up to 4000 files, text files up to 256 KB, up to 120 symbols per file.
 - Ignored paths: 7 (`.git/`, `dist/`, `dist-electron/`, `evals/reports/`, `node_modules/`, `release/`, `vendor/`).
-- Omitted from this compact view: 27 dependency rows, 206 modules, 0 commands, 0 env vars, 0 config files, 0 test files, 0 endpoints.
+- Omitted from this compact view: 27 dependency rows, 212 modules, 0 commands, 0 env vars, 0 config files, 0 test files, 0 endpoints.
 - Full facts JSON is written outside the repository under the agent cache (`project-maps/`); it is never injected into the system prompt.
 - This map describes the repository `pi-nook`; verify details in source before changing behavior.
 

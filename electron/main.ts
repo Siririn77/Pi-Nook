@@ -43,6 +43,7 @@ import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 import { StageService } from "./stage.ts";
+import { buildChronicle } from "./chronicle.ts";
 import { FlightRecorder } from "./flight-recorder.ts";
 import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
@@ -741,8 +742,13 @@ function registerIpc(): void {
   );
 
   ipcMain.handle("stage:list", (_event, payload: { cwd?: string } = {}) => getStageService().listTakes(String(payload?.cwd || "")));
-  ipcMain.handle("stage:create", (_event, payload: { cwd?: string; label?: string } = {}) =>
-    getStageService().createTake({ cwd: String(payload?.cwd || ""), label: typeof payload?.label === "string" ? payload.label : undefined }),
+  ipcMain.handle("stage:create", (_event, payload: { cwd?: string; label?: string; model?: string; prompt?: string } = {}) =>
+    getStageService().createTake({
+      cwd: String(payload?.cwd || ""),
+      label: typeof payload?.label === "string" ? payload.label : undefined,
+      model: typeof payload?.model === "string" ? payload.model : undefined,
+      prompt: typeof payload?.prompt === "string" ? payload.prompt : undefined,
+    }),
   );
   ipcMain.handle("stage:diff", (_event, takeId: string) => getStageService().getTakeDiff(String(takeId || "")));
   ipcMain.handle("stage:promote", (_event, payload: { takeId?: string; files?: string[]; sessionId?: string } = {}) =>
@@ -751,7 +757,9 @@ function registerIpc(): void {
       sessionId: typeof payload?.sessionId === "string" ? payload.sessionId : undefined,
     }),
   );
+  ipcMain.handle("stage:compare", (_event, takeIds: string[]) => getStageService().compareTakes(Array.isArray(takeIds) ? takeIds.map(String) : []));
   ipcMain.handle("stage:discard", (_event, takeId: string) => getStageService().discardTake(String(takeId || "")));
+  ipcMain.handle("chronicle:tree", (_event, payload: { sessionPath?: string } = {}) => buildChronicle(String(payload?.sessionPath || "")));
 
   ipcMain.handle("checkpoints:list", (_event, payload: { cwd?: string; sessionId?: string } = {}) =>
     checkpoints.listCheckpoints({

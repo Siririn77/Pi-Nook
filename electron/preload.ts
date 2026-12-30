@@ -173,15 +173,19 @@ const api = {
   },
   stage: {
     list: (payload?: { cwd?: string }) => ipcRenderer.invoke("stage:list", payload || {}),
-    create: (payload: { cwd: string; label?: string }) => ipcRenderer.invoke("stage:create", payload),
+    create: (payload: { cwd: string; label?: string; model?: string; prompt?: string }) => ipcRenderer.invoke("stage:create", payload),
     diff: (takeId: string) => ipcRenderer.invoke("stage:diff", takeId),
     promote: (payload: { takeId: string; files?: string[]; sessionId?: string }) => ipcRenderer.invoke("stage:promote", payload),
+    compare: (takeIds: string[]) => ipcRenderer.invoke("stage:compare", takeIds),
     discard: (takeId: string) => ipcRenderer.invoke("stage:discard", takeId),
     onChanged: (callback: () => void) => {
       const listener = () => callback();
       ipcRenderer.on("stage:changed", listener);
       return () => ipcRenderer.removeListener("stage:changed", listener);
     },
+  },
+  chronicle: {
+    tree: (payload: { sessionPath: string }) => ipcRenderer.invoke("chronicle:tree", payload),
   },
   checkpoints: {
     list: (payload?: { cwd?: string; sessionId?: string }) => ipcRenderer.invoke("checkpoints:list", payload || {}),

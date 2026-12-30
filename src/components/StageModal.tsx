@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { IconCheck, IconEye, IconGitBranch, IconPlayerPlay, IconRefresh, IconTrash, IconX } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { ModalShell } from "./ModalShell";
-import type { StageDiffResult, StageTake } from "../types";
+import type { StageCompareResult, StageDiffResult, StageTake } from "../types";
 
 export function StageModal() {
   const setModal = useApp((s) => s.setModal);
@@ -17,6 +17,9 @@ export function StageModal() {
   const [diff, setDiff] = useState<StageDiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compare, setCompare] = useState<StageCompareResult | null>(null);
+  const [comparing, setComparing] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -63,6 +66,32 @@ export function StageModal() {
       pushToast(`Stage failed: ${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setCreating(false);
+    }
+  };
+
+  const toggleCompare = (take: StageTake) => {
+    setCompare(null);
+    setCompareIds((prev) => {
+      if (prev.includes(take.id)) return prev.filter((id) => id !== take.id);
+      if (prev.length >= 4) {
+        pushToast("Compare supports up to 4 takes", "error");
+        return prev;
+      }
+      return [...prev, take.id];
+    });
+  };
+
+  const runCompare = async () => {
+    if (compareIds.length < 2) return;
+    setComparing(true);
+    try {
+      const result = await window.piDesktop.stage.compare(compareIds);
+      if (!result.ok) pushToast(`Compare failed: ${result.error || "unknown error"}`, "error");
+      setCompare(result);
+    } catch (err) {
+      pushToast(`Compare failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setComparing(false);
     }
   };
 
@@ -142,6 +171,9 @@ export function StageModal() {
           <button className="btn btn-ghost btn-small" onClick={() => void refresh()} disabled={loading} aria-label="Refresh Stage takes">
             <IconRefresh size={14} /> Refresh
           </button>
+          <button className="btn btn-ghost btn-small" onClick={() => void runCompare()} disabled={compareIds.length < 2 || comparing} title="Compare selected takes side by side">
+            <IconEye size={14} /> Compare{compareIds.length ? ` (${compareIds.length})` : ""}
+          </button>
         </div>
         {error && <div className="stage-error">{error}</div>}
         <div className="stage-layout">
@@ -168,6 +200,11 @@ export function StageModal() {
                       <IconEye size={14} />
                     </button>
                     {take.status === "rehearsing" && (
+                      <button className={`btn btn-ghost btn-small ${compareIds.includes(take.id) ? "is-active" : ""}`} onClick={() => toggleCompare(take)} title={compareIds.includes(take.id) ? "Remove from comparison" : "Add to comparison"} aria-pressed={compareIds.includes(take.id)}>
+                        Compare
+                      </button>
+                    )}
+                    {take.status === "rehearsing" && (
                       <>
                         <button className="btn btn-accent btn-small" onClick={() => void promote(take)} disabled={busyAction === take.id || !take.exists} title="Promote into main workspace">
                           <IconCheck size={14} /> Promote
@@ -183,7 +220,29 @@ export function StageModal() {
             )}
           </div>
           <div className="stage-diff-pane">
-            {diffLoading ? (
+            {compare ? (
+              <div className="stage-compare">
+                <div className="stage-diff-head">
+                  <span>Compare takes</span>
+                  <span className="stage-diff-meta">{compare.takes.length} take{compare.takes.length === 1 ? "" : "s"}</span>
+                </div>
+                <div className="stage-compare-grid">
+                  {compare.takes.map((take) => (
+                    <div key={take.id} className="stage-compare-card">
+                      <div className="stage-take-name">{take.label}</div>
+                      <div className="stage-take-meta">{take.status}{take.model ? ` · ${take.model}` : ""} · {take.files.length} file{take.files.length === 1 ? "" : "s"} · {take.diffChars} diff chars</div>
+                      {take.prompt && <div className="stage-compare-prompt">{take.prompt}</div>}
+                      <ul className="stage-compare-files">
+                        {take.files.slice(0, 12).map((file) => <li key={file}>{file}</li>)}
+                        {take.files.length > 12 && <li>… +{take.files.length - 12} more</li>}
+                      </ul>
+                      {take.error && <div className="stage-error">{take.error}</div>}
+                    </div>
+                  ))}
+                </div>
+                <button className="btn btn-ghost btn-small" onClick={() => setCompare(null)}>Back to diff</button>
+              </div>
+            ) : diffLoading ? (
               <div className="stage-empty">Loading diff…</div>
             ) : diff ? (
               <>
