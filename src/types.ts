@@ -449,6 +449,8 @@ export interface PromptImageAttachment {
   size: number;
   data: string;
   preview: string;
+  path?: string;
+  relativePath?: string;
 }
 
 export interface CompactionSettingsResult {

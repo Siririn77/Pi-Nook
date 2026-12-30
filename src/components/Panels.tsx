@@ -271,6 +271,7 @@ function CompactionSection() {
   const model = useApp((s) => s.model);
   const stats = useApp((s) => s.stats);
   const rpcStatus = useApp((s) => s.rpcStatus);
+  const compacting = useApp((s) => s.compacting);
   const autoCompactionEnabled = useApp((s) => s.autoCompactionEnabled);
   const compactionSettings = useApp((s) => s.compactionSettings);
   const compactionLoading = useApp((s) => s.compactionLoading);
@@ -465,6 +466,11 @@ function CompactionSection() {
         </div>
       </div>
 
+      {compacting && (
+        <div className="compaction-pending-note">
+          Compaction is running — changes here will apply after it finishes and won’t affect this run.
+        </div>
+      )}
       <div className="compaction-note">
         Limit = window − reserve ({formatNumber(compactionSettings.reserveTokens)} reserved).
         Global defaults: reserve {formatNumber(compactionSettings.globals.reserveTokens)}, keep recent {" "}

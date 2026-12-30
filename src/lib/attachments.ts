@@ -223,6 +223,8 @@ export function attachmentFromWorkspaceRead(result: WorkspaceFileReadResult): Fi
         size: result.size,
         data: result.data,
         preview: result.preview || `data:${result.mimeType};base64,${result.data}`,
+        path: result.path,
+        relativePath: result.relativePath,
       },
     };
   }
@@ -366,49 +368,6 @@ export function extractMentionTokens(text: string): string[] {
     result.push(token);
   }
   return result;
-}
-
-/**
- * Remove mention tokens that were resolved into attachments, leaving unresolved
- * tokens and surrounding prose untouched. Quoted mentions (`@"a b.png"`) and
- * trailing punctuation are handled like in extractMentionTokens.
- */
-export function stripResolvedMentions(text: string, tokens: string[]): string {
-  const input = String(text || "");
-  const resolved = new Set(
-    (tokens || [])
-      .map((token) => String(token || "").replace(/^@/, "").replace(/^"|"$/g, ""))
-      .filter(Boolean),
-  );
-  if (resolved.size === 0) return input;
-  const re = /(^|[\s(])@(?:"([^"\n]+)"|([^\s@<>]+))/g;
-  let out = "";
-  let last = 0;
-  let changed = false;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(input))) {
-    let token = match[2] || "";
-    let suffix = "";
-    if (!match[2]) {
-      const raw = match[3] || "";
-      const punctuation = /[.,;:!?]+$/.exec(raw);
-      suffix = punctuation ? punctuation[0] : "";
-      token = raw.slice(0, raw.length - suffix.length);
-    }
-    if (!resolved.has(token)) continue;
-    out += input.slice(last, match.index);
-    if (match[1] === "(") out += "(";
-    out += suffix;
-    last = re.lastIndex;
-    changed = true;
-  }
-  if (!changed) return input;
-  out += input.slice(last);
-  return out
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n[ \t]+/g, "\n")
-    .replace(/^[ \t]+|[ \t]+$/g, "");
 }
 
 export interface MentionContext {

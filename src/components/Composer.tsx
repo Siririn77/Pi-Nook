@@ -11,6 +11,7 @@ import {
   IconMessageCircleQuestion,
   IconPaperclip,
   IconPhoto,
+  IconPhotoPlus,
   IconPlayerStop,
   IconRotateClockwise,
   IconSitemap,
@@ -27,9 +28,10 @@ import {
   extractMentionTokens,
   filterWorkspaceFiles,
   findMentionContext,
+  formatMentionText,
+  isImageFile,
   isImagePath,
   readBrowserFileAsAttachment,
-  stripResolvedMentions,
   type MentionContext,
 } from "../lib/attachments";
 import { ContextRing } from "./ContextRing";
@@ -77,6 +79,37 @@ function queuedLabel(item: {
   }
   if (item.files && item.files.length > 0) parts.push(...item.files.map((file) => file.name));
   return parts.join(", ") || "Attachment";
+}
+
+function attachmentMatchesMention(att: ComposerAttachment, token: string): boolean {
+  const clean = String(token || "").replace(/^@/, "").replace(/^"|"$/g, "");
+  if (!clean) return false;
+  const base = clean.split("/").pop() || clean;
+  if (att.kind === "image") {
+    return att.relativePath === clean || att.path === clean || att.name === clean || att.name === base;
+  }
+  return att.relativePath === clean || att.path === clean || att.name === clean;
+}
+
+function insertMentionToken(
+  text: string,
+  context: MentionContext,
+  token: string,
+): { nextText: string; caret: number } {
+  const before = text.slice(0, context.start);
+  let after = text.slice(context.end);
+  let gap = " ";
+  if (after) {
+    if (/^[ \t]+/.test(after)) {
+      after = after.replace(/^[ \t]+/, "");
+      gap = " ";
+    } else if (/^[.,;:!?)]/.test(after)) {
+      gap = "";
+    }
+  }
+  const nextText = `${before}${token}${gap}${after}`;
+  const caret = before.length + token.length + (gap ? 1 : 0);
+  return { nextText, caret };
 }
 
 type AgentChoice = "sole" | "swarm";
@@ -150,6 +183,9 @@ export function Composer() {
   const [filesLoading, setFilesLoading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const imagePickContextRef = useRef<MentionContext | null>(null);
+  const suppressMentionRef = useRef(false);
   const previousSessionRef = useRef<string | null>(activeSessionPath);
   const patchSeqRef = useRef(0);
   const sendingRef = useRef(false);
@@ -243,7 +279,12 @@ export function Composer() {
 
   const mentionMatches = useMemo(() => {
     if (!mention) return [];
-    return filterWorkspaceFiles(workspaceFiles, mention.query, 12);
+    const query = mention.query.trim();
+    const matched = query ? filterWorkspaceFiles(workspaceFiles, query, 40) : workspaceFiles;
+    const images = matched.filter((file) => isImagePath(file));
+    const files = matched.filter((file) => !isImagePath(file));
+    // Images lead so plain `@` always surfaces pictures; fuzzy order is kept within each group.
+    return [...images, ...files].slice(0, 12);
   }, [mention, workspaceFiles]);
 
   const activeMentionIndex = mentionMatches.length > 0 ? Math.min(mentionIndex, mentionMatches.length - 1) : 0;
@@ -251,6 +292,10 @@ export function Composer() {
   const mode: AgentMode = planState.mode || (planState.active ? "plan" : "build");
 
   const syncMention = (value: string, caret: number, allowSpaces = false) => {
+    if (suppressMentionRef.current) {
+      setMention(null);
+      return;
+    }
     const next = findMentionContext(value, caret, { allowSpaces });
     setMention(next);
     if (!next) setMentionIndex(0);
@@ -288,15 +333,15 @@ export function Composer() {
 
   const chooseMention = async (filePath: string) => {
     if (!mention) return;
-    if (attachments.length >= MAX_ATTACHMENTS) {
+    const context = mention;
+    const token = formatMentionText(filePath);
+    const alreadyAttached = attachments.some((att) => attachmentMatchesMention(att, filePath));
+    if (!alreadyAttached && attachments.length >= MAX_ATTACHMENTS) {
       useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
       return;
     }
-    const context = mention;
-    const nextText = `${text.slice(0, context.start)}${text.slice(context.end)}`
-      .replace(/[ \t]{2,}/g, " ")
-      .replace(/^[ \t]+/, "");
-    const caret = Math.min(context.start, nextText.length);
+    const { nextText, caret } = insertMentionToken(text, context, token);
+    suppressMentionRef.current = true;
     setText(nextText);
     setMention(null);
     setMentionIndex(0);
@@ -306,7 +351,10 @@ export function Composer() {
       el.focus();
       el.setSelectionRange(caret, caret);
     });
-    if (!cwd) return;
+    window.setTimeout(() => {
+      suppressMentionRef.current = false;
+    }, 80);
+    if (alreadyAttached || !cwd) return;
     try {
       const result = await window.piDesktop.files.read({ cwd, path: filePath });
       const resolved = attachmentFromWorkspaceRead(result);
@@ -320,7 +368,13 @@ export function Composer() {
       const item = added;
       setAttachments((prev) => {
         if (prev.length >= MAX_ATTACHMENTS) return prev;
-        if (prev.some((existing) => existing.kind === item.kind && existing.name === item.name && existing.size === item.size)) {
+        if (
+          prev.some(
+            (existing) =>
+              attachmentMatchesMention(existing, filePath) ||
+              (existing.kind === item.kind && existing.name === item.name && existing.size === item.size),
+          )
+        ) {
           return prev;
         }
         return mergeAttachments(prev, [item]);
@@ -328,6 +382,62 @@ export function Composer() {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       useApp.getState().pushToast(`Could not attach @${filePath}: ${message}`, "warning");
+    }
+  };
+
+  const chooseImagesFromDisk = async (files: FileList | File[]) => {
+    const context = imagePickContextRef.current;
+    imagePickContextRef.current = null;
+    const list = Array.from(files).filter((file) => isImageFile(file));
+    if (list.length === 0) return;
+    const available = MAX_ATTACHMENTS - attachments.length;
+    if (available <= 0) {
+      useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+      return;
+    }
+    const added: PromptImageAttachment[] = [];
+    const tokens: string[] = [];
+    const errors: string[] = [];
+    for (const file of list) {
+      if (added.length >= available) {
+        useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+        break;
+      }
+      const result = await readBrowserFileAsAttachment(file);
+      if (result.error) {
+        errors.push(result.error);
+        continue;
+      }
+      if (result.image) {
+        added.push(result.image);
+        tokens.push(formatMentionText(result.image.name));
+      }
+    }
+    for (const error of errors.slice(0, 3)) useApp.getState().pushToast(error, "error");
+    if (errors.length > 3) useApp.getState().pushToast(`${errors.length - 3} more image(s) could not be attached`, "warning");
+    if (added.length === 0) return;
+    setAttachments((prev) => mergeAttachments(prev, added));
+    if (context) {
+      const boundedStart = Math.max(0, Math.min(text.length, context.start));
+      const boundedEnd = Math.max(boundedStart, Math.min(text.length, context.end));
+      const { nextText, caret } = insertMentionToken(
+        text,
+        { ...context, start: boundedStart, end: boundedEnd },
+        tokens.join(" "),
+      );
+      suppressMentionRef.current = true;
+      setText(nextText);
+      setMention(null);
+      setMentionIndex(0);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(caret, caret);
+      });
+      window.setTimeout(() => {
+        suppressMentionRef.current = false;
+      }, 80);
     }
   };
 
@@ -349,30 +459,24 @@ export function Composer() {
         total++;
       }
 
-      const resolvedTokens: string[] = [];
       const tokens = extractMentionTokens(trimmed);
       for (const token of tokens) {
-        if (total >= MAX_ATTACHMENTS) {
-          useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments — @${token} skipped`, "warning");
-          break;
-        }
         const already =
-          files.some((file) => file.relativePath === token || file.path === token || file.name === token) ||
-          attachments.some((att) => att.kind === "image" && att.name === token);
-        if (already) {
-          resolvedTokens.push(token);
-          continue;
+          attachments.some((att) => attachmentMatchesMention(att, token)) ||
+          files.some((file) => attachmentMatchesMention(file, token));
+        if (already) continue;
+        if (total >= MAX_ATTACHMENTS) {
+          useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments — @${token} left as a link`, "warning");
+          break;
         }
         try {
           const result = await window.piDesktop.files.read({ cwd, path: token });
           const resolved = attachmentFromWorkspaceRead(result);
           if (resolved.image) {
             images.push({ type: "image", data: resolved.image.data, mimeType: resolved.image.mimeType });
-            resolvedTokens.push(token);
             total++;
           } else if (resolved.file) {
             files.push(resolved.file);
-            resolvedTokens.push(token);
             total++;
           } else if (resolved.error) {
             useApp.getState().pushToast(`@${token}: ${resolved.error}`, "warning");
@@ -383,9 +487,8 @@ export function Composer() {
         }
       }
 
-      const cleaned = resolvedTokens.length > 0 ? stripResolvedMentions(trimmed, resolvedTokens) : trimmed;
       const budgeted = clampTextBudget(files);
-      const ok = await sendPrompt(cleaned, images.length > 0 ? images : undefined, budgeted.length > 0 ? budgeted : undefined);
+      const ok = await sendPrompt(trimmed, images.length > 0 ? images : undefined, budgeted.length > 0 ? budgeted : undefined);
       if (ok) {
         setText("");
         setAttachments([]);
@@ -483,16 +586,46 @@ export function Composer() {
           </div>
         )}
 
+        <input
+          ref={imageInputRef}
+          className="composer-image-input"
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files?.length) void chooseImagesFromDisk(e.target.files);
+            e.target.value = "";
+          }}
+        />
+
         {mention && (
           <div className="mention-popover" role="listbox" aria-label="Workspace files">
             <div className="mention-popover-head">
-              <span>Mention a file</span>
-              <span className="mention-popover-hint">Images attach instantly</span>
+              <span>Mention a file or image</span>
+              <span className="mention-popover-hint">Links stay in your message</span>
             </div>
+            <button
+              type="button"
+              className="mention-choose-image"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                imagePickContextRef.current = { ...mention };
+                imageInputRef.current?.click();
+              }}
+              title="Choose an image from your computer — it will be attached and linked in your message"
+            >
+              <IconPhotoPlus size={15} />
+              <span className="mention-choose-image-main">
+                <span className="mention-choose-image-title">Choose image…</span>
+                <span className="mention-choose-image-sub">From your computer</span>
+              </span>
+              <span className="mention-item-kind">attach</span>
+            </button>
             {filesLoading && workspaceFiles.length === 0 ? (
               <div className="mention-empty">Loading files…</div>
             ) : mentionMatches.length === 0 ? (
-              <div className="mention-empty">No matching files</div>
+              <div className="mention-empty">No matching workspace files</div>
             ) : (
               mentionMatches.map((file, idx) => {
                 const slash = file.lastIndexOf("/");
@@ -521,7 +654,7 @@ export function Composer() {
                 );
               })
             )}
-            <div className="mention-popover-foot">Enter attach · Esc close</div>
+            <div className="mention-popover-foot">Enter attach &amp; link · Esc close</div>
           </div>
         )}
 
@@ -584,6 +717,7 @@ export function Composer() {
                   : "Ask anything…"
           }
           onChange={(e) => {
+            suppressMentionRef.current = false;
             const value = e.target.value;
             setText(value);
             syncMention(value, e.target.selectionStart ?? value.length, mention !== null);
@@ -648,6 +782,7 @@ export function Composer() {
           <div className="composer-chip-group composer-tools-left">
             <input
               ref={fileInputRef}
+              className="composer-file-input"
               type="file"
               multiple
               hidden
@@ -673,7 +808,7 @@ export function Composer() {
               onSelect={(next) => void setAgentMode(next)}
               icon={MODE_ICONS[mode]}
               label={MODE_META[mode].label}
-              title={`Mode · ${MODE_META[mode].label}: ${MODE_META[mode].hint}`}
+              title={`Mode · ${MODE_META[mode].label}: ${MODE_META[mode].hint}${compacting ? " · applies after compaction" : ""}`}
               ariaLabel={`Mode: ${MODE_META[mode].label}`}
               buttonClassName={`composer-chip composer-chip-mode ${mode === "plan" ? "is-active" : ""}`}
               menuLabel="Mode"
@@ -698,9 +833,10 @@ export function Composer() {
               icon={swarmModeActive ? <IconSitemap size={14} /> : <IconUser size={14} />}
               label={swarmModeActive ? "Swarm" : "Sole Agent"}
               title={
-                swarmModeActive
+                (swarmModeActive
                   ? "Agent · Swarm: the agent delegates independent work to isolated subagents. Click to switch."
-                  : "Agent · Sole Agent: one agent handles everything without delegation. Click to switch."
+                  : "Agent · Sole Agent: one agent handles everything without delegation. Click to switch.") +
+                (compacting ? " Applies after compaction." : "")
               }
               ariaLabel={`Agent: ${swarmModeActive ? "Swarm" : "Sole Agent"}`}
               buttonClassName={`composer-chip composer-chip-agent ${swarmModeActive ? "is-active" : ""}`}
@@ -734,7 +870,7 @@ export function Composer() {
               type="button"
               className="composer-chip composer-chip-model"
               onClick={() => setModal({ kind: "model" })}
-              title={model ? `Switch model · ${model.provider}/${model.id}` : "Switch model"}
+              title={model ? `Switch model · ${model.provider}/${model.id}${compacting ? " · applies after compaction" : ""}` : "Switch model"}
               disabled={disabled}
             >
               <IconCpu size={14} />
@@ -745,7 +881,7 @@ export function Composer() {
               type="button"
               className="composer-chip composer-chip-thinking"
               onClick={() => setModal({ kind: "thinking" })}
-              title="Reasoning level"
+              title={`Reasoning level${compacting ? " · applies after compaction" : ""}`}
               aria-label={`Reasoning level: ${thinkingLevel}`}
               disabled={disabled}
             >

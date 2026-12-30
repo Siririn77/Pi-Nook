@@ -261,6 +261,7 @@ export interface AppState {
   forkSession: (entryId: string) => Promise<void>;
   exportSessionHtml: () => Promise<void>;
   compactSession: () => Promise<void>;
+  flushDeferredAgentSettings: () => Promise<void>;
   flushQueuedPrompts: () => Promise<void>;
   refreshStats: () => Promise<void>;
   loadCompactionSettings: (silent?: boolean) => Promise<CompactionSettingsResult | null>;
@@ -306,6 +307,97 @@ function compactionBlocked(get: () => AppState): boolean {
   if (!get().compacting) return false;
   get().pushToast("Compacting context — wait for it to finish", "warning");
   return true;
+}
+
+interface CompactionSettingsSnapshot {
+  model: ModelInfo | null;
+  thinkingLevel: string;
+  availableThinking: string[];
+  planState: PlanState;
+  swarmModeActive: boolean;
+}
+
+type DeferredAgentSetting = "model" | "thinking" | "mode" | "swarm";
+
+let compactionSettingsSnapshot: CompactionSettingsSnapshot | null = null;
+let deferredAgentSettingFlags: Record<DeferredAgentSetting, boolean> = {
+  model: false,
+  thinking: false,
+  mode: false,
+  swarm: false,
+};
+let deferredAgentFlush: Promise<void> | null = null;
+let deferredAgentNoticeShown = false;
+
+function thinkingLevelsForModel(model: ModelInfo | null): string[] {
+  if (!model) return ["off"];
+  const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  if (!model.reasoning) return ["off"];
+  const map = model.thinkingLevelMap && typeof model.thinkingLevelMap === "object" ? model.thinkingLevelMap : {};
+  return levels.filter((level) => {
+    const mapped = (map as Record<string, unknown>)[level];
+    if (mapped === null) return false;
+    if (level === "xhigh" || level === "max") return mapped !== undefined;
+    return true;
+  });
+}
+
+function beginCompactionSettingsSnapshot(
+  state: Pick<AppState, "model" | "thinkingLevel" | "availableThinking" | "planState" | "swarmModeActive">,
+): void {
+  if (compactionSettingsSnapshot) return;
+  compactionSettingsSnapshot = {
+    model: state.model ? { ...state.model } : null,
+    thinkingLevel: state.thinkingLevel,
+    availableThinking: [...state.availableThinking],
+    planState: { ...state.planState },
+    swarmModeActive: state.swarmModeActive,
+  };
+  deferredAgentSettingFlags = { model: false, thinking: false, mode: false, swarm: false };
+  deferredAgentNoticeShown = false;
+}
+
+function resetCompactionSettingsDeferrals(): void {
+  compactionSettingsSnapshot = null;
+  deferredAgentSettingFlags = { model: false, thinking: false, mode: false, swarm: false };
+  deferredAgentFlush = null;
+  deferredAgentNoticeShown = false;
+}
+
+function noteDeferredAgentSetting(get: () => AppState, key: DeferredAgentSetting): void {
+  deferredAgentSettingFlags[key] = true;
+  if (!deferredAgentNoticeShown) {
+    deferredAgentNoticeShown = true;
+    get().pushToast("Agent settings will apply after compaction finishes", "info");
+  }
+}
+
+async function applyModelSwitch(
+  set: (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
+  get: () => AppState,
+  provider: string,
+  modelId: string,
+): Promise<boolean> {
+  try {
+    const model = await rpcCommand<ModelInfo>({ type: "set_model", provider, modelId });
+    set({ model });
+    const [state, levels] = await Promise.all([
+      rpcCommand<any>({ type: "get_state" }).catch(() => null),
+      rpcCommand<{ levels: string[] }>({ type: "get_available_thinking_levels" }).catch(() => null),
+    ]);
+    set({
+      ...(state?.thinkingLevel ? { thinkingLevel: state.thinkingLevel } : {}),
+      ...(levels?.levels ? { availableThinking: levels.levels } : {}),
+      ...(typeof state?.autoCompactionEnabled === "boolean" ? { autoCompactionEnabled: state.autoCompactionEnabled } : {}),
+    });
+    void get().loadCompactionSettings(true);
+    void get().refreshStats();
+    get().pushToast(`Model: ${model?.provider ? `${model.provider}/` : ""}${model?.id || modelId}`, "info");
+    return true;
+  } catch (error) {
+    get().pushToast(`Model switch failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    return false;
+  }
 }
 
 let compactionRunSeq = 0;
@@ -447,6 +539,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   openSession: async (session) => {
     if (compactionBlocked(get)) return;
+    if (deferredAgentFlush) await deferredAgentFlush;
+    resetCompactionSettingsDeferrals();
     clearPendingStream();
     const epoch = ++rpcEpoch;
     const prefs = get().prefs;
@@ -564,29 +658,32 @@ export const useApp = create<AppState>((set, get) => ({
   setQueueMode: (mode) => set({ queueMode: mode }),
 
   setModel: async (provider, modelId) => {
-    if (compactionBlocked(get)) return;
-    try {
-      const model = await rpcCommand<ModelInfo>({ type: "set_model", provider, modelId });
-      set({ model });
-      const [state, levels] = await Promise.all([
-        rpcCommand<any>({ type: "get_state" }).catch(() => null),
-        rpcCommand<{ levels: string[] }>({ type: "get_available_thinking_levels" }).catch(() => null),
-      ]);
-      set({
-        ...(state?.thinkingLevel ? { thinkingLevel: state.thinkingLevel } : {}),
-        ...(levels?.levels ? { availableThinking: levels.levels } : {}),
-        ...(typeof state?.autoCompactionEnabled === "boolean" ? { autoCompactionEnabled: state.autoCompactionEnabled } : {}),
-      });
+    if (get().compacting) {
+      const selected = get().availableModels.find((item) => item.provider === provider && item.id === modelId);
+      if (!selected) {
+        get().pushToast(`Model not found: ${provider}/${modelId}`, "error");
+        return;
+      }
+      noteDeferredAgentSetting(get, "model");
+      const levels = thinkingLevelsForModel(selected);
+      const currentThinking = get().thinkingLevel;
+      const nextThinking = levels.includes(currentThinking)
+        ? currentThinking
+        : levels[levels.length - 1] || "off";
+      set({ model: selected, availableThinking: levels, thinkingLevel: nextThinking });
       void get().loadCompactionSettings(true);
-      void get().refreshStats();
-      get().pushToast(`Model: ${model?.provider ? `${model.provider}/` : ""}${model?.id || modelId}`, "info");
-    } catch (error) {
-      get().pushToast(`Model switch failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return;
     }
+    await applyModelSwitch(set, get, provider, modelId);
   },
 
   setThinkingLevel: async (level) => {
-    if (compactionBlocked(get)) return;
+    if (get().rpcStatus !== "ready") return;
+    if (get().compacting) {
+      noteDeferredAgentSetting(get, "thinking");
+      set({ thinkingLevel: level });
+      return;
+    }
     try {
       await rpcCommand({ type: "set_thinking_level", level });
       set({ thinkingLevel: level });
@@ -597,14 +694,18 @@ export const useApp = create<AppState>((set, get) => ({
 
   togglePlanMode: async () => {
     if (get().rpcStatus !== "ready") return;
-    if (compactionBlocked(get)) return;
     const previous = get().planState;
     const previousMode = previous.mode || (previous.active ? "plan" : "build");
     const nextMode: AgentMode = previousMode === "plan" ? "build" : "plan";
     // Update immediately; the plan extension also appends a custom entry and emits
     // entry_appended with the canonical state. Do not fetch get_entries here:
     // long sessions can make that payload multi-megabyte and stall the RPC pipe.
+    // While compacting, keep the UI optimistic and apply the change after compaction ends.
     set({ planState: { ...previous, mode: nextMode, active: nextMode === "plan" } });
+    if (get().compacting) {
+      noteDeferredAgentSetting(get, "mode");
+      return;
+    }
     try {
       await rpcCommand({ type: "prompt", message: `/plan ${nextMode === "plan" ? "on" : "off"}` });
     } catch (error) {
@@ -615,11 +716,14 @@ export const useApp = create<AppState>((set, get) => ({
 
   setAgentMode: async (mode) => {
     if (get().rpcStatus !== "ready") return;
-    if (compactionBlocked(get)) return;
     const previous = get().planState;
     const previousMode = previous.mode || (previous.active ? "plan" : "build");
     if (previousMode === mode) return;
     set({ planState: { ...previous, mode, active: mode === "plan" } });
+    if (get().compacting) {
+      noteDeferredAgentSetting(get, "mode");
+      return;
+    }
     try {
       await rpcCommand({ type: "prompt", message: `/mode ${mode}` });
     } catch (error) {
@@ -713,6 +817,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   compactSession: async () => {
     if (get().compacting) return;
+    beginCompactionSettingsSnapshot(get());
     const runSeq = ++compactionRunSeq;
     set({ compacting: true });
     try {
@@ -721,9 +826,13 @@ export const useApp = create<AppState>((set, get) => ({
       window.setTimeout(() => {
         if (!get().compacting || runSeq !== compactionRunSeq) return;
         set({ compacting: false });
-        void get().refreshStats();
-        void get().refreshMessages();
-        void get().flushQueuedPrompts();
+        void (async () => {
+          await get().flushDeferredAgentSettings();
+          if (pendingContextReload && !get().compacting) await get().flushContextReload();
+          await get().refreshStats();
+          await get().refreshMessages();
+          await get().flushQueuedPrompts();
+        })();
       }, 300);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -733,12 +842,109 @@ export const useApp = create<AppState>((set, get) => ({
         if (!get().compacting || runSeq !== compactionRunSeq) return;
         set({ compacting: false });
         get().pushToast(compactionErrorText(message), "error");
-        void get().flushQueuedPrompts();
+        void (async () => {
+          await get().flushDeferredAgentSettings();
+          if (pendingContextReload && !get().compacting) await get().flushContextReload();
+          await get().flushQueuedPrompts();
+        })();
       }, 250);
     }
   },
 
+  flushDeferredAgentSettings: async () => {
+    if (deferredAgentFlush) return deferredAgentFlush;
+    const snapshot = compactionSettingsSnapshot;
+    if (!snapshot) return;
+    if (get().compacting) return;
+    const pending = { ...deferredAgentSettingFlags };
+    deferredAgentSettingFlags = { model: false, thinking: false, mode: false, swarm: false };
+    const run = (async () => {
+      try {
+        if (pending.mode) {
+          const currentPlan = get().planState;
+          const desiredMode = currentPlan.mode || (currentPlan.active ? "plan" : "build");
+          if (desiredMode !== snapshot.planState.mode) {
+            try {
+              await rpcCommand({ type: "prompt", message: `/mode ${desiredMode}` });
+            } catch (error) {
+              const latest = get().planState;
+              set({
+                planState: {
+                  ...latest,
+                  mode: snapshot.planState.mode,
+                  active: snapshot.planState.mode === "plan",
+                },
+              });
+              get().pushToast(`Mode switch failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+            }
+          }
+        }
+        if (pending.swarm) {
+          const desiredSwarm = get().swarmModeActive;
+          if (desiredSwarm !== snapshot.swarmModeActive) {
+            try {
+              await rpcCommand({ type: "prompt", message: desiredSwarm ? "/swarm on" : "/swarm off" });
+            } catch (error) {
+              set({ swarmModeActive: snapshot.swarmModeActive });
+              get().pushToast(`Swarm mode failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+            }
+          }
+        }
+        const desiredThinking = pending.thinking ? get().thinkingLevel : null;
+        if (pending.model) {
+          const desiredModel = get().model;
+          const baseModel = snapshot.model;
+          const modelChanged =
+            Boolean(desiredModel) &&
+            (!baseModel || desiredModel!.provider !== baseModel.provider || desiredModel!.id !== baseModel.id);
+          if (desiredModel && modelChanged) {
+            const ok = await applyModelSwitch(set, get, desiredModel.provider, desiredModel.id);
+            if (!ok) {
+              set({
+                model: baseModel,
+                thinkingLevel: snapshot.thinkingLevel,
+                availableThinking: snapshot.availableThinking,
+              });
+              void get().loadCompactionSettings(true);
+            }
+          } else if (desiredModel && baseModel && !modelChanged) {
+            // Switched away and back to the original model while compacting: restore the baseline UI state.
+            set({
+              model: baseModel,
+              availableThinking: snapshot.availableThinking,
+              ...(pending.thinking ? {} : { thinkingLevel: snapshot.thinkingLevel }),
+            });
+          } else if (!desiredModel && baseModel) {
+            set({ model: baseModel });
+            if (baseModel.provider && baseModel.id) {
+              await applyModelSwitch(set, get, baseModel.provider, baseModel.id);
+            }
+          }
+        }
+        if (pending.thinking && desiredThinking != null) {
+          if (desiredThinking !== snapshot.thinkingLevel || pending.model) {
+            try {
+              await rpcCommand({ type: "set_thinking_level", level: desiredThinking });
+              set({ thinkingLevel: desiredThinking });
+            } catch (error) {
+              set({ thinkingLevel: snapshot.thinkingLevel });
+              get().pushToast(`Thinking switch failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+            }
+          }
+        }
+      } finally {
+        if (compactionSettingsSnapshot === snapshot) compactionSettingsSnapshot = null;
+      }
+    })();
+    deferredAgentFlush = run.finally(() => {
+      deferredAgentFlush = null;
+    });
+    return deferredAgentFlush;
+  },
+
   flushQueuedPrompts: async () => {
+    if (deferredAgentFlush) await deferredAgentFlush;
+    else if (compactionSettingsSnapshot && !get().compacting) await get().flushDeferredAgentSettings();
     if (get().compacting) return;
     const pending = get().queuedPrompts;
     if (pending.length === 0) return;
@@ -850,7 +1056,17 @@ export const useApp = create<AppState>((set, get) => ({
         autoCompactionEnabled: result.enabled,
         compactionSaving: false,
       });
-      get().pushToast(reset ? "Reset compaction override for this model" : "Compaction settings saved for this model", "info");
+      const wasCompacting = get().compacting;
+      get().pushToast(
+        reset
+          ? wasCompacting
+            ? "Compaction override reset — applies after compaction"
+            : "Reset compaction override for this model"
+          : wasCompacting
+            ? "Compaction settings saved — will apply after compaction"
+            : "Compaction settings saved for this model",
+        "info",
+      );
       await get().flushContextReload();
       return true;
     } catch (error) {
@@ -1087,9 +1303,13 @@ export const useApp = create<AppState>((set, get) => ({
 
   setSwarmMode: async (active) => {
     if (get().rpcStatus !== "ready") return;
-    if (compactionBlocked(get)) return;
+    if (get().swarmModeActive === active) return;
     const previous = get().swarmModeActive;
     set({ swarmModeActive: active });
+    if (get().compacting) {
+      noteDeferredAgentSetting(get, "swarm");
+      return;
+    }
     try {
       await rpcCommand({ type: "prompt", message: active ? "/swarm on" : "/swarm off" });
     } catch (error) {
@@ -1433,6 +1653,7 @@ export const useApp = create<AppState>((set, get) => ({
         return;
       }
       case "compaction_start": {
+        beginCompactionSettingsSnapshot(get());
         set({ compacting: true });
         const reason = typeof record.reason === "string" ? record.reason : "manual";
         const label =
@@ -1446,11 +1667,12 @@ export const useApp = create<AppState>((set, get) => ({
       }
       case "compaction_end": {
         set({ compacting: false });
-        if (pendingContextReload) void get().flushContextReload();
         if (record.aborted) get().pushToast("Compaction aborted", "warning");
         else if (record.errorMessage) get().pushToast(compactionErrorText(String(record.errorMessage)), "error");
         else get().pushToast("Context compacted", "info");
         void (async () => {
+          await get().flushDeferredAgentSettings();
+          if (pendingContextReload && !get().compacting) await get().flushContextReload();
           await get().refreshMessages();
           await get().refreshStats();
           await get().flushQueuedPrompts();
@@ -1532,6 +1754,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   handleRpcExit: (info) => {
     clearPendingStream();
+    resetCompactionSettingsDeferrals();
     const tail = String(info?.stderrTail || "").trim().split("\n").slice(-4).join("\n");
     const message = info?.code != null ? `Pi process exited (code ${info.code})` : `Pi process exited (${info?.signal || "unknown"})`;
     set((state) => ({

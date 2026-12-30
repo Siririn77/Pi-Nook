@@ -4,11 +4,12 @@ import {
   IconCheck,
   IconCopy,
   IconFileText,
+  IconPhoto,
   IconTerminal2,
 } from "@tabler/icons-react";
 import type { ToolExecution, UIMessage } from "../../types";
 import { contentImages, contentTextBlocks, contentToText } from "../../lib/messages";
-import { parsePromptAttachments } from "../../lib/attachments";
+import { isImagePath, parsePromptAttachments } from "../../lib/attachments";
 import { LogoMark } from "../LogoMark";
 import { Markdown } from "./Markdown";
 import { ThinkingBlock } from "./ThinkingBlock";
@@ -39,6 +40,45 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+function renderUserText(text: string): React.ReactNode {
+  const nodes: React.ReactNode[] = [];
+  const re = /(^|[\s(])@(?:"([^"\n]+)"|([^\s@<>]+))/g;
+  let last = 0;
+  let key = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    const prefix = match[1] || "";
+    const tokenStart = match.index + prefix.length;
+    let raw = match[0].slice(prefix.length);
+    let tokenName = match[2] || match[3] || "";
+    let suffix = "";
+    if (!match[2]) {
+      const punctuation = /[.,;:!?]+$/.exec(tokenName);
+      if (punctuation) {
+        suffix = punctuation[0];
+        tokenName = tokenName.slice(0, -suffix.length);
+        raw = raw.slice(0, -suffix.length);
+      }
+    }
+    if (tokenStart > last) nodes.push(text.slice(last, tokenStart));
+    const image = isImagePath(tokenName);
+    nodes.push(
+      <span
+        key={`mention-${key++}`}
+        className={`user-mention-link ${image ? "is-image" : ""}`}
+        title={`Referenced ${image ? "image" : "file"}: ${tokenName}`}
+      >
+        {image && <IconPhoto size={11} />}
+        {raw}
+      </span>,
+    );
+    if (suffix) nodes.push(suffix);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  return nodes.length > 0 ? nodes : text;
+}
+
 function UserMessage({ message }: { message: UIMessage }) {
   const rawText = contentTextBlocks(message.content);
   const parsed = parsePromptAttachments(rawText);
@@ -47,7 +87,7 @@ function UserMessage({ message }: { message: UIMessage }) {
   return (
     <div className="message-row message-user">
       <div className="user-bubble">
-        {text && <div className="user-text">{text}</div>}
+        {text && <div className="user-text">{renderUserText(text)}</div>}
         {parsed.attachments.length > 0 && (
           <div className="user-files">
             {parsed.attachments.map((att, idx) => (
