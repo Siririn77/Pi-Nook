@@ -44,6 +44,7 @@ const api = {
     test: (payload: Record<string, unknown>) => ipcRenderer.invoke("providers:test", payload),
     save: (payload: Record<string, unknown>) => ipcRenderer.invoke("providers:save", payload),
     remove: (providerId: string) => ipcRenderer.invoke("providers:remove", providerId),
+    refreshModels: (providerId: string) => ipcRenderer.invoke("providers:refresh-models", providerId),
   },
   doctor: {
     run: (payload?: { cwd?: string; live?: boolean }) => ipcRenderer.invoke("doctor:run", payload || {}),

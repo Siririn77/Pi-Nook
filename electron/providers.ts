@@ -112,6 +112,16 @@ export interface ProviderRemoveResult {
   providerId: string;
 }
 
+export interface ProviderRefreshResult {
+  ok: boolean;
+  providerId: string;
+  models: ProviderModelInfo[];
+  persisted: boolean;
+  latencyMs: number;
+  error?: string;
+  hint?: string;
+}
+
 export interface ProviderRuntimeOptions {
   agentDir: string;
   env?: Record<string, string | undefined>;
@@ -939,6 +949,63 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
     models: listed?.models?.length ? listed.models : models.map((model) => ({ id: model.id, ...(model.name ? { name: model.name } : {}), ...(model.reasoning ? { reasoning: true } : {}), ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) })),
     restartRequired: true,
   };
+}
+
+/**
+ * Provider Hub v2: re-discover models for an already configured provider without
+ * re-entering credentials. Custom/local provider models are persisted (merged
+ * with previous metadata); built-in presets return the live list without
+ * rewriting models.json.
+ */
+export async function refreshProviderModels(
+  options: ProviderRuntimeOptions,
+  providerIdInput: string,
+  overrides: Partial<Pick<ProviderTestInput, "apiKey" | "baseUrl" | "api" | "envVar" | "mode">> = {},
+): Promise<ProviderRefreshResult> {
+  const providerId = String(providerIdInput || "").trim();
+  if (!PROVIDER_ID_RE.test(providerId)) throw new Error("Invalid provider id");
+  const listed = listProviders(options);
+  const info = listed.providers.find((item) => item.id === providerId);
+  if (!info) throw new Error(`Unknown provider: ${providerId}`);
+  if (!info.configured) throw new Error(`Provider "${providerId}" is not configured; add credentials or a base URL first.`);
+  const result = await testProvider(options, { providerId, ...overrides });
+  if (!result.ok) {
+    return { ok: false, providerId, models: [], persisted: false, latencyMs: result.latencyMs, error: result.error || "Connection failed", hint: result.hint };
+  }
+  if (!result.models.length) {
+    return { ok: false, providerId, models: [], persisted: false, latencyMs: result.latencyMs, error: "Provider returned no models", hint: "Check that the endpoint exposes a /models listing or add model ids manually." };
+  }
+  const existingById = new Map(info.models.map((model) => [model.id, model]));
+  const merged: ProviderModelInfo[] = result.models.map((model) => {
+    const old = existingById.get(model.id);
+    return {
+      id: model.id,
+      ...(model.name || old?.name ? { name: model.name || old?.name } : {}),
+      ...(model.reasoning || old?.reasoning ? { reasoning: true } : {}),
+      ...(model.contextWindow || old?.contextWindow ? { contextWindow: model.contextWindow || old?.contextWindow } : {}),
+    };
+  });
+  const preset = resolvePreset(providerId);
+  const customish = !preset || preset.kind === "custom" || preset.kind === "local" || preset.local;
+  let persisted = false;
+  if (customish) {
+    const modelsFile = modelsPath(options.agentDir);
+    await withFileLock(modelsFile, async () => {
+      const modelsJson = readJsonObject(modelsFile);
+      if (!modelsJson.providers || typeof modelsJson.providers !== "object") modelsJson.providers = {};
+      if (!modelsJson.$schema) modelsJson.$schema = "https://pi.dev/schemas/models.schema.json";
+      const existing = modelsJson.providers[providerId] && typeof modelsJson.providers[providerId] === "object" ? modelsJson.providers[providerId] : {};
+      const next: Record<string, any> = { ...existing };
+      if (!next.name) next.name = info.name || providerId;
+      if (!next.baseUrl && (info.baseUrl || overrides.baseUrl)) next.baseUrl = info.baseUrl || overrides.baseUrl;
+      if (!next.api) next.api = info.api || "openai-completions";
+      next.models = normalizeModels(merged).map(modelDefToConfig);
+      modelsJson.providers[providerId] = next;
+      writeJsonAtomic(modelsFile, modelsJson, 0o600);
+    });
+    persisted = true;
+  }
+  return { ok: true, providerId, models: merged, persisted, latencyMs: result.latencyMs };
 }
 
 export async function removeProvider(options: ProviderRuntimeOptions, providerIdInput: string): Promise<ProviderRemoveResult> {

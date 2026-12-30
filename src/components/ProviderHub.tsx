@@ -59,6 +59,7 @@ export function ProviderHub() {
   const [testResult, setTestResult] = useState<LlmProviderTestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = async () => {
@@ -199,6 +200,23 @@ export function ProviderHub() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const refreshModels = async (provider: LlmProviderInfo) => {
+    setRefreshingId(provider.id);
+    try {
+      const result = await window.piDesktop.providers.refreshModels(provider.id);
+      if (result.ok) {
+        pushToast(`${provider.name}: ${result.models.length} model${result.models.length === 1 ? "" : "s"}${result.persisted ? " saved" : ""} · ${result.latencyMs} ms`, "info");
+        await refresh();
+      } else {
+        pushToast(`Refresh failed: ${result.error || "Connection failed"}`, "error");
+      }
+    } catch (err) {
+      pushToast(`Refresh failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setRefreshingId(null);
     }
   };
 
@@ -413,9 +431,12 @@ export function ProviderHub() {
                       {list?.defaultProvider === provider.id && <span className="badge">default</span>}
                     </div>
                     <div className="provider-row-desc">{provider.description}</div>
-                    <div className="provider-row-meta">{sourceLabel(provider)} · {provider.baseUrl || "built-in endpoint"}</div>
+                    <div className="provider-row-meta">{sourceLabel(provider)} · {provider.baseUrl || "built-in endpoint"}{provider.models.length > 0 ? ` · ${provider.models.length} model${provider.models.length === 1 ? "" : "s"}` : ""}</div>
                   </div>
                   <div className="provider-row-actions">
+                    <button className="btn btn-ghost btn-small" onClick={() => void refreshModels(provider)} disabled={refreshingId === provider.id} title="Rediscover models from this provider">
+                      <IconRefresh size={14} /> {refreshingId === provider.id ? "Refreshing…" : "Models"}
+                    </button>
                     <button className="btn btn-ghost btn-small" onClick={() => startSetup(catalog.find((item) => item.id === provider.id), provider)}>Edit</button>
                     <button className="btn btn-ghost btn-small provider-danger" onClick={() => void remove(provider)}>Remove</button>
                   </div>

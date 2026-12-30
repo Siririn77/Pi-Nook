@@ -2,7 +2,7 @@
  * Doctor — read-only diagnostics for Pi Nook. Never returns secret values:
  * keys are masked at the provider layer and free-form report text is redacted.
  */
-import { accessSync, constants, existsSync, readFileSync, statSync, statfsSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync, statfsSync } from "node:fs";
 import path from "node:path";
 import { listProviders, testProvider, type ProviderRuntimeOptions } from "./providers.ts";
 
@@ -98,6 +98,33 @@ function isExecutableOnPath(command: string, env: Record<string, string | undefi
     }
   }
   return false;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "unknown";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function dirStats(dir: string): { files: number; bytes: number } | null {
+  try {
+    if (!statSync(dir).isDirectory()) return null;
+    let files = 0;
+    let bytes = 0;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      try {
+        bytes += statSync(path.join(dir, entry.name)).size;
+        files += 1;
+      } catch {
+        // ignore unreadable entries
+      }
+    }
+    return { files, bytes };
+  } catch {
+    return null;
+  }
 }
 
 function checkDisk(dir: string): { freeMb: number | null; totalMb: number | null } {
@@ -198,6 +225,23 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     }
   }
 
+  // Protected agent documents (Prompt v2)
+  const docChecks = [
+    ["soul-doc", "Soul document", path.join(agentDir, "soul.md")],
+    ["user-doc", "User profile document", path.join(agentDir, "01-user.md")],
+    ["agents-doc", "Global AGENTS.md", path.join(agentDir, "AGENTS.md")],
+  ] as const;
+  const missingDocs = docChecks.filter(([, , file]) => !existsSync(file));
+  add({
+    id: "agent-docs",
+    group: "Configuration",
+    label: "Protected agent docs",
+    status: missingDocs.length === 0 ? "ok" : "info",
+    detail: missingDocs.length === 0 ? "soul.md, 01-user.md, AGENTS.md present" : `Missing: ${missingDocs.map(([id]) => id.replace("-doc", ".md")).join(", ")}`,
+    hint: missingDocs.length > 0 ? "Restart Pi Nook to recreate missing protected documents." : undefined,
+    action: "agentDir",
+  });
+
   // Credential permissions
   const authMode = fileMode(authFile);
   if (authMode !== null) {
@@ -264,6 +308,21 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
         label: "Default model",
         status: "ok",
         detail: `${defaultInfo.id}/${providerList.defaultModel} (${defaultInfo.source}${defaultInfo.keyMasked ? `, key ${defaultInfo.keyMasked}` : ""})`,
+        action: "providers",
+      });
+      const knownModels = defaultInfo.models.map((model) => model.id);
+      const missingFromConfig = knownModels.length > 0 && !knownModels.includes(providerList.defaultModel);
+      add({
+        id: "model-registry",
+        group: "Providers",
+        label: "Model registry",
+        status: missingFromConfig ? "warn" : "ok",
+        detail: knownModels.length === 0
+          ? `No model catalog cached for ${defaultInfo.id}; run Refresh models or Test connection`
+          : missingFromConfig
+            ? `Default model "${providerList.defaultModel}" is not among ${knownModels.length} configured model(s) for ${defaultInfo.id}`
+            : `Default model is listed among ${knownModels.length} configured model(s)`,
+        hint: missingFromConfig ? "Refresh models in Providers & Models or pick a listed default model." : undefined,
         action: "providers",
       });
     }
@@ -384,15 +443,44 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   for (const [id, label, file] of [
     ["browser-db", "Browser history DB", path.join(agentDir, "browser.db")],
     ["recall-db", "Recall index DB", path.join(agentDir, "recall.db")],
+    ["memory-db", "Memory index DB", path.join(agentDir, "memory", "memory.db")],
   ] as const) {
-    add({
-      id,
-      group: "Storage",
-      label,
-      status: "info",
-      detail: existsSync(file) ? "Present" : "Not created yet",
-    });
+    let detail = "Not created yet";
+    let status: DoctorStatus = "info";
+    if (existsSync(file)) {
+      try {
+        const size = statSync(file).size;
+        detail = `Present · ${formatBytes(size)}`;
+        status = "ok";
+      } catch {
+        detail = "Present";
+        status = "ok";
+      }
+    }
+    add({ id, group: "Storage", label, status, detail });
   }
+
+  // Verbose logs and checkpoint storage (Doctor v2)
+  const logsDir = path.join(agentDir, "logs");
+  const logStats = dirStats(logsDir);
+  add({
+    id: "verbose-logs",
+    group: "Storage",
+    label: "Verbose logs",
+    status: logStats && logStats.files > 0 ? "ok" : "info",
+    detail: logStats && logStats.files > 0 ? `${logStats.files} file(s) · ${formatBytes(logStats.bytes)}` : "No verbose logs yet (opt-in via PI_NOOK_VERBOSE_LOG=1)",
+    hint: logStats && logStats.files > 0 ? "Verbose JSONL logs may contain redacted prompts and tool payloads; prune old files if disk space matters." : undefined,
+    action: "logs",
+  });
+  const configRoot = path.dirname(agentDir);
+  const checkpointsDir = path.join(configRoot, "checkpoints");
+  add({
+    id: "checkpoints-dir",
+    group: "Storage",
+    label: "Checkpoints store",
+    status: existsSync(checkpointsDir) ? "ok" : "info",
+    detail: existsSync(checkpointsDir) ? checkpointsDir : "Not created yet (created by the first shadow snapshot)",
+  });
 
   // Disk space
   const disk = checkDisk(existsSync(agentDir) ? agentDir : process.cwd());

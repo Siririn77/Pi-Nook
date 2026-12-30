@@ -22,6 +22,7 @@ const workspace = path.join(tmp, "workspace");
 mkdirSync(agentDir, { recursive: true });
 mkdirSync(workspace, { recursive: true });
 writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-5.2" }));
+writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { openai: { models: [{ id: "gpt-5.2" }, { id: "gpt-5.3" }] } } }));
 writeFileSync(path.join(agentDir, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "sk-doctor-secret-123456789" } }));
 chmodSync(path.join(agentDir, "auth.json"), 0o600);
 
@@ -43,6 +44,11 @@ assert(report.checks.some((c) => c.id === "providers" && c.status === "ok" && c.
 assert(report.checks.some((c) => c.id === "auth-permissions" && c.status === "ok" && c.detail.includes("600")), "auth permissions ok");
 assert(report.checks.some((c) => c.id === "provider-ping" && c.status === "info"), "live check skipped by default");
 assert(report.checks.some((c) => c.id === "rpc" && c.status === "ok"), "rpc check");
+assert(report.checks.some((c) => c.id === "agent-docs" && (c.status === "ok" || c.status === "info")), "protected docs check");
+assert(report.checks.some((c) => c.id === "model-registry" && c.status === "ok" && c.detail.includes("listed")), "model registry check");
+assert(report.checks.some((c) => c.id === "memory-db" && (c.status === "info" || c.status === "ok")), "memory db check");
+assert(report.checks.some((c) => c.id === "verbose-logs" && (c.status === "info" || c.status === "ok")), "verbose logs check");
+assert(report.checks.some((c) => c.id === "checkpoints-dir" && (c.status === "info" || c.status === "ok")), "checkpoints dir check");
 assert(report.checks.some((c) => c.id === "git" && c.status === "info"), "git info");
 assert(!JSON.stringify(report).includes(SECRET), "report never includes raw secret");
 const summary = report.summary;

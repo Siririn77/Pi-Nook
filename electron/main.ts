@@ -47,7 +47,7 @@ import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
 import { SkillsService } from "./skills.ts";
 import { setProjectTrust } from "./project-trust.ts";
-import { listProviders, providerCatalog, removeProvider, saveProviderConfig, testProvider } from "./providers.ts";
+import { listProviders, providerCatalog, refreshProviderModels, removeProvider, saveProviderConfig, testProvider } from "./providers.ts";
 import { redactDoctorReport, runDoctor } from "./doctor.ts";
 import { clipText, isVerboseLogEnabled, shortHash, summarizeText, vlog } from "./verbose-log.ts";
 
@@ -647,6 +647,11 @@ function registerIpc(): void {
       mode: (payload as any)?.mode,
       resultKeys: result && typeof result === "object" ? Object.keys(result) : [],
     });
+    return result;
+  });
+  ipcMain.handle("providers:refresh-models", async (_event, providerId: string) => {
+    const result = await refreshProviderModels({ agentDir: getAgentDir() }, providerId);
+    vlog("providers_refresh_models", { providerId, ok: result.ok, models: result.models.length, persisted: result.persisted });
     return result;
   });
   ipcMain.handle("providers:remove", async (_event, providerId: string) => {

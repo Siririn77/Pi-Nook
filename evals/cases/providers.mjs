@@ -143,6 +143,27 @@ const authAfter = JSON.parse(readFileSync(authFile, "utf8"));
 assert(authAfter.groq && authAfter.deepseek && authAfter.openai, "concurrent writes preserved all keys");
 assert((statSync(authFile).mode & 0o777) === 0o600, "auth mode stays 0600 after concurrent writes");
 
+// Provider Hub v2: refresh models (custom persists + preserves metadata; preset not persisted)
+const refreshFetch = async (url) => {
+  assert(String(url) === "http://127.0.0.1:8000/v1/models", "refresh custom URL");
+  return new Response(JSON.stringify({ data: [{ id: "qwen-coder" }, { id: "qwen-max", name: "Qwen Max", contextWindow: 131072 }] }), { status: 200 });
+};
+const refreshed = await mod.refreshProviderModels({ agentDir, env, fetchImpl: refreshFetch }, "custom-vllm");
+assert(refreshed.ok && refreshed.persisted && refreshed.models.length === 2, "refresh custom discovers and persists");
+const refreshedCoder = refreshed.models.find((m) => m.id === "qwen-coder");
+assert(refreshedCoder.contextWindow === 32768 && refreshedCoder.reasoning === true, "refresh preserves existing model metadata");
+assert(refreshed.models.some((m) => m.id === "qwen-max" && m.name === "Qwen Max"), "refresh adds new models");
+const modelsRefresh = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+assert(modelsRefresh.providers["custom-vllm"].models.length === 2 && modelsRefresh.providers["custom-vllm"].baseUrl === "http://127.0.0.1:8000/v1", "refresh writes models.json");
+const refreshedPreset = await mod.refreshProviderModels({ agentDir, env, fetchImpl: async () => new Response(JSON.stringify({ data: [{ id: "gpt-5.2" }, { id: "gpt-5.3" }] }), { status: 200 }) }, "openai");
+assert(refreshedPreset.ok && refreshedPreset.persisted === false && refreshedPreset.models.length === 2, "preset refresh returns live list without rewriting models.json");
+assert(!JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8")).providers.openai?.models, "preset models.json untouched by refresh");
+let refreshThrew = false;
+try { await mod.refreshProviderModels({ agentDir, env }, "mistral"); } catch { refreshThrew = true; }
+assert(refreshThrew, "refresh rejects unconfigured provider");
+const refreshFail = await mod.refreshProviderModels({ agentDir, env, fetchImpl: async () => new Response(JSON.stringify({ error: { message: "nope" } }), { status: 401 }) }, "openai");
+assert(!refreshFail.ok && refreshFail.error && !JSON.stringify(refreshFail).includes(SECRET), "refresh failure redacts secrets");
+
 // Remove provider deletes creds and clears default
 await mod.removeProvider({ agentDir, env }, "custom-vllm");
 list = mod.listProviders({ agentDir, env });

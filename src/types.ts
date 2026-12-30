@@ -111,6 +111,16 @@ export interface LlmProviderSaveResult {
   restartRequired: boolean;
 }
 
+export interface LlmProviderRefreshResult {
+  ok: boolean;
+  providerId: string;
+  models: LlmProviderModelInfo[];
+  persisted: boolean;
+  latencyMs: number;
+  error?: string;
+  hint?: string;
+}
+
 export interface DoctorCheck {
   id: string;
   group: string;
@@ -1319,6 +1329,7 @@ declare global {
         test: (payload: Record<string, unknown>) => Promise<LlmProviderTestResult>;
         save: (payload: Record<string, unknown>) => Promise<LlmProviderSaveResult>;
         remove: (providerId: string) => Promise<{ ok: boolean; providerId: string }>;
+        refreshModels: (providerId: string) => Promise<LlmProviderRefreshResult>;
       };
       doctor: {
         run: (payload?: { cwd?: string; live?: boolean }) => Promise<{ report: DoctorReport; text: string }>;
