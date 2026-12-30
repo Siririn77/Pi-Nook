@@ -17,6 +17,7 @@ import { isImagePath, parsePromptAttachments } from "../../lib/attachments";
 import { LogoMark } from "../LogoMark";
 import { MarkdownImage } from "../MarkdownImage";
 import { Markdown } from "./Markdown";
+import { PacedMarkdown } from "./PacedMarkdown";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { TodoGroupCard, ToolCard } from "./ToolCard";
 
@@ -210,18 +211,31 @@ function AssistantMessage({
       ),
   );
   const renderedBlocks: React.ReactNode[] = [];
+  const lastBlockIndex = blocks.length - 1;
   for (let idx = 0; idx < blocks.length; idx++) {
     const block = blocks[idx];
     if (!block || typeof block !== "object") continue;
     if (block.type === "thinking") {
-      renderedBlocks.push(<ThinkingBlock key={idx} thinking={String(block.thinking || "")} streaming={message.streaming} />);
+      const active = Boolean(message.streaming) && !Boolean((block as any)._done) && idx === lastBlockIndex;
+      renderedBlocks.push(
+        <ThinkingBlock
+          key={idx}
+          thinking={String(block.thinking || "")}
+          streaming={Boolean(message.streaming)}
+          pace={active}
+        />,
+      );
       continue;
     }
     if (block.type === "text") {
+      const active = Boolean(message.streaming) && !Boolean((block as any)._done) && idx === lastBlockIndex;
       renderedBlocks.push(
-        <Markdown key={idx} streaming={Boolean(message.streaming)}>
-          {String(block.text || "")}
-        </Markdown>,
+        <PacedMarkdown
+          key={idx}
+          text={String(block.text || "")}
+          active={active}
+          streaming={Boolean(message.streaming)}
+        />,
       );
       continue;
     }
@@ -273,7 +287,7 @@ function AssistantMessage({
 
   return (
     <div
-      className={`message-row message-assistant ${isError ? "is-error" : ""} ${highlighted ? "is-recall-highlight" : ""}`}
+      className={`message-row message-assistant ${message.streaming ? "is-streaming" : ""} ${isError ? "is-error" : ""} ${highlighted ? "is-recall-highlight" : ""}`}
       data-message-key={message.key}
     >
       <div className="assistant-head">

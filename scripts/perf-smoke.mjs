@@ -704,11 +704,26 @@ async function main() {
     // ---------- Streaming performance ----------
     await evalT(`(() => {
       window.__perfSmoke = {
-        frames: [], slowFrames: [], marks: {}, longtasks: [], mutations: 0, active: false,
+        frames: [], slowFrames: [], marks: {}, longtasks: [], mutations: 0, active: false, reveal: [], baselineAssistants: 0, baselineLastKey: "",
         start() {
-          this.active = true; this.frames = []; this.slowFrames = []; this.marks = {}; this.longtasks = []; this.mutations = 0; this.t0 = performance.now();
+          this.active = true; this.frames = []; this.slowFrames = []; this.marks = {}; this.longtasks = []; this.mutations = 0; this.reveal = []; this.t0 = performance.now();
+          this.baselineAssistants = document.querySelectorAll('.message-assistant').length;
+          this.baselineLastKey = document.querySelector('.message-assistant:last-child')?.getAttribute('data-message-key') || '';
           let last = this.t0;
-          const tick = (t) => { if (!this.active) return; const dt = t - last; this.frames.push(dt); if (dt > 20 && this.slowFrames.length < 12) this.slowFrames.push({ atMs: Math.round(t - this.t0), frameMs: Math.round(dt * 10) / 10 }); last = t; requestAnimationFrame(tick); };
+          const tick = (t) => {
+            if (!this.active) return;
+            const dt = t - last;
+            this.frames.push(dt);
+            if (dt > 20 && this.slowFrames.length < 12) this.slowFrames.push({ atMs: Math.round(t - this.t0), frameMs: Math.round(dt * 10) / 10 });
+            last = t;
+            const rows = document.querySelectorAll('.message-assistant');
+            const lastRow = rows[rows.length - 1];
+            if (lastRow && lastRow.getAttribute('data-message-key') !== this.baselineLastKey) {
+              const md = lastRow.querySelector('.markdown');
+              this.reveal.push({ t: Math.round(t - this.t0), chars: md ? Number(md.getAttribute('data-stream-chars') || 0) : 0 });
+            }
+            requestAnimationFrame(tick);
+          };
           requestAnimationFrame(tick);
           try {
             this.obs = new PerformanceObserver((list) => {
@@ -732,6 +747,7 @@ async function main() {
             longtaskMax: Math.max(0, ...this.longtasks),
             longtaskTotal: this.longtasks.reduce((a, b) => a + b, 0),
             mutations: this.mutations,
+            reveal: this.reveal,
             duration: Math.round(performance.now() - this.t0),
           };
         },
@@ -805,6 +821,47 @@ async function main() {
     const metricsAfter = await getMetrics();
     const streamFrames = frameStats(streamRaw.frames);
     const streamMetrics = diffMetrics(metricsBefore, metricsAfter);
+    const revealSamples = Array.isArray(streamRaw.reveal) ? streamRaw.reveal : [];
+    const cadence = (() => {
+      let updates = 0;
+      let maxStep = 0;
+      let maxChars = 0;
+      let lastChars = null;
+      let lastChangeAt = null;
+      const intervals = [];
+      for (const sample of revealSamples) {
+        const chars = Number(sample.chars) || 0;
+        if (lastChars === null) {
+          lastChars = chars;
+          maxChars = Math.max(maxChars, chars);
+          continue;
+        }
+        if (chars > lastChars) {
+          updates += 1;
+          maxStep = Math.max(maxStep, chars - lastChars);
+          if (lastChangeAt !== null) intervals.push(sample.t - lastChangeAt);
+          lastChangeAt = sample.t;
+          lastChars = chars;
+        } else if (chars < lastChars) {
+          lastChars = chars;
+        }
+        maxChars = Math.max(maxChars, chars);
+      }
+      intervals.sort((a, b) => a - b);
+      const p95IntervalMs = intervals.length ? intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * 0.95))] : 0;
+      const medianIntervalMs = intervals.length ? intervals[Math.floor(intervals.length / 2)] : 0;
+      const span = revealSamples.length > 1 ? Math.max(1, revealSamples[revealSamples.length - 1].t - revealSamples[0].t) : 1;
+      return {
+        samples: revealSamples.length,
+        updates,
+        maxStep,
+        maxChars,
+        medianIntervalMs,
+        p95IntervalMs,
+        cadenceHz: Number(((updates * 1000) / span).toFixed(1)),
+        firstSampleChars: revealSamples.length ? Number(revealSamples[0].chars) || 0 : 0,
+      };
+    })();
     const streamCheck = await evalT(
       `(() => {
         const assistants = Array.from(document.querySelectorAll('.message-assistant'));
@@ -964,6 +1021,7 @@ async function main() {
           mutations: streamRaw.mutations,
           durationMs: streamRaw.duration,
           perf: streamMetrics,
+          cadence,
           content: streamCheck,
         },
         typing: {

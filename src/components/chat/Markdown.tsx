@@ -1,9 +1,17 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import hljs from "highlight.js";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { isMermaidLanguage } from "../../lib/rich-media";
+import {
+  commitStreamWordTracker,
+  createStreamWordPlugin,
+  createStreamWordTracker,
+  resetStreamWordTracker,
+  splitMarkdownBlocks,
+  type StreamWordTracker,
+} from "../../lib/stream-markdown";
 import { MarkdownImage } from "../MarkdownImage";
 import { MermaidBlock } from "../MermaidBlock";
 
@@ -137,21 +145,75 @@ const markdownComponents = {
   ),
 };
 
+const MarkdownChunk = React.memo(function MarkdownChunk({ markdown }: { markdown: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={remarkPlugins} urlTransform={markdownUrlTransform as any} components={markdownComponents as any}>
+      {markdown}
+    </ReactMarkdown>
+  );
+});
+
+function AnimatedMarkdownChunk({ markdown, resetToken }: { markdown: string; resetToken: number }) {
+  const trackerRef = useRef<StreamWordTracker | null>(null);
+  if (!trackerRef.current) trackerRef.current = createStreamWordTracker();
+  const tracker = trackerRef.current;
+  const resetRef = useRef(resetToken);
+  if (resetRef.current !== resetToken) {
+    resetRef.current = resetToken;
+    resetStreamWordTracker(tracker);
+  }
+  const rehypePlugins = useMemo(() => [createStreamWordPlugin(tracker) as any], [tracker]);
+  // Commit the staged offset/set only after React mounts this tree, so an
+  // interrupted render never marks never-displayed words as old.
+  useLayoutEffect(() => {
+    commitStreamWordTracker(tracker);
+  });
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      urlTransform={markdownUrlTransform as any}
+      components={markdownComponents as any}
+    >
+      {markdown}
+    </ReactMarkdown>
+  );
+}
+
 export const Markdown = React.memo(function Markdown({
   children,
   compact = false,
   streaming = false,
+  showCaret = false,
+  animateWords = false,
 }: {
   children: string;
   compact?: boolean;
   streaming?: boolean;
+  showCaret?: boolean;
+  animateWords?: boolean;
 }) {
+  const source = children || "";
+  const split = streaming && !animateWords ? splitMarkdownBlocks(source) : null;
   return (
-    <div className={`markdown ${compact ? "markdown-compact" : ""}`}>
+    <div
+      className={`markdown ${compact ? "markdown-compact" : ""} ${showCaret ? "is-streaming" : ""}`}
+      data-stream-chars={source.length}
+      data-streaming={showCaret ? "true" : undefined}
+    >
       <MarkdownStreamingContext.Provider value={streaming}>
-        <ReactMarkdown remarkPlugins={remarkPlugins} urlTransform={markdownUrlTransform as any} components={markdownComponents as any}>
-          {children || ""}
-        </ReactMarkdown>
+        {animateWords ? (
+          <AnimatedMarkdownChunk key="stream" markdown={source} resetToken={0} />
+        ) : split ? (
+          <>
+            {split.blocks.map((block, index) => (
+              <MarkdownChunk key={index} markdown={block} />
+            ))}
+            {split.tail ? <MarkdownChunk key="tail" markdown={split.tail} /> : null}
+          </>
+        ) : (
+          <MarkdownChunk markdown={source} />
+        )}
       </MarkdownStreamingContext.Provider>
     </div>
   );

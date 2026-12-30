@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T16:09:03.308Z.
+> Сгенерировано командой `/init` в 2026-12-30T17:02:01.224Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (102 файлов, 45576 строк), CSS (4 файлов, 14478 строк), JavaScript (59 файлов, 13522 строк), Markdown (7 файлов, 2956 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 84 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
+- Языки: TypeScript (107 файлов, 46173 строк), CSS (4 файлов, 14555 строк), JavaScript (61 файлов, 14250 строк), Markdown (7 файлов, 2970 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 84 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,10 +19,10 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 102 | 45576 |
-| CSS | 4 | 14478 |
-| JavaScript | 59 | 13522 |
-| Markdown | 7 | 2956 |
+| TypeScript | 107 | 46173 |
+| CSS | 4 | 14555 |
+| JavaScript | 61 | 14250 |
+| Markdown | 7 | 2970 |
 | HTML | 1 | 329 |
 | JSON | 3 | 84 |
 | YAML | 2 | 73 |
@@ -33,7 +33,7 @@
 
 ### Манифесты
 
-- **`package.json`** — npm · pi-nook@0.2.14
+- **`package.json`** — npm · pi-nook@0.2.15
 
 ## 3. Команды и точки входа
 
@@ -111,7 +111,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **187** · прочитано текстовых: **180** · исходных: **162** · строк: **77099** · элементов: **2451**.
+Файлов: **194** · прочитано текстовых: **187** · исходных: **169** · строк: **78515** · элементов: **2497**.
 
 ```text
 pi-nook/
@@ -221,6 +221,8 @@ pi-nook/
 │   │   ├── sidebar-working.mjs — JavaScript · 144 LOC
 │   │   ├── skills.mjs — JavaScript · 229 LOC
 │   │   ├── speed-context.mjs — JavaScript · 132 LOC
+│   │   ├── stream-lib.mjs — JavaScript · 151 LOC
+│   │   ├── streaming-ui.mjs — JavaScript · 517 LOC
 │   │   ├── swarm-apply.mjs — JavaScript · 166 LOC
 │   │   ├── swarm-contract.mjs — JavaScript · 283 LOC
 │   │   ├── swarm-delegation.mjs — JavaScript · 590 LOC
@@ -239,7 +241,7 @@ pi-nook/
 │   │   ├── mock-provider.mjs — JavaScript · 144 LOC
 │   │   ├── paths.mjs — JavaScript · 7 LOC
 │   │   └── temp.mjs — JavaScript · 57 LOC
-│   ├── manifest.mjs — JavaScript · 50 LOC
+│   ├── manifest.mjs — JavaScript · 52 LOC
 │   ├── README.md — Markdown · 51 LOC · docs
 │   └── run.mjs — JavaScript · 255 LOC
 ├── scripts/
@@ -247,19 +249,22 @@ pi-nook/
 │   ├── delegation-eval.mjs — JavaScript · 527 LOC
 │   ├── dev.mjs — JavaScript · 49 LOC
 │   ├── install-linux.sh — Shell · 43 LOC
-│   ├── perf-smoke.mjs — JavaScript · 1040 LOC
+│   ├── perf-smoke.mjs — JavaScript · 1098 LOC
 │   ├── rpc-smoke.mjs — JavaScript · 175 LOC
 │   ├── terminal-smoke.mjs — JavaScript · 805 LOC
 │   └── vendor-pi.mjs — JavaScript · 55 LOC
 ├── src/
 │   ├── components/
 │   │   ├── chat/
+│   │   │   ├── chat-scroll-context.ts — TypeScript · 16 LOC
 │   │   │   ├── EmptyState.tsx — TypeScript · 70 LOC
-│   │   │   ├── Markdown.tsx — TypeScript · 158 LOC
-│   │   │   ├── MessageItem.tsx — TypeScript · 448 LOC
-│   │   │   ├── MessageList.tsx — TypeScript · 365 LOC
-│   │   │   ├── ThinkingBlock.tsx — TypeScript · 69 LOC
-│   │   │   └── ToolCard.tsx — TypeScript · 646 LOC
+│   │   │   ├── Markdown.tsx — TypeScript · 220 LOC
+│   │   │   ├── MessageItem.tsx — TypeScript · 462 LOC
+│   │   │   ├── MessageList.tsx — TypeScript · 390 LOC
+│   │   │   ├── PacedMarkdown.tsx — TypeScript · 23 LOC
+│   │   │   ├── ThinkingBlock.tsx — TypeScript · 111 LOC
+│   │   │   ├── ToolCard.tsx — TypeScript · 646 LOC
+│   │   │   └── useBlockReveal.ts — TypeScript · 96 LOC
 │   │   ├── BrowserPanel.tsx — TypeScript · 847 LOC
 │   │   ├── BrowserSettingsSection.tsx — TypeScript · 376 LOC
 │   │   ├── ChipSelect.tsx — TypeScript · 167 LOC
@@ -297,28 +302,30 @@ pi-nook/
 │   │   ├── format.ts — TypeScript · 72 LOC
 │   │   ├── messages.ts — TypeScript · 134 LOC
 │   │   ├── nook.ts — TypeScript · 131 LOC
-│   │   └── rich-media.ts — TypeScript · 196 LOC
+│   │   ├── rich-media.ts — TypeScript · 196 LOC
+│   │   ├── stream-block.ts — TypeScript · 7 LOC
+│   │   └── stream-markdown.ts — TypeScript · 312 LOC
 │   ├── state/
 │   │   └── store.ts — TypeScript · 2590 LOC
 │   ├── styles/
 │   │   ├── app.css — CSS · 5855 LOC · style
 │   │   ├── base.css — CSS · 157 LOC · style
-│   │   ├── signature.css — CSS · 8388 LOC · style
+│   │   ├── signature.css — CSS · 8465 LOC · style
 │   │   └── tokens.css — CSS · 78 LOC · style
 │   ├── App.tsx — TypeScript · 199 LOC
 │   ├── main.tsx — TypeScript · 43 LOC
 │   ├── types.ts — TypeScript · 1128 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
 ├── .gitignore — Other · 17 LOC · config
-├── AGENTS.md — Markdown · 192 LOC · docs
+├── AGENTS.md — Markdown · 196 LOC · docs
 ├── electron-builder.yml — YAML · 37 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 64 LOC · config
-├── PROJECT-MAP.md — Markdown · 1884 LOC · docs
-├── README.md — Markdown · 225 LOC · docs
-├── ROADMAP.md — Markdown · 381 LOC · docs
+├── PROJECT-MAP.md — Markdown · 1888 LOC · docs
+├── README.md — Markdown · 226 LOC · docs
+├── ROADMAP.md — Markdown · 386 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 96 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -339,7 +346,7 @@ pi-nook/
 ### `./`
 
 #### `AGENTS.md`
-_Markdown · 192 LOC · docs_
+_Markdown · 196 LOC · docs_
 
 - **Исходящие связи:** → `relative/path.png` (markdown link, не найден), → `src` (markdown link, не найден)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
@@ -355,18 +362,18 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 1884 LOC · docs_
+_Markdown · 1888 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `README.md`
-_Markdown · 225 LOC · docs_
+_Markdown · 226 LOC · docs_
 
 - **Исходящие связи:** → `src` (markdown link, не найден), → `THIRD_PARTY_NOTICES.md` (markdown link), → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `evals/README.md` (markdown link), → `docs/nook-constitution.md` (markdown link), → `LICENSE` (markdown link)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 381 LOC · docs_
+_Markdown · 386 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -802,7 +809,7 @@ _TypeScript · 286 LOC · source · 22 элементов_
 ### `evals/`
 
 #### `evals/manifest.mjs`
-_JavaScript · 50 LOC · source · 2 элементов_
+_JavaScript · 52 LOC · source · 2 элементов_
 
 - **Элементы:** `const cases`, `const suites`
 - **Входящие ссылки:** ← `evals/run.mjs` (import)
@@ -1031,6 +1038,18 @@ _JavaScript · 132 LOC · source · 4 элементов_
 
 - **Элементы:** `const temp`, `const logs`, `const mock`, `const app`
 
+#### `evals/cases/stream-lib.mjs`
+_JavaScript · 151 LOC · source · 2 элементов_
+
+- **Элементы:** `const fail`, `const ok`
+- **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
+- **Внешние импорты:** `node:url`
+
+#### `evals/cases/streaming-ui.mjs`
+_JavaScript · 517 LOC · source · 12 элементов_
+
+- **Элементы:** `const temp`, `const logs`, `const mock`, `const app`, `const ANSWER_PIECES`, `const ANSWER_FINAL`, `const ANSWER_FULL`, `const ANSWER_FULL_LENGTH`, `const FIRST_BLOCK_MIN`, `const THINK_PIECES`, `const THINK_FULL`, `const FINAL_THINK_TEXT`
+
 #### `evals/cases/swarm-apply.mjs`
 _JavaScript · 166 LOC · source · 6 элементов_
 
@@ -1172,7 +1191,7 @@ _Shell · 43 LOC · source_
 - Элементы/связи не обнаружены автоматически.
 
 #### `scripts/perf-smoke.mjs`
-_JavaScript · 1040 LOC · source · 26 элементов_
+_JavaScript · 1098 LOC · source · 26 элементов_
 
 - **Элементы:** `function log`, `function readTextIfExists`, `function makeFixtureSession`, `function writeIsolatedConfig`, `function startMockProvider`, `function connectCdp`, `function childEnv`, `function listProcesses`, `function measureIdleCpu`, `function frameStats`, `function readSystemCpuSnapshot`, `function collectSystemDiagnostics`, `function main`, `const root`, `const electronBin`, `const cdpPort`, `const sleep`, `const keepTemp`, `const tmpRoot`, `const xdg`, `const profile`, `const workspace`, `const legacyDir`, `const sessionId`, `const thresholds`, `const scriptPath`
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`, `node:url`
@@ -1471,6 +1490,13 @@ _TypeScript · 167 LOC · source · 1 элементов_
 
 ### `src/components/chat/`
 
+#### `src/components/chat/chat-scroll-context.ts`
+_TypeScript · 16 LOC · source · 3 элементов_
+
+- **Элементы:** `function useChatScrollPin`, `interface ChatScrollController`, `const ChatScrollContext`
+- **Внешние импорты:** `react`
+- **Входящие ссылки:** ← `src/components/chat/MessageList.tsx` (import), ← `src/components/chat/PacedMarkdown.tsx` (import), ← `src/components/chat/ThinkingBlock.tsx` (import)
+
 #### `src/components/chat/EmptyState.tsx`
 _TypeScript · 70 LOC · source · 2 элементов_
 
@@ -1480,33 +1506,42 @@ _TypeScript · 70 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `src/components/chat/MessageList.tsx` (import)
 
 #### `src/components/chat/Markdown.tsx`
-_TypeScript · 158 LOC · source · 12 элементов_
+_TypeScript · 220 LOC · source · 14 элементов_
 
-- **Элементы:** `function escapeHtml`, `function highlightCode`, `function codeText`, `function markdownUrlTransform`, `function MarkdownImageRenderer`, `const highlightCache`, `const HIGHLIGHT_CACHE_LIMIT`, `const CodeBlock`, `const MarkdownStreamingContext`, `const remarkPlugins`, `const markdownComponents`, `const Markdown`
+- **Элементы:** `function escapeHtml`, `function highlightCode`, `function codeText`, `function markdownUrlTransform`, `function MarkdownImageRenderer`, `function AnimatedMarkdownChunk`, `const highlightCache`, `const HIGHLIGHT_CACHE_LIMIT`, `const CodeBlock`, `const MarkdownStreamingContext`, `const remarkPlugins`, `const markdownComponents`, `const MarkdownChunk`, `const Markdown`
 - **Исходящие связи:** → `src/lib/rich-media.ts` (import), → `src/components/MarkdownImage.tsx` (import), → `src/components/MermaidBlock.tsx` (import)
 - **Внешние импорты:** `react`, `react-markdown`, `remark-gfm`, `highlight.js`, `@tabler/icons-react`
-- **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Panels.tsx` (import)
+- **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/PacedMarkdown.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Panels.tsx` (import)
 
 #### `src/components/chat/MessageItem.tsx`
-_TypeScript · 448 LOC · source · 9 элементов_
+_TypeScript · 462 LOC · source · 9 элементов_
 
 - **Элементы:** `function CopyButton`, `function renderUserText`, `function UserMessage`, `function AssistantMessage`, `function NoticeMessage`, `function MessageItemInner`, `function sameMessageItemProps`, `interface MessageItemProps`, `const MessageItem`
-- **Исходящие связи:** → `src/types.ts` (import), → `src/lib/messages.ts` (import), → `src/lib/attachments.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/components/MarkdownImage.tsx` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/chat/ThinkingBlock.tsx` (import), → `src/components/chat/ToolCard.tsx` (import)
+- **Исходящие связи:** → `src/types.ts` (import), → `src/lib/messages.ts` (import), → `src/lib/attachments.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/components/MarkdownImage.tsx` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/chat/PacedMarkdown.tsx` (import), → `src/components/chat/ThinkingBlock.tsx` (import), → `src/components/chat/ToolCard.tsx` (import)
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/components/chat/MessageList.tsx` (import)
 
 #### `src/components/chat/MessageList.tsx`
-_TypeScript · 365 LOC · source · 5 элементов_
+_TypeScript · 390 LOC · source · 5 элементов_
 
 - **Элементы:** `function normalizeMatch`, `function messageSearchText`, `function findRecallTarget`, `function MessageList`, `const PAGE_SIZE`
-- **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/chat/MessageItem.tsx` (import), → `src/components/chat/EmptyState.tsx` (import), → `src/lib/messages.ts` (import), → `src/types.ts` (import)
+- **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/chat/MessageItem.tsx` (import), → `src/components/chat/EmptyState.tsx` (import), → `src/lib/messages.ts` (import), → `src/components/chat/chat-scroll-context.ts` (import), → `src/types.ts` (import)
 - **Внешние импорты:** `react`, `@tabler/icons-react`
 - **Входящие ссылки:** ← `src/App.tsx` (import)
 
-#### `src/components/chat/ThinkingBlock.tsx`
-_TypeScript · 69 LOC · source · 1 элементов_
+#### `src/components/chat/PacedMarkdown.tsx`
+_TypeScript · 23 LOC · source · 1 элементов_
 
-- **Элементы:** `const ThinkingBlock`
+- **Элементы:** `function PacedMarkdown`
+- **Исходящие связи:** → `src/components/chat/Markdown.tsx` (import), → `src/components/chat/chat-scroll-context.ts` (import), → `src/components/chat/useBlockReveal.ts` (import)
+- **Внешние импорты:** `react`
+- **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import)
+
+#### `src/components/chat/ThinkingBlock.tsx`
+_TypeScript · 111 LOC · source · 2 элементов_
+
+- **Элементы:** `const FadingThinkingText`, `const ThinkingBlock`
+- **Исходящие связи:** → `src/components/chat/chat-scroll-context.ts` (import), → `src/components/chat/useBlockReveal.ts` (import)
 - **Внешние импорты:** `react`, `@tabler/icons-react`
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import)
 
@@ -1517,6 +1552,14 @@ _TypeScript · 646 LOC · source · 16 элементов_
 - **Исходящие связи:** → `src/lib/format.ts` (import), → `src/lib/messages.ts` (import), → `src/types.ts` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/Spinner.tsx` (import), → `src/state/store.ts` (import)
 - **Внешние импорты:** `react`, `diff`
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import)
+
+#### `src/components/chat/useBlockReveal.ts`
+_TypeScript · 96 LOC · source · 2 элементов_
+
+- **Элементы:** `function useBlockReveal`, `interface BlockRevealState`
+- **Исходящие связи:** → `src/lib/stream-block.ts` (import)
+- **Внешние импорты:** `react`
+- **Входящие ссылки:** ← `src/components/chat/PacedMarkdown.tsx` (import), ← `src/components/chat/ThinkingBlock.tsx` (import)
 
 ### `src/lib/`
 
@@ -1560,6 +1603,17 @@ _TypeScript · 196 LOC · source · 11 элементов_
 - **Элементы:** `function normalizeDataMime`, `function classifyImageSrc`, `function isMermaidLanguage`, `function buildMermaidConfig`, `class LruCache`, `interface ClassifiedImageSrc`, `interface MermaidPalette`, `type ImageSrcKind`, `const RASTER_DATA_RE`, `const NOCTURNE_MERMAID_PALETTE`, `const MERMAID_CACHE_LIMIT`
 - **Входящие ссылки:** ← `src/components/chat/Markdown.tsx` (import), ← `src/components/MarkdownImage.tsx` (import), ← `src/components/MermaidBlock.tsx` (import)
 
+#### `src/lib/stream-block.ts`
+_TypeScript · 7 LOC · source · 2 элементов_
+
+- **Элементы:** `const STREAM_BLOCK_INTERVAL_MS`, `const STREAM_BLOCK_FADE_MS`
+- **Входящие ссылки:** ← `src/components/chat/useBlockReveal.ts` (import)
+
+#### `src/lib/stream-markdown.ts`
+_TypeScript · 312 LOC · source · 21 элементов_
+
+- **Элементы:** `function sliceLines`, `function openFence`, `function closesFence`, `function splitMarkdownBlocks`, `function createStreamWordTracker`, `function resetStreamWordTracker`, `function commitStreamWordTracker`, `function countHastText`, `function transformStreamWords`, `function segmentStreamText`, `function createStreamWordPlugin`, `interface MarkdownSplit`, `interface LineSlice`, `interface StreamWordTracker`, `interface HastNode`, `interface StreamTextSegment`, `const LIST_ITEM_RE`, `const INDENTED_RE`, `const FENCE_OPEN_RE`, `const STREAM_WORD_FADE_MS`, `const STREAM_WORD_SKIP_TAGS`
+
 ### `src/state/`
 
 #### `src/state/store.ts`
@@ -1583,7 +1637,7 @@ _CSS · 157 LOC · style_
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/signature.css`
-_CSS · 8388 LOC · style_
+_CSS · 8465 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
@@ -1594,7 +1648,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **602** · внутренних разрешённых: **217** · внешних пакетов: **45** · неразрешённых: **29**.
+Всего связей: **615** · внутренних разрешённых: **225** · внешних пакетов: **45** · неразрешённых: **30**.
 
 ### Неразрешённые внутренние ссылки
 
@@ -1621,6 +1675,7 @@ _CSS · 78 LOC · style_
 - `evals/cases/scrape.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/search.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/skills.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
+- `evals/cases/stream-lib.mjs` → `node_modules/esbuild/lib/main.js` (import)
 - `evals/cases/swarm-apply.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/swarm-contract.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/swarm-extension.mjs` → `node_modules/jiti/lib/jiti.mjs` (dynamic import)
@@ -1848,7 +1903,7 @@ _CSS · 78 LOC · style_
 
 ### Web frontend
 
-- Компонентных файлов: 39 (`src/App.tsx`, `src/components/BrowserPanel.tsx`, `src/components/BrowserSettingsSection.tsx`, `src/components/chat/EmptyState.tsx`, `src/components/chat/Markdown.tsx`, `src/components/chat/MessageItem.tsx`, `src/components/chat/MessageList.tsx`, `src/components/chat/ThinkingBlock.tsx`, `src/components/chat/ToolCard.tsx`, `src/components/ChipSelect.tsx`, `src/components/Composer.tsx`, `src/components/ComposerContextMenu.tsx`, `src/components/ConfirmDialog.tsx`, `src/components/ContextRing.tsx`, `src/components/DiagnosticsPanel.tsx`, `src/components/ExtensionDialogHost.tsx`, `src/components/GitPanel.tsx`, `src/components/LogoMark.tsx`, `src/components/MarkdownImage.tsx`, `src/components/McpPanel.tsx`, …)
+- Компонентных файлов: 40 (`src/App.tsx`, `src/components/BrowserPanel.tsx`, `src/components/BrowserSettingsSection.tsx`, `src/components/chat/EmptyState.tsx`, `src/components/chat/Markdown.tsx`, `src/components/chat/MessageItem.tsx`, `src/components/chat/MessageList.tsx`, `src/components/chat/PacedMarkdown.tsx`, `src/components/chat/ThinkingBlock.tsx`, `src/components/chat/ToolCard.tsx`, `src/components/ChipSelect.tsx`, `src/components/Composer.tsx`, `src/components/ComposerContextMenu.tsx`, `src/components/ConfirmDialog.tsx`, `src/components/ContextRing.tsx`, `src/components/DiagnosticsPanel.tsx`, `src/components/ExtensionDialogHost.tsx`, `src/components/GitPanel.tsx`, `src/components/LogoMark.tsx`, `src/components/MarkdownImage.tsx`, …)
 - Стили: `src/styles/app.css`, `src/styles/base.css`, `src/styles/signature.css`, `src/styles/tokens.css`
 - State/store: `src/state/store.ts`
 - Файловые маршруты: 0

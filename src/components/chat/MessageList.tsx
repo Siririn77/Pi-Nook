@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IconArrowDown, IconChevronUp } from "@tabler/icons-react";
 import { useApp } from "../../state/store";
 import { MessageItem } from "./MessageItem";
 import { EmptyState } from "./EmptyState";
 import { contentToText } from "../../lib/messages";
+import { ChatScrollContext } from "./chat-scroll-context";
 import type { RecallJump, UIMessage } from "../../types";
 
 const PAGE_SIZE = 60;
@@ -238,6 +239,18 @@ export function MessageList() {
     [],
   );
 
+  const pinNow = useCallback(() => {
+    if (!atBottomRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    // Synchronous pin inside the pacer's layout effect keeps the newest line
+    // glued to the bottom in the same frame as the text reveal. "instant"
+    // overrides CSS scroll-behavior:smooth, which would otherwise lag behind
+    // the per-frame growth and accumulate a gap.
+    el.scrollTo({ top: el.scrollHeight, behavior: "instant" as ScrollBehavior });
+  }, []);
+  const scrollController = useMemo(() => ({ pinNow, isPinned: () => atBottomRef.current }), [pinNow]);
+
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = scrollRef.current;
     if (!el) return;
@@ -266,6 +279,16 @@ export function MessageList() {
     }
     prevMessageCountRef.current = messages.length;
   }, [messages.length, scheduleScroll]);
+
+  // Non-paced commits (message_end swap, tool cards, final Markdown, row
+  // class changes) must pin synchronously too, otherwise the final layout can
+  // land a frame below the viewport.
+  useLayoutEffect(() => {
+    if (!atBottomRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "instant" as ScrollBehavior });
+  }, [messages, busy, compacting]);
 
   useEffect(() => {
     const last = visible[visible.length - 1];
@@ -321,8 +344,9 @@ export function MessageList() {
   const openPlan = useCallback(() => setModal({ kind: "plan" }), [setModal]);
 
   return (
-    <div className="chat-area">
-      <div className="chat-scroll" ref={scrollRef}>
+    <ChatScrollContext.Provider value={scrollController}>
+      <div className="chat-area">
+        <div className="chat-scroll" ref={scrollRef}>
         <div className="thread" ref={contentRef}>
           {visible.length === 0 ? (
             <EmptyState />
@@ -354,12 +378,13 @@ export function MessageList() {
           )}
         </div>
       </div>
-      {showJump && (
-        <button className="jump-bottom" onClick={() => scrollToBottom()} title="Scroll to latest">
-          <IconArrowDown size={16} />
-          <span>Latest</span>
-        </button>
-      )}
-    </div>
+        {showJump && (
+          <button className="jump-bottom" onClick={() => scrollToBottom()} title="Scroll to latest">
+            <IconArrowDown size={16} />
+            <span>Latest</span>
+          </button>
+        )}
+      </div>
+    </ChatScrollContext.Provider>
   );
 }

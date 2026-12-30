@@ -2323,7 +2323,7 @@ function applyAssistantUpdates(messages: UIMessage[], updates: PendingAssistantU
     } else if (event.type === "text_end") {
       const block = existing?.type === "text" ? { ...existing } : { type: "text", text: "" };
       if (typeof event.content === "string") block.text = event.content;
-      blocks[contentIndex] = block;
+      blocks[contentIndex] = { ...block, _done: true };
     } else if (event.type === "thinking_start") {
       blocks[contentIndex] = { type: "thinking", thinking: "" };
     } else if (event.type === "thinking_delta") {
@@ -2333,7 +2333,7 @@ function applyAssistantUpdates(messages: UIMessage[], updates: PendingAssistantU
     } else if (event.type === "thinking_end") {
       const block = existing?.type === "thinking" ? { ...existing } : { type: "thinking", thinking: "" };
       if (typeof event.content === "string") block.thinking = event.content;
-      blocks[contentIndex] = block;
+      blocks[contentIndex] = { ...block, _done: true };
     } else if (event.type === "toolcall_start") {
       blocks[contentIndex] = {
         type: "toolCall",
