@@ -63,6 +63,7 @@ const NON_BUILD_BLOCKED_TOOLS = new Set([
 	"multi_edit",
 	"apply_patch",
 	"notebook_edit",
+	"background_process",
 	...DELEGATION_TOOL_NAMES,
 ]);
 const PLAN_FLAG = Symbol.for("pi.planMode.active");

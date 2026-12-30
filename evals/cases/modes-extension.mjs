@@ -4,7 +4,7 @@ const planMod = await jiti.import(new URL("../../agent/extensions/plan.ts", impo
 const planExtension = planMod.default ?? planMod;
 
 const hooks = {}, commands = {}, shortcuts = {}, tools = {};
-const activeTools = ["read", "bash", "edit", "write", "todo", "memory"];
+const activeTools = ["read", "bash", "edit", "write", "background_process", "todo", "memory"];
 const allTools = activeTools.map((name) => ({ name }));
 const entries = [], notices = [], statuses = {};
 let sent = [];
@@ -50,11 +50,11 @@ assert((await emit("tool_call", { toolName: "plan", input: {} }))?.block, "plan 
 await commands.mode.handler("ask", ctx);
 assert(entries.at(-1).data.mode === "ask" && entries.at(-1).data.active === false, "ask persisted");
 assert(!activeTools.includes("edit") && !activeTools.includes("write") && !activeTools.includes("plan"), "ask tools");
-assert(activeTools.includes("read") && !activeTools.includes("bash"), "ask keeps read and hides bash");
+assert(activeTools.includes("read") && !activeTools.includes("bash") && !activeTools.includes("background_process"), "ask keeps read and hides bash/background_process");
 assert(statuses.plan === "○ ASK", "ask status");
 section = await promptSection();
 assert(section.includes("CURRENT MODE: ASK MODE — answer and inspect; editing is completely off the table"), "ask prompt");
-for (const name of ["edit", "write", "bash", "plan"]) {
+for (const name of ["edit", "write", "bash", "background_process", "plan"]) {
   const verdict = await emit("tool_call", { toolName: name, input: {} });
   assert(verdict?.block, `ask blocks ${name}`);
 }
@@ -62,11 +62,11 @@ assert((await emit("tool_call", { toolName: "read", input: {} })) === undefined,
 
 await commands.mode.handler("plan", ctx);
 assert(entries.at(-1).data.mode === "plan" && entries.at(-1).data.active === true, "plan persisted");
-assert(!activeTools.includes("edit") && !activeTools.includes("write") && !activeTools.includes("bash") && activeTools.includes("plan"), "plan tools");
+assert(!activeTools.includes("edit") && !activeTools.includes("write") && !activeTools.includes("bash") && !activeTools.includes("background_process") && activeTools.includes("plan"), "plan tools");
 assert(statuses.plan === "● PLAN", "plan status");
 section = await promptSection();
 assert(section.includes("CURRENT MODE: PLAN MODE — plan first; editing is completely off the table"), "plan prompt");
-for (const name of ["edit", "write", "bash"]) {
+for (const name of ["edit", "write", "bash", "background_process"]) {
   assert((await emit("tool_call", { toolName: name, input: {} }))?.block, `plan blocks ${name}`);
 }
 assert((await emit("tool_call", { toolName: "plan", input: {} })) === undefined, "plan allows plan tool");

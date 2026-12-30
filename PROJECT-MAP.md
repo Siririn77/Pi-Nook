@@ -4,11 +4,11 @@
 
 ## Stack
 
-- **Languages:** TypeScript (135 files, 57572 LOC), JavaScript (79 files, 19076 LOC), CSS (4 files, 6070 LOC), Markdown (7 files, 1355 LOC), HTML (1 files, 329 LOC), JSON (3 files, 85 LOC), YAML (2 files, 73 LOC), Shell (1 files, 43 LOC), Other (2 files, 38 LOC), Binary (4 files, 0 LOC)
+- **Languages:** TypeScript (136 files, 58080 LOC), JavaScript (80 files, 19199 LOC), CSS (4 files, 6070 LOC), Markdown (7 files, 1364 LOC), HTML (1 files, 329 LOC), JSON (3 files, 85 LOC), YAML (2 files, 73 LOC), Shell (1 files, 43 LOC), Other (2 files, 38 LOC), Binary (4 files, 0 LOC)
 - **Frameworks/tools:** Electron, React, Vite, Zustand
 - **Project kind:** electron-desktop, web-frontend
 - **Package managers:** npm
-- **Size:** 240 files scanned (232 text, 215 source), 84641 LOC, 3146 symbols, 27 dependencies.
+- **Size:** 242 files scanned (234 text, 217 source), 85281 LOC, 3190 symbols, 27 dependencies.
 
 ## Commands
 
@@ -42,15 +42,15 @@
 pi-nook/
 ├── .github/ (1 files, 36 LOC)
 │   └── workflows/ (1 files, 36 LOC)
-├── agent/ (30 files, 13610 LOC)
-│   └── extensions/ (30 files, 13610 LOC)
+├── agent/ (31 files, 14118 LOC)
+│   └── extensions/ (31 files, 14118 LOC)
 ├── build/ (2 files, 0 LOC)
 ├── docs/ (6 files, 340 LOC)
 │   ├── archive/ (1 files, 213 LOC)
 │   └── screenshots/ (3 files, 0 LOC)
 ├── electron/ (34 files, 19205 LOC)
-├── evals/ (72 files, 15159 LOC)
-│   ├── cases/ (60 files, 13982 LOC)
+├── evals/ (73 files, 15287 LOC)
+│   ├── cases/ (61 files, 14104 LOC)
 │   └── lib/ (9 files, 801 LOC)
 ├── scripts/ (9 files, 4011 LOC)
 └── src/ (74 files, 30810 LOC)
@@ -65,7 +65,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 | Manifest | Ecosystem | Name | Workspaces | Dependencies |
 | --- | --- | --- | --- | ---: |
-| `package.json` | npm | pi-nook@0.3.3 | — | 27 |
+| `package.json` | npm | pi-nook@0.3.4 | — | 27 |
 
 ## Key Modules
 
@@ -86,6 +86,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 - `electron/swarm.ts` — TypeScript · 2726 LOC · refs in 1 / out 6 · `function emptyUsage`, `function num`, `function clamp`, `function normalizeRole`, `function normalizeIsolation`
 - `agent/extensions/init/scan.ts` — TypeScript · 1632 LOC · refs in 3 / out 0 · `function readJsonLoose`, `function escapeRegExp`, `function compileIgnorePattern`, `function loadGitignore`, `function matchIgnore`
 - `src/components/GitPanel.tsx` — TypeScript · 849 LOC · refs in 4 / out 4 · `function splitPath`, `function relativeDate`, `function parseDiffRows`, `function DiffViewer`, `function statusBadge`
+- `agent/extensions/ui/verbose-log.ts` — TypeScript · 230 LOC · refs in 5 / out 0 · `function truthyFlag`, `function verboseAgentDir`, `function isVerboseEnabled`, `function dateStamp`, `function verboseLogFile`
 - `electron/checkpoints.ts` — TypeScript · 878 LOC · refs in 4 / out 1 · `function gitEnv`, `function runGitCheckpoint`, `function gitOk`, `function resolveGitRepoRoot`, `function sanitizeSessionId`
 - `src/components/chat/Markdown.tsx` — TypeScript · 220 LOC · refs in 4 / out 3 · `function escapeHtml`, `function highlightCode`, `function codeText`, `function markdownUrlTransform`, `function MarkdownImageRenderer`
 - `index.html` — HTML · 329 LOC · docs · refs in 0 / out 1
@@ -93,8 +94,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 - `evals/lib/jiti.mjs` — JavaScript · 44 LOC · refs in 5 / out 1 · `function createRepoJiti`, `function loadRepoModule`, `function makeExtensionRecorder`
 - `src/components/ModalShell.tsx` — TypeScript · 100 LOC · refs in 5 / out 1 · `function ModalShell`
 - `src/components/Composer.tsx` — TypeScript · 1097 LOC · refs in 1 / out 10 · `function clampTextBudget`, `function mergeAttachments`, `function queuedLabel`, `function attachmentMatchesMention`, `function insertMentionToken`
-- `electron/pi-binary.ts` — TypeScript · 64 LOC · refs in 5 / out 0 · `function piNookConfigDir`, `function defaultPiNookAgentDir`, `function resolveAgentDir`, `function resolveSessionRoot`, `function isExecutable`
-- 204 additional modules omitted (see full facts).
+- 206 additional modules omitted (see full facts).
 
 ## Entry Points
 
@@ -143,7 +143,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 ### Environment variable names (values are never captured)
 
-`CDP_PORT`, `DELEGATION_EVAL_AGENT_DIR`, `DELEGATION_EVAL_KEEP`, `DELEGATION_EVAL_MODEL`, `DELEGATION_EVAL_POSITIVE_THRESHOLD`, `DELEGATION_EVAL_PROVIDER`, `DELEGATION_EVAL_RUNS`, `DELEGATION_EVAL_THINKING`, `DELEGATION_EVAL_TIMEOUT_MS`, `ELECTRON_BIN`, `ELECTRON_RUN_AS_NODE`, `HOME`, `MOCK_LSP_NO_DIAGNOSTICS`, `MOCK_MCP_LOG`, `MODE_EVAL_GATE`, `MODE_EVAL_KEEP`, `MODE_EVAL_LIVE_AGENT_DIR`, `MODE_EVAL_MODELS`, `MODE_EVAL_RUNS`, `MODE_EVAL_SCENARIOS`, `MODE_EVAL_THINKING`, `MODE_EVAL_TIMEOUT_MS`, `MODE_EVAL_TRACE_PAYLOAD`, `MY_APP_ENV`, `PATH`, `PERF_ATTEMPTS`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_CHILD`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_BROWSER_TOKEN`, `PI_NOOK_BROWSER_URL`, `PI_NOOK_CHECKPOINT_TOKEN`, `PI_NOOK_CHECKPOINT_URL`, `PI_NOOK_EMBEDDED`, `PI_NOOK_EVAL_ARTIFACTS`, `PI_NOOK_EVAL_CDP_PORT`, `PI_NOOK_EVAL_HEADLESS`, `PI_NOOK_EVAL_ROOT`, `PI_NOOK_EVAL_SAVE_DIR`, `PI_NOOK_EXPOSE_BROWSER_BRIDGE`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_LSP_TOKEN`, `PI_NOOK_LSP_URL`, `PI_NOOK_MCP_CONTROL`, `PI_NOOK_MEDIA_ALLOW_PRIVATE`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `PI_NOOK_TERMINAL_SHELL`, `PI_NOOK_VERBOSE_LOG`, `PI_NOOK_VERBOSE_LOG_STDERR`, `PI_NOOK_VERBOSE_PAYLOAD`, `PORT`, `SHELL`, `TERM`, `TERMINAL_CDP_PORT`, `TERMINAL_SMOKE_KEEP`, `TERMINAL_SMOKE_SCREENSHOT`, `VITE_DEV_SERVER_URL`, `WITH_BRIDGE`, `XDG_CONFIG_HOME`
+`CDP_PORT`, `DEBUG_BG`, `DELEGATION_EVAL_AGENT_DIR`, `DELEGATION_EVAL_KEEP`, `DELEGATION_EVAL_MODEL`, `DELEGATION_EVAL_POSITIVE_THRESHOLD`, `DELEGATION_EVAL_PROVIDER`, `DELEGATION_EVAL_RUNS`, `DELEGATION_EVAL_THINKING`, `DELEGATION_EVAL_TIMEOUT_MS`, `ELECTRON_BIN`, `ELECTRON_RUN_AS_NODE`, `HOME`, `MOCK_LSP_NO_DIAGNOSTICS`, `MOCK_MCP_LOG`, `MODE_EVAL_GATE`, `MODE_EVAL_KEEP`, `MODE_EVAL_LIVE_AGENT_DIR`, `MODE_EVAL_MODELS`, `MODE_EVAL_RUNS`, `MODE_EVAL_SCENARIOS`, `MODE_EVAL_THINKING`, `MODE_EVAL_TIMEOUT_MS`, `MODE_EVAL_TRACE_PAYLOAD`, `MY_APP_ENV`, `PATH`, `PERF_ATTEMPTS`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_CHILD`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_BROWSER_TOKEN`, `PI_NOOK_BROWSER_URL`, `PI_NOOK_CHECKPOINT_TOKEN`, `PI_NOOK_CHECKPOINT_URL`, `PI_NOOK_EMBEDDED`, `PI_NOOK_EVAL_ARTIFACTS`, `PI_NOOK_EVAL_CDP_PORT`, `PI_NOOK_EVAL_HEADLESS`, `PI_NOOK_EVAL_ROOT`, `PI_NOOK_EVAL_SAVE_DIR`, `PI_NOOK_EXPOSE_BROWSER_BRIDGE`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_LSP_TOKEN`, `PI_NOOK_LSP_URL`, `PI_NOOK_MCP_CONTROL`, `PI_NOOK_MEDIA_ALLOW_PRIVATE`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `PI_NOOK_TERMINAL_SHELL`, `PI_NOOK_VERBOSE_LOG`, `PI_NOOK_VERBOSE_LOG_STDERR`, `PI_NOOK_VERBOSE_PAYLOAD`, `PORT`, `SHELL`, `TERM`, `TERMINAL_CDP_PORT`, `TERMINAL_SMOKE_KEEP`, `TERMINAL_SMOKE_SCREENSHOT`, `VITE_DEV_SERVER_URL`, `WITH_BRIDGE`, `XDG_CONFIG_HOME`
 
 ### Config files
 
@@ -162,7 +162,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 - Scanner limits: up to 4000 files, text files up to 256 KB, up to 120 symbols per file.
 - Ignored paths: 7 (`.git/`, `dist/`, `dist-electron/`, `evals/reports/`, `node_modules/`, `release/`, `vendor/`).
-- Omitted from this compact view: 27 dependency rows, 204 modules, 0 commands, 0 env vars, 0 config files, 0 test files, 0 endpoints.
+- Omitted from this compact view: 27 dependency rows, 206 modules, 0 commands, 0 env vars, 0 config files, 0 test files, 0 endpoints.
 - Full facts JSON is written outside the repository under the agent cache (`project-maps/`); it is never injected into the system prompt.
 - This map describes the repository `pi-nook`; verify details in source before changing behavior.
 

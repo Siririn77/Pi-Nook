@@ -31,6 +31,7 @@ export const cases = [
   { name: "prompt-lib", file: "cases/prompt-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "composer-lib", file: "cases/composer-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "verbose-log", file: "cases/verbose-log.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "background-process", file: "cases/background-process.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "providers", file: "cases/providers.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "doctor", file: "cases/doctor.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "checkpoints", file: "cases/checkpoints.mjs", suite: "unit", timeoutMs: 90_000 },

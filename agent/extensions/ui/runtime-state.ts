@@ -123,7 +123,7 @@ export function renderLiveModeReminder(activeTools?: string[]): string {
 		];
 		lines.push(`- Edits and shell are allowed in Build mode (${toolBits.join(", ")}). Use only tools actually active.`);
 	} else {
-		lines.push("- Edit, write, bash, multi_edit, apply_patch, notebook_edit and delegation are OFF: do not call them; they are hidden and blocked. Use read-only inspection tools.");
+		lines.push("- Edit, write, bash, background_process, multi_edit, apply_patch, notebook_edit and delegation are OFF: do not call them; they are hidden and blocked. Use read-only inspection tools.");
 		lines.push("- If the user asks you to modify files, run shell commands or delegate, refuse and explain that Ask/Plan mode is strictly read-only; suggest switching to Build mode.");
 		lines.push(mode === "plan" ? "- The plan tool is ON in Plan mode." : "- The plan tool is OFF in Ask mode.");
 	}
@@ -187,7 +187,7 @@ export function filterToolsForMode(
 	if (mode !== "build") {
 		// Strict read-only modes: no tool that can create, modify or delete code
 		// (edit/write/file tools, shell commands, or subagents that could edit).
-		for (const name of ["edit", "write", "bash", "multi_edit", "apply_patch", "notebook_edit"]) next.delete(name);
+		for (const name of ["edit", "write", "bash", "multi_edit", "apply_patch", "notebook_edit", "background_process"]) next.delete(name);
 		for (const name of DELEGATION_TOOL_NAMES) next.delete(name);
 	}
 	if (mode === "plan") next.add("plan");

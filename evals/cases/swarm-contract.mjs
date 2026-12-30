@@ -32,6 +32,7 @@ const baselineTools = [
   { name: "bash", label: "Bash", description: "Run shell commands", parameters: { type: "object", properties: {} } },
   { name: "edit", label: "Edit", description: "Edit files", parameters: { type: "object", properties: {} } },
   { name: "write", label: "Write", description: "Write files", parameters: { type: "object", properties: {} } },
+  { name: "background_process", label: "Background process", description: "Run background processes", parameters: { type: "object", properties: {} } },
   { name: "todo", label: "Todo", description: "Manage todos", parameters: { type: "object", properties: {} } },
   { name: "memory", label: "Memory", description: "Manage memory", parameters: { type: "object", properties: {} } },
 ];
@@ -169,13 +170,13 @@ for (const [mode, delegation, label] of order) {
 
   // Mode tool contract: Ask/Plan are strictly read-only (no bash/edit/write/delegation).
   if (mode === "ask") {
-    assert(!active.includes("edit") && !active.includes("write") && !active.includes("bash") && !active.includes("plan"), `${key}: Ask hides edit/write/bash/plan`);
+    assert(!active.includes("edit") && !active.includes("write") && !active.includes("bash") && !active.includes("background_process") && !active.includes("plan"), `${key}: Ask hides edit/write/bash/background_process/plan`);
     assert(active.includes("read"), `${key}: Ask keeps read`);
   } else if (mode === "plan") {
-    assert(!active.includes("edit") && !active.includes("write") && !active.includes("bash") && active.includes("plan"), `${key}: Plan hides edit/write/bash and enables plan`);
+    assert(!active.includes("edit") && !active.includes("write") && !active.includes("bash") && !active.includes("background_process") && active.includes("plan"), `${key}: Plan hides edit/write/bash/background_process and enables plan`);
     assert(active.includes("read"), `${key}: Plan keeps read`);
   } else {
-    assert(active.includes("edit") && active.includes("write") && active.includes("bash") && !active.includes("plan"), `${key}: Build enables edit/write/bash and hides plan`);
+    assert(active.includes("edit") && active.includes("write") && active.includes("bash") && active.includes("background_process") && !active.includes("plan"), `${key}: Build enables edit/write/bash/background_process and hides plan`);
   }
 
   // Delegation tool contract.
@@ -203,7 +204,7 @@ for (const [mode, delegation, label] of order) {
 
   // Mode tool_call guards.
   if (mode !== "build") {
-    for (const toolName of ["edit", "write", "bash"]) {
+    for (const toolName of ["edit", "write", "bash", "background_process"]) {
       const blocked = await blockOf(toolName, { command: "npm test" });
       assert(blocked?.block === true, `${key}: ${toolName} blocked by plan guard`);
       assert(/strictly read-only/i.test(blocked.reason || ""), `${key}: ${toolName} block names strict read-only`);

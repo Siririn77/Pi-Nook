@@ -7,7 +7,7 @@ const hooks = {};
 const commands = {};
 const shortcuts = {};
 const tools = {};
-const activeTools = ["read", "bash", "edit", "write", "todo", "memory"];
+const activeTools = ["read", "bash", "edit", "write", "background_process", "todo", "memory"];
 const allTools = activeTools.map((name) => ({ name, annotations: {} }));
 const entries = [];
 const notices = [];
@@ -77,7 +77,7 @@ for (const name of ["todo", "memory", "read", "grep", "find", "ls"]) {
 }
 results.toolsAllowed = true;
 results.editWriteBlocked = {};
-for (const name of ["edit", "write", "multi_edit", "apply_patch", "notebook_edit", "subagent", "swarm", "swarm_control"]) {
+for (const name of ["edit", "write", "multi_edit", "apply_patch", "notebook_edit", "background_process", "subagent", "swarm", "swarm_control"]) {
   const verdict = await emit("tool_call", { toolName: name, input: { path: "/tmp/x", content: "x" } });
   results.editWriteBlocked[name] = Boolean(verdict?.block);
   assert(verdict?.block, `mutating/delegation tool not blocked in plan mode: ${name}`);
