@@ -10,11 +10,13 @@
  * AGENTS.md is always authored by the agent, never by a fixed template.
  */
 
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { scanRepository, type RepoFacts } from "./init/scan.ts";
-import { renderProjectMap } from "./init/template.ts";
+import { renderProjectMap } from "./init/render.ts";
 
 const PLAN_FLAG = Symbol.for("pi.planMode.active");
 
@@ -42,19 +44,49 @@ function isPlanModeActive(): boolean {
 	}
 }
 
+function writeIfChanged(file: string, content: string): boolean {
+	const existing = readIfFile(file);
+	if (existing === content) return false;
+	writeAtomic(file, content);
+	return true;
+}
+
+function writeFullFacts(cwd: string, facts: RepoFacts): string | null {
+	try {
+		const agentDir =
+			process.env.PI_CODING_AGENT_DIR ||
+			process.env.PI_NOOK_AGENT_DIR ||
+			path.join(os.homedir(), ".pi", "agent");
+		const dir = path.join(agentDir, "project-maps");
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const hash = createHash("sha1").update(path.resolve(cwd)).digest("hex").slice(0, 12);
+		const safeName = path.basename(path.resolve(cwd)).replace(/[^a-zA-Z0-9._-]+/g, "-") || "workspace";
+		const file = path.join(dir, `${safeName}-${hash}.json`);
+		writeAtomic(file, JSON.stringify(facts, null, 2));
+		try {
+			chmodSync(file, 0o600);
+		} catch {
+			// best effort
+		}
+		return file;
+	} catch {
+		return null;
+	}
+}
+
 function buildAgentsPrompt(facts: RepoFacts, mapPath: string, agentsPath: string, overwrite: boolean): string {
-	const stats = facts.stats;
 	const action = overwrite
-		? `Файл \`AGENTS.md\` уже существует — перепиши его целиком под текущее состояние репозитория.`
-		: `Файла \`AGENTS.md\` ещё нет — создай его.`;
+		? "`AGENTS.md` already exists — rewrite it completely for the current repository."
+		: "`AGENTS.md` does not exist yet — create it.";
 	return [
-		`Сгенерируй файл \`AGENTS.md\` в корне репозитория \`${facts.root}\` (${agentsPath}).`,
+		`Generate \`AGENTS.md\` in the repository root \`${facts.name}\` (${agentsPath}).`,
 		action,
-		`Детерминированный сканер только что перегенерировал \`PROJECT-MAP.md\` (${mapPath}): ${stats.totalFiles} файлов, ${stats.dependencies} зависимостей, ${stats.links} связей, ${stats.elements} элементов. Сначала прочитай \`PROJECT-MAP.md\`, затем проверь ключевые исходники, манифесты, конфиги, entry points, команды и тесты, чтобы инструкции были точными.`,
-		"`AGENTS.md` — это рабочие инструкции для будущих агентов в этом проекте, а не копия карты. Опиши кратко и по делу: назначение проекта, стек и архитектуру, реальные команды (build / test / typecheck / lint / dev / run — только подтверждённые в репозитории), ключевые директории и модули, конвенции кода и форматирования, инварианты и подводные камни, чек-лист проверки перед завершением задачи.",
-		"Используй только проверенные факты из репозитория; не выдумывай команды, пути и зависимости. Не включай секреты и значения credentials. Пиши на русском языке, если в репозитории нет явно сложившегося другого языка документации.",
-		"Упомяни, что `PROJECT-MAP.md` — сгенерированная карта репозитория (обновляется `/init`), и что оба файла — `AGENTS.md` и `PROJECT-MAP.md` — автоматически инжектятся в системный промпт через `project-context`.",
-		"Создай или перепиши `AGENTS.md` инструментом write/edit, затем перечитай файл и убедись, что все разделы на месте. В финальном ответе коротко перечисли, что попало в файл.",
+		`The deterministic scanner just regenerated \`PROJECT-MAP.md\` (${mapPath}): ${facts.stats.totalFiles} files, ${facts.stats.dependencies} dependencies, ${facts.stats.links} links, ${facts.stats.elements} symbols. Read \`PROJECT-MAP.md\` first, then verify key source files, manifests, configs, entry points, commands and tests before writing.`,
+		"`AGENTS.md` is a concise working guide for future agents in this repository — NOT a copy of the map and NOT a changelog. Write it in English only. Target 8–12 KB, never exceed 16 KB.",
+		"Use exactly these sections: `# <project> — Agent Instructions`, `## Project`, `## Commands`, `## Architecture Boundaries`, `## Working Rules`, `## Verification`, `## Pitfalls`, `## References`.",
+		"Include only verified facts: purpose and stack; real commands (build/test/typecheck/lint/dev/run) confirmed in the repository; key directories, module boundaries and data flows; coding conventions; invariants and pitfalls; a concrete verification checklist. Link to `PROJECT-MAP.md` and other docs for details instead of duplicating them.",
+		"Hard rules: English only; no history or changelog; no full symbol/CSS/DOM inventories; no secret values or credentials; no absolute paths or usernames; no invented commands, paths or dependencies; do not duplicate the full project map. If a detail is long-lived reference material, put it in `docs/` and link to it.",
+		"Create or rewrite `AGENTS.md` with the write/edit tool, then read it back and verify it fits the budget and sections. In the final reply, briefly list what went into the file.",
 	].join("\n\n");
 }
 
@@ -76,14 +108,15 @@ export default function initExtension(pi: ExtensionAPI) {
 				const mapPath = path.join(cwd, "PROJECT-MAP.md");
 				const agentsPath = path.join(cwd, "AGENTS.md");
 
-				writeAtomic(mapPath, renderProjectMap(facts));
+				const changed = writeIfChanged(mapPath, renderProjectMap(facts));
+				const sidecar = writeFullFacts(cwd, facts);
 
 				const hadAgents = readIfFile(agentsPath) !== null;
 				const needAgents = !hadAgents || force;
 				const trunc = facts.warnings.length > 0 ? ` · ${facts.warnings.length} warning(s)` : "";
 				const mapSummary =
-					`PROJECT-MAP.md updated · ${facts.stats.totalFiles} files · ${facts.stats.dependencies} deps · ` +
-					`${facts.stats.links} links · ${facts.stats.elements} elements${trunc}`;
+					`PROJECT-MAP.md ${changed ? "updated" : "unchanged"} · ${facts.stats.totalFiles} files · ${facts.stats.dependencies} deps · ` +
+					`${facts.stats.links} links · ${facts.stats.elements} elements${trunc}${sidecar ? " · facts cached" : ""}`;
 
 				if (!needAgents) {
 					ctx?.ui?.notify?.(

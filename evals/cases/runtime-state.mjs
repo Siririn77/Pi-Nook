@@ -80,25 +80,24 @@ assert(askSole.text.includes("CURRENT MODE: ASK MODE — answer and inspect, edi
 const buildSole = await promptText("build", false);
 assert(buildSole.text.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "build+sole attrs");
 
-// Swarm prompt section conventions and recommended-not-forced framing.
+// Swarm tool descriptions carry the orchestration contract; no duplicate swarm_mode system section.
 await swarm.commands.swarm.handler("on", swarm.ctx);
 let ev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
 await plan.emit("before_agent_start", ev);
 await swarm.emit("before_agent_start", ev);
-const swarmSection = ev.systemPromptOptions.sections.swarm_mode;
-assert(swarmSection.includes("SWARM MODE — ON (subagents enabled)"), "swarm header kept");
-assert(/delegation is the DEFAULT/i.test(swarmSection) && /recommended, not mandatory/i.test(swarmSection), "delegation is default (recommended, not mandatory for tiny tasks)");
-assert(/lead\/orchestrator|lead orchestrator/i.test(swarmSection), "lead is orchestrator, not sole worker");
-assert(/heavy lifting/i.test(swarmSection), "orchestrator does not do heavy lifting");
-assert(swarmSection.includes("When to delegate:") && swarmSection.includes("When NOT to delegate:"), "when/when-not rules");
-assert(swarmSection.includes("self-contained") && swarmSection.includes("definition of done"), "self-contained brief convention");
-assert(swarmSection.includes("Detailed Brief contract") && swarmSection.includes("Goal:") && swarmSection.includes("Why / Context:") && swarmSection.includes("Scope & exact paths:") && swarmSection.includes("Constraints & non-goals:") && swarmSection.includes("Deliverable & output format:") && swarmSection.includes("Evidence required:") && swarmSection.includes("Risks / pitfalls:"), "mandatory brief template sections");
-assert(swarmSection.includes("Report contract") && swarmSection.includes("Preliminary result:") && swarmSection.includes("Outcome, Changes, Verification, Evidence, Risks / blockers") && swarmSection.includes("Recommended next steps"), "subagent report contract");
-assert(swarmSection.includes("Zippy Archibald") && swarmSection.includes("agentId"), "display names documented and addressing stays by agentId");
-assert(swarmSection.includes("worktree") && swarmSection.includes("readonly") && swarmSection.includes("dependsOn"), "role/isolation/DAG conventions");
-assert(swarmSection.includes("file:line") && swarmSection.includes("never trust a summary blindly"), "verification convention");
-assert(swarmSection.includes("2–4 tasks typical"), "small DAG convention");
-assert(!/actively delegate/i.test(swarmSection), "no forced delegation wording");
+assert(!ev.systemPromptOptions.sections.swarm_mode, "duplicate swarm_mode section removed");
+const swarmDesc = [String(swarm.tools.subagent.description || ""), String(swarm.tools.swarm.description || ""), ...(swarm.tools.subagent.promptGuidelines || []), ...(swarm.tools.swarm.promptGuidelines || [])].join("\n");
+assert(/delegation is the DEFAULT/i.test(swarmDesc) && /recommended, not mandatory/i.test(swarmDesc), "delegation is default in tool descriptions");
+assert(/lead orchestrator/i.test(swarmDesc), "lead is orchestrator in tool descriptions");
+assert(/heavy lifting/i.test(swarmDesc), "orchestrator does not do heavy lifting");
+assert(swarmDesc.includes("Goal;") && swarmDesc.includes("Why/Context") && swarmDesc.includes("Scope & exact paths"), "self-contained brief contract in tool descriptions");
+assert(swarmDesc.includes("Deliverable & output format") && swarmDesc.includes("Verification/definition of done") && swarmDesc.includes("Evidence required") && swarmDesc.includes("Risks/pitfalls"), "brief template sections in tool descriptions");
+assert(swarmDesc.includes("Preliminary result:") && swarmDesc.includes("Outcome, Changes, Verification, Evidence, Risks / blockers") && swarmDesc.includes("Recommended next steps"), "subagent report contract in tool descriptions");
+assert(swarmDesc.includes("Zippy Archibald") && swarmDesc.includes("agentId"), "display names documented and addressing stays by agentId");
+assert(swarmDesc.includes("worktree") && swarmDesc.includes("readonly") && swarmDesc.includes("dependsOn"), "role/isolation/DAG conventions");
+assert(swarmDesc.includes("file:line") && swarmDesc.includes("verify evidence"), "verification convention");
+assert(swarmDesc.includes("2–4 tasks typical"), "small DAG convention");
+assert(!/actively delegate/i.test(swarmDesc), "no forced delegation wording");
 
 // Tool guidelines communicate optional/recommended delegation.
 const subGuid = swarm.tools.subagent.promptGuidelines.join("\n");
@@ -124,9 +123,8 @@ const built = sp.buildSystemPromptSections({
 });
 const keys = Object.keys(built);
 assert(keys.indexOf("addendum") === keys.indexOf("docs") + 1, "addendum right after docs: " + keys.join(","));
-assert(keys.indexOf("addendum") < keys.indexOf("agent_mode") && keys.indexOf("addendum") < keys.indexOf("swarm_mode"), "addendum before custom sections");
+assert(!keys.includes("agent_mode") && !keys.includes("swarm_mode"), "duplicate mode sections absent");
 assert(built.addendum.includes(`<runtime_state mode="build" edits="on" plan_tool="off" delegation="swarm"/>`), "built addendum carries runtime_state");
-assert(keys.indexOf("agent_mode") < keys.indexOf("swarm_mode"), "sections order stable");
 
 // Without bridge delegation should be unavailable and swarm_mode absent.
-console.log("RUNTIME_STATE_OK", JSON.stringify({ keys, swarmSectionLen: swarmSection.length, runtimeLen: buildSwarm.text.length }));
+console.log("RUNTIME_STATE_OK", JSON.stringify({ keys, runtimeLen: buildSwarm.text.length }));

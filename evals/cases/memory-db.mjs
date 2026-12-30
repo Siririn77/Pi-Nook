@@ -116,8 +116,10 @@ const notices = [];
 const ctx = { mode: "rpc", hasUI: true, ui: { notify(t, k) { notices.push({ t, k }); }, setStatus() {} }, sessionManager: { getBranch: () => [] } };
 ext(pi);
 const ev = { systemPromptOptions: { sections: {} } };
-for (const h of hooks.before_agent_start || []) await h(ev, ctx);
-const memSection = ev.systemPromptOptions.sections.memory;
+const snapshots = [];
+for (const h of hooks.before_agent_start || []) { const r = await h(ev, ctx); if (r?.message) snapshots.push(r.message); }
+assert(ev.systemPromptOptions.sections.memory === undefined, "memory is a change-only context snapshot, not a system section");
+const memSection = snapshots.map((m) => m.content).join("\n");
 assert(memSection.includes("SOUL_FULL_TEXT") && memSection.includes("USER_FULL_TEXT"), "docs full in prompt");
 assert(memSection.includes("## Memory index") && memSection.includes("Fact title one") && memSection.includes("mem-001"), "index in prompt");
 assert(!memSection.includes("BODY_UNIQUE_SECRET_ONE") && !memSection.includes("BODY_UNIQUE_SECRET_TWO"), "fact bodies not in prompt");
@@ -141,6 +143,7 @@ assert(writeDocRes.content[0].text.includes("Saved 01-user.md"), "tool write doc
 const delRes = await tools.memory.execute("c8", { action: "delete", id: addId }, null, null, ctx);
 assert(delRes.content[0].text.includes("Deleted"), "tool delete");
 const ev2 = { systemPromptOptions: { sections: {} } };
-for (const h of hooks.before_agent_start || []) await h(ev2, ctx);
-assert(ev2.systemPromptOptions.sections.memory.includes("UPDATED_USER_FULL"), "updated doc in next prompt");
+const snapshots2 = [];
+for (const h of hooks.before_agent_start || []) { const r = await h(ev2, ctx); if (r?.message) snapshots2.push(r.message); }
+assert(snapshots2.map((m) => m.content).join("\n").includes("UPDATED_USER_FULL"), "updated doc in next prompt snapshot");
 console.log("MEMORY_EXTENSION_OK");

@@ -56,6 +56,7 @@ export interface FileFacts {
 }
 
 export interface RepoFacts {
+	schemaVersion: number;
 	root: string;
 	name: string;
 	generatedAt: string;
@@ -101,9 +102,12 @@ const DEFAULT_OPTIONS: Required<ScanOptions> = {
 };
 
 const HARD_IGNORE_DIRS = new Set([".git", "node_modules", ".hg", ".svn"]);
+const SENSITIVE_FILE_RE = /(^|\/)(\.env(\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|auth\.json|credentials(\.json)?|secrets?\.(json|ya?ml|toml)|id_rsa|id_ed25519|.*\.pem|.*\.key)$/i;
 const IGNORE_DIR_DEFAULTS = new Set([
 	"__pycache__",
 	".venv",
+	".pi-nook",
+	"graphify-out",
 	"venv",
 	".next",
 	".nuxt",
@@ -1388,6 +1392,7 @@ export function scanRepository(root: string, options: ScanOptions = {}): RepoFac
 	const opts: Required<ScanOptions> = { ...DEFAULT_OPTIONS, ...options };
 	const resolvedRoot = path.resolve(root);
 	const facts: RepoFacts = {
+		schemaVersion: 2,
 		root: resolvedRoot,
 		name: path.basename(resolvedRoot),
 		generatedAt: new Date().toISOString(),
@@ -1456,6 +1461,11 @@ export function scanRepository(root: string, options: ScanOptions = {}): RepoFac
 				continue;
 			}
 			if (!entry.isFile()) continue;
+			if (rel === "PROJECT-MAP.md") continue;
+			if (SENSITIVE_FILE_RE.test(rel)) {
+				if (!relDir) recordIgnored(rel, "sensitive file skipped");
+				continue;
+			}
 			if (matchIgnore(rel, false, ignoreRules)) {
 				if (!relDir) recordIgnored(rel, "ignored by .gitignore");
 				continue;
@@ -1468,7 +1478,7 @@ export function scanRepository(root: string, options: ScanOptions = {}): RepoFac
 			}
 			if (visited.length >= opts.maxFiles) {
 				hitLimit = true;
-				addFactWarning(facts, `Достигнут лимит в ${opts.maxFiles} файлов: часть репозитория не просканирована.`);
+				addFactWarning(facts, `File limit (${opts.maxFiles}) reached: part of the repository was not scanned.`);
 				break;
 			}
 			visited.push({ rel, abs: path.join(resolvedRoot, rel), size });
@@ -1476,7 +1486,7 @@ export function scanRepository(root: string, options: ScanOptions = {}): RepoFac
 	};
 	walk("");
 	if (hitLimit) {
-		addFactWarning(facts, `Достигнут лимит в ${opts.maxFiles} файлов: часть репозитория не просканирована.`);
+		addFactWarning(facts, `File limit (${opts.maxFiles}) reached: part of the repository was not scanned.`);
 	}
 
 	// Package managers from lockfiles.
@@ -1540,10 +1550,10 @@ export function scanRepository(root: string, options: ScanOptions = {}): RepoFac
 						scanTextFile(state, file, text);
 					}
 				} catch {
-					warn(state, `Не удалось прочитать ${item.rel}`);
+					warn(state, `Could not read ${item.rel}`);
 				}
 			} else {
-				warn(state, `${item.rel} больше ${Math.round(opts.maxFileBytes / 1024)} KB — содержимое не разбиралось (только метаданные).`);
+				warn(state, `${item.rel} is larger than ${Math.round(opts.maxFileBytes / 1024)} KB — content skipped (metadata only).`);
 			}
 		}
 		facts.files.push(file);

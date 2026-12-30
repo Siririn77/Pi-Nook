@@ -158,11 +158,9 @@ for (const [mode, delegation, label] of order) {
   assert(runtimeNote.includes(mode === "ask" ? "CURRENT MODE: ASK MODE" : mode === "plan" ? "CURRENT MODE: PLAN MODE" : "CURRENT MODE: BUILD MODE"), `${key}: runtime mode summary`);
   assert(runtimeNote.includes(delegation === "swarm" ? "CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)" : "CURRENT DELEGATION: SOLE AGENT — no delegation"), `${key}: runtime delegation summary`);
 
-  // Prompt sections always agree with runtime state.
-  const agentModeSection = section.agent_mode || "";
-  assert(agentModeSection.includes(mode === "ask" ? "CURRENT MODE: ASK MODE" : mode === "plan" ? "CURRENT MODE: PLAN MODE" : "CURRENT MODE: BUILD MODE"), `${key}: agent_mode section`);
-  const swarmSection = section.swarm_mode || "";
-  assert(swarmSection.includes(delegation === "swarm" ? "CURRENT MODE: SWARM MODE — ON (subagents enabled)" : "CURRENT MODE: SOLE AGENT — no delegation"), `${key}: swarm_mode section`);
+  // One authoritative runtime state; legacy duplicate mode sections are gone.
+  assert(section.agent_mode === undefined && section.swarm_mode === undefined, `${key}: duplicate mode sections removed`);
+  assert(typeof section.tools_catalog === "string" && section.tools_catalog.length > 100, `${key}: tools_catalog preserved`);
 
   // Mode tool contract.
   if (mode === "ask") {
@@ -234,8 +232,6 @@ for (const [mode, delegation, label] of order) {
   combos[key] = {
     active: [...active],
     runtimeState: prompt.match[0],
-    modeSection: agentModeSection.split("\n")[0],
-    swarmHeader: swarmSection.split("\n")[0],
     catalogCount: active.length,
   };
   if (label) {
@@ -248,7 +244,7 @@ const finalPrompt = await promptFor("build", "swarm");
 assert(finalPrompt.active.includes("edit") && finalPrompt.active.includes("write"), "cycle: edit/write restored in Build/Swarm");
 assert(!finalPrompt.active.includes("plan"), "cycle: plan hidden in Build/Swarm");
 assert(finalPrompt.active.includes("subagent") && finalPrompt.active.includes("swarm") && finalPrompt.active.includes("swarm_control"), "cycle: delegation tools preserved with Swarm");
-assert((finalPrompt.options.sections.swarm_mode || "").includes("Preliminary result:") && (finalPrompt.options.sections.swarm_mode || "").includes("swarm_control"), "Swarm prompt documents provisional results and control tool");
+assert((finalPrompt.options.sections.tools_catalog || "").includes("Preliminary result:") && (finalPrompt.options.sections.tools_catalog || "").includes("## swarm_control"), "Swarm tools_catalog documents provisional results and control tool");
 
 // Back to Sole/Build still has normal tools and runtime_state says sole.
 await setCombo("build", "sole");

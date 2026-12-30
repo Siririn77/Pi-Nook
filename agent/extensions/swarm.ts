@@ -627,12 +627,9 @@ export default function swarmExtension(pi: ExtensionAPI) {
     options.sections = options.sections ?? {};
     syncRuntimeDelegation();
     applyDelegationToolVisibility(pi, swarmModeActive);
-    if (!BRIDGE_AVAILABLE) {
-      delete options.sections["swarm_mode"];
-      applyRuntimeStateToPromptOptions(options);
-      return;
-    }
-    options.sections["swarm_mode"] = swarmModeActive ? swarmModeSection() : soleAgentSection();
+    // Delegation state and orchestration contract live in one compact runtime_state
+    // block plus the subagent/swarm/swarm_control tool descriptions.
+    delete options.sections["swarm_mode"];
     applyRuntimeStateToPromptOptions(options);
   });
 

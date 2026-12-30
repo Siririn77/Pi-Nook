@@ -602,12 +602,10 @@ export default function planExtension(pi: ExtensionAPI) {
 
 	pi.on("before_agent_start", async (event) => {
 		event.systemPromptOptions.sections = event.systemPromptOptions.sections ?? {};
-		// Keep the prompt in sync with the live mode: a compact agent_mode block
-		// replaces legacy plan_mode, and a one-line banner goes into addendum right
-		// after <docs> so the mode is not buried behind memory/project docs/summaries.
+		// Live mode is authoritative through one compact runtime_state block; legacy
+		// per-extension prompt sections are removed to avoid duplicate claims.
 		delete event.systemPromptOptions.sections["plan_mode"];
-		event.systemPromptOptions.sections["agent_mode"] =
-			agentMode === "ask" ? ASK_MODE_SECTION : agentMode === "plan" ? PLAN_MODE_SECTION : BUILD_MODE_SECTION;
+		delete event.systemPromptOptions.sections["agent_mode"];
 		setRuntimeAgentMode(agentMode);
 		applyRuntimeStateToPromptOptions(event.systemPromptOptions);
 	});

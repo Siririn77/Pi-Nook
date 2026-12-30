@@ -35,9 +35,10 @@ const emit = async (event, payload) => {
 };
 const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT: " + msg); };
 const promptSection = async () => {
-  const ev = { systemPromptOptions: { sections: {} } };
+  const ev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
   await emit("before_agent_start", ev);
-  return ev.systemPromptOptions.sections.agent_mode;
+  assert(ev.systemPromptOptions.sections.agent_mode === undefined, "duplicate agent_mode section removed");
+  return ev.systemPromptOptions.appendSystemPrompt || "";
 };
 
 let section = await promptSection();
@@ -117,20 +118,21 @@ const semit = async (event, payload) => {
     if (res !== undefined && event === "tool_call") return res;
   }
 };
-let sev = { systemPromptOptions: { sections: {} } };
+let sev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
 await semit("before_agent_start", sev);
-assert(sev.systemPromptOptions.sections.swarm_mode.includes("SOLE AGENT — no delegation"), "sole agent prompt default");
+assert(sev.systemPromptOptions.sections.swarm_mode === undefined, "duplicate swarm_mode section removed");
+assert((sev.systemPromptOptions.appendSystemPrompt || "").includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "sole agent runtime note default");
 assert((await semit("tool_call", { toolName: "subagent", input: {} }))?.block, "sole agent blocks subagent");
 assert((await semit("tool_call", { toolName: "swarm", input: {} }))?.block, "sole agent blocks swarm");
 await sc.swarm.handler("on", sctx);
 assert(se.at(-1).data.active === true, "swarm on persisted");
-sev = { systemPromptOptions: { sections: {} } };
+sev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
 await semit("before_agent_start", sev);
-assert(sev.systemPromptOptions.sections.swarm_mode.includes("SWARM MODE — ON"), "swarm prompt on");
+assert((sev.systemPromptOptions.appendSystemPrompt || "").includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "swarm runtime note on");
 assert((await semit("tool_call", { toolName: "subagent", input: {} })) === undefined, "swarm mode allows subagent hook");
 await sc.swarm.handler("off", sctx);
 assert(se.at(-1).data.active === false, "swarm off persisted");
-sev = { systemPromptOptions: { sections: {} } };
+sev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
 await semit("before_agent_start", sev);
-assert(sev.systemPromptOptions.sections.swarm_mode.includes("SOLE AGENT — no delegation"), "swarm off returns to sole agent");
+assert((sev.systemPromptOptions.appendSystemPrompt || "").includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "swarm off returns to sole agent runtime note");
 console.log("MODES_SWARM_EXTENSION_OK");

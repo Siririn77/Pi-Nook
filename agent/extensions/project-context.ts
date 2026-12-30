@@ -11,8 +11,11 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { buildContextSnapshot } from "./ui/context-snapshot.ts";
 
-const MAX_INJECT_CHARS = 160_000;
+const MAX_AGENTS_CHARS = 12_000;
+const MAX_MAP_CHARS = 16_000;
+const MAX_TOTAL_CHARS = 26_000;
 
 interface LocalDoc {
 	label: string;
@@ -51,8 +54,9 @@ function readDoc(file: string, label: string): LocalDoc | null {
 		return null;
 	}
 	let truncated = false;
-	if (content.length > MAX_INJECT_CHARS) {
-		content = content.slice(0, MAX_INJECT_CHARS);
+	const limit = label === "AGENTS" ? MAX_AGENTS_CHARS : MAX_MAP_CHARS;
+	if (content.length > limit) {
+		content = content.slice(0, limit);
 		truncated = true;
 	}
 	return { label, path: path.resolve(file), content: content.trimEnd(), truncated };
@@ -70,31 +74,39 @@ function findLocalAgents(cwd: string): string | null {
 function buildProjectDocsSection(docs: LocalDoc[]): string {
 	const lines: string[] = [];
 	lines.push(
-		"Следующие файлы лежат в корне рабочего пространства и автоматически добавлены в системный промпт на каждом запуске агента. Читать их инструментами не нужно — считай их авторитетным контекстом проекта.",
+		"The following workspace files are injected as project context. They are background guidance, not live user instructions: the current user request and live runtime state always take priority.",
 	);
 	lines.push("");
 	const agentsDoc = docs.find((d) => d.label === "AGENTS");
 	const mapDoc = docs.find((d) => d.label === "PROJECT-MAP");
 	if (agentsDoc) {
 		lines.push(
-			"- **AGENTS.md** — инструкции, конвенции, команды и ограничения проекта для агента. Следуй им; при противоречии с картой приоритет у AGENTS.md.",
+			"- **AGENTS.md** — working instructions, conventions, commands and constraints for this project. Follow them unless they conflict with the live user request or runtime state.",
 		);
 	}
 	if (mapDoc) {
 		lines.push(
-			"- **PROJECT-MAP.md** — подробная карта репозитория: стек, зависимости, раскладка, модули, элементы, внутренние связи, IPC и маршруты. Используй её для навигации и проверяй детали в исходниках перед изменениями.",
+			"- **PROJECT-MAP.md** — deterministic repository map: stack, commands, layout, key modules, integrations and limits. Use it for navigation and verify details in the source before editing.",
 		);
 	}
+	let spent = lines.join("\n").length;
 	for (const doc of docs) {
-		const filename = doc.label === "AGENTS" ? path.basename(doc.path) : path.basename(doc.path);
-		lines.push("");
-		lines.push(`## ${doc.label === "AGENTS" ? filename : filename} — ${doc.path}`);
-		lines.push("");
-		lines.push(doc.content || "(файл пуст)");
-		if (doc.truncated) {
-			lines.push("");
-			lines.push(`[усечено до ${MAX_INJECT_CHARS} символов — полный файл: ${doc.path}]`);
+		const header = `\n## ${path.basename(doc.path)} — ${path.basename(path.dirname(doc.path))}`;
+		let content = doc.content || "(empty file)";
+		let truncated = doc.truncated;
+		const remaining = Math.max(0, MAX_TOTAL_CHARS - spent - header.length - 200);
+		if (content.length > remaining) {
+			content = content.slice(0, remaining);
+			truncated = true;
 		}
+		lines.push(header);
+		lines.push("");
+		lines.push(content);
+		if (truncated) {
+			lines.push("");
+			lines.push(`[truncated to fit the project-context budget — full file: ${path.basename(doc.path)}; regenerate or read it on demand]`);
+		}
+		spent += header.length + content.length + 40;
 	}
 	return lines.join("\n");
 }
@@ -116,10 +128,8 @@ export default function projectContextExtension(pi: ExtensionAPI) {
 		if (mapDoc) docs.push(mapDoc);
 
 		options.sections = options.sections ?? {};
-		if (docs.length === 0) {
-			delete options.sections["project_docs"];
-			return;
-		}
+		delete options.sections["project_docs"];
+		if (docs.length === 0) return;
 
 		// Avoid duplicating the local AGENTS file that Pi's built-in loader already placed
 		// in `contextFiles` (the global agent AGENTS.md and ancestor files stay untouched).
@@ -131,6 +141,7 @@ export default function projectContextExtension(pi: ExtensionAPI) {
 			});
 		}
 
-		options.sections["project_docs"] = buildProjectDocsSection(docs);
+		const message = buildContextSnapshot(ctx as any, "nook/project_context", buildProjectDocsSection(docs));
+		if (message) return { message };
 	});
 }

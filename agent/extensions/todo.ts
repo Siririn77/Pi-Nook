@@ -796,13 +796,9 @@ export default function todoExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("before_agent_start", async (event) => {
-		try {
-			if (!pi.getActiveTools().includes(TODO_TOOL_NAME)) return;
-		} catch {
-			// ignore
-		}
-		event.systemPromptOptions.sections = event.systemPromptOptions.sections ?? {};
-		event.systemPromptOptions.sections["todo"] = TODO_PROMPT_SECTION;
+		// Todo behavior is owned by the todo tool description/guidelines (rendered
+		// once in the rules section); never inject a duplicate system section.
+		if (event?.systemPromptOptions?.sections) delete event.systemPromptOptions.sections["todo"];
 	});
 
 	pi.registerTool({

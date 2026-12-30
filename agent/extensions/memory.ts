@@ -37,6 +37,7 @@ import {
 	type MemoryMenuResult,
 } from "./ui/memory-menu.ts";
 import { refreshCockpit, updateBridge } from "./ui/bridge.ts";
+import { buildContextSnapshot } from "./ui/context-snapshot.ts";
 import { pluralEn } from "./ui/kit.ts";
 import {
 	PROTECTED_DOCS,
@@ -145,18 +146,32 @@ function buildMemorySection(): string | null {
 		return `## Long-term memory\n\nMemory database is temporarily unavailable: ${message}`;
 	}
 	const facts = listFacts(AGENT_DIR);
-	const indexText = buildFactIndexText(facts);
+	const MAX_INDEX_CHARS = 6000;
+	const NON_ENGLISH_TITLE_RE = /[\u0400-\u04FF]/;
+	const englishFacts = facts.filter((fact) => !NON_ENGLISH_TITLE_RE.test(fact.title));
+	const hiddenNonEnglish = facts.length - englishFacts.length;
+	const fullEnglishIndex = buildFactIndexText(englishFacts);
+	let indexText = fullEnglishIndex;
+	let shownFacts = englishFacts.length;
+	if (indexText.length > MAX_INDEX_CHARS) {
+		const cutAt = indexText.lastIndexOf("\n", MAX_INDEX_CHARS);
+		indexText = indexText.slice(0, cutAt > 0 ? cutAt : MAX_INDEX_CHARS);
+		shownFacts = indexText.split("\n").filter((line) => line.trim().length > 0).length;
+		const omitted = Math.max(0, englishFacts.length - shownFacts);
+		indexText += `\n… ${omitted} more facts omitted — run \`memory search <query>\` to find them`;
+	}
 	const lines: string[] = [
 		"## Long-term memory",
-		"Core documents are loaded in full below; every other durable note is a fact in SQLite and only its `ID — Title` is indexed here. Load a body with `memory get <id>`, search with `memory search <query>`, and curate with `memory add` / `memory update` / `memory delete`.",
+		"Core documents are loaded in full below; every other durable note is a fact in SQLite and only a compact `ID — Title` index is shown here. Load a body with `memory get <id>`, search with `memory search <query>`, and curate with `memory add` / `memory update` / `memory delete`.",
 		"Use `memory read` / `memory write` only for protected documents: `soul.md`, `01-user.md`, `AGENTS.md`. `soul.md` is the core of personality — edit it gently, never delete or empty it. Do not store secrets or transient task context; shorten titles, merge duplicates, and delete stale facts.",
 	];
 	if (soul) lines.push(`## soul.md\n${soul}`);
 	if (user) lines.push(`## ${USER_FILE}\n${user}`);
-	if (facts.length > 0) {
-		lines.push(`## Memory index\n${indexText}\n\n_${facts.length} facts · ${formatBytes(Buffer.byteLength(indexText, "utf8"))} index · run \`memory get <id>\` for a full body._`);
+	if (englishFacts.length > 0) {
+		const hiddenNote = hiddenNonEnglish > 0 ? ` · ${hiddenNonEnglish} non-English-titled facts hidden from this English-only index (still searchable with \`memory search\`)` : "";
+		lines.push(`## Memory index\n${indexText}\n\n_${shownFacts}/${englishFacts.length} English-titled facts shown · ${formatBytes(Buffer.byteLength(indexText, "utf8"))} index · run \`memory get <id>\` for a full body${hiddenNote}._`);
 	} else {
-		lines.push("## Memory index\n(no facts yet — add durable knowledge with `memory add`)");
+		lines.push("## Memory index\n(no English-titled facts yet — add durable knowledge with `memory add`)");
 	}
 	if (indexInfo.warning) lines.push(`> ${indexInfo.warning}`);
 	if (initError) lines.push(`> Memory migration warning: ${initError}`);
@@ -294,11 +309,12 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		limit: Type.Optional(Type.Number({ description: "Max results for list/search" })),
 	});
 
-	pi.on("before_agent_start", async (event) => {
+	pi.on("before_agent_start", async (event, ctx) => {
+		if (event?.systemPromptOptions?.sections) delete event.systemPromptOptions.sections["memory"];
 		const section = buildMemorySection();
 		if (!section) return;
-		event.systemPromptOptions.sections = event.systemPromptOptions.sections ?? {};
-		event.systemPromptOptions.sections["memory"] = section;
+		const message = buildContextSnapshot(ctx as any, "nook/memory_context", section);
+		if (message) return { message };
 	});
 
 	pi.registerTool({

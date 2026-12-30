@@ -184,20 +184,23 @@ try {
     assert(tools.subagent && tools.swarm && tools.swarm_control, "tools registered with bridge");
     const ev0 = { systemPromptOptions: { sections: {} } };
     await emit("before_agent_start", ev0);
-    assert(ev0.systemPromptOptions.sections.swarm_mode?.includes("CURRENT MODE: SOLE AGENT — no delegation"), "sole section by default");
+    assert(!ev0.systemPromptOptions.sections.swarm_mode, "no duplicate swarm_mode section");
+    assert(ev0.systemPromptOptions.appendSystemPrompt?.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "sole runtime note by default");
     assert(ev0.systemPromptOptions.appendSystemPrompt?.includes('delegation="sole"'), "runtime_state sole by default");
     await commands.swarm.handler("on", ctx);
     assert(entries.some((e) => e.type === "swarm-mode" && e.data.active === true), "persisted mode on");
     assert(statuses.swarm === "● SWARM", "status set");
     const ev1 = { systemPromptOptions: { sections: {} } };
     await emit("before_agent_start", ev1);
-    const section = ev1.systemPromptOptions.sections.swarm_mode;
-    assert(section && section.includes("SWARM MODE — ON"), "mode section present");
-    assert(section.includes("readonly") && section.includes("worktree") && section.includes("dependsOn"), "section guidance");
-    assert(/delegation is the DEFAULT/i.test(section) && /recommended, not mandatory/i.test(section) && section.includes("When NOT to delegate:"), "delegation default with recommended-not-forced nuance");
-    assert(section.includes("Detailed Brief contract") && section.includes("Goal:") && section.includes("Report contract") && section.includes("Zippy Archibald"), "brief/report/names contract in section");
-    assert(section.includes("Timeouts, preliminary results and decisions:") && section.includes("Preliminary result:") && section.includes("swarm_control"), "timeout/provisional guidance in swarm section");
-    assert(section.includes("900000") && section.includes("awaiting_decision"), "soft timeout defaults and decision protocol in section");
+    const swarmNote = ev1.systemPromptOptions.appendSystemPrompt || "";
+    const toolText = [tools.subagent.description, tools.swarm.description, ...(tools.subagent.promptGuidelines || []), ...(tools.swarm.promptGuidelines || [])].join("\n");
+    assert(!ev1.systemPromptOptions.sections.swarm_mode, "no duplicate swarm_mode section");
+    assert(swarmNote.includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "swarm runtime note on");
+    assert(toolText.includes("readonly") && toolText.includes("worktree") && toolText.includes("dependsOn"), "tool guidance for roles/isolation/DAG");
+    assert(/delegation is the DEFAULT/i.test(toolText) && /recommended, not mandatory/i.test(toolText), "delegation default with recommended-not-forced nuance");
+    assert(toolText.includes("Goal;") && toolText.includes("Why/Context") && toolText.includes("Outcome, Changes, Verification, Evidence, Risks / blockers") && toolText.includes("Zippy Archibald"), "brief/report/names contract in tool guidance");
+    assert(toolText.includes("Preliminary result:") && toolText.includes("swarm_control"), "timeout/provisional guidance in tool guidance");
+    assert(toolText.includes("900000") && toolText.includes("awaiting_decision"), "soft timeout defaults and decision protocol in tool guidance");
     assert(ev1.systemPromptOptions.appendSystemPrompt?.includes('delegation="swarm"'), "runtime_state swarm on");
     assert((ev1.systemPromptOptions.appendSystemPrompt.match(/<runtime_state /g) || []).length === 1, "single runtime_state");
 
@@ -300,7 +303,8 @@ try {
     await commands.swarm.handler("off", ctx);
     const ev2 = { systemPromptOptions: { sections: { swarm_mode: "old" } } };
     await emit("before_agent_start", ev2);
-    assert(ev2.systemPromptOptions.sections.swarm_mode?.includes("CURRENT MODE: SOLE AGENT — no delegation"), "sole section restored");
+    assert(!ev2.systemPromptOptions.sections.swarm_mode, "legacy swarm_mode section removed");
+    assert(ev2.systemPromptOptions.appendSystemPrompt?.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "sole runtime note restored");
     assert(ev2.systemPromptOptions.appendSystemPrompt?.includes('delegation="sole"'), "runtime_state sole restored");
     console.log("EXT_BRIDGE:", JSON.stringify({ ...results, toolsReg: Object.keys(tools), notices: notices.length, spawns: spawnBodies.length, extends: extendBodies.length, steers: steerBodies.length, recalls: recallBodies.length, entries: entries.length }));
   }

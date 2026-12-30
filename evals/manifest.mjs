@@ -27,6 +27,8 @@ export const cases = [
   { name: "search", file: "cases/search.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "browser-extension", file: "cases/browser-extension.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "tools-catalog", file: "cases/tools-catalog.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "project-map", file: "cases/project-map.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "prompt-lib", file: "cases/prompt-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "checkpoints", file: "cases/checkpoints.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "swarm-apply", file: "cases/swarm-apply.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "mcp", file: "cases/mcp.mjs", suite: "unit", timeoutMs: 120_000 },

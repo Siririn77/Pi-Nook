@@ -41,21 +41,25 @@ const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT: " + msg); };
 const results = {};
 
 // Normal mode prompt
-let ev = { systemPromptOptions: { sections: { plan_mode: "old" } } };
+let ev = { systemPromptOptions: { sections: { plan_mode: "old" }, appendSystemPrompt: "" } };
 await emit("before_agent_start", ev);
-results.normalSection = ev.systemPromptOptions.sections.agent_mode;
+results.normalSection = ev.systemPromptOptions.appendSystemPrompt || "";
 results.planModeDeleted = !("plan_mode" in ev.systemPromptOptions.sections);
-assert(results.normalSection.includes("**CURRENT MODE: BUILD MODE — full access**"), "normal bold mode");
+results.legacySectionDeleted = !("agent_mode" in ev.systemPromptOptions.sections);
+assert(results.normalSection.includes("CURRENT MODE: BUILD MODE — full access"), "normal build mode in runtime note");
+assert(results.normalSection.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="'), "build runtime state");
 assert(results.planModeDeleted, "legacy plan_mode removed");
+assert(results.legacySectionDeleted, "duplicate agent_mode section removed");
 
 // Enter plan mode
 await commands.plan.handler("on", ctx);
 results.planOnTools = [...activeTools];
 assert(!activeTools.includes("edit") && !activeTools.includes("write") && activeTools.includes("plan"), "plan mode disables edit/write + enables plan tool");
-ev = { systemPromptOptions: { sections: {} } };
+ev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
 await emit("before_agent_start", ev);
-results.planSection = ev.systemPromptOptions.sections.agent_mode;
-assert(results.planSection.includes("**CURRENT MODE: PLAN MODE — plan first, edit/write are off the table**"), "plan bold mode");
+results.planSection = ev.systemPromptOptions.appendSystemPrompt || "";
+assert(results.planSection.includes("CURRENT MODE: PLAN MODE — plan first, edit/write are off the table"), "plan mode in runtime note");
+assert(results.planSection.includes('<runtime_state mode="plan" edits="off" plan_tool="on"'), "plan runtime state");
 
 // Commands allowed in plan mode
 for (const cmd of ["cd /home/siririn/projects/pi-nook && npm test", "git status && git log -1", "node scripts/build.mjs > /tmp/out.log 2>&1", "npm run build", "ls -la | head"]) {
@@ -95,8 +99,9 @@ const normalEdit = await emit("tool_call", { toolName: "edit", input: {} });
 assert(normalEdit === undefined, "edit allowed after exiting plan mode");
 results.planOffTools = [...activeTools];
 assert(!activeTools.includes("plan") && activeTools.includes("edit") && activeTools.includes("write"), "tools restored on exit");
-ev = { systemPromptOptions: { sections: {} } };
+ev = { systemPromptOptions: { sections: {}, appendSystemPrompt: "" } };
 await emit("before_agent_start", ev);
-assert(ev.systemPromptOptions.sections.agent_mode.includes("**CURRENT MODE: BUILD MODE — full access**"), "normal mode restored");
+assert((ev.systemPromptOptions.appendSystemPrompt || "").includes("CURRENT MODE: BUILD MODE — full access"), "normal mode restored");
+assert(!ev.systemPromptOptions.sections.agent_mode, "no duplicate agent_mode section");
 results.notices = notices.map((n) => n.text);
 console.log(JSON.stringify(results, null, 2));
