@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T11:24:28.107Z.
+> Сгенерировано командой `/init` в 2026-12-30T11:33:57.012Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (71 файлов, 28574 строк), CSS (4 файлов, 10808 строк), JavaScript (6 файлов, 2092 строк), Markdown (6 файлов, 2008 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 74 строк), Shell (1 файлов, 43 строк), YAML (1 файлов, 37 строк)
+- Языки: TypeScript (71 файлов, 28574 строк), CSS (4 файлов, 10808 строк), JavaScript (38 файлов, 7611 строк), Markdown (7 файлов, 2355 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 79 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -21,19 +21,19 @@
 | --- | --- | --- |
 | TypeScript | 71 | 28574 |
 | CSS | 4 | 10808 |
-| JavaScript | 6 | 2092 |
-| Markdown | 6 | 2008 |
+| JavaScript | 38 | 7611 |
+| Markdown | 7 | 2355 |
 | HTML | 1 | 329 |
-| JSON | 3 | 74 |
+| JSON | 3 | 79 |
+| YAML | 2 | 73 |
 | Shell | 1 | 43 |
-| YAML | 1 | 37 |
-| Other | 2 | 35 |
+| Other | 2 | 38 |
 | SVG | 8 | 0 |
 | Binary | 4 | 0 |
 
 ### Манифесты
 
-- **`package.json`** — npm · pi-nook@0.2.3
+- **`package.json`** — npm · pi-nook@0.2.4
 
 ## 3. Команды и точки входа
 
@@ -46,6 +46,11 @@
 | `npm run build:renderer` | vite build | `package.json` |
 | `npm run dev` | node scripts/dev.mjs | `package.json` |
 | `npm run dist` | npm run build && electron-builder --linux AppImage | `package.json` |
+| `npm run eval` | node evals/run.mjs | `package.json` |
+| `npm run eval:report` | node evals/run.mjs --report | `package.json` |
+| `npm run eval:runtime` | node evals/run.mjs --suite runtime | `package.json` |
+| `npm run eval:ui` | node evals/run.mjs --suite ui | `package.json` |
+| `npm run eval:unit` | node evals/run.mjs --suite unit | `package.json` |
 | `npm run perf:smoke` | node scripts/perf-smoke.mjs | `package.json` |
 | `npm run prebuild` | npm run vendor:pi | `package.json` |
 | `npm run predev` | npm run vendor:pi | `package.json` |
@@ -60,6 +65,7 @@
 
 - `electron/main.ts` — electron main (Electron main process)
 - `electron/preload.ts` — electron preload (Electron preload bridge)
+- `evals/run.mjs` — script (/usr/bin/env node)
 - `index.html` — web entry (HTML entry point)
 - `scripts/install-linux.sh` — script (/bin/sh)
 - `scripts/perf-smoke.mjs` — script (/usr/bin/env node)
@@ -99,10 +105,13 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **107** · прочитано текстовых: **94** · исходных: **78** · строк: **44000** · элементов: **1078**.
+Файлов: **141** · прочитано текстовых: **128** · исходных: **110** · строк: **49910** · элементов: **1645**.
 
 ```text
 pi-nook/
+├── .github/
+│   └── workflows/
+│       └── evals.yml — YAML · 36 LOC · ci
 ├── agent/
 │   └── extensions/
 │       ├── init/
@@ -151,11 +160,47 @@ pi-nook/
 │   ├── sessions.ts — TypeScript · 404 LOC
 │   ├── swarm.ts — TypeScript · 1736 LOC
 │   └── terminal.ts — TypeScript · 286 LOC
+├── evals/
+│   ├── cases/
+│   │   ├── attachments-lib.mjs — JavaScript · 37 LOC
+│   │   ├── attachments.mjs — JavaScript · 294 LOC
+│   │   ├── chat-control.mjs — JavaScript · 98 LOC
+│   │   ├── compaction-lib.mjs — JavaScript · 48 LOC
+│   │   ├── compaction-settings.mjs — JavaScript · 378 LOC
+│   │   ├── compaction.mjs — JavaScript · 320 LOC
+│   │   ├── composer-ui.mjs — JavaScript · 304 LOC
+│   │   ├── files.mjs — JavaScript · 43 LOC
+│   │   ├── memory-db.mjs — JavaScript · 146 LOC
+│   │   ├── memory-ui.mjs — JavaScript · 263 LOC
+│   │   ├── message-edit.mjs — JavaScript · 276 LOC
+│   │   ├── mode-dropdowns.mjs — JavaScript · 426 LOC
+│   │   ├── modes-extension.mjs — JavaScript · 136 LOC
+│   │   ├── nook-lib.mjs — JavaScript · 24 LOC
+│   │   ├── plan-extension.mjs — JavaScript · 102 LOC
+│   │   ├── runtime-state.mjs — JavaScript · 121 LOC
+│   │   ├── sidebar-working.mjs — JavaScript · 144 LOC
+│   │   ├── speed-context.mjs — JavaScript · 132 LOC
+│   │   ├── swarm-extension.mjs — JavaScript · 180 LOC
+│   │   ├── swarm-runtime.mjs — JavaScript · 263 LOC
+│   │   ├── swarm-ui.mjs — JavaScript · 490 LOC
+│   │   └── todo-strip.mjs — JavaScript · 338 LOC
+│   ├── lib/
+│   │   ├── assert.mjs — JavaScript · 26 LOC
+│   │   ├── electron.mjs — JavaScript · 179 LOC
+│   │   ├── fixtures.mjs — JavaScript · 133 LOC
+│   │   ├── index.mjs — JavaScript · 7 LOC
+│   │   ├── jiti.mjs — JavaScript · 44 LOC
+│   │   ├── mock-provider.mjs — JavaScript · 144 LOC
+│   │   ├── paths.mjs — JavaScript · 7 LOC
+│   │   └── temp.mjs — JavaScript · 57 LOC
+│   ├── manifest.mjs — JavaScript · 31 LOC
+│   ├── README.md — Markdown · 46 LOC · docs
+│   └── run.mjs — JavaScript · 255 LOC
 ├── scripts/
 │   ├── build-electron.mjs — JavaScript · 41 LOC
 │   ├── dev.mjs — JavaScript · 49 LOC
 │   ├── install-linux.sh — Shell · 43 LOC
-│   ├── perf-smoke.mjs — JavaScript · 967 LOC
+│   ├── perf-smoke.mjs — JavaScript · 1040 LOC
 │   ├── rpc-smoke.mjs — JavaScript · 175 LOC
 │   ├── terminal-smoke.mjs — JavaScript · 805 LOC
 │   └── vendor-pi.mjs — JavaScript · 55 LOC
@@ -214,16 +259,16 @@ pi-nook/
 │   ├── main.tsx — TypeScript · 40 LOC
 │   ├── types.ts — TypeScript · 617 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
-├── .gitignore — Other · 14 LOC · config
-├── AGENTS.md — Markdown · 150 LOC · docs
+├── .gitignore — Other · 17 LOC · config
+├── AGENTS.md — Markdown · 163 LOC · docs
 ├── electron-builder.yml — YAML · 37 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
-├── package.json — JSON · 54 LOC · config
-├── PROJECT-MAP.md — Markdown · 1111 LOC · docs
-├── README.md — Markdown · 213 LOC · docs
-├── ROADMAP.md — Markdown · 347 LOC · docs
+├── package.json — JSON · 59 LOC · config
+├── PROJECT-MAP.md — Markdown · 1387 LOC · docs
+├── README.md — Markdown · 217 LOC · docs
+├── ROADMAP.md — Markdown · 355 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 66 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -234,6 +279,7 @@ pi-nook/
 - `.git/` — hard-ignored directory
 - `dist/` — ignored by .gitignore
 - `dist-electron/` — ignored by .gitignore
+- `evals/reports/` — ignored by .gitignore
 - `node_modules/` — dependencies directory
 - `release/` — ignored by .gitignore
 - `vendor/` — ignored by .gitignore
@@ -243,7 +289,7 @@ pi-nook/
 ### `./`
 
 #### `AGENTS.md`
-_Markdown · 150 LOC · docs_
+_Markdown · 163 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
@@ -258,18 +304,18 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 1111 LOC · docs_
+_Markdown · 1387 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `README.md`
-_Markdown · 213 LOC · docs_
+_Markdown · 217 LOC · docs_
 
-- **Исходящие связи:** → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link), → `docs/nook-constitution.md` (markdown link), → `LICENSE` (markdown link)
+- **Исходящие связи:** → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link), → `evals/README.md` (markdown link), → `docs/nook-constitution.md` (markdown link), → `LICENSE` (markdown link)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 347 LOC · docs_
+_Markdown · 355 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -564,6 +610,222 @@ _TypeScript · 286 LOC · source · 22 элементов_
 - **Внешние импорты:** `node:crypto`, `node:fs`, `node:module`, `node:os`, `node:path`
 - **Входящие ссылки:** ← `electron/main.ts` (import)
 
+### `evals/`
+
+#### `evals/manifest.mjs`
+_JavaScript · 31 LOC · source · 2 элементов_
+
+- **Элементы:** `const cases`, `const suites`
+- **Входящие ссылки:** ← `evals/run.mjs` (import)
+
+#### `evals/README.md`
+_Markdown · 46 LOC · docs_
+
+- **Входящие ссылки:** ← `README.md` (markdown link)
+
+#### `evals/run.mjs`
+_JavaScript · 255 LOC · source · 11 элементов_
+
+- **Элементы:** `function latestReport`, `function printReport`, `function markdownReport`, `function findFreePort`, `function runCase`, `function main`, `const args`, `const flag`, `const value`, `const repeated`, `const reportsDir`
+- **Исходящие связи:** → `evals/manifest.mjs` (import), → `evals/lib/paths.mjs` (import)
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:net`, `node:path`
+
+### `evals/cases/`
+
+#### `evals/cases/attachments-lib.mjs`
+_JavaScript · 37 LOC · source · 12 элементов_
+
+- **Элементы:** `const mod`, `const fail`, `const ok`, `const long`, `const formatted`, `const parsed`, `const tokens`, `const ctx1`, `const files`, `const f1`, `const f2`, `const budget`
+- **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
+- **Внешние импорты:** `node:fs`, `node:url`
+
+#### `evals/cases/attachments.mjs`
+_JavaScript · 294 LOC · source · 29 элементов_
+
+- **Элементы:** `function chunk`, `function connect`, `function shot`, `function key`, `function waitFor`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const mock`, `const mockPort`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const metrics`, `const fail`, `const ok`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/chat-control.mjs`
+_JavaScript · 98 LOC · source · 17 элементов_
+
+- **Элементы:** `const jiti`, `const mod`, `const extension`, `const commands`, `const appends`, `const pi`, `const assert`, `const makeEntry`, `const branch`, `const navigations`, `const leaf`, `const idle`, `const ctx`, `const cmd`, `const err`, `const busyCtx`, `const cancelCtx`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
+
+#### `evals/cases/compaction-lib.mjs`
+_JavaScript · 48 LOC · source · 12 элементов_
+
+- **Элементы:** `const mod`, `const agent`, `const file`, `const fail`, `const ok`, `const expectThrow`, `const res`, `const limit`, `const keep`, `const disk`, `const disk2`, `const disk3`
+- **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
+- **Внешние импорты:** `node:fs`, `node:path`, `node:url`
+
+#### `evals/cases/compaction-settings.mjs`
+_JavaScript · 378 LOC · source · 36 элементов_
+
+- **Элементы:** `function chunk`, `function contentText`, `function connect`, `function key`, `function waitFor`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const releaseCompaction`, `const compactionInFlight`, `const compactionRequests`, `const mockRequests`, `const mock`, `const mockPort`, `const settingsPath`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const cost`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const readDisk`, `const sessionLines`, `const customEntries`, `const fail`, `const ok`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/compaction.mjs`
+_JavaScript · 320 LOC · source · 31 элементов_
+
+- **Элементы:** `function chunk`, `function connect`, `function shot`, `function key`, `function waitFor`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const mock`, `const mockPort`, `const settingsPath`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const metrics`, `const readDisk`, `const fail`, `const ok`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/composer-ui.mjs`
+_JavaScript · 304 LOC · source · 30 элементов_
+
+- **Элементы:** `function chunk`, `function connect`, `function shot`, `function key`, `function waitFor`, `function layoutAt`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const mock`, `const mockPort`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const metrics`, `const fail`, `const ok`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/files.mjs`
+_JavaScript · 43 LOC · source · 13 элементов_
+
+- **Элементы:** `const mod`, `const root`, `const agent`, `const fail`, `const ok`, `const list`, `const text`, `const bin`, `const img`, `const blocked`, `const absBlocked`, `const missing`, `const staged`
+- **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
+- **Внешние импорты:** `node:fs`, `node:path`, `node:url`
+
+#### `evals/cases/memory-db.mjs`
+_JavaScript · 146 LOC · source · 43 элементов_
+
+- **Элементы:** `const assert`, `const tmp`, `const agentDir`, `const memDir`, `const jiti`, `const db`, `const r1`, `const archived`, `const facts1`, `const r2`, `const repoFact`, `const allBody`, `const repoFull`, `const s1`, `const s2`, `const s3`, `const s4`, `const added`, `const updated`, `const soulEmpty`, `const badDoc`, `const docs`, `const info`, `const extDir`, `const extMem`, `const extMod`, `const ext`, `const hooks`, `const pi`, `const notices`, `const ctx`, `const ev`, `const memSection`, `const listRes`, `const getRes`, `const searchRes`, `const addRes`, `const addId`, `const updRes`, `const readDocRes`, `const writeDocRes`, `const delRes`, `const ev2`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
+- **Внешние импорты:** `node:fs`, `node:os`, `node:path`
+
+#### `evals/cases/memory-ui.mjs`
+_JavaScript · 263 LOC · source · 29 элементов_
+
+- **Элементы:** `function chunk`, `function connect`, `function shot`, `function key`, `function waitFor`, `function setValue`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const memDir`, `const mockRequests`, `const mock`, `const mockPort`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const fail`, `const ok`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/message-edit.mjs`
+_JavaScript · 276 LOC · source · 39 элементов_
+
+- **Элементы:** `function chunk`, `function startStream`, `function sendText`, `function connect`, `function shot`, `function key`, `function waitFor`, `function waitReady`, `function sendPrompt`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const replyCounter`, `const mock`, `const mockPort`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const fail`, `const ok`, `const userTexts`, `const assistantTexts`, `const threadText`, `const composerValue`, `const editBanner`, `const clickAction`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/mode-dropdowns.mjs`
+_JavaScript · 426 LOC · source · 38 элементов_
+
+- **Элементы:** `function chunk`, `function startStream`, `function sendText`, `function sendToolCall`, `function connect`, `function shot`, `function key`, `function waitFor`, `function waitReady`, `function sendPrompt`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const mock`, `const mockPort`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const metrics`, `const fail`, `const ok`, `const modeEntry`, `const swarmEntry`, `const modeLabel`, `const agentLabel`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/modes-extension.mjs`
+_JavaScript · 136 LOC · source · 22 элементов_
+
+- **Элементы:** `const jiti`, `const planMod`, `const planExtension`, `const hooks`, `const activeTools`, `const allTools`, `const entries`, `const sent`, `const pi`, `const ctx`, `const emit`, `const assert`, `const promptSection`, `const section`, `const swarmMod`, `const swarmExtension`, `const sh`, `const se`, `const spi`, `const sctx`, `const semit`, `const sev`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
+
+#### `evals/cases/nook-lib.mjs`
+_JavaScript · 24 LOC · source · 4 элементов_
+
+- **Элементы:** `const mod`, `const run`, `const cases`, `const fail`
+- **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
+- **Внешние импорты:** `node:url`
+
+#### `evals/cases/plan-extension.mjs`
+_JavaScript · 102 LOC · source · 21 элементов_
+
+- **Элементы:** `const jiti`, `const mod`, `const planExtension`, `const hooks`, `const commands`, `const shortcuts`, `const tools`, `const activeTools`, `const allTools`, `const entries`, `const notices`, `const statuses`, `const pi`, `const ctx`, `const emit`, `const assert`, `const results`, `const ev`, `const blocked`, `const tempRm`, `const normalEdit`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
+
+#### `evals/cases/runtime-state.mjs`
+_JavaScript · 121 LOC · source · 21 элементов_
+
+- **Элементы:** `function harness`, `function promptText`, `const jiti`, `const planMod`, `const planExtension`, `const swarmMod`, `const swarmExtension`, `const sp`, `const plan`, `const swarm`, `const assert`, `const buildSwarm`, `const planSole`, `const askSole`, `const buildSole`, `const ev`, `const swarmSection`, `const subGuid`, `const swGuid`, `const built`, `const keys`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
+
+#### `evals/cases/sidebar-working.mjs`
+_JavaScript · 144 LOC · source · 4 элементов_
+
+- **Элементы:** `const temp`, `const logs`, `const mock`, `const app`
+
+#### `evals/cases/speed-context.mjs`
+_JavaScript · 132 LOC · source · 4 элементов_
+
+- **Элементы:** `const temp`, `const logs`, `const mock`, `const app`
+
+#### `evals/cases/swarm-extension.mjs`
+_JavaScript · 180 LOC · source · 22 элементов_
+
+- **Элементы:** `const WITH`, `const server`, `const bridgeUrl`, `const bridgeToken`, `const spawnBodies`, `const cancelBodies`, `const hangRes`, `const jiti`, `const mod`, `const ext`, `const hooks`, `const commands`, `const tools`, `const entries`, `const notices`, `const statuses`, `const activeTools`, `const pi`, `const ctx`, `const emit`, `const assert`, `const results`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (dynamic import, не найден)
+- **Внешние импорты:** `node:http`
+
+#### `evals/cases/swarm-runtime.mjs`
+_JavaScript · 263 LOC · source · 20 элементов_
+
+- **Элементы:** `function chunk`, `function sendText`, `function sendToolCall`, `const root`, `const sleep`, `const tmp`, `const agentDir`, `const workspace`, `const bundleDir`, `const requests`, `const active`, `const maxActive`, `const toolMode`, `const server`, `const mockPort`, `const stateEvents`, `const recordEvents`, `const runtime`, `const base`, `const results`
+- **Исходящие связи:** → `node_modules/esbuild/lib/main.js` (import, не найден)
+- **Внешние импорты:** `node:http`, `node:child_process`, `node:fs`, `node:os`, `node:path`, `node:url`
+
+#### `evals/cases/swarm-ui.mjs`
+_JavaScript · 490 LOC · source · 34 элементов_
+
+- **Элементы:** `function chunk`, `function startStream`, `function sendText`, `function sendToolCall`, `function connect`, `function screenshot`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const mock`, `const mockPort`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const send`, `const evaluate`, `const consoleEvents`, `const assert`, `const setComposer`, `const sendComposer`, `const waitReady`, `const waitFor`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/todo-strip.mjs`
+_JavaScript · 338 LOC · source · 37 элементов_
+
+- **Элементы:** `function chunk`, `function startStream`, `function sendText`, `function sendToolCall`, `function connect`, `function shot`, `function key`, `function waitFor`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const liveTodoStep`, `const mock`, `const mockPort`, `const todoItems`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const now`, `const usage`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const metrics`, `const fail`, `const ok`, `const stripInfo`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+### `evals/lib/`
+
+#### `evals/lib/assert.mjs`
+_JavaScript · 26 LOC · source · 2 элементов_
+
+- **Элементы:** `function createReporter`, `function assert`
+- **Входящие ссылки:** ← `evals/lib/index.mjs` (import)
+
+#### `evals/lib/electron.mjs`
+_JavaScript · 179 LOC · source · 9 элементов_
+
+- **Элементы:** `function waitFor`, `function killProcessGroup`, `function connectCdp`, `function launchElectron`, `function typeIntoComposer`, `function waitReady`, `function sendPrompt`, `function artifactPath`, `const sleep`
+- **Исходящие связи:** → `evals/lib/paths.mjs` (import)
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:path`
+- **Входящие ссылки:** ← `evals/lib/index.mjs` (import)
+
+#### `evals/lib/fixtures.mjs`
+_JavaScript · 133 LOC · source · 6 элементов_
+
+- **Элементы:** `function workspaceSlug`, `function writeMockModelFiles`, `function assistantMessage`, `function userMessage`, `function writeSessionFixture`, `function writePrefs`
+- **Внешние импорты:** `node:fs`, `node:path`
+- **Входящие ссылки:** ← `evals/lib/index.mjs` (import)
+
+#### `evals/lib/index.mjs`
+_JavaScript · 7 LOC · source_
+
+- **Исходящие связи:** → `evals/lib/paths.mjs` (import), → `evals/lib/temp.mjs` (import), → `evals/lib/assert.mjs` (import), → `evals/lib/mock-provider.mjs` (import), → `evals/lib/fixtures.mjs` (import), → `evals/lib/jiti.mjs` (import), → `evals/lib/electron.mjs` (import)
+
+#### `evals/lib/jiti.mjs`
+_JavaScript · 44 LOC · source · 3 элементов_
+
+- **Элементы:** `function createRepoJiti`, `function loadRepoModule`, `function makeExtensionRecorder`
+- **Исходящие связи:** → `evals/lib/paths.mjs` (import)
+- **Внешние импорты:** `jiti`
+- **Входящие ссылки:** ← `evals/lib/index.mjs` (import)
+
+#### `evals/lib/mock-provider.mjs`
+_JavaScript · 144 LOC · source · 7 элементов_
+
+- **Элементы:** `function chunk`, `function startStream`, `function sendText`, `function sendToolCall`, `function sendSlowStream`, `function parseMessages`, `function startMockProvider`
+- **Внешние импорты:** `node:http`
+- **Входящие ссылки:** ← `evals/lib/index.mjs` (import)
+
+#### `evals/lib/paths.mjs`
+_JavaScript · 7 LOC · source · 4 элементов_
+
+- **Элементы:** `const ROOT`, `const ELECTRON_BIN`, `const EVAL_CDP_PORT`, `const ARTIFACTS_DIR`
+- **Внешние импорты:** `node:path`, `node:url`
+- **Входящие ссылки:** ← `evals/lib/electron.mjs` (import), ← `evals/lib/index.mjs` (import), ← `evals/lib/jiti.mjs` (import), ← `evals/run.mjs` (import)
+
+#### `evals/lib/temp.mjs`
+_JavaScript · 57 LOC · source · 2 элементов_
+
+- **Элементы:** `function sanitizedEnv`, `function makeTempEnv`
+- **Внешние импорты:** `node:fs`, `node:os`, `node:path`
+- **Входящие ссылки:** ← `evals/lib/index.mjs` (import)
+
 ### `scripts/`
 
 #### `scripts/build-electron.mjs`
@@ -584,9 +846,9 @@ _Shell · 43 LOC · source_
 - Элементы/связи не обнаружены автоматически.
 
 #### `scripts/perf-smoke.mjs`
-_JavaScript · 967 LOC · source · 23 элементов_
+_JavaScript · 1040 LOC · source · 26 элементов_
 
-- **Элементы:** `function log`, `function readTextIfExists`, `function makeFixtureSession`, `function writeIsolatedConfig`, `function startMockProvider`, `function connectCdp`, `function childEnv`, `function listProcesses`, `function measureIdleCpu`, `function frameStats`, `function main`, `const root`, `const electronBin`, `const cdpPort`, `const sleep`, `const keepTemp`, `const tmpRoot`, `const xdg`, `const profile`, `const workspace`, `const legacyDir`, `const sessionId`, `const thresholds`
+- **Элементы:** `function log`, `function readTextIfExists`, `function makeFixtureSession`, `function writeIsolatedConfig`, `function startMockProvider`, `function connectCdp`, `function childEnv`, `function listProcesses`, `function measureIdleCpu`, `function frameStats`, `function readSystemCpuSnapshot`, `function collectSystemDiagnostics`, `function main`, `const root`, `const electronBin`, `const cdpPort`, `const sleep`, `const keepTemp`, `const tmpRoot`, `const xdg`, `const profile`, `const workspace`, `const legacyDir`, `const sessionId`, `const thresholds`, `const scriptPath`
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`, `node:url`
 
 #### `scripts/rpc-smoke.mjs`
@@ -952,12 +1214,23 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **303** · внутренних разрешённых: **146** · внешних пакетов: **36** · неразрешённых: **2**.
+Всего связей: **406** · внутренних разрешённых: **158** · внешних пакетов: **38** · неразрешённых: **13**.
 
 ### Неразрешённые внутренние ссылки
 
 - `docs/nook-constitution.md` → `docs/nook-character-sheet.png` (markdown link)
 - `docs/nook-constitution.md` → `docs/nook-states.mp4` (markdown link)
+- `evals/cases/attachments-lib.mjs` → `node_modules/esbuild/lib/main.js` (import)
+- `evals/cases/chat-control.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
+- `evals/cases/compaction-lib.mjs` → `node_modules/esbuild/lib/main.js` (import)
+- `evals/cases/files.mjs` → `node_modules/esbuild/lib/main.js` (import)
+- `evals/cases/memory-db.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
+- `evals/cases/modes-extension.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
+- `evals/cases/nook-lib.mjs` → `node_modules/esbuild/lib/main.js` (import)
+- `evals/cases/plan-extension.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
+- `evals/cases/runtime-state.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
+- `evals/cases/swarm-extension.mjs` → `node_modules/jiti/lib/jiti.mjs` (dynamic import)
+- `evals/cases/swarm-runtime.mjs` → `node_modules/esbuild/lib/main.js` (import)
 
 ### IPC-каналы Electron
 
@@ -1092,6 +1365,7 @@ _CSS · 78 LOC · style_
 
 ### Конфиги
 
+- `.github/workflows/evals.yml`
 - `.gitignore`
 - `electron-builder.yml`
 - `tsconfig.json`
@@ -1099,11 +1373,11 @@ _CSS · 78 LOC · style_
 
 ### Env-переменные (только имена)
 
-`ELECTRON_RUN_AS_NODE`, `HOME`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `PI_NOOK_TERMINAL_SHELL`, `SHELL`, `TERM`, `TERMINAL_CDP_PORT`, `TERMINAL_SMOKE_KEEP`, `TERMINAL_SMOKE_SCREENSHOT`, `VITE_DEV_SERVER_URL`, `XDG_CONFIG_HOME`
+`CDP_PORT`, `ELECTRON_RUN_AS_NODE`, `HOME`, `PERF_ATTEMPTS`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_CHILD`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_EVAL_ARTIFACTS`, `PI_NOOK_EVAL_CDP_PORT`, `PI_NOOK_EVAL_ROOT`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `PI_NOOK_TERMINAL_SHELL`, `SHELL`, `TERM`, `TERMINAL_CDP_PORT`, `TERMINAL_SMOKE_KEEP`, `TERMINAL_SMOKE_SCREENSHOT`, `VITE_DEV_SERVER_URL`, `WITH_BRIDGE`, `XDG_CONFIG_HOME`
 
 ### CI / инфраструктура
 
-CI/инфраструктурные файлы не обнаружены.
+- `.github/workflows/evals.yml`
 
 ## 10. Инварианты и подводные камни
 

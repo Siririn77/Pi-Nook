@@ -1,6 +1,6 @@
 {
   "name": "pi-nook",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Pi Nook \u2014 a standalone Nocturne desktop harness built on Pi",
   "author": "Siririn77",
@@ -22,7 +22,12 @@
     "vendor:pi": "node scripts/vendor-pi.mjs",
     "prebuild": "npm run vendor:pi",
     "predev": "npm run vendor:pi",
-    "presmoke:rpc": "npm run vendor:pi"
+    "presmoke:rpc": "npm run vendor:pi",
+    "eval": "node evals/run.mjs",
+    "eval:unit": "node evals/run.mjs --suite unit",
+    "eval:ui": "node evals/run.mjs --suite ui",
+    "eval:runtime": "node evals/run.mjs --suite runtime",
+    "eval:report": "node evals/run.mjs --report"
   },
   "dependencies": {
     "@lydell/node-pty": "^1.2.0-beta.19",

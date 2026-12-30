@@ -12,3 +12,6 @@ pi-session-*.html
 
 # Vendored Pi runtime (staged at build time)
 vendor/
+
+# Eval reports/artifacts (generated)
+evals/reports/

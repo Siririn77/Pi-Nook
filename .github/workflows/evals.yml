@@ -1,0 +1,36 @@
+name: Evals
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+      - name: Unit evals
+        run: xvfb-run -a npm run eval:unit
+      - name: Embedded RPC smoke
+        run: PI_NOOK_SMOKE_CLEAN=1 npm run smoke:rpc
+      - name: Performance smoke
+        run: xvfb-run -a npm run perf:smoke
+      - name: Upload eval reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-reports
+          path: evals/reports
+          if-no-files-found: ignore

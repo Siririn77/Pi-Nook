@@ -15,7 +15,11 @@ npm run dev         # vite dev server + Electron (сам запускает vend
 npm run typecheck   # tsc --noEmit
 npm run smoke:rpc   # smoke-тест embedded RPC (Electron как Node); PI_NOOK_SMOKE_CLEAN=1 — без ~/.pi конфига
 npm run smoke:terminal # E2E терминала (после build): full-width, ввод/вывод, resize, мультивкладки, workspace, cleanup
-npm run perf:smoke  # perf-регрессия (после build): idle CPU, стрим, typing/scroll, autoscroll, console на изолированном mock-провайдере
+npm run perf:smoke  # perf-регрессия (после build): idle CPU, стрим, typing/scroll, autoscroll, console на изолированном mock-провайдере; PERF_ATTEMPTS=2 — diagnostic retry при внешней нагрузке без смены порогов
+npm run eval:unit   # быстрые unit-кейсы (jiti/extension/lib), без Electron UI
+npm run eval:runtime # SwarmRuntime + embedded Pi subagents
+npm run eval:ui     # Electron + CDP + mock provider (изолированные профили, последовательно)
+npm run eval        # все suites; отчёты в evals/reports/<ts>.json|.md, exit 1 при падении; `npm run eval:report` — сводка
 npm start           # запуск собранного приложения (electron . --no-sandbox)
 npm run dist        # build → electron-builder AppImage в release/
 ./scripts/install-linux.sh  # launcher, desktop entry, иконки hicolor
@@ -25,6 +29,15 @@ npm run dist        # build → electron-builder AppImage в release/
 - Каждый коммит = новая версия харнесса: перед коммитом поднимать `version` в `package.json` и корневую версию в `package-lock.json` (patch; версия видна в titlebar как `vX.Y.Z`).
 - Порядок правок: сначала `npm run build`, и только отдельным шагом запускать приложение/тесты — иначе подхватится старый `dist`/`dist-electron`.
 - Electron на Ubuntu требует `--no-sandbox` в argv (уже в `npm start`, `dev.mjs`, лаунчере). При тестах Electron/CDP запускать detached и убивать группу процессов, иначе остаётся single-instance lock.
+
+## Evals
+
+- `evals/run.mjs` + `evals/manifest.mjs`: последовательный раннер (`--suite unit|runtime|ui|all`, `--case`, `--list`, `--report`), отчёты `evals/reports/<timestamp>.json` + `.md` (+ `latest.*`), артефакты в `evals/reports/artifacts/<run-id>/`; каждый кейс получает свободный CDP-порт, свежий temp XDG/profile/workspace и изолированный env; `evals/reports/` в `.gitignore`.
+- `evals/lib/`: `paths.mjs`, `temp.mjs`, `mock-provider.mjs` (SSE text/tool/slow), `fixtures.mjs` (mock models + JSONL sessions с `usage.cost`), `electron.mjs` (detached launch + process-group cleanup + CDP/key/composer helpers), `jiti.mjs`, `assert.mjs`.
+- `evals/cases/`: memory-db, chat-control, modes-extension, plan-extension, runtime-state, swarm-extension, attachments-lib, files, compaction-lib, nook-lib (unit); swarm-runtime (runtime); memory-ui, message-edit, swarm-ui, composer-ui, attachments, compaction, compaction-settings, todo-strip, mode-dropdowns, speed-context, sidebar-working (ui).
+- Добавлять новый кейс: `evals/cases/<name>.mjs` + запись в `evals/manifest.mjs`; очистка в `finally`, exit 1 при падении; подробнее — `evals/README.md`.
+- `perf:smoke` не входит в `evals/run.mjs`; при падении пишет `externalLoad` (loadavg, cores, free mem, top CPU processes) и по умолчанию делает один retry на свежем профиле (`PERF_ATTEMPTS=2`), пороги не меняет.
+- CI: `.github/workflows/evals.yml` — `typecheck`, `build`, `eval:unit`, `rpc-smoke`, `perf:smoke` под `xvfb-run`, upload `evals/reports`.
 
 ## Архитектура
 

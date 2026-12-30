@@ -1,0 +1,46 @@
+# Pi Nook evals
+
+Isolated regression suite for Pi Nook: embedded Pi extensions, Electron/RPC runtime and CDP UI tests on a local mock OpenAI provider. No test touches your real profile, agent dir, sessions or network.
+
+## Run
+
+```bash
+npm run build          # required once before UI/runtime cases
+npm run eval:unit      # fast extension/lib checks (no Electron window)
+npm run eval:runtime   # SwarmRuntime + embedded Pi subagents
+npm run eval:ui        # Electron + CDP + mock provider (sequential)
+npm run eval           # all suites sequentially
+npm run eval:report    # print the latest report summary
+```
+
+Useful flags:
+
+```bash
+node evals/run.mjs --list
+node evals/run.mjs --suite ui --case todo-strip,message-edit
+node evals/run.mjs --report --json
+```
+
+Every run writes `evals/reports/<timestamp>.json` and `.md` (plus `latest.json` / `latest.md`), and screenshots to `evals/reports/artifacts/<run-id>/`. The runner exits non-zero if any case fails or times out. Cases run sequentially and each gets a fresh temp XDG config/profile/workspace and a free CDP port, so vendor/build and Electron locks never race.
+
+## Layout
+
+- `manifest.mjs` — case list, suite tags (`unit`, `runtime`, `ui`), timeouts and per-case env.
+- `run.mjs` — sequential runner, reports, `--suite` / `--case` / `--report` / `--list`.
+- `lib/` — shared helpers: `paths.mjs` (repo root, artifacts), `temp.mjs` (isolated XDG/profile/workspace/env sanitizer), `electron.mjs` (detached Electron launcher with process-group cleanup, CDP client, composer helpers, screenshots), `mock-provider.mjs` (SSE text/tool/slow streams), `fixtures.mjs` (mock models + JSONL sessions with `usage.cost`), `jiti.mjs` (extension loader + recorder), `assert.mjs`.
+- `cases/` — standalone Node scripts (`.mjs`) that exit non-zero on failure. Existing coverage: memory DB/UI, chat-control/message edit, modes/plan/runtime-state, Swarm extension/runtime/UI, composer UX, attachments/@, compaction lib/UI/settings, todo strip, mode dropdowns, speed/context, sidebar working, files, nook lib.
+
+## Add a case
+
+1. Create `evals/cases/<name>.mjs`. Import helpers from `../lib/index.mjs`; use `makeTempEnv()` and `launchElectron()` for UI cases, and `startMockProvider()` + `writeMockModelFiles()` + `writeSessionFixture()` for an isolated workspace/session.
+2. Always clean up in `finally`: `app?.stop()`, `mock?.close()`, `temp.cleanup()`. Use `artifactPath("name.png")` for screenshots.
+3. Exit 0 on success and 1 on failure (`createReporter(...).finish()`).
+4. Register the case in `manifest.mjs` with its suite and timeout.
+
+## Perf gate
+
+`npm run perf:smoke` is separate from `evals/run.mjs` because it measures idle CPU, streaming frames, typing and scroll under strict thresholds. It isolates the app and now supports a diagnostic retry on external system load (`PERF_ATTEMPTS`, default 2, fresh isolated profile, thresholds unchanged) and logs load average + top CPU processes when a check fails. `PERF_KEEP=1` keeps the temp dir; `PERF_SMOKE_REPORT=<path>` writes the JSON report.
+
+## CI
+
+`.github/workflows/evals.yml` runs `typecheck`, `build`, `eval:unit`, `rpc-smoke` and `perf:smoke` under `xvfb-run`, and uploads `evals/reports` as artifacts.

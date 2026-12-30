@@ -122,6 +122,10 @@ Pi Nook has its own agent directory, fully separate from Pi:
 
 On first launch the new directory is created and seeded once from the legacy Pi directory (`~/.pi/agent`): `auth.json`, `models.json`, `models-store.json`, settings (TUI-only keys stripped), `AGENTS.md`, `memory/` and npm packages are copied so Pi Nook works standalone. Nothing is shared afterwards, and Pi files are never modified. Sessions are not copied automatically — use **Settings → Migration from Pi → Import sessions** to copy all `*.jsonl` sessions from `~/.pi/agent/sessions` into Pi Nook's own `sessions/` directory (existing Pi Nook sessions are kept).
 
+## Evals
+
+`npm run build && npm run eval` runs the isolated regression suite: unit checks for the embedded extensions and libs (`eval:unit`), SwarmRuntime subagent execution (`eval:runtime`), and Electron/CDP UI tests on a local mock provider (`eval:ui`). Every case gets a fresh temp XDG config, profile, workspace and CDP port, runs sequentially and writes JSON/Markdown reports to `evals/reports/` (`eval:report` prints the latest summary); failures exit non-zero. `scripts/perf-smoke.mjs` stays the strict performance gate, with a diagnostic retry on external system load without changing thresholds. See [evals/README.md](evals/README.md) and `.github/workflows/evals.yml`.
+
 ## Development
 
 ```bash

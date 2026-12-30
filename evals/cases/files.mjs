@@ -1,0 +1,43 @@
+import { build } from "../../node_modules/esbuild/lib/main.js";
+import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+await build({ entryPoints: ["electron/files.ts"], bundle: true, format: "esm", outfile: "/tmp/files-mod.mjs", platform: "node" });
+const mod = await import(pathToFileURL("/tmp/files-mod.mjs").href);
+const root = "/tmp/files-test-root";
+const agent = "/tmp/files-test-agent";
+rmSync(root, { recursive: true, force: true });
+rmSync(agent, { recursive: true, force: true });
+mkdirSync(path.join(root, "src"), { recursive: true });
+mkdirSync(path.join(root, "node_modules/pkg"), { recursive: true });
+writeFileSync(path.join(root, "src", "hello.ts"), "export const x = 42;\n");
+writeFileSync(path.join(root, "README.md"), "# Hello\n");
+writeFileSync(path.join(root, "image.bin"), Buffer.from([0, 1, 2, 3, 0, 255]));
+writeFileSync(path.join(root, "node_modules/pkg/index.js"), "ignored");
+writeFileSync(path.join(root, "pic.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
+let fail = 0;
+const ok = (cond, msg) => { if (!cond) { fail++; console.log("FAIL", msg); } };
+const list = mod.listWorkspaceFiles(root);
+ok(list.files.includes("src/hello.ts"), "list text");
+ok(list.files.includes("image.bin"), "list binary");
+ok(!list.files.some((f) => f.startsWith("node_modules/")), "ignore node_modules");
+const text = mod.readWorkspaceFile(root, "src/hello.ts");
+ok(text.kind === "text" && text.text.includes("42") && text.relativePath === "src/hello.ts", "read text");
+const bin = mod.readWorkspaceFile(root, "image.bin");
+ok(bin.kind === "binary" && bin.path.endsWith("image.bin"), "read binary");
+const img = mod.readWorkspaceFile(root, "pic.png");
+ok(img.kind === "image" && img.data && img.preview.startsWith("data:image/png"), "read image");
+let blocked = false;
+try { mod.readWorkspaceFile(root, "../files-test-agent/nope"); } catch { blocked = true; }
+ok(blocked, "path guard ..");
+let absBlocked = false;
+try { mod.readWorkspaceFile(root, "/etc/passwd"); } catch { absBlocked = true; }
+ok(absBlocked, "path guard absolute");
+let missing = false;
+try { mod.readWorkspaceFile(root, "nope.txt"); } catch { missing = true; }
+ok(missing, "missing file");
+const staged = mod.stageAttachment(agent, { name: "../evil name.bin", mimeType: "application/octet-stream", dataBase64: Buffer.from("hello").toString("base64") });
+ok(existsSync(staged.path) && staged.path.includes(path.join(agent, "attachments")) && staged.path.endsWith("evil_name.bin"), "stage sanitized path");
+ok(staged.size === 5, "stage size");
+console.log(fail ? `FAILED ${fail}` : "FILES_OK");
+process.exit(fail ? 1 : 0);

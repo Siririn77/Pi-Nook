@@ -1,0 +1,136 @@
+import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
+const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
+const planMod = await jiti.import(new URL("../../agent/extensions/plan.ts", import.meta.url).pathname, { default: true });
+const planExtension = planMod.default ?? planMod;
+
+const hooks = {}, commands = {}, shortcuts = {}, tools = {};
+const activeTools = ["read", "bash", "edit", "write", "todo", "memory"];
+const allTools = activeTools.map((name) => ({ name }));
+const entries = [], notices = [], statuses = {};
+let sent = [];
+const pi = {
+  on(event, handler) { (hooks[event] ||= []).push(handler); },
+  registerShortcut(key, def) { shortcuts[key] = def; },
+  registerCommand(name, def) { commands[name] = def; },
+  registerTool(def) { tools[def.name] = def; },
+  getActiveTools() { return [...activeTools]; },
+  setActiveTools(names) { activeTools.splice(0, activeTools.length, ...names); },
+  getAllTools() { return allTools; },
+  appendEntry(type, data) { entries.push({ type, data }); },
+  sendUserMessage(message) { sent.push(message); },
+};
+const ctx = {
+  hasUI: true,
+  mode: "rpc",
+  ui: { notify(text, kind) { notices.push({ text, kind }); }, setStatus(key, text) { statuses[key] = text; } },
+  sessionManager: { getBranch() { return []; } },
+  isIdle() { return true; },
+};
+planExtension(pi);
+const emit = async (event, payload) => {
+  for (const h of hooks[event] || []) {
+    const res = await h(payload, ctx);
+    if (res !== undefined && event === "tool_call") return res;
+  }
+};
+const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT: " + msg); };
+const promptSection = async () => {
+  const ev = { systemPromptOptions: { sections: {} } };
+  await emit("before_agent_start", ev);
+  return ev.systemPromptOptions.sections.agent_mode;
+};
+
+let section = await promptSection();
+assert(section.includes("CURRENT MODE: BUILD MODE — full access"), "initial build prompt");
+assert(!activeTools.includes("plan") && activeTools.includes("edit") && activeTools.includes("write"), "initial tools build");
+assert((await emit("tool_call", { toolName: "edit", input: {} })) === undefined, "edit allowed in build");
+assert((await emit("tool_call", { toolName: "plan", input: {} }))?.block, "plan tool blocked in build");
+
+await commands.mode.handler("ask", ctx);
+assert(entries.at(-1).data.mode === "ask" && entries.at(-1).data.active === false, "ask persisted");
+assert(!activeTools.includes("edit") && !activeTools.includes("write") && !activeTools.includes("plan"), "ask tools");
+assert(activeTools.includes("read") && activeTools.includes("bash"), "ask keeps read/bash");
+assert(statuses.plan === "○ ASK", "ask status");
+section = await promptSection();
+assert(section.includes("CURRENT MODE: ASK MODE — answer and inspect, edits are off the table"), "ask prompt");
+for (const name of ["edit", "write", "plan"]) {
+  const verdict = await emit("tool_call", { toolName: name, input: {} });
+  assert(verdict?.block, `ask blocks ${name}`);
+}
+assert((await emit("tool_call", { toolName: "read", input: {} })) === undefined, "ask allows read");
+assert((await emit("tool_call", { toolName: "bash", input: { command: "git status" } })) === undefined, "ask allows safe bash");
+assert((await emit("tool_call", { toolName: "bash", input: { command: "rm -rf /" } }))?.block, "ask blocks destructive bash");
+
+await commands.mode.handler("plan", ctx);
+assert(entries.at(-1).data.mode === "plan" && entries.at(-1).data.active === true, "plan persisted");
+assert(!activeTools.includes("edit") && !activeTools.includes("write") && activeTools.includes("plan"), "plan tools");
+assert(statuses.plan === "● PLAN", "plan status");
+section = await promptSection();
+assert(section.includes("CURRENT MODE: PLAN MODE — plan first, edit/write are off the table"), "plan prompt");
+assert((await emit("tool_call", { toolName: "edit", input: {} }))?.block, "plan blocks edit");
+assert((await emit("tool_call", { toolName: "plan", input: {} })) === undefined, "plan allows plan tool");
+
+await commands.mode.handler("ask", ctx);
+assert(!activeTools.includes("edit") && !activeTools.includes("plan"), "ask after plan still no plan");
+await commands.plan.handler("on", ctx);
+assert(activeTools.includes("plan"), "plan on from ask works");
+await commands.plan.handler("off", ctx);
+assert(entries.at(-1).data.mode === "build" && entries.at(-1).data.active === false, "plan off to build");
+assert(activeTools.includes("edit") && activeTools.includes("write") && !activeTools.includes("plan"), "build restores edit/write");
+assert(statuses.plan === undefined, "build clears status");
+
+await commands.plan.handler("status", ctx);
+assert(notices.at(-1).text.includes("mode build"), "plan status reports mode");
+await commands.mode.handler("status", ctx);
+assert(notices.at(-1).text.includes("mode · build"), "mode status");
+
+// /plan on/off backwards-compatible entry fields
+await commands.plan.handler("on", ctx);
+assert(entries.at(-1).data.active === true && entries.at(-1).data.mode === "plan", "legacy plan on entry");
+await commands.plan.handler("off", ctx);
+assert(entries.at(-1).data.active === false && entries.at(-1).data.mode === "build", "legacy plan off entry");
+
+console.log("MODES_PLAN_EXTENSION_OK", JSON.stringify({ notices: notices.length, entries: entries.length }));
+
+// --- Swarm extension with a fake bridge ---
+const swarmMod = await jiti.import(new URL("../../agent/extensions/swarm.ts", import.meta.url).pathname, { default: true });
+const swarmExtension = swarmMod.default ?? swarmMod;
+process.env.PI_NOOK_SWARM_URL = "http://127.0.0.1:9";
+process.env.PI_NOOK_SWARM_TOKEN = "t";
+const sh = {}, sc = {}, st = {};
+let se = [];
+const spi = {
+  on(e, h) { (sh[e] ||= []).push(h); },
+  registerCommand(name, def) { sc[name] = def; },
+  registerTool(def) { st[def.name] = def; },
+  appendEntry(type, data) { se.push({ type, data }); },
+};
+const sctx = {
+  hasUI: true, mode: "rpc", cwd: "/tmp/ws",
+  ui: { notify(text, kind) {}, setStatus() {} },
+  sessionManager: { getBranch: () => [] },
+};
+swarmExtension(spi);
+const semit = async (event, payload) => {
+  for (const h of sh[event] || []) {
+    const res = await h(payload, sctx);
+    if (res !== undefined && event === "tool_call") return res;
+  }
+};
+let sev = { systemPromptOptions: { sections: {} } };
+await semit("before_agent_start", sev);
+assert(sev.systemPromptOptions.sections.swarm_mode.includes("SOLE AGENT — no delegation"), "sole agent prompt default");
+assert((await semit("tool_call", { toolName: "subagent", input: {} }))?.block, "sole agent blocks subagent");
+assert((await semit("tool_call", { toolName: "swarm", input: {} }))?.block, "sole agent blocks swarm");
+await sc.swarm.handler("on", sctx);
+assert(se.at(-1).data.active === true, "swarm on persisted");
+sev = { systemPromptOptions: { sections: {} } };
+await semit("before_agent_start", sev);
+assert(sev.systemPromptOptions.sections.swarm_mode.includes("SWARM MODE — ON"), "swarm prompt on");
+assert((await semit("tool_call", { toolName: "subagent", input: {} })) === undefined, "swarm mode allows subagent hook");
+await sc.swarm.handler("off", sctx);
+assert(se.at(-1).data.active === false, "swarm off persisted");
+sev = { systemPromptOptions: { sections: {} } };
+await semit("before_agent_start", sev);
+assert(sev.systemPromptOptions.sections.swarm_mode.includes("SOLE AGENT — no delegation"), "swarm off returns to sole agent");
+console.log("MODES_SWARM_EXTENSION_OK");
