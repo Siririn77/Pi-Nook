@@ -1,0 +1,82 @@
+import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
+
+const assert = (cond, message) => {
+  if (!cond) throw new Error("ASSERT: " + message);
+};
+const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
+const mod = await jiti.import(new URL("../../agent/extensions/tools-catalog.ts", import.meta.url).pathname);
+
+const allTools = [
+  { name: "read", label: "Read", description: "Read file contents from disk.", parameters: { type: "object", properties: { path: { type: "string", description: "File path" } }, required: ["path"] } },
+  { name: "bash", label: "Bash", description: "Run a shell command.", parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } },
+  {
+    name: "browser_open",
+    label: "Open URL",
+    description: "Open a URL in Pi Nook's embedded browser and return a compact snapshot.",
+    parameters: { type: "object", properties: { url: { type: "string" }, newTab: { type: "boolean" } }, required: ["url"] },
+  },
+  {
+    name: "browser_click",
+    label: "Click element",
+    description: "Click an interactive element by snapshot ref using real mouse events.",
+    parameters: { type: "object", properties: { ref: { type: "string" }, tabId: { type: "string" } }, required: ["ref"] },
+  },
+  { name: "plan", label: "Plan", description: "Create or update the plan.", parameters: { type: "object", properties: { action: { type: "string" } } } },
+];
+
+let activeTools = ["read", "browser_open", "hidden_tool", "ghost"];
+const hooks = {};
+const pi = {
+  on(event, handler) {
+    (hooks[event] ||= []).push(handler);
+  },
+  getActiveTools() {
+    return activeTools;
+  },
+  getAllTools() {
+    return allTools;
+  },
+};
+mod.default(pi);
+assert(Array.isArray(hooks.before_agent_start) && hooks.before_agent_start.length === 1, "registers before_agent_start hook");
+
+const options = {
+  selectedTools: ["read", "bash", "plan", "browser_click", "hidden_tool"],
+  hiddenTools: ["hidden_tool"],
+  sections: { existing: "keep me" },
+};
+await hooks.before_agent_start[0]({ systemPromptOptions: options });
+const catalog = options.sections.tools_catalog;
+assert(typeof catalog === "string" && catalog.length > 100, "writes tools_catalog section");
+assert(options.sections.existing === "keep me", "preserves existing sections");
+assert(catalog.includes("## read — Read") && catalog.includes("Read file contents from disk."), "includes name, label and full description");
+assert(catalog.includes('Parameters (JSON Schema): {"type":"object","properties":{"path":{"type":"string","description":"File path"}},"required":["path"]}'), "includes complete parameter schema");
+assert(catalog.includes("## browser_open — Open URL") && catalog.includes("newTab"), "includes browser tool full definition");
+assert(catalog.includes("## ghost\n(definition unavailable)"), "reports missing metadata without failing");
+assert(!catalog.includes("## browser_click") && !catalog.includes("## plan") && !catalog.includes("## hidden_tool") && !catalog.includes("## bash"), "lists only active non-hidden tools");
+assert(catalog.includes("Active tool count: 3."), "active count matches listed tools");
+
+// The catalog follows runtime tool changes (Ask/Plan/Build, bridge availability, MCP/LSP/Skills).
+activeTools = ["read", "browser_click"];
+const nextOptions = { selectedTools: ["read", "browser_open"], hiddenTools: [], sections: {} };
+await hooks.before_agent_start[0]({ systemPromptOptions: nextOptions });
+assert(nextOptions.sections.tools_catalog.includes("## browser_click") && !nextOptions.sections.tools_catalog.includes("## browser_open"), "catalog updates when active tools change");
+
+// Falls back to selectedTools when getActiveTools is unavailable.
+const fallbackHooks = {};
+mod.default({
+  on(event, handler) {
+    (fallbackHooks[event] ||= []).push(handler);
+  },
+  getAllTools() {
+    return allTools;
+  },
+});
+const fallbackOptions = { selectedTools: ["bash", "plan"], sections: {} };
+await fallbackHooks.before_agent_start[0]({ systemPromptOptions: fallbackOptions });
+assert(fallbackOptions.sections.tools_catalog.includes("## bash") && fallbackOptions.sections.tools_catalog.includes("## plan"), "falls back to selectedTools");
+assert(!fallbackOptions.sections.tools_catalog.includes("## browser_open"), "fallback excludes inactive tools");
+
+// No systemPromptOptions (defensive): no throw.
+await hooks.before_agent_start[0]({});
+console.log("TOOLS_CATALOG_OK");

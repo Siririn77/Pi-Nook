@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T12:25:52.625Z.
+> Сгенерировано командой `/init` в 2026-12-30T12:32:13.978Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (82 файлов, 35816 строк), CSS (4 файлов, 11934 строк), JavaScript (45 файлов, 8912 строк), Markdown (7 файлов, 2579 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 82 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
+- Языки: TypeScript (83 файлов, 35898 строк), CSS (4 файлов, 11934 строк), JavaScript (46 файлов, 9005 строк), Markdown (7 файлов, 2584 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 82 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,10 +19,10 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 82 | 35816 |
+| TypeScript | 83 | 35898 |
 | CSS | 4 | 11934 |
-| JavaScript | 45 | 8912 |
-| Markdown | 7 | 2579 |
+| JavaScript | 46 | 9005 |
+| Markdown | 7 | 2584 |
 | HTML | 1 | 329 |
 | JSON | 3 | 82 |
 | YAML | 2 | 73 |
@@ -33,7 +33,7 @@
 
 ### Манифесты
 
-- **`package.json`** — npm · pi-nook@0.2.6
+- **`package.json`** — npm · pi-nook@0.2.7
 
 ## 3. Команды и точки входа
 
@@ -108,7 +108,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **159** · прочитано текстовых: **146** · исходных: **128** · строк: **59806** · элементов: **1884**.
+Файлов: **161** · прочитано текстовых: **148** · исходных: **130** · строк: **59986** · элементов: **1900**.
 
 ```text
 pi-nook/
@@ -138,7 +138,8 @@ pi-nook/
 │       ├── plan.ts — TypeScript · 767 LOC
 │       ├── project-context.ts — TypeScript · 136 LOC
 │       ├── swarm.ts — TypeScript · 747 LOC
-│       └── todo.ts — TypeScript · 1110 LOC
+│       ├── todo.ts — TypeScript · 1110 LOC
+│       └── tools-catalog.ts — TypeScript · 82 LOC
 ├── build/
 │   ├── icon.png — Binary · asset
 │   └── icon.svg — SVG · asset
@@ -176,7 +177,7 @@ pi-nook/
 │   │   ├── attachments-lib.mjs — JavaScript · 37 LOC
 │   │   ├── attachments.mjs — JavaScript · 294 LOC
 │   │   ├── browser-extension.mjs — JavaScript · 159 LOC
-│   │   ├── browser.mjs — JavaScript · 342 LOC
+│   │   ├── browser.mjs — JavaScript · 352 LOC
 │   │   ├── chat-control.mjs — JavaScript · 98 LOC
 │   │   ├── compaction-lib.mjs — JavaScript · 48 LOC
 │   │   ├── compaction-settings.mjs — JavaScript · 378 LOC
@@ -200,7 +201,8 @@ pi-nook/
 │   │   ├── swarm-extension.mjs — JavaScript · 180 LOC
 │   │   ├── swarm-runtime.mjs — JavaScript · 263 LOC
 │   │   ├── swarm-ui.mjs — JavaScript · 490 LOC
-│   │   └── todo-strip.mjs — JavaScript · 338 LOC
+│   │   ├── todo-strip.mjs — JavaScript · 338 LOC
+│   │   └── tools-catalog.mjs — JavaScript · 82 LOC
 │   ├── lib/
 │   │   ├── assert.mjs — JavaScript · 26 LOC
 │   │   ├── electron.mjs — JavaScript · 179 LOC
@@ -211,7 +213,7 @@ pi-nook/
 │   │   ├── mock-provider.mjs — JavaScript · 144 LOC
 │   │   ├── paths.mjs — JavaScript · 7 LOC
 │   │   └── temp.mjs — JavaScript · 57 LOC
-│   ├── manifest.mjs — JavaScript · 37 LOC
+│   ├── manifest.mjs — JavaScript · 38 LOC
 │   ├── README.md — Markdown · 46 LOC · docs
 │   └── run.mjs — JavaScript · 255 LOC
 ├── scripts/
@@ -288,8 +290,8 @@ pi-nook/
 ├── package-lock.json — JSON · config
 ├── package.json — JSON · 62 LOC · config
 ├── PROJECT-MAP.md — Markdown · 1602 LOC · docs
-├── README.md — Markdown · 221 LOC · docs
-├── ROADMAP.md — Markdown · 326 LOC · docs
+├── README.md — Markdown · 222 LOC · docs
+├── ROADMAP.md — Markdown · 330 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 88 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -330,13 +332,13 @@ _Markdown · 1602 LOC · docs_
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `README.md`
-_Markdown · 221 LOC · docs_
+_Markdown · 222 LOC · docs_
 
 - **Исходящие связи:** → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link), → `evals/README.md` (markdown link), → `docs/nook-constitution.md` (markdown link), → `LICENSE` (markdown link)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 326 LOC · docs_
+_Markdown · 330 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -415,6 +417,12 @@ _TypeScript · 1110 LOC · source · 20 элементов_
 
 - **Элементы:** `function emptyState`, `function cloneItems`, `function cloneState`, `function reconstruct`, `function computeStats`, `function findItem`, `function requireText`, `function summarizeList`, `function snapshotDetails`, `function formatTime`, `function openTodoMenu`, `function todoExtension`, `class TodoMenu`, `interface TodoState`, `interface TodoMenuResult`, `type TodoStatus`, `type TodoFilter`, `const TODO_TOOL_NAME`, `const state`, `const TODO_PROMPT_SECTION`
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`, `typebox`
+
+#### `agent/extensions/tools-catalog.ts`
+_TypeScript · 82 LOC · source · 4 элементов_
+
+- **Элементы:** `function safeSchema`, `function buildCatalog`, `function toolsCatalogExtension`, `const SECTION_NAME`
+- **Внешние импорты:** `@earendil-works/pi-coding-agent`
 
 ### `agent/extensions/init/`
 
@@ -690,7 +698,7 @@ _TypeScript · 286 LOC · source · 22 элементов_
 ### `evals/`
 
 #### `evals/manifest.mjs`
-_JavaScript · 37 LOC · source · 2 элементов_
+_JavaScript · 38 LOC · source · 2 элементов_
 
 - **Элементы:** `const cases`, `const suites`
 - **Входящие ссылки:** ← `evals/run.mjs` (import)
@@ -730,7 +738,7 @@ _JavaScript · 159 LOC · source · 5 элементов_
 - **Внешние импорты:** `node:http`
 
 #### `evals/cases/browser.mjs`
-_JavaScript · 342 LOC · source · 8 элементов_
+_JavaScript · 352 LOC · source · 8 элементов_
 
 - **Элементы:** `function bridge`, `function setInput`, `function browserState`, `const temp`, `const logs`, `const mock`, `const app`, `const server`
 - **Внешние импорты:** `node:fs`, `node:path`
@@ -885,6 +893,12 @@ _JavaScript · 338 LOC · source · 37 элементов_
 
 - **Элементы:** `function chunk`, `function startStream`, `function sendText`, `function sendToolCall`, `function connect`, `function shot`, `function key`, `function waitFor`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const liveTodoStep`, `const mock`, `const mockPort`, `const todoItems`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const now`, `const usage`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const metrics`, `const fail`, `const ok`, `const stripInfo`
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
+
+#### `evals/cases/tools-catalog.mjs`
+_JavaScript · 82 LOC · source · 12 элементов_
+
+- **Элементы:** `const assert`, `const jiti`, `const mod`, `const allTools`, `const activeTools`, `const hooks`, `const pi`, `const options`, `const catalog`, `const nextOptions`, `const fallbackHooks`, `const fallbackOptions`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
 
 ### `evals/lib/`
 
@@ -1362,7 +1376,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **473** · внутренних разрешённых: **180** · внешних пакетов: **44** · неразрешённых: **17**.
+Всего связей: **475** · внутренних разрешённых: **180** · внешних пакетов: **44** · неразрешённых: **18**.
 
 ### Неразрешённые внутренние ссылки
 
@@ -1383,6 +1397,7 @@ _CSS · 78 LOC · style_
 - `evals/cases/search.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/swarm-extension.mjs` → `node_modules/jiti/lib/jiti.mjs` (dynamic import)
 - `evals/cases/swarm-runtime.mjs` → `node_modules/esbuild/lib/main.js` (import)
+- `evals/cases/tools-catalog.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 
 ### IPC-каналы Electron
 
