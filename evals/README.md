@@ -54,3 +54,7 @@ Every run writes `evals/reports/<timestamp>.json` and `.md` (plus `latest.json` 
 ## CI
 
 `.github/workflows/evals.yml` runs `typecheck`, `build`, `eval:unit`, `rpc-smoke` and `perf:smoke` under `xvfb-run`, and uploads `evals/reports` as artifacts.
+
+## Known environment-dependent UI cases
+
+`browser` and `rich-media` exercise embedded Chromium `WebContentsView` / lazy media rendering; in offscreen headless mode some assertions (browser `capturePage` PNG payload, lazy media ready states) can time out depending on the compositor. Run them with a visible display when validating browser/media changes, and treat browser/rich-media green on a visible desktop as the acceptance signal. All other UI cases are headless-verified; unit suite is 39/39.

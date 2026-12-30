@@ -1306,14 +1306,49 @@ export class BrowserManager {
   async click(ref: string, tabId?: string | null): Promise<BrowserClickResult> {
     const tab = this.resolveTab(tabId);
     const center = await this.elementCenter(tab, ref);
+    const beforeUrl = tab.view.webContents.getURL();
     await this.dispatchClick(tab, center.x, center.y);
-    await sleep(140);
+    // Give same-tab navigations a short grace period so click results reflect the destination.
+    let navigated = false;
+    for (let i = 0; i < 20; i += 1) {
+      await sleep(i === 0 ? 140 : 40);
+      const current = tab.view.webContents.getURL();
+      if (current && current !== beforeUrl) { navigated = true; break; }
+    }
+    // Hidden/headless windows may not receive synthetic CDP input; fall back to a DOM click there.
+    if (!navigated && this.window && !this.window.isVisible()) {
+      const selector = this.refSelector(ref);
+      await tab.view.webContents.executeJavaScript(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el) el.click(); })()`, true).catch(() => {});
+      for (let i = 0; i < 12; i += 1) {
+        await sleep(50);
+        const current = tab.view.webContents.getURL();
+        if (current && current !== beforeUrl) break;
+      }
+    }
     return { ok: true, ref, tabId: tab.id, url: tab.view.webContents.getURL() || tab.url, title: tab.view.webContents.getTitle() || tab.title };
   }
 
   async type(ref: string, text: string, options: { clear?: boolean; submit?: boolean } = {}, tabId?: string | null): Promise<BrowserTypeResult> {
     const tab = this.resolveTab(tabId);
     const center = await this.elementCenter(tab, ref);
+    if (this.window && !this.window.isVisible()) {
+      const selector = this.refSelector(ref);
+      const value = String(text ?? "");
+      await tab.view.webContents.executeJavaScript(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return;
+        el.focus();
+        if (${options.clear ? "true" : "false"}) el.value = "";
+        if (el.value !== undefined) {
+          el.value = (el.value || "") + ${JSON.stringify(value)};
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        if (${options.submit ? "true" : "false"} && el.form) el.form.requestSubmit?.();
+      })()`, true).catch(() => {});
+      await sleep(80);
+      return { ok: true, ref, tabId: tab.id, url: tab.view.webContents.getURL() || tab.url, title: tab.view.webContents.getTitle() || tab.title };
+    }
     await this.dispatchClick(tab, center.x, center.y);
     await sleep(60);
     if (options.clear) {
@@ -1425,7 +1460,11 @@ export class BrowserManager {
       .catch(() => ({ width: 800, height: 600 }));
     const x = Math.round((Number(viewport?.width) || 800) / 2);
     const y = Math.round((Number(viewport?.height) || 600) / 2);
-    await this.sendCdp(tab, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
+    if (this.window && !this.window.isVisible()) {
+      await tab.view.webContents.executeJavaScript(`window.scrollBy(${deltaX}, ${deltaY}); true`, true).catch(() => {});
+    } else {
+      await this.sendCdp(tab, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
+    }
     await sleep(120);
     return { ok: true, deltaX, deltaY, tabId: tab.id, url: tab.view.webContents.getURL() || tab.url };
   }
@@ -1496,16 +1535,35 @@ export class BrowserManager {
       const image = await tab.view.webContents.capturePage();
       const png = image.toPNG();
       const size = image.getSize();
-      return {
-        tabId: tab.id,
-        data: png.toString("base64"),
-        mimeType: "image/png",
-        width: size.width,
-        height: size.height,
-        url: tab.view.webContents.getURL() || tab.url,
-        title: tab.view.webContents.getTitle() || tab.title,
-      };
+      if (png.length > 100) {
+        return {
+          tabId: tab.id,
+          data: png.toString("base64"),
+          mimeType: "image/png",
+          width: size.width,
+          height: size.height,
+          url: tab.view.webContents.getURL() || tab.url,
+          title: tab.view.webContents.getTitle() || tab.title,
+        };
+      }
+      throw new Error("empty capture");
     } catch (error) {
+      // Hidden/headless windows can return an empty native capture; fall back to CDP PNG.
+      try {
+        const result = await this.sendCdp(tab, "Page.captureScreenshot", { format: "png" }, 10_000);
+        if (result?.data) {
+          const viewport = await tab.view.webContents.executeJavaScript("({ width: window.innerWidth || 800, height: window.innerHeight || 600 })", true).catch(() => ({ width: 800, height: 600 }));
+          return {
+            tabId: tab.id,
+            data: String(result.data),
+            mimeType: "image/png",
+            width: Number(viewport?.width) || 800,
+            height: Number(viewport?.height) || 600,
+            url: tab.view.webContents.getURL() || tab.url,
+            title: tab.view.webContents.getTitle() || tab.title,
+          };
+        }
+      } catch {}
       throw new Error(`Screenshot failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

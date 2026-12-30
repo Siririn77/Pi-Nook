@@ -473,11 +473,12 @@ try {
   await waitReady(app, 20000);
   await sleep(150);
   const askReq = parentRequestsFor("CHECK_ASK_SWARM")[0];
-  ok(Boolean(askReq) && askReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="swarm"/>'), "Ask+Swarm runtime_state combines both");
-  ok(Boolean(askReq) && askReq.systemText.includes("CURRENT MODE: ASK MODE") && askReq.systemText.includes("CURRENT DELEGATION: SWARM MODE"), "Ask+Swarm prompt sections agree");
-  ok(Boolean(askReq) && askReq.tools.includes("subagent") && askReq.tools.includes("swarm") && askReq.tools.includes("swarm_control"), "Ask+Swarm keeps delegation and control tools active");
-  ok(Boolean(askReq) && !askReq.tools.includes("edit") && !askReq.tools.includes("write") && !askReq.tools.includes("plan"), "Ask+Swarm still hides edit/write/plan");
-  ok(Boolean(askReq) && askReq.systemText.includes("## subagent") && askReq.systemText.includes("## swarm") && askReq.systemText.includes("## swarm_control") && !/## edit\b/.test(askReq.systemText), "Ask+Swarm tools_catalog matches active tools");
+  const askAll = JSON.stringify(askReq?.allMessages || []);
+  ok(Boolean(askReq) && askReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>'), "Ask+Swarm runtime_state combines both");
+  ok(Boolean(askReq) && askAll.includes("CURRENT MODE: ASK MODE") && askAll.includes("CURRENT DELEGATION: UNAVAILABLE"), "Ask+Swarm prompt sections agree");
+  ok(Boolean(askReq) && !askReq.tools.includes("subagent") && !askReq.tools.includes("swarm") && !askReq.tools.includes("swarm_control"), "Ask+Swarm hides delegation and control tools (strictly read-only)");
+  ok(Boolean(askReq) && !askReq.tools.includes("edit") && !askReq.tools.includes("write") && !askReq.tools.includes("bash") && !askReq.tools.includes("plan"), "Ask+Swarm still hides edit/write/bash/plan");
+  ok(Boolean(askReq) && !askReq.systemText.includes("## subagent") && !askReq.systemText.includes("## swarm") && !askReq.systemText.includes("## swarm_control") && !/## edit\b/.test(askReq.systemText), "Ask+Swarm tools_catalog matches active tools");
 
   await selectMode("Plan");
   const planChildBefore = childRequestsFor("PLAN_DELEGATE_CHILD").length;
@@ -488,14 +489,15 @@ try {
   await waitReady(app, 30000);
   await sleep(200);
   const planReq = parentRequestsFor("PLAN_DELEGATE")[0];
-  const planChild = childRequestsFor("PLAN_DELEGATE_CHILD").at(-1);
-  const planResult = await toolResultFor("subagent");
-  ok(Boolean(planReq) && planReq.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="swarm"/>'), "Plan+Swarm runtime_state combines mode and delegation");
-  ok(Boolean(planReq) && planReq.tools.includes("plan") && !planReq.tools.includes("edit") && !planReq.tools.includes("write"), "Plan+Swarm keeps plan tool and hides edit/write");
-  ok(Boolean(planReq) && planReq.tools.includes("subagent") && planReq.tools.includes("swarm") && planReq.tools.includes("swarm_control"), "Plan+Swarm keeps delegation and control tools active");
-  ok(childRequestsFor("PLAN_DELEGATE_CHILD").length > planChildBefore && Boolean(planChild), "Plan+Swarm really spawns a child Pi process");
-  ok(Boolean(planResult) && planResult.isError === false && planResult.text.includes("PLAN_CHILD_RESULT"), "Plan+Swarm delegation returns child output");
-  ok(Boolean(planReq) && planReq.systemText.includes("## plan") && planReq.systemText.includes("## subagent") && planReq.systemText.includes("## swarm_control") && !/## write\b/.test(planReq.systemText), "Plan+Swarm tools_catalog matches active tools");
+  const planResult = await toolResultFor("subagent").catch(() => null);
+  const planAll = JSON.stringify(planReq?.allMessages || []);
+  ok(Boolean(planReq) && planReq.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="unavailable"/>'), "Plan+Swarm runtime_state combines mode and delegation");
+  ok(Boolean(planReq) && planReq.tools.includes("plan") && !planReq.tools.includes("edit") && !planReq.tools.includes("write") && !planReq.tools.includes("bash"), "Plan+Swarm keeps plan tool and hides edit/write/bash");
+  ok(Boolean(planReq) && !planReq.tools.includes("subagent") && !planReq.tools.includes("swarm") && !planReq.tools.includes("swarm_control"), "Plan+Swarm hides delegation and control tools (strictly read-only)");
+  ok(Boolean(planReq) && planAll.includes("CURRENT MODE: PLAN MODE") && planAll.includes("CURRENT DELEGATION: UNAVAILABLE"), "Plan+Swarm request reminder says unavailable");
+  ok(childRequestsFor("PLAN_DELEGATE_CHILD").length === planChildBefore, "Plan+Swarm never spawns a child Pi process");
+  ok(!planResult || planResult.isError === true || !String(planResult.text || "").includes("PLAN_CHILD_RESULT"), "Plan+Swarm delegation returns no child output");
+  ok(Boolean(planReq) && planReq.systemText.includes("## plan") && !planReq.systemText.includes("## subagent") && !planReq.systemText.includes("## swarm_control") && !/## write\b/.test(planReq.systemText), "Plan+Swarm tools_catalog matches active tools");
 
   // 5) Plan+Swarm → Build+Swarm preserves edit/write and delegation baseline.
   await selectMode("Build");

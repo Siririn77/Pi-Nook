@@ -289,7 +289,7 @@ function createWindow(): void {
       webSecurity: true,
       spellcheck: false,
       backgroundThrottling: false,
-      ...(HEADLESS_EVAL ? { paintWhenInitiallyHidden: true, offscreen: true } : {}),
+      ...(HEADLESS_EVAL ? { paintWhenInitiallyHidden: true, offscreen: process.env.PI_NOOK_EVAL_OFFSCREEN !== "0", backgroundThrottling: false } : {}),
     },
   });
 

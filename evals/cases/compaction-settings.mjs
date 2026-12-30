@@ -319,13 +319,13 @@ try {
   const compactionReq = compactionRequests[0];
   ok(compactionReq.model === "mock-model", "running compaction used the old model snapshot, not mock-pro");
   const afterReq = mockRequests.find((r) => r.allText.includes("AFTER_COMPACTION"));
-  console.log("AFTER_REQ", JSON.stringify({ model: afterReq?.model, reasoning: afterReq?.reasoningEffort, systemAsk: afterReq?.systemText.includes("CURRENT MODE: ASK MODE"), swarmOn: afterReq?.systemText.includes("SWARM MODE — ON"), tools: afterReq?.tools }));
+  console.log("AFTER_REQ", JSON.stringify({ model: afterReq?.model, reasoning: afterReq?.reasoningEffort, askReminder: afterReq?.allText.includes("CURRENT MODE: ASK MODE"), swarmReminder: afterReq?.allText.includes("CURRENT DELEGATION: UNAVAILABLE"), tools: afterReq?.tools }));
   ok(afterReq?.model === "mock-pro", "queued prompt uses the newly selected model");
   ok(afterReq?.reasoningEffort === "high", "queued prompt uses the newly selected reasoning level");
-  ok(afterReq?.systemText.includes("CURRENT MODE: ASK MODE — answer and inspect, edits are off the table"), "queued prompt uses Ask mode");
-  ok(afterReq?.systemText.includes("SWARM MODE — ON (subagents enabled)"), "queued prompt uses Swarm mode");
-  ok(!afterReq?.tools.includes("edit") && !afterReq?.tools.includes("write") && !afterReq?.tools.includes("plan"), "Ask mode active tools applied after compaction");
-  ok(afterReq?.tools.includes("read") && afterReq?.tools.includes("bash"), "baseline tools remain active");
+  ok(afterReq?.allText.includes("CURRENT MODE: ASK MODE"), "queued prompt uses Ask mode");
+  ok(afterReq?.allText.includes("CURRENT DELEGATION: UNAVAILABLE"), "queued prompt uses Swarm mode (delegation unavailable in Ask/Plan)");
+  ok(!afterReq?.tools.includes("edit") && !afterReq?.tools.includes("write") && !afterReq?.tools.includes("plan") && !afterReq?.tools.includes("bash") && !afterReq?.tools.includes("subagent"), "Ask mode active tools applied after compaction (strictly read-only)");
+  ok(afterReq?.tools.includes("read") && afterReq?.tools.includes("todo"), "baseline read/todo tools remain active");
 
   const sessionAfter = sessionLines();
   const modeEntry = [...sessionAfter].reverse().find((e) => e.type === "custom" && e.customType === "plan-mode");

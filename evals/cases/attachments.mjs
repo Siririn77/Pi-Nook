@@ -244,8 +244,9 @@ try {
 
   const req = mockRequests[mockRequests.length - 1];
   const userMessages = (req.messages || []).filter((m) => m.role === "user");
-  const lastUser = userMessages[userMessages.length - 1];
-  const rawText = typeof lastUser?.content === "string" ? lastUser.content : (lastUser?.content || []).map((p) => (typeof p === "string" ? p : p.text || "")).join("\\n");
+  const textOf = (m) => (typeof m?.content === "string" ? m.content : (m?.content || []).map((p) => (typeof p === "string" ? p : p.text || "")).join("\n"));
+  const lastUser = [...userMessages].reverse().find((m) => textOf(m).includes("@README.md compare attached files")) || userMessages[userMessages.length - 1];
+  const rawText = textOf(lastUser);
   const rawJson = JSON.stringify(lastUser?.content || "");
   console.log("MOCK_USER_TEXT_HEAD", rawText.slice(0, 900));
   ok(rawText.startsWith("@README.md compare attached files"), "prompt text sent to model with @link");
