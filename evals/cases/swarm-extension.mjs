@@ -151,6 +151,14 @@ try {
     const bodyModel = spawnBodies.at(-1);
     assert(bodyModel.provider === "other" && bodyModel.model === "model-x", "swarm model override parsed");
 
+    // tasks string[] shorthand + object mix
+    const swStr = await tools.swarm.execute("call2b", { title: "Strings", tasks: ["String task", { id: "b", task: "B", role: "reviewer" }] }, undefined, undefined, ctx);
+    const bodyStr = spawnBodies.at(-1);
+    assert(bodyStr.tasks.length === 2, "swarm string shorthand task count");
+    assert(bodyStr.tasks[0].id === "t1" && bodyStr.tasks[0].task === "String task", "swarm string shorthand normalized to task object");
+    assert(bodyStr.tasks[1].id === "b" && bodyStr.tasks[1].task === "B" && bodyStr.tasks[1].role === "reviewer", "swarm object task preserved in mixed array");
+    assert(swStr.details.isError === false && swStr.details.mode === "swarm", "string shorthand swarm executes");
+
     // failed task -> details isError + tool_result hook error
     const failed = await tools.swarm.execute("call4", { title: "Fail", tasks: [{ id: "f", task: "FAIL_TASK" }] }, undefined, undefined, ctx);
     assert(failed.details.isError === true, "failure flag");

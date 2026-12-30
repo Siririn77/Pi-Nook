@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-30T15:08:34.925Z.
+> Сгенерировано командой `/init` в 2026-12-30T15:35:02.542Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (102 файлов, 44646 строк), CSS (4 файлов, 14403 строк), JavaScript (56 файлов, 11881 строк), Markdown (7 файлов, 2842 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 83 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
+- Языки: TypeScript (102 файлов, 44746 строк), CSS (4 файлов, 14403 строк), JavaScript (59 файлов, 13199 строк), Markdown (7 файлов, 2928 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 84 строк), YAML (2 файлов, 73 строк), Shell (1 файлов, 43 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,12 +19,12 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 102 | 44646 |
+| TypeScript | 102 | 44746 |
 | CSS | 4 | 14403 |
-| JavaScript | 56 | 11881 |
-| Markdown | 7 | 2842 |
+| JavaScript | 59 | 13199 |
+| Markdown | 7 | 2928 |
 | HTML | 1 | 329 |
-| JSON | 3 | 83 |
+| JSON | 3 | 84 |
 | YAML | 2 | 73 |
 | Shell | 1 | 43 |
 | Other | 2 | 38 |
@@ -33,7 +33,7 @@
 
 ### Манифесты
 
-- **`package.json`** — npm · pi-nook@0.2.12
+- **`package.json`** — npm · pi-nook@0.2.13
 
 ## 3. Команды и точки входа
 
@@ -47,6 +47,7 @@
 | `npm run dev` | node scripts/dev.mjs | `package.json` |
 | `npm run dist` | npm run build && electron-builder --linux AppImage | `package.json` |
 | `npm run eval` | node evals/run.mjs | `package.json` |
+| `npm run eval:delegation` | node scripts/delegation-eval.mjs | `package.json` |
 | `npm run eval:report` | node evals/run.mjs --report | `package.json` |
 | `npm run eval:runtime` | node evals/run.mjs --suite runtime | `package.json` |
 | `npm run eval:ui` | node evals/run.mjs --suite ui | `package.json` |
@@ -67,6 +68,7 @@
 - `electron/preload.ts` — electron preload (Electron preload bridge)
 - `evals/run.mjs` — script (/usr/bin/env node)
 - `index.html` — web entry (HTML entry point)
+- `scripts/delegation-eval.mjs` — script (/usr/bin/env node)
 - `scripts/install-linux.sh` — script (/bin/sh)
 - `scripts/perf-smoke.mjs` — script (/usr/bin/env node)
 - `scripts/terminal-smoke.mjs` — script (/usr/bin/env node)
@@ -109,7 +111,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **184** · прочитано текстовых: **177** · исходных: **159** · строк: **74338** · элементов: **2333**.
+Файлов: **187** · прочитано текстовых: **180** · исходных: **162** · строк: **75843** · элементов: **2435**.
 
 ```text
 pi-nook/
@@ -128,7 +130,7 @@ pi-nook/
 │       │   ├── memory-menu.ts — TypeScript · 439 LOC
 │       │   ├── overlays.ts — TypeScript · 1683 LOC
 │       │   ├── plan-menu.ts — TypeScript · 314 LOC
-│       │   ├── runtime-state.ts — TypeScript · 100 LOC
+│       │   ├── runtime-state.ts — TypeScript · 167 LOC
 │       │   └── widgets.ts — TypeScript · 745 LOC
 │       ├── browser.ts — TypeScript · 490 LOC
 │       ├── chat-control.ts — TypeScript · 107 LOC
@@ -139,10 +141,10 @@ pi-nook/
 │       ├── mcp-control.ts — TypeScript · 111 LOC
 │       ├── memory-db.ts — TypeScript · 823 LOC
 │       ├── memory.ts — TypeScript · 742 LOC
-│       ├── plan.ts — TypeScript · 767 LOC
+│       ├── plan.ts — TypeScript · 775 LOC
 │       ├── project-context.ts — TypeScript · 136 LOC
 │       ├── rich-media.ts — TypeScript · 50 LOC
-│       ├── swarm.ts — TypeScript · 747 LOC
+│       ├── swarm.ts — TypeScript · 772 LOC
 │       ├── todo.ts — TypeScript · 1110 LOC
 │       └── tools-catalog.ts — TypeScript · 82 LOC
 ├── build/
@@ -203,7 +205,7 @@ pi-nook/
 │   │   ├── memory-db.mjs — JavaScript · 146 LOC
 │   │   ├── memory-ui.mjs — JavaScript · 263 LOC
 │   │   ├── message-edit.mjs — JavaScript · 276 LOC
-│   │   ├── mode-dropdowns.mjs — JavaScript · 426 LOC
+│   │   ├── mode-dropdowns.mjs — JavaScript · 429 LOC
 │   │   ├── modes-extension.mjs — JavaScript · 136 LOC
 │   │   ├── nook-lib.mjs — JavaScript · 44 LOC
 │   │   ├── nook-ui.mjs — JavaScript · 253 LOC
@@ -220,7 +222,9 @@ pi-nook/
 │   │   ├── skills.mjs — JavaScript · 229 LOC
 │   │   ├── speed-context.mjs — JavaScript · 132 LOC
 │   │   ├── swarm-apply.mjs — JavaScript · 166 LOC
-│   │   ├── swarm-extension.mjs — JavaScript · 180 LOC
+│   │   ├── swarm-contract.mjs — JavaScript · 279 LOC
+│   │   ├── swarm-delegation.mjs — JavaScript · 499 LOC
+│   │   ├── swarm-extension.mjs — JavaScript · 188 LOC
 │   │   ├── swarm-runtime.mjs — JavaScript · 278 LOC
 │   │   ├── swarm-ui.mjs — JavaScript · 574 LOC
 │   │   ├── todo-strip.mjs — JavaScript · 338 LOC
@@ -235,11 +239,12 @@ pi-nook/
 │   │   ├── mock-provider.mjs — JavaScript · 144 LOC
 │   │   ├── paths.mjs — JavaScript · 7 LOC
 │   │   └── temp.mjs — JavaScript · 57 LOC
-│   ├── manifest.mjs — JavaScript · 48 LOC
-│   ├── README.md — Markdown · 46 LOC · docs
+│   ├── manifest.mjs — JavaScript · 50 LOC
+│   ├── README.md — Markdown · 51 LOC · docs
 │   └── run.mjs — JavaScript · 255 LOC
 ├── scripts/
 │   ├── build-electron.mjs — JavaScript · 64 LOC
+│   ├── delegation-eval.mjs — JavaScript · 527 LOC
 │   ├── dev.mjs — JavaScript · 49 LOC
 │   ├── install-linux.sh — Shell · 43 LOC
 │   ├── perf-smoke.mjs — JavaScript · 1040 LOC
@@ -305,15 +310,15 @@ pi-nook/
 │   ├── types.ts — TypeScript · 1109 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
 ├── .gitignore — Other · 17 LOC · config
-├── AGENTS.md — Markdown · 190 LOC · docs
+├── AGENTS.md — Markdown · 192 LOC · docs
 ├── electron-builder.yml — YAML · 37 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
-├── package.json — JSON · 63 LOC · config
-├── PROJECT-MAP.md — Markdown · 1789 LOC · docs
+├── package.json — JSON · 64 LOC · config
+├── PROJECT-MAP.md — Markdown · 1862 LOC · docs
 ├── README.md — Markdown · 225 LOC · docs
-├── ROADMAP.md — Markdown · 369 LOC · docs
+├── ROADMAP.md — Markdown · 375 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 96 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -334,7 +339,7 @@ pi-nook/
 ### `./`
 
 #### `AGENTS.md`
-_Markdown · 190 LOC · docs_
+_Markdown · 192 LOC · docs_
 
 - **Исходящие связи:** → `relative/path.png` (markdown link, не найден), → `src` (markdown link, не найден)
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
@@ -350,7 +355,7 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `PROJECT-MAP.md`
-_Markdown · 1789 LOC · docs_
+_Markdown · 1862 LOC · docs_
 
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
@@ -361,7 +366,7 @@ _Markdown · 225 LOC · docs_
 - **Входящие ссылки:** ← `ROADMAP.md` (markdown link)
 
 #### `ROADMAP.md`
-_Markdown · 369 LOC · docs_
+_Markdown · 375 LOC · docs_
 
 - **Исходящие связи:** → `AGENTS.md` (markdown link), → `PROJECT-MAP.md` (markdown link), → `README.md` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link)
 
@@ -434,10 +439,10 @@ _TypeScript · 742 LOC · source · 24 элементов_
 - **Внешние импорты:** `node:path`, `@earendil-works/pi-coding-agent`, `typebox`, `node:os`
 
 #### `agent/extensions/plan.ts`
-_TypeScript · 767 LOC · source · 31 элементов_
+_TypeScript · 775 LOC · source · 31 элементов_
 
 - **Элементы:** `function normalizeAgentMode`, `function setPlanFlag`, `function plural`, `function formatTime`, `function formatDuration`, `function plainTitle`, `function titleFromMarkdown`, `function stripTitleHeading`, `function countSteps`, `function checkPlanSafety`, `function planLine`, `function planExtension`, `class PlanLine`, `interface PlanStateEntry`, `interface PlanSnapshot`, `interface SafetyRule`, `type AgentMode`, `const STATE_TYPE`, `const PLAN_TOOL_NAME`, `const PLAN_BLOCKED_TOOLS`, `const PLAN_FLAG`, `const agentMode`, `const planActive`, `const plan`, `const title`, `const updatedAt`, `const toolsBefore`, `const DESTRUCTIVE_RULES`, `const BUILD_MODE_SECTION`, `const ASK_MODE_SECTION`, `const PLAN_MODE_SECTION`
-- **Исходящие связи:** → `agent/extensions/ui/kit.ts` (import), → `agent/extensions/ui/bridge.ts` (import), → `agent/extensions/ui/runtime-state.ts` (import)
+- **Исходящие связи:** → `agent/extensions/ui/kit.ts` (import), → `agent/extensions/ui/bridge.ts` (import)
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`, `typebox`
 
 #### `agent/extensions/project-context.ts`
@@ -453,10 +458,9 @@ _TypeScript · 50 LOC · source · 3 элементов_
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`
 
 #### `agent/extensions/swarm.ts`
-_TypeScript · 747 LOC · source · 31 элементов_
+_TypeScript · 772 LOC · source · 31 элементов_
 
 - **Элементы:** `function reconstructMode`, `function updateStatus`, `function swarmModeSection`, `function soleAgentSection`, `function syncRuntimeDelegation`, `function groupProgressText`, `function compactAgents`, `function truncateText`, `function summarizeGroupForModel`, `function bridgeJson`, `function spawnSwarm`, `function commonRequestFields`, `function failedResult`, `function cancelledResult`, `function swarmExtension`, `interface SwarmUsage`, `interface SwarmAgentSnapshot`, `interface SwarmGroupSnapshot`, `interface SpawnResult`, `type ProgressCallback`, `const BRIDGE_URL`, `const BRIDGE_TOKEN`, `const BRIDGE_DEPTH`, `const BRIDGE_AVAILABLE`, `const STATE_TYPE`, `const DEFAULT_CONCURRENCY`, `const MAX_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const MAX_OUTPUT_CHARS`, `const ROLE_DESCRIPTIONS`, `const swarmModeActive`
-- **Исходящие связи:** → `agent/extensions/ui/runtime-state.ts` (import)
 - **Внешние импорты:** `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, `typebox`
 
 #### `agent/extensions/todo.ts`
@@ -559,10 +563,9 @@ _TypeScript · 314 LOC · source · 6 элементов_
 - **Исходящие связи:** → `agent/extensions/ui/bridge.ts` (import)
 
 #### `agent/extensions/ui/runtime-state.ts`
-_TypeScript · 100 LOC · source · 16 элементов_
+_TypeScript · 167 LOC · source · 20 элементов_
 
-- **Элементы:** `function root`, `function store`, `function getRuntimeState`, `function setRuntimeAgentMode`, `function setRuntimeDelegation`, `function modeSummary`, `function delegationSummary`, `function renderRuntimeStateBlock`, `function applyRuntimeStateToPromptOptions`, `interface RuntimeState`, `type RuntimeAgentMode`, `type RuntimeDelegation`, `const STATE_KEY`, `const BLOCK_START`, `const BLOCK_END`, `const BLOCK_RE`
-- **Входящие ссылки:** ← `agent/extensions/plan.ts` (import), ← `agent/extensions/swarm.ts` (import)
+- **Элементы:** `function root`, `function store`, `function getRuntimeState`, `function setRuntimeAgentMode`, `function setRuntimeDelegation`, `function modeSummary`, `function delegationSummary`, `function renderRuntimeStateBlock`, `function applyRuntimeStateToPromptOptions`, `function getRegisteredDelegationTools`, `function filterToolsForMode`, `function applyDelegationToolVisibility`, `interface RuntimeState`, `type RuntimeAgentMode`, `type RuntimeDelegation`, `const STATE_KEY`, `const BLOCK_START`, `const BLOCK_END`, `const BLOCK_RE`, `const DELEGATION_TOOL_NAMES`
 
 #### `agent/extensions/ui/widgets.ts`
 _TypeScript · 745 LOC · source · 20 элементов_
@@ -799,13 +802,13 @@ _TypeScript · 286 LOC · source · 22 элементов_
 ### `evals/`
 
 #### `evals/manifest.mjs`
-_JavaScript · 48 LOC · source · 2 элементов_
+_JavaScript · 50 LOC · source · 2 элементов_
 
 - **Элементы:** `const cases`, `const suites`
 - **Входящие ссылки:** ← `evals/run.mjs` (import)
 
 #### `evals/README.md`
-_Markdown · 46 LOC · docs_
+_Markdown · 51 LOC · docs_
 
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
@@ -929,7 +932,7 @@ _JavaScript · 276 LOC · source · 39 элементов_
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
 
 #### `evals/cases/mode-dropdowns.mjs`
-_JavaScript · 426 LOC · source · 38 элементов_
+_JavaScript · 429 LOC · source · 38 элементов_
 
 - **Элементы:** `function chunk`, `function startStream`, `function sendText`, `function sendToolCall`, `function connect`, `function shot`, `function key`, `function waitFor`, `function waitReady`, `function sendPrompt`, `const root`, `const cdpPort`, `const sleep`, `const tmp`, `const xdg`, `const profile`, `const workspace`, `const agentDir`, `const mockRequests`, `const mock`, `const mockPort`, `const sessionId`, `const workspaceSlug`, `const sessionDir`, `const sessionPath`, `const lines`, `const env`, `const logs`, `const child`, `const ws`, `const consoleEvents`, `const metrics`, `const fail`, `const ok`, `const modeEntry`, `const swarmEntry`, `const modeLabel`, `const agentLabel`
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`
@@ -1035,8 +1038,20 @@ _JavaScript · 166 LOC · source · 6 элементов_
 - **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:os`, `node:path`
 
+#### `evals/cases/swarm-contract.mjs`
+_JavaScript · 279 LOC · source · 28 элементов_
+
+- **Элементы:** `const jiti`, `const load`, `const planExtension`, `const swarmExtension`, `const toolsCatalogExtension`, `const assert`, `const baselineTools`, `const registered`, `const activeTools`, `const hooks`, `const commands`, `const entries`, `const notices`, `const statuses`, `const pi`, `const ctx`, `const emit`, `const setCombo`, `const promptFor`, `const blockOf`, `const combos`, `const expectedByCombo`, `const order`, `const finalPrompt`, `const solePrompt`, `const finalBlock`, `const planEntries`, `const lastPlanEntry`
+- **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (import, не найден)
+
+#### `evals/cases/swarm-delegation.mjs`
+_JavaScript · 499 LOC · source · 20 элементов_
+
+- **Элементы:** `function childReply`, `function isChildRequest`, `function parentRequestsFor`, `function childRequestsFor`, `function submit`, `function selectAgent`, `function selectMode`, `function nookState`, `function openMissionControl`, `function closeModal`, `function swarmGroups`, `function toolResultFor`, `function expandToolCard`, `const temp`, `const logs`, `const app`, `const mock`, `const activeChildren`, `const maxActiveChildren`, `const forbiddenChildSeen`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:path`
+
 #### `evals/cases/swarm-extension.mjs`
-_JavaScript · 180 LOC · source · 22 элементов_
+_JavaScript · 188 LOC · source · 22 элементов_
 
 - **Элементы:** `const WITH`, `const server`, `const bridgeUrl`, `const bridgeToken`, `const spawnBodies`, `const cancelBodies`, `const hangRes`, `const jiti`, `const mod`, `const ext`, `const hooks`, `const commands`, `const tools`, `const entries`, `const notices`, `const statuses`, `const activeTools`, `const pi`, `const ctx`, `const emit`, `const assert`, `const results`
 - **Исходящие связи:** → `node_modules/jiti/lib/jiti.mjs` (dynamic import, не найден)
@@ -1138,6 +1153,12 @@ _JavaScript · 64 LOC · source · 6 элементов_
 
 - **Элементы:** `const root`, `const watch`, `const esmRequireBanner`, `const mainOptions`, `const workerOptions`, `const preloadOptions`
 - **Внешние импорты:** `esbuild`, `node:url`, `node:path`, `node:module`
+
+#### `scripts/delegation-eval.mjs`
+_JavaScript · 527 LOC · source · 50 элементов_
+
+- **Элементы:** `function readJson`, `function findFreePort`, `function writeIsolatedWorkspace`, `function prepareAgentDir`, `function selectAgent`, `function extractAssistantData`, `function runOnce`, `const args`, `const flag`, `const value`, `const RUNS`, `const LABEL`, `const ONLY_SCENARIO`, `const TIMEOUT_MS`, `const POSITIVE_THRESHOLD`, `const KEEP`, `const LIVE_AGENT_DIR`, `const sleepMs`, `const log`, `const liveAuth`, `const liveModels`, `const liveModelsStore`, `const liveSettings`, `const PROVIDER`, `const MODEL`, `const THINKING`, `const WORKSPACE_FILES`, `const SCENARIOS`, `const scenarios`, `const startedAt`, `const results`, `const positives`, `const negatives`, `const positiveDelegated`, `const negativeDelegated`, `const positiveAttempted`, `const negativeAttempted`, `const positiveRate`, `const negativeRate`, `const outcomesOk`, `const failures`, `const outcomeFailures`, `const passed`, `const summary`, `const reportsDir`, `const stamp`, `const base`, `const jsonPath`, `const mdPath`, `const md`
+- **Внешние импорты:** `node:fs`, `node:net`, `node:os`, `node:path`, `node:url`
 
 #### `scripts/dev.mjs`
 _JavaScript · 49 LOC · source · 5 элементов_
@@ -1573,7 +1594,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **595** · внутренних разрешённых: **219** · внешних пакетов: **45** · неразрешённых: **28**.
+Всего связей: **602** · внутренних разрешённых: **217** · внешних пакетов: **45** · неразрешённых: **29**.
 
 ### Неразрешённые внутренние ссылки
 
@@ -1601,6 +1622,7 @@ _CSS · 78 LOC · style_
 - `evals/cases/search.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/skills.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/swarm-apply.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
+- `evals/cases/swarm-contract.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
 - `evals/cases/swarm-extension.mjs` → `node_modules/jiti/lib/jiti.mjs` (dynamic import)
 - `evals/cases/swarm-runtime.mjs` → `node_modules/esbuild/lib/main.js` (import)
 - `evals/cases/tools-catalog.mjs` → `node_modules/jiti/lib/jiti.mjs` (import)
@@ -1843,7 +1865,7 @@ _CSS · 78 LOC · style_
 
 ### Env-переменные (только имена)
 
-`CDP_PORT`, `ELECTRON_RUN_AS_NODE`, `HOME`, `MOCK_LSP_NO_DIAGNOSTICS`, `MOCK_MCP_LOG`, `PATH`, `PERF_ATTEMPTS`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_CHILD`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_BROWSER_TOKEN`, `PI_NOOK_BROWSER_URL`, `PI_NOOK_CHECKPOINT_TOKEN`, `PI_NOOK_CHECKPOINT_URL`, `PI_NOOK_EMBEDDED`, `PI_NOOK_EVAL_ARTIFACTS`, `PI_NOOK_EVAL_CDP_PORT`, `PI_NOOK_EVAL_ROOT`, `PI_NOOK_EXPOSE_BROWSER_BRIDGE`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_LSP_TOKEN`, `PI_NOOK_LSP_URL`, `PI_NOOK_MCP_CONTROL`, `PI_NOOK_MEDIA_ALLOW_PRIVATE`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `PI_NOOK_TERMINAL_SHELL`, `SHELL`, `TERM`, `TERMINAL_CDP_PORT`, `TERMINAL_SMOKE_KEEP`, `TERMINAL_SMOKE_SCREENSHOT`, `VITE_DEV_SERVER_URL`, `WITH_BRIDGE`, `XDG_CONFIG_HOME`
+`CDP_PORT`, `DELEGATION_EVAL_AGENT_DIR`, `DELEGATION_EVAL_KEEP`, `DELEGATION_EVAL_MODEL`, `DELEGATION_EVAL_POSITIVE_THRESHOLD`, `DELEGATION_EVAL_PROVIDER`, `DELEGATION_EVAL_RUNS`, `DELEGATION_EVAL_THINKING`, `DELEGATION_EVAL_TIMEOUT_MS`, `ELECTRON_RUN_AS_NODE`, `HOME`, `MOCK_LSP_NO_DIAGNOSTICS`, `MOCK_MCP_LOG`, `PATH`, `PERF_ATTEMPTS`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_CHILD`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_BROWSER_TOKEN`, `PI_NOOK_BROWSER_URL`, `PI_NOOK_CHECKPOINT_TOKEN`, `PI_NOOK_CHECKPOINT_URL`, `PI_NOOK_EMBEDDED`, `PI_NOOK_EVAL_ARTIFACTS`, `PI_NOOK_EVAL_CDP_PORT`, `PI_NOOK_EVAL_ROOT`, `PI_NOOK_EXPOSE_BROWSER_BRIDGE`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_LSP_TOKEN`, `PI_NOOK_LSP_URL`, `PI_NOOK_MCP_CONTROL`, `PI_NOOK_MEDIA_ALLOW_PRIVATE`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `PI_NOOK_TERMINAL_SHELL`, `SHELL`, `TERM`, `TERMINAL_CDP_PORT`, `TERMINAL_SMOKE_KEEP`, `TERMINAL_SMOKE_SCREENSHOT`, `VITE_DEV_SERVER_URL`, `WITH_BRIDGE`, `XDG_CONFIG_HOME`
 
 ### CI / инфраструктура
 

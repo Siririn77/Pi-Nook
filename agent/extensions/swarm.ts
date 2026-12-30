@@ -20,7 +20,11 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { applyRuntimeStateToPromptOptions, setRuntimeDelegation } from "./ui/runtime-state.ts";
+import {
+  applyDelegationToolVisibility,
+  applyRuntimeStateToPromptOptions,
+  setRuntimeDelegation,
+} from "./ui/runtime-state.ts";
 
 const BRIDGE_URL = String(process.env.PI_NOOK_SWARM_URL || "").trim().replace(/\/+$/, "");
 const BRIDGE_TOKEN = String(process.env.PI_NOOK_SWARM_TOKEN || "").trim();
@@ -135,12 +139,18 @@ function swarmModeSection(): string {
     "Delegation is RECOMMENDED, not mandatory: delegate when it clearly improves speed, context isolation or verification; otherwise do the work yourself. You remain the lead — own the plan, decomposition, integration and final verification.",
     "Tools: `subagent` (one focused task) and `swarm` (DAG via dependsOn, concurrency up to 8, token/cost budgets).",
     "",
+    "Delegation check — do this before your first substantive tool call:",
+    "- If the request has 2+ independent parts (two questions, separate files/areas, parallel implementation slices, a security review + a correctness review, or anything where fresh context helps), your FIRST substantive action is a `subagent` or `swarm` call — not solo reading, editing or bash first.",
+    "- Do not pre-solve or gather all the context yourself and then delegate leftovers: hand the subtasks to subagents with self-contained briefs immediately.",
+    "- Work solo only for tiny single-step/single-file/direct tasks (one arithmetic answer, one simple lookup, one trivial edit) or when one blocking context lookup must finish before the independent parts can be defined.",
+    "",
     "When to delegate:",
-    "- 2+ independent, parallelizable workstreams (research across areas, separate reviews, isolated file slices).",
+    "- 2+ independent, parallelizable workstreams (research across areas, separate files, isolated implementation slices).",
+    "- Independent reviews or fresh-context verification of code, diffs or plans.",
     "- Side investigation that would flood your context with logs/search results — a subagent returns a condensed summary.",
-    "- Fresh-context analysis or independent verification of your own work.",
     "When NOT to delegate:",
-    "- Trivial, small or tightly coupled sequential work; tasks sharing implicit context where parallel agents could make conflicting decisions; ambiguous requirements needing user dialogue; quick single-file edits.",
+    "- Tiny single-step, single-file or direct-answer tasks — do it yourself.",
+    "- One blocking context lookup that must finish before independent parts can be defined; do that lookup, then delegate the rest.",
     "",
     "Conventions (orchestrator-worker best practice):",
     "- Brief every task self-contained: goal, why/context, exact paths, constraints and non-goals, output format, definition of done. Share enough context so subtasks cannot make conflicting assumptions.",
@@ -154,7 +164,7 @@ function swarmModeSection(): string {
 function soleAgentSection(): string {
   return [
     "**CURRENT MODE: SOLE AGENT — no delegation**",
-    "Work as a single agent and complete the task yourself. The `subagent` and `swarm` tools are disabled while Sole Agent is selected.",
+    "Work as a single agent and complete the task yourself. The `subagent` and `swarm` tools are hidden and blocked while Sole Agent is selected.",
     "Delegation is never forced; if the work would clearly benefit from parallel research, isolated worktrees or independent review, tell the user they can switch to Swarm in the composer agent dropdown.",
   ].join("\n");
 }
@@ -393,6 +403,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     }
     swarmModeActive = active;
     syncRuntimeDelegation();
+    applyDelegationToolVisibility(pi, swarmModeActive);
     try {
       pi.appendEntry(STATE_TYPE, { active });
     } catch {
@@ -410,11 +421,13 @@ export default function swarmExtension(pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     reconstructMode(ctx);
     updateStatus(ctx);
+    applyDelegationToolVisibility(pi, swarmModeActive);
   });
 
   pi.on("session_tree", async (_event, ctx) => {
     reconstructMode(ctx);
     updateStatus(ctx);
+    applyDelegationToolVisibility(pi, swarmModeActive);
   });
 
   pi.on("before_agent_start", async (event: any) => {
@@ -422,6 +435,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     if (!options) return;
     options.sections = options.sections ?? {};
     syncRuntimeDelegation();
+    applyDelegationToolVisibility(pi, swarmModeActive);
     if (!BRIDGE_AVAILABLE) {
       delete options.sections["swarm_mode"];
       applyRuntimeStateToPromptOptions(options);
@@ -579,7 +593,10 @@ export default function swarmExtension(pi: ExtensionAPI) {
 
   const SwarmParams = Type.Object({
     title: Type.Optional(Type.String({ description: "Short title for the swarm run" })),
-    tasks: Type.Array(SwarmTaskParams, { description: "Tasks to run as isolated subagents (DAG via dependsOn)" }),
+    tasks: Type.Array(Type.Union([Type.String(), SwarmTaskParams]), {
+      description:
+        "Tasks to run as isolated subagents: task objects ({ id?, task, role?, dependsOn?, ... }) or plain strings shorthand (equivalent to { task })",
+    }),
     concurrency: Type.Optional(Type.Number({ description: "Max concurrent subagents (default 4, max 8)" })),
     maxDepth: Type.Optional(Type.Number({ description: "Max nesting depth (default 2; nested spawn disabled)" })),
     budgetTokens: Type.Optional(Type.Number({ description: "Optional total token budget; exceeds -> cancel/fail" })),
@@ -594,13 +611,15 @@ export default function swarmExtension(pi: ExtensionAPI) {
     label: "Subagent",
     description: [
       "Delegate one focused, self-contained task to an isolated Pi subagent.",
-      "Delegation is recommended, not mandatory: use it when a fresh context window or independent workstream clearly helps; skip trivial or tightly coupled work.",
+      "Delegation is recommended, not mandatory — apply the Delegation check: when the request has 2+ independent parts or needs fresh-context research/review, make subagent/swarm your FIRST substantive action before doing the subtasks yourself.",
+      "Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish before independent parts can be defined.",
       "The subagent runs in its own Pi session with its own tools; coder/tester roles default to an isolated git worktree (changes are not applied to the workspace; only the changed-file list is returned).",
       "Use readonly roles (researcher/reviewer) for investigation and review; use coder for scoped implementation in a worktree.",
     ].join(" "),
-    promptSnippet: "Delegate a focused task to an isolated subagent (recommended, not forced)",
+    promptSnippet: "Delegate a focused task to an isolated subagent (first step for multi-part work)",
     promptGuidelines: [
-      "Delegation is recommended, not mandatory — skip it for trivial, tightly coupled or ambiguous work; do the work yourself when delegation adds no clear value.",
+      "Delegation is recommended, not mandatory, but the Delegation check applies: when the request has 2+ independent parts (separate files/areas, parallel questions, independent review, isolated implementation slices), call subagent or swarm as your FIRST substantive action — before reading, editing or running bash on those subtasks yourself.",
+      "Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish first; do not pre-solve independent parts solo and delegate leftovers.",
       "Brief the subagent self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done.",
       "Use readonly roles (researcher/reviewer) when no files should change; coder/tester run in an isolated worktree by default (only changed files are returned, not applied).",
       "Ask for evidence (file:line, changed files, checks run) and verify important results yourself; a subagent summary is not proof.",
@@ -670,22 +689,28 @@ export default function swarmExtension(pi: ExtensionAPI) {
     label: "Swarm",
     description: [
       "Run multiple isolated subagents with a dependency DAG (dependsOn), bounded concurrency (default 4, max 8), per-task timeouts and optional token/cost budgets.",
-      "Delegation is recommended, not mandatory: use it for 2+ independent parallelizable tasks or a small DAG with real handoffs; prefer solo for trivial, tightly coupled or ambiguous work.",
+      "Delegation is recommended, not mandatory — apply the Delegation check: for 2+ independent parallelizable tasks, separate files/areas, parallel implementation slices or independent review, call swarm as your FIRST substantive action before solving the parts yourself.",
       "Tasks run in parallel when ready; dependency outputs are passed as context. Failures skip dependents; cancellation cascades.",
       "Roles: researcher/reviewer (read-only), tester (bash without edit/write, worktree), coder (edit/write/bash, worktree default). Isolation: worktree/readonly/shared.",
+      "Tasks may be objects ({ id?, task, role?, dependsOn?, ... }) or plain strings shorthand (equivalent to { task }).",
     ].join(" "),
-    promptSnippet: "Run a DAG of isolated subagents in parallel (recommended, not forced)",
+    promptSnippet: "Run a DAG of isolated subagents in parallel (first step for multi-part work)",
     promptGuidelines: [
-      "Use swarm when work splits into 2+ independent parallelizable tasks (research, implementation slices, independent reviews) or a small DAG with real handoffs. Delegation is recommended, not mandatory — prefer solo when tasks are trivial, tightly coupled or need shared implicit context.",
+      "Use swarm when work splits into 2+ independent parallelizable tasks (research, implementation slices, independent reviews) or a small DAG with real handoffs. Delegation is recommended, not mandatory; apply the Delegation check: make swarm/subagent your first substantive action for multi-part work, before solo exploration or edits. Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish first.",
       "Keep the DAG small and purposeful (2–4 tasks typical, max 8); dependsOn only when a task truly needs another task's output; parallelize independent tasks and pass compact outputs.",
-      "Brief every task self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done so parallel agents do not make conflicting assumptions.",
+      "Brief every task self-contained: goal, why/context, exact paths, constraints/non-goals, output format and definition of done so parallel agents cannot make conflicting assumptions.",
       "Respect role policies: researcher/reviewer read-only; tester/coder isolated worktree by default (changes returned as changed files, not applied); shared writes to the workspace and must be explicit.",
       "Verify results yourself (diffs, tests, file:line evidence) — summaries are not proof. Nested spawning is disabled; budgets cancel the run when exceeded.",
     ],
     parameters: SwarmParams,
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
       try {
-        const tasks = Array.isArray(params?.tasks) ? params.tasks : [];
+        const rawTasks = Array.isArray(params?.tasks) ? params.tasks : [];
+        const tasks = rawTasks
+          .map((item: any, index: number) =>
+            typeof item === "string" ? { id: `t${index + 1}`, task: item.trim() } : item,
+          )
+          .filter((item: any) => item && typeof item === "object" && typeof item.task === "string" && item.task.trim());
         if (tasks.length === 0) return failedResult("Swarm failed: tasks must contain at least one task.", "swarm");
         const payload: Record<string, unknown> = {
           ...commonRequestFields(ctx),

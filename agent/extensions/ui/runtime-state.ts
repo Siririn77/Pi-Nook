@@ -66,7 +66,7 @@ function modeSummary(mode: RuntimeAgentMode): string {
 
 function delegationSummary(delegation: RuntimeDelegation): string {
 	if (delegation === "swarm") {
-		return "CURRENT DELEGATION: SWARM MODE — recommended, not mandatory: delegate parallel, fresh-context or isolated work when it adds value; follow <swarm_mode>.";
+		return "CURRENT DELEGATION: SWARM MODE — recommended, not mandatory: delegate parallel, fresh-context or isolated work when it adds value; follow <swarm_mode>. DELEGATION CHECK: if the request has 2+ independent parts, separate files/areas, parallel implementation slices, or would benefit from a fresh-context review, your FIRST substantive action is a `subagent` or `swarm` call — before reading, editing or running bash on the subtasks yourself. Work solo only for tiny single-step/single-file/direct tasks or when one blocking context lookup must finish before the independent parts can be defined.";
 	}
 	if (delegation === "sole") {
 		return "CURRENT DELEGATION: SOLE AGENT — no delegation: complete the work yourself; do not call `subagent`/`swarm`.";
@@ -97,4 +97,71 @@ export function applyRuntimeStateToPromptOptions(options: any): void {
 	const existing = String(options.appendSystemPrompt ?? "");
 	const base = existing.replace(BLOCK_RE, "").trim();
 	options.appendSystemPrompt = base ? `${block}\n\n${base}` : block;
+}
+
+// ---------------------------------------------------------------------------
+// Delegation tool visibility (shared by plan.ts and swarm.ts)
+// ---------------------------------------------------------------------------
+
+export const DELEGATION_TOOL_NAMES = ["subagent", "swarm"] as const;
+
+export function getRegisteredDelegationTools(pi: any): string[] {
+	try {
+		if (!pi || typeof pi.getAllTools !== "function") return [];
+		const all = pi.getAllTools();
+		if (!Array.isArray(all)) return [];
+		const names = new Set<string>();
+		for (const tool of all) {
+			const name = String((tool as any)?.name || "");
+			if (name) names.add(name);
+		}
+		return DELEGATION_TOOL_NAMES.filter((name) => names.has(name));
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Compose the active tool set from a normal-tools baseline for a mode and
+ * delegation. Plan owns `plan.ts`; delegation tools are hidden only in Sole.
+ */
+export function filterToolsForMode(
+	baseTools: string[],
+	mode: RuntimeAgentMode,
+	delegation: RuntimeDelegation,
+): string[] {
+	const next = new Set((baseTools || []).filter((name) => name !== "plan"));
+	if (mode !== "build") {
+		next.delete("edit");
+		next.delete("write");
+	}
+	if (mode === "plan") next.add("plan");
+	if (delegation === "sole") {
+		for (const name of DELEGATION_TOOL_NAMES) next.delete(name);
+	}
+	return [...next];
+}
+
+/**
+ * Immediately hide/show the delegation tools as Sole/Swarm changes, without
+ * touching unrelated active tools (plan edits etc.). Safe to call from both
+ * extensions; no-ops when the host lacks tool APIs.
+ */
+export function applyDelegationToolVisibility(pi: any, active: boolean): void {
+	try {
+		if (!pi || typeof pi.getActiveTools !== "function" || typeof pi.setActiveTools !== "function") return;
+		const current = pi.getActiveTools().map(String);
+		const next = new Set(current);
+		if (active) {
+			for (const name of getRegisteredDelegationTools(pi)) next.add(name);
+		} else {
+			for (const name of DELEGATION_TOOL_NAMES) next.delete(name);
+		}
+		const arr = [...next];
+		if (arr.length !== current.length || arr.some((name, index) => name !== current[index])) {
+			pi.setActiveTools(arr);
+		}
+	} catch {
+		// ignore
+	}
 }

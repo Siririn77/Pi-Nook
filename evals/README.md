@@ -11,6 +11,7 @@ npm run eval:runtime   # SwarmRuntime + embedded Pi subagents
 npm run eval:ui        # Electron + CDP + mock provider (sequential)
 npm run eval           # all suites sequentially
 npm run eval:report    # print the latest report summary
+npm run eval:delegation # live delegation eval with the real provider (not part of `npm run eval`)
 ```
 
 Useful flags:
@@ -28,7 +29,7 @@ Every run writes `evals/reports/<timestamp>.json` and `.md` (plus `latest.json` 
 - `manifest.mjs` — case list, suite tags (`unit`, `runtime`, `ui`), timeouts and per-case env.
 - `run.mjs` — sequential runner, reports, `--suite` / `--case` / `--report` / `--list`.
 - `lib/` — shared helpers: `paths.mjs` (repo root, artifacts), `temp.mjs` (isolated XDG/profile/workspace/env sanitizer), `electron.mjs` (detached Electron launcher with process-group cleanup, CDP client, composer helpers, screenshots), `mock-provider.mjs` (SSE text/tool/slow streams), `fixtures.mjs` (mock models + JSONL sessions with `usage.cost`), `jiti.mjs` (extension loader + recorder), `assert.mjs`, `fixture-server.mjs` (локальный 127.0.0.1 HTTP-сервер для browser/search/scrape-фикстур).
-- `cases/` — standalone Node scripts (`.mjs`) that exit non-zero on failure. Existing coverage: memory DB/UI, chat-control/message edit, modes/plan/runtime-state, Swarm extension/runtime/UI, composer UX, attachments/@, compaction lib/UI/settings, todo strip, mode dropdowns, speed/context, sidebar working, Total Recall indexer/UI, scrape SSRF/readable, search providers/masking/cache, browser extension tool formats, full tool catalog in system prompt, file checkpoints/bridge/extension (`checkpoints`), Swarm worktree apply/conflict/safety/history (`swarm-apply`), MCP config/trust/probe/masking/extension (`mcp`), read-only LSP service/bridge/extension (`lsp`), Skills scanner/frontmatter/path-guard/toggles (`skills`), Rewind UI (`rewind`), embedded browser UI/bridge/history/stealth/screenshot, MCP/LSP/Skills modals + project trust UI (`integrations-ui`), files, nook lib, Nook v2 poses/animations (`nook-ui`), rich media lib (`rich-media-lib`: image source classification, media SSRF/limits/cache, Mermaid config/LRU, extension gating) and rich media UI (`rich-media`: remote/local/data images, blocked/error states, assistant image block, Mermaid valid/invalid/streaming deferral/Copy/Expand, lightboxes).
+- `cases/` — standalone Node scripts (`.mjs`) that exit non-zero on failure. Existing coverage: memory DB/UI, chat-control/message edit, modes/plan/runtime-state, Swarm extension/runtime/UI, composer UX, attachments/@, compaction lib/UI/settings, todo strip, mode dropdowns, speed/context, sidebar working, Total Recall indexer/UI, scrape SSRF/readable, search providers/masking/cache, browser extension tool formats, full tool catalog in system prompt, file checkpoints/bridge/extension (`checkpoints`), Swarm worktree apply/conflict/safety/history (`swarm-apply`), MCP config/trust/probe/masking/extension (`mcp`), read-only LSP service/bridge/extension (`lsp`), Skills scanner/frontmatter/path-guard/toggles (`skills`), Rewind UI (`rewind`), embedded browser UI/bridge/history/stealth/screenshot, MCP/LSP/Skills modals + project trust UI (`integrations-ui`), files, nook lib, Nook v2 poses/animations (`nook-ui`), rich media lib (`rich-media-lib`: image source classification, media SSRF/limits/cache, Mermaid config/LRU, extension gating) and rich media UI (`rich-media`: remote/local/data images, blocked/error states, assistant image block, Mermaid valid/invalid/streaming deferral/Copy/Expand, lightboxes), Swarm Mode×Delegation contract (`swarm-contract`: 6 combinations, tool guards, runtime_state, tools_catalog, toolsBefore) and real parent→SwarmRuntime→child Pi delegation (`swarm-delegation`: subagent, DAG parallel+dependsOn, Sole control, Ask/Plan+Swarm, Mission Control, Nook pose, leftover cleanup).
 
 ## Add a case
 
@@ -36,6 +37,10 @@ Every run writes `evals/reports/<timestamp>.json` and `.md` (plus `latest.json` 
 2. Always clean up in `finally`: `app?.stop()`, `mock?.close()`, `temp.cleanup()`. Use `artifactPath("name.png")` for screenshots.
 3. Exit 0 on success and 1 on failure (`createReporter(...).finish()`).
 4. Register the case in `manifest.mjs` with its suite and timeout.
+
+## Live delegation eval
+
+`npm run eval:delegation` (`scripts/delegation-eval.mjs`) is a separate, opt-in evaluation that uses your real provider/model. It copies `auth.json`, `models.json` and `models-store.json` into an isolated temp agent dir (`0600` in temp; your profile/sessions/workspace are untouched), launches isolated Electron windows and runs 5 scenarios × 2 runs by default: `parallel-research`, `independent-review`, `parallel-implementation` (positives) and `trivial`, `sole-control` (negatives). It records whether the agent actually spawned child Pi subagents, attempted delegation, tool sequence, children, tokens/cost and an outcome check, then writes `evals/reports/delegation-<label>-<timestamp>.json|.md`. Thresholds: positive delegation rate ≥60%, negative delegation rate 0%, all outcome checks must pass; exit code 1 otherwise. Useful flags/env: `--runs N`, `--scenario <id>`, `--label <name>`, `DELEGATION_EVAL_MODEL`, `DELEGATION_EVAL_PROVIDER`, `DELEGATION_EVAL_THINKING`, `DELEGATION_EVAL_AGENT_DIR`, `DELEGATION_EVAL_TIMEOUT_MS`, `DELEGATION_EVAL_POSITIVE_THRESHOLD`, `DELEGATION_EVAL_KEEP=1`.
 
 ## Perf gate
 

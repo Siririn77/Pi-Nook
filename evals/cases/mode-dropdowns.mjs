@@ -63,7 +63,7 @@ const mock = http.createServer((req, res) => {
     const lastUserText = userTexts[userTexts.length - 1] || "";
     const toolError = messages.some((m) => m.role === "tool" && /Sole Agent mode/i.test(typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")));
     mockRequests.push({ systemText, tools, lastUserText: lastUserText.slice(0, 200), messages });
-    if (/TRY_SUBAGENT/.test(lastUserText) && !toolError) {
+    if (/TRY_SUBAGENT/.test(lastUserText) && tools.includes("subagent") && !toolError) {
       sendToolCall(res, payload, "subagent", { task: "SHOULD_NOT_RUN", role: "researcher" });
     } else {
       sendText(res, payload, "MOCK_REPLY");
@@ -361,6 +361,8 @@ try {
   ok(req.systemText.includes("When to delegate:") && req.systemText.includes("When NOT to delegate:"), "Swarm conventions when/when-not sent");
   ok(req.systemText.includes("self-contained") && req.systemText.includes("file:line") && req.systemText.includes("2–4 tasks typical"), "Swarm brief/verification/DAG conventions sent");
   ok(req.systemText.includes("SWARM MODE — ON (subagents enabled)") && !/actively delegate/i.test(req.systemText), "Swarm prompt has no forced-delegation wording");
+  ok(req.tools.includes("subagent") && req.tools.includes("swarm"), "Swarm request exposes subagent and swarm tools");
+  ok(req.systemText.includes("## subagent") && req.systemText.includes("## swarm"), "tools_catalog lists subagent/swarm in Swarm");
 
   // Switch back to Sole Agent and verify subagent tool_call is blocked
   await evaluate(`document.querySelector('.composer-chip-agent').click()`);
@@ -378,7 +380,7 @@ try {
   })()`);
   await sleep(80);
   await key("Enter", "Enter", 13);
-  await waitFor(() => mockRequests.length >= beforeSub + 2, 12000);
+  await waitFor(() => mockRequests.length >= beforeSub + 1, 12000);
   await waitReady();
   await sleep(200);
   const subReq = mockRequests[mockRequests.length - 1];
@@ -388,12 +390,13 @@ try {
     const toolMsg = [...(r.messages || [])].reverse().find((m) => m.role === "toolResult" && m.toolName === "subagent");
     return { groups: groups.length, hasToolResult: Boolean(toolMsg), toolText: JSON.stringify(toolMsg?.content || ""), isError: Boolean(toolMsg?.isError) };
   })()`);
-  console.log("SOLE_GUARD", JSON.stringify({ systemSole: subReq.systemText.includes("CURRENT MODE: SOLE AGENT — no delegation"), subState }));
+  console.log("SOLE_GUARD", JSON.stringify({ systemSole: subReq.systemText.includes("CURRENT MODE: SOLE AGENT — no delegation"), tools: subReq.tools, subState }));
   ok(subReq.systemText.includes("CURRENT MODE: SOLE AGENT — no delegation"), "Sole Agent prompt section sent to model");
   ok(subReq.systemText.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "Sole CURRENT DELEGATION mention in runtime note");
   ok(subReq.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "Sole runtime_state sent to model");
-  ok(subState.groups === 0, "no swarm group spawned in Sole Agent");
-  ok(subState.hasToolResult && subState.toolText.includes("Sole Agent mode"), "subagent tool_call blocked with Sole Agent reason");
+  ok(!subReq.tools.includes("subagent") && !subReq.tools.includes("swarm"), "Sole request excludes subagent/swarm tools");
+  ok(!subReq.systemText.includes("## subagent") && !subReq.systemText.includes("## swarm"), "Sole tools_catalog excludes delegation tools");
+  ok(subState.groups === 0 && !subState.hasToolResult, "no delegation call or swarm group spawned in Sole Agent");
 
   // Outside click closes menu + F3 still toggles Plan/Build
   await evaluate(`document.querySelector('.composer-chip-mode').click()`);

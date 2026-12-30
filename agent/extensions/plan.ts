@@ -36,7 +36,13 @@ import {
 import { Type } from "typebox";
 import { HitMap, chip, inlineText, pill, pluralEn } from "./ui/kit.ts";
 import { refreshCockpit, updateBridge } from "./ui/bridge.ts";
-import { applyRuntimeStateToPromptOptions, setRuntimeAgentMode } from "./ui/runtime-state.ts";
+import {
+	applyRuntimeStateToPromptOptions,
+	filterToolsForMode,
+	getRegisteredDelegationTools,
+	getRuntimeState,
+	setRuntimeAgentMode,
+} from "./ui/runtime-state.ts";
 import {
 	PlanMenu as CockpitPlanMenu,
 	type PlanMenuResult,
@@ -337,7 +343,10 @@ export default function planExtension(pi: ExtensionAPI) {
 	function captureNormalTools(): void {
 		const current = pi.getActiveTools().filter((name) => name !== PLAN_TOOL_NAME);
 		const previous = toolsBefore || [];
-		toolsBefore = Array.from(new Set([...previous, ...current]));
+		// Registered delegation tools belong to the normal baseline even while
+		// Sole Agent hides them; filterToolsForMode removes them for Sole again.
+		const registeredDelegation = getRegisteredDelegationTools(pi);
+		toolsBefore = Array.from(new Set([...previous, ...current, ...registeredDelegation]));
 	}
 
 	function applyModeTools(): void {
@@ -346,23 +355,22 @@ export default function planExtension(pi: ExtensionAPI) {
 			return;
 		}
 		if (!toolsBefore) captureNormalTools();
-		const next = new Set(toolsBefore || []);
-		for (const blocked of PLAN_BLOCKED_TOOLS) next.delete(blocked);
-		if (agentMode === "plan") next.add(PLAN_TOOL_NAME);
-		else next.delete(PLAN_TOOL_NAME);
-		pi.setActiveTools([...next]);
+		const next = filterToolsForMode(toolsBefore || [], agentMode, getRuntimeState().delegation);
+		pi.setActiveTools(next);
 	}
 
 	function restoreNormalTools(): void {
+		const delegation = getRuntimeState().delegation;
 		if (toolsBefore) {
-			pi.setActiveTools(toolsBefore.filter((name) => name !== PLAN_TOOL_NAME));
+			pi.setActiveTools(filterToolsForMode(toolsBefore, "build", delegation));
 			return;
 		}
 		const active = new Set(pi.getActiveTools().filter((name) => name !== PLAN_TOOL_NAME));
 		for (const name of ["read", "bash", "edit", "write"]) {
 			if (pi.getAllTools().some((tool) => tool.name === name)) active.add(name);
 		}
-		pi.setActiveTools([...active]);
+		const next = filterToolsForMode([...active], "build", delegation);
+		pi.setActiveTools(next);
 	}
 
 	function syncToolsForMode(): void {
