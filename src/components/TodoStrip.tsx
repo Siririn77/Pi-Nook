@@ -24,8 +24,13 @@ export function TodoStrip() {
   const swarmGroups = useApp((s) => s.swarmGroups);
   const setModal = useApp((s) => s.setModal);
 
+  const officeGroups = swarmGroups.filter(
+    (group) => group.status === "running" || group.agents.some((agent) => agent.awaitingDecision || agent.status === "running" || agent.status === "queued"),
+  );
+  const officeAgents = officeGroups.flatMap((group) => group.agents);
+  const officeActive = officeAgents.filter((agent) => agent.status === "running" || agent.status === "queued" || agent.awaitingDecision).length;
   const hasPlan = Boolean(planState.plan.trim() || planState.active);
-  if (!items.length && !hasPlan) return null;
+  if (!items.length && !hasPlan && officeAgents.length === 0) return null;
 
   const done = items.filter((item) => item.status === "done").length;
   const blocked = items.filter((item) => item.status === "blocked").length;
@@ -88,6 +93,26 @@ export function TodoStrip() {
             )}
           </div>
           <div className="todo-strip-head-actions">
+            {officeAgents.length > 0 && (
+              <button
+                type="button"
+                className="session-strip-office"
+                onClick={() => setModal({ kind: "swarm", payload: { view: "office" } })}
+                title={`Open Nook Office — ${officeAgents.length} subagent${officeAgents.length === 1 ? "" : "s"}${officeActive ? `, ${officeActive} active` : ""}`}
+                aria-label={`Open Nook Office (${officeAgents.length} subagents)`}
+              >
+                <span className="session-strip-office-peek" aria-hidden="true">
+                  {officeAgents.slice(0, 3).map((agent) => (
+                    <span
+                      key={`${agent.groupId}:${agent.id}`}
+                      className={`session-strip-office-dot status-${agent.awaitingDecision ? "awaiting" : agent.status}`}
+                    />
+                  ))}
+                </span>
+                <span>Office</span>
+                <span className="session-strip-office-count">{officeActive > 0 ? officeActive : officeAgents.length}</span>
+              </button>
+            )}
             {awaitingDecision > 0 && (
               <button
                 type="button"

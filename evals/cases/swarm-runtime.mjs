@@ -171,6 +171,7 @@ const server = http.createServer((req, res) => {
       else if (/TASK_B/.test(text)) reply = /A_OUTPUT/.test(text) ? "B_OUTPUT_SAW_A" : "B_OUTPUT_NO_A";
       else if (/SLOW/.test(text)) reply = "SLOW_OUTPUT";
       else if (/WRITE_MARKER/.test(text)) reply = "WRITE_DONE";
+      else if (/LONG_OUTPUT/.test(text)) reply = "L".repeat(3000);
       else if (/CANCEL/.test(text)) reply = "CANCEL_OUTPUT";
       sendText(res, payload, reply, usage);
     };
@@ -347,6 +348,37 @@ try {
     },
   };
 
+  // 3c) slim state preview + full payload on demand, timeline events + transcript
+  requests.length = 0;
+  const longGroup = await runtime.run({ ...base, title: "long-output", tasks: [{ id: "l", task: "LONG_OUTPUT", role: "researcher" }] });
+  const longPreview = runtime.listGroupsPreview().find((g) => g.id === longGroup.id);
+  const longFull = runtime.getGroup(longGroup.id);
+  results.payload = {
+    previewOutLen: longPreview?.agents?.[0]?.output?.length || 0,
+    previewFieldLen: longPreview?.agents?.[0]?.outputPreview?.length || 0,
+    fullOutLen: longFull?.agents?.[0]?.output?.length || 0,
+    previewJsonBytes: Buffer.byteLength(JSON.stringify(longPreview || {})),
+    fullJsonBytes: Buffer.byteLength(JSON.stringify(longFull || {})),
+  };
+  const wrEvents = runtime.getGroupEvents(wr.id);
+  const transcript = runtime.getAgentTranscript(wr.id, "w");
+  const missingTranscript = runtime.getAgentTranscript(wr.id, "nope");
+  const evRouteRes = await fetch(`${runtime.bridgeUrl}/events?groupId=${encodeURIComponent(wr.id)}`, { headers: { Authorization: `Bearer ${runtime.bridgeToken}` } });
+  const evRoute = await evRouteRes.json();
+  results.eventsExt = {
+    writeEventTypes: [...new Set(wrEvents.map((e) => e.recordType))],
+    writeEvents: wrEvents.length,
+    writeSeqOk: wrEvents.every((e, idx) => typeof e.seq === "number" && (idx === 0 || e.seq > wrEvents[idx - 1].seq)),
+    transcriptKinds: [...new Set(transcript.events.map((e) => e.kind))],
+    transcriptHasTask: transcript.events.some((e) => e.kind === "user" && /WRITE_MARKER/.test(e.text || "")),
+    transcriptHasBash: transcript.events.some((e) => e.kind === "tool_call" && e.toolName === "bash"),
+    transcriptHasOutput: transcript.events.some((e) => e.kind === "assistant" && /WRITE_DONE/.test(e.text || "")),
+    transcriptError: transcript.error || null,
+    missingError: missingTranscript.error || null,
+    eventsRouteOk: evRouteRes.status === 200 && evRoute.ok === true,
+    eventsRouteCount: Array.isArray(evRoute.events) ? evRoute.events.length : -1,
+  };
+
   // 4) budget exceeded
   const budget = await runtime.run({ ...base, title: "budget", budgetTokens: 100, tasks: [{ id: "b", task: "BUDGET", role: "researcher" }] });
   results.budget = { status: budget.status, error: budget.error, agentStatus: budget.agents[0].status, tokens: budget.tokens.total };
@@ -441,6 +473,9 @@ try {
   await runtime.stop();
   const historyFile = path.join(agentDir, "swarm-history.json");
   const historyData = JSON.parse(readFileSync(historyFile, "utf8"));
+  const persistedDagEvents = Array.isArray(historyData.groups.find((g) => g.id === dag.id)?.events)
+    ? historyData.groups.find((g) => g.id === dag.id).events.length
+    : 0;
   historyData.groups.push({
     id: legacyId,
     title: "legacy",
@@ -467,10 +502,14 @@ try {
   const restoredLegacy = runtime2.getGroup(legacyId);
   const legacyNameFirst = restoredLegacy?.agents?.[0]?.displayName;
   const legacyNameSecond = runtime2.getGroup(legacyId)?.agents?.[0]?.displayName;
+  const restoredEvents = runtime2.getGroupEvents(dag.id);
   results.history = {
     dagNamesPreserved: restoredDag?.agents.map((a) => a.displayName),
     legacyName: legacyNameFirst,
     legacyStable: legacyNameFirst === legacyNameSecond,
+    persistedEvents: persistedDagEvents,
+    restoredEvents: restoredEvents.length,
+    restoredSeqOk: restoredEvents.every((e, idx) => (idx === 0 ? e.seq >= 1 : e.seq > restoredEvents[idx - 1].seq)),
   };
   await runtime2.stop();
   console.log("HEALTH:", JSON.stringify(results.health));
@@ -484,6 +523,9 @@ try {
   console.log("CANCEL:", JSON.stringify(results.cancel));
   console.log("SOFT_TIMEOUT:", JSON.stringify(results.softTimeout));
   console.log("EVENTS_GROUPS:", JSON.stringify({ events: results.events, groups: results.groups }));
+  console.log("PAYLOAD:", JSON.stringify(results.payload));
+  console.log("EVENTS_EXT:", JSON.stringify(results.eventsExt));
+  console.log("HISTORY_EVENTS:", JSON.stringify(results.history));
 
   const assert = (cond, message) => { if (!cond) throw new Error("ASSERT: " + message); };
   assert(results.health.noAuth === 401 && results.health.auth === 200, "bridge auth health");
@@ -555,6 +597,21 @@ try {
   assert(existsSync(path.join(agentDir, "swarm-history.json")), "swarm history persisted");
   assert(results.events.stateEvents > 0, "state events emitted");
   assert(results.groups.length >= 6, "runtime keeps group snapshots");
+  assert(results.payload.previewOutLen <= 2020 && results.payload.previewFieldLen <= 2005, "slim state preview caps output at ~2KB: " + JSON.stringify(results.payload));
+  assert(results.payload.fullOutLen >= 3000, "full group payload keeps full output: " + JSON.stringify(results.payload));
+  assert(results.payload.previewJsonBytes < results.payload.fullJsonBytes, "slim state is smaller than full payload");
+  const ext = results.eventsExt;
+  for (const kind of ["group_start", "agent_start", "tool_start", "tool_end", "message_end", "agent_end", "group_end"]) {
+    assert(ext.writeEventTypes.includes(kind), "timeline events include " + kind + ": " + JSON.stringify(ext.writeEventTypes));
+  }
+  assert(ext.writeSeqOk && ext.writeEvents >= 5, "timeline event seq is monotonically increasing");
+  for (const kind of ["user", "assistant", "tool_call", "tool_result"]) {
+    assert(ext.transcriptKinds.includes(kind), "transcript includes " + kind + ": " + JSON.stringify(ext.transcriptKinds));
+  }
+  assert(ext.transcriptHasTask && ext.transcriptHasBash && ext.transcriptHasOutput && !ext.transcriptError, "transcript exposes live chat entries: " + JSON.stringify(ext));
+  assert(/not found/i.test(ext.missingError || ""), "missing agent transcript returns an error");
+  assert(ext.eventsRouteOk && ext.eventsRouteCount === ext.writeEvents, "bridge /events replays group timeline");
+  assert(results.history.persistedEvents > 0 && results.history.restoredEvents > 0 && results.history.restoredSeqOk, "timeline events persist and replay after restart: " + JSON.stringify(results.history));
   console.log("SWARM_RUNTIME_OK");
 } finally {
   try { await runtime2?.stop(); } catch {}

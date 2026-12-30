@@ -194,6 +194,64 @@ export interface SwarmFinalReport {
   structured: boolean;
 }
 
+export interface SwarmTimelineEvent {
+  seq: number;
+  groupId: string;
+  agentId?: string;
+  displayName?: string;
+  recordType: string;
+  timestamp: number;
+  role?: string;
+  toolName?: string;
+  toolCallId?: string;
+  argsPreview?: string;
+  argsTruncated?: boolean;
+  toolCalls?: number;
+  usage?: SwarmUsage;
+  cost?: number;
+  stopReason?: string;
+  errorMessage?: string;
+  isError?: boolean;
+  message?: string;
+  textPreview?: string;
+  extensionMs?: number;
+  extensionCount?: number;
+  timeoutMs?: number;
+  provisional?: string;
+  status?: string;
+  reason?: string;
+  partial?: boolean;
+}
+
+export interface SwarmTranscriptEvent {
+  id: string;
+  kind: "user" | "assistant" | "thinking" | "tool_call" | "tool_result" | "error" | "meta";
+  timestamp: number;
+  role?: string;
+  text?: string;
+  toolName?: string;
+  toolCallId?: string;
+  args?: string;
+  output?: string;
+  isError?: boolean;
+  stopReason?: string;
+  errorMessage?: string;
+  model?: string;
+  provider?: string;
+  usage?: SwarmUsage;
+  cost?: number;
+}
+
+export interface SwarmTranscriptResult {
+  sessionPath: string;
+  events: SwarmTranscriptEvent[];
+  error?: string;
+  groupId?: string;
+  agentId?: string;
+  displayName?: string;
+  status?: SwarmAgentStatus;
+}
+
 export interface SwarmAgentState {
   id: string;
   groupId: string;
@@ -246,6 +304,7 @@ export interface SwarmAgentState {
   briefWarnings?: string[];
   finalReport?: SwarmFinalReport;
   reportWarnings?: string[];
+  outputPreview?: string;
 }
 
 export interface SwarmGroupState {
@@ -346,10 +405,20 @@ export interface SwarmApplyResult {
   agent?: SwarmAgentState;
 }
 
-export interface SwarmRecord {
+export interface SwarmApplyGroupResult {
+  ok: boolean;
+  appliedFiles: string[];
+  appliedAgents: string[];
+  safetyCheckpointId?: string;
+  conflicts?: string[];
+  error?: string;
+  group?: SwarmGroupState;
+}
+
+export interface SwarmRecord extends Partial<SwarmTimelineEvent> {
   type: "swarm:record";
   groupId: string;
-  agentId: string;
+  agentId?: string;
   recordType: string;
   [key: string]: any;
 }
@@ -1216,12 +1285,16 @@ declare global {
       };
       swarm: {
         list: () => Promise<SwarmGroupState[]>;
+        getGroup: (payload: { groupId: string }) => Promise<SwarmGroupState | null>;
+        events: (payload: { groupId: string; limit?: number }) => Promise<SwarmTimelineEvent[]>;
+        agentTranscript: (payload: { groupId: string; agentId: string }) => Promise<SwarmTranscriptResult>;
         cancel: (payload: { groupId?: string; agentId?: string }) => Promise<boolean>;
         steer: (payload: { agentId: string; message: string; extensionMs?: number }) => Promise<boolean>;
         extend: (payload: { groupId: string; agentId?: string; extensionMs?: number }) => Promise<{ ok: boolean; error?: string; group?: SwarmGroupState }>;
         recall: (payload: { groupId: string; agentId?: string }) => Promise<{ ok: boolean; recalled: number; error?: string; group?: SwarmGroupState }>;
         agentDiff: (payload: { groupId: string; agentId: string }) => Promise<WorktreeDiffResult>;
         apply: (payload: { groupId: string; agentId: string; files?: string[] }) => Promise<SwarmApplyResult>;
+        applyGroup: (payload: { groupId: string; agentIds?: string[] }) => Promise<SwarmApplyGroupResult>;
         discard: (payload: { groupId: string; agentId: string }) => Promise<{ ok: boolean; error?: string }>;
         onState: (callback: (groups: SwarmGroupState[]) => void) => void;
         onRecord: (callback: (record: SwarmRecord) => void) => void;

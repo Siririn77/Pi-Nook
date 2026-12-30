@@ -3,6 +3,7 @@ import { diffLines } from "diff";
 import {
   IconAlertTriangle,
   IconArrowBackUp,
+  IconArrowForwardUp,
   IconBrain,
   IconCheck,
   IconChevronDown,
@@ -11,6 +12,7 @@ import {
   IconCircleX,
   IconClipboardList,
   IconClock,
+  IconClockPlus,
   IconCopy,
   IconFilePencil,
   IconFilePlus,
@@ -22,7 +24,9 @@ import {
   IconListCheck,
   IconMap,
   IconMessageCircleQuestion,
+  IconPlayerStop,
   IconSearch,
+  IconSend,
   IconSitemap,
   IconTerminal2,
   IconTool,
@@ -347,9 +351,19 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
   const isPlan = name === "plan";
   const isTodo = name === "todo";
   const isSwarm = name === "subagent" || name === "swarm";
+  const swarmGroups = useApp((state) => state.swarmGroups);
+  const swarmGroupId = String(details?.groupId || "");
+  const liveSwarmGroup = isSwarm && swarmGroupId ? swarmGroups.find((group) => group.id === swarmGroupId) || null : null;
   const swarmMode = String(details?.mode || name);
-  const swarmGroupStatus = String(details?.status || status);
-  const swarmDetailsAgents: any[] = Array.isArray(details?.agents) ? details.agents : [];
+  const swarmGroupStatus = String(liveSwarmGroup?.status || details?.status || status);
+  const swarmAwaiting = Boolean(liveSwarmGroup?.awaitingDecision || details?.awaitingDecision);
+  const swarmDetailsAgents: any[] = Array.isArray(liveSwarmGroup?.agents)
+    ? liveSwarmGroup!.agents
+    : Array.isArray(details?.agents)
+      ? details.agents
+      : [];
+  const [cardSteerAgent, setCardSteerAgent] = useState<string | null>(null);
+  const [cardSteerText, setCardSteerText] = useState("");
   const swarmRequestTasks: any[] = Array.isArray(args?.tasks)
     ? args.tasks
     : args?.task
@@ -364,8 +378,9 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
     isolation: typeof item?.isolation === "string" ? item.isolation : "",
     tokens: Number(item?.tokens?.total || 0),
     durationMs: typeof item?.durationMs === "number" ? item.durationMs : undefined,
-    output: String(item?.output || item?.lastText || ""),
+    output: String(item?.output || item?.outputPreview || item?.lastText || ""),
     activity: String(item?.activity || ""),
+    awaitingDecision: Boolean(item?.awaitingDecision),
     error: String(item?.error || ""),
     changedFiles: Array.isArray(item?.changedFiles) ? item.changedFiles.map(String) : [],
     briefWarnings: Array.isArray(item?.briefWarnings) ? item.briefWarnings.map(String) : [],
@@ -510,6 +525,11 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
                     {String(details.groupId).replace(/^swarm-/, "")}
                   </code>
                 )}
+                {swarmAwaiting && (
+                  <span className="swarm-decision-chip swarm-tool-decision">
+                    <IconAlertTriangle size={12} /> Needs decision
+                  </span>
+                )}
                 <span className={`swarm-status-text status-${swarmGroupStatus}`}>
                   {SWARM_AGENT_STATUS_LABEL[swarmGroupStatus] || swarmGroupStatus}
                 </span>
@@ -520,6 +540,16 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
                 >
                   Open Mission Control
                 </button>
+                {swarmGroupId && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small swarm-tool-office"
+                    onClick={() => useApp.getState().setModal({ kind: "swarm", payload: { view: "office", groupId: swarmGroupId } })}
+                    title="Open this run in Nook Office"
+                  >
+                    Open Office
+                  </button>
+                )}
               </div>
               {swarmItems.length > 0 && (
                 <div className="swarm-tool-agents">
@@ -543,6 +573,89 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
                           </span>
                         </span>
                       </div>
+                      {swarmGroupId && (
+                        <div className="swarm-tool-agent-actions">
+                          {item.awaitingDecision && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-small swarm-card-extend"
+                              onClick={() => void useApp.getState().extendSwarmAgent(swarmGroupId, item.id)}
+                              title="Extend this subagent's soft deadline by 5 minutes"
+                            >
+                              <IconClockPlus size={12} /> Extend +5m
+                            </button>
+                          )}
+                          {(item.status === "running" || item.awaitingDecision) && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-small swarm-card-steer"
+                                onClick={() => setCardSteerAgent((current) => (current === item.id ? null : item.id))}
+                                title="Send steering guidance to this subagent"
+                              >
+                                <IconArrowForwardUp size={12} /> Steer
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-small swarm-card-cancel"
+                                onClick={() => void useApp.getState().cancelSwarmAgent(swarmGroupId, item.id)}
+                                title="Stop this subagent"
+                              >
+                                <IconPlayerStop size={12} /> Cancel
+                              </button>
+                            </>
+                          )}
+                          {item.awaitingDecision && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-small swarm-card-recall"
+                              onClick={() => void useApp.getState().recallSwarmAgent(swarmGroupId, item.id)}
+                              title="Stop now and keep the best partial result"
+                            >
+                              <IconArrowBackUp size={12} /> Recall partial
+                            </button>
+                          )}
+                          {(item.status === "running" || item.awaitingDecision) && !item.awaitingDecision && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-small swarm-card-recall-ghost"
+                              onClick={() => void useApp.getState().recallSwarmAgent(swarmGroupId, item.id)}
+                              title="Stop and keep partial result"
+                            >
+                              <IconArrowBackUp size={12} /> Recall
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {cardSteerAgent === item.id && (
+                        <form
+                          className="swarm-tool-steer-form"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            const text = cardSteerText.trim();
+                            if (!text) return;
+                            void useApp.getState().steerSwarmAgent(item.id, text).then((ok) => {
+                              if (ok) {
+                                setCardSteerText("");
+                                setCardSteerAgent(null);
+                              }
+                            });
+                          }}
+                        >
+                          <input
+                            type="text"
+                            className="input swarm-tool-steer-input"
+                            placeholder="Steer this subagent…"
+                            value={cardSteerText}
+                            onChange={(event) => setCardSteerText(event.target.value)}
+                            autoFocus
+                            aria-label="Steer subagent"
+                          />
+                          <button type="submit" className="btn btn-primary btn-small" disabled={!cardSteerText.trim()}>
+                            <IconSend size={12} /> Send
+                          </button>
+                        </form>
+                      )}
                       {item.error && (
                         <div className="swarm-tool-agent-error">
                           <IconAlertTriangle size={13} /> {item.error}

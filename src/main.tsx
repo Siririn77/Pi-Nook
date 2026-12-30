@@ -30,7 +30,10 @@ window.piDesktop.sessions.onBusyChanged((paths) => {
   useApp.setState({ workingSessions: Array.isArray(paths) ? paths : [] });
 });
 window.piDesktop.swarm.onState((groups) => {
-  useApp.getState().applySwarmState(groups);
+  useApp.getState().applySwarmState(groups, true);
+});
+window.piDesktop.swarm.onRecord((record) => {
+  useApp.getState().handleSwarmRecord(record);
 });
 window.piDesktop.lsp?.onChanged?.(() => {
   void useApp.getState().refreshLsp(false);

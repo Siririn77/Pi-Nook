@@ -204,12 +204,16 @@ const api = {
   },
   swarm: {
     list: () => ipcRenderer.invoke("swarm:list"),
+    getGroup: (payload: { groupId: string }) => ipcRenderer.invoke("swarm:get-group", payload),
+    events: (payload: { groupId: string; limit?: number }) => ipcRenderer.invoke("swarm:events", payload),
+    agentTranscript: (payload: { groupId: string; agentId: string }) => ipcRenderer.invoke("swarm:agent-transcript", payload),
     cancel: (payload: { groupId?: string; agentId?: string }) => ipcRenderer.invoke("swarm:cancel", payload),
     steer: (payload: { agentId: string; message: string; extensionMs?: number }) => ipcRenderer.invoke("swarm:steer", payload),
     extend: (payload: { groupId: string; agentId?: string; extensionMs?: number }) => ipcRenderer.invoke("swarm:extend", payload),
     recall: (payload: { groupId: string; agentId?: string }) => ipcRenderer.invoke("swarm:recall", payload),
     agentDiff: (payload: { groupId: string; agentId: string }) => ipcRenderer.invoke("swarm:agent-diff", payload),
     apply: (payload: { groupId: string; agentId: string; files?: string[] }) => ipcRenderer.invoke("swarm:apply", payload),
+    applyGroup: (payload: { groupId: string; agentIds?: string[] }) => ipcRenderer.invoke("swarm:apply-group", payload),
     discard: (payload: { groupId: string; agentId: string }) => ipcRenderer.invoke("swarm:discard", payload),
     onState: (callback: (groups: any[]) => void) => {
       ipcRenderer.on("swarm:state", (_event, groups) => callback(Array.isArray(groups) ? groups : []));

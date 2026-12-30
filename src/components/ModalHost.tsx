@@ -736,6 +736,8 @@ function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) 
 
 function SwarmModal() {
   const setModal = useApp((s) => s.setModal);
+  const modal = useApp((s) => s.modal);
+  const payload = modal?.kind === "swarm" ? modal.payload || {} : {};
   const groups = useApp((s) => s.swarmGroups);
   const runningGroups = groups.filter((group) => group.status === "running");
   const activeAgents = runningGroups.reduce(
@@ -751,7 +753,11 @@ function SwarmModal() {
   return (
     <ModalShell title="Swarm" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
       <div className="swarm-modal-body">
-        <SwarmPanel />
+        <SwarmPanel
+          initialView={payload.view === "board" || payload.view === "office" || payload.view === "list" ? payload.view : undefined}
+          initialGroupId={typeof payload.groupId === "string" ? payload.groupId : undefined}
+          initialAgentId={typeof payload.agentId === "string" ? payload.agentId : undefined}
+        />
       </div>
     </ModalShell>
   );

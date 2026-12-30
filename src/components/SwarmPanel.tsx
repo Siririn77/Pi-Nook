@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconActivity,
   IconAlertTriangle,
   IconArrowBackUp,
   IconArrowForwardUp,
+  IconArrowsExchange,
   IconClockPlus,
   IconBan,
   IconCheck,
@@ -30,6 +31,9 @@ import { basenameOf, formatCost, formatDuration, formatNumber, formatTime } from
 import type { SwarmAgentState, SwarmGroupState, WorktreeDiffResult } from "../types";
 import { Spinner } from "./Spinner";
 import { DiffViewer } from "./GitPanel";
+import { NookOffice } from "./NookOffice";
+import { SwarmBoard } from "./SwarmBoard";
+import { parseFileDiffs } from "../lib/swarm-review";
 
 type SwarmFilter = "all" | "running" | "done";
 
@@ -113,10 +117,14 @@ function SwarmAgentRow({
   agent,
   group,
   workspaceShort,
+  initiallyOpen = false,
+  focused = false,
 }: {
   agent: SwarmAgentState;
   group: SwarmGroupState;
   workspaceShort: string;
+  initiallyOpen?: boolean;
+  focused?: boolean;
 }) {
   const cancelSwarmAgent = useApp((s) => s.cancelSwarmAgent);
   const steerSwarmAgent = useApp((s) => s.steerSwarmAgent);
@@ -127,7 +135,16 @@ function SwarmAgentRow({
   const discardSwarmAgent = useApp((s) => s.discardSwarmAgent);
   const openSession = useApp((s) => s.openSession);
   const setModal = useApp((s) => s.setModal);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (initiallyOpen) setOpen(true);
+  }, [initiallyOpen]);
+  useEffect(() => {
+    if (focused && rowRef.current) {
+      rowRef.current.scrollIntoView({ block: "nearest", behavior: "instant" as ScrollBehavior });
+    }
+  }, [focused]);
   const [steerOpen, setSteerOpen] = useState(false);
   const [steerText, setSteerText] = useState("");
   const [sending, setSending] = useState(false);
@@ -273,7 +290,7 @@ function SwarmAgentRow({
         : "Shared isolation — changes apply directly to the workspace.";
 
   return (
-    <div className={`swarm-agent status-${agent.status} ${agent.awaitingDecision ? "is-awaiting-decision" : ""} ${open ? "is-open" : ""}`}>
+    <div ref={rowRef} className={`swarm-agent status-${agent.status} ${agent.awaitingDecision ? "is-awaiting-decision" : ""} ${open ? "is-open" : ""} ${focused ? "is-focused" : ""}`}>
       <div className="swarm-agent-head">
         <button
           type="button"
@@ -655,15 +672,43 @@ function SwarmAgentRow({
                   </div>
                   <div className="swarm-review-diff">
                     {reviewDiff.diff.trim() ? (
-                      <DiffViewer
-                        diff={reviewDiff.diff}
-                        binary={reviewDiff.binary && !reviewDiff.diff.includes("@@")}
-                        truncated={reviewDiff.truncated}
-                      />
+                      (() => {
+                        const parsedFiles = parseFileDiffs(reviewDiff.diff);
+                        if (parsedFiles.length === 0) {
+                          return (
+                            <DiffViewer
+                              diff={reviewDiff.diff}
+                              binary={reviewDiff.binary && !reviewDiff.diff.includes("@@")}
+                              truncated={reviewDiff.truncated}
+                            />
+                          );
+                        }
+                        return (
+                          <div className="swarm-review-file-diffs">
+                            {parsedFiles.map((fileDiff) => (
+                              <div key={fileDiff.file} className="swarm-review-file-block">
+                                <div className="swarm-review-file-head">
+                                  <code className="swarm-review-file-path">{fileDiff.file}</code>
+                                  <span className="swarm-review-file-stat">
+                                    {fileDiff.isNew ? "new · " : fileDiff.isDeleted ? "deleted · " : ""}
+                                    {fileDiff.binary ? "binary" : `+${fileDiff.additions} −${fileDiff.deletions}`}
+                                  </span>
+                                </div>
+                                <DiffViewer
+                                  diff={fileDiff.diff}
+                                  binary={fileDiff.binary && !fileDiff.diff.includes("@@")}
+                                  truncated={reviewDiff.truncated}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()
                     ) : (
                       <div className="swarm-review-empty">No textual changes in this worktree.</div>
                     )}
                   </div>
+                  <div className="swarm-review-footer">Review only — changes are not applied to the workspace</div>
                   <div className="swarm-review-actions">
                     <span className="swarm-review-hint">
                       A safety checkpoint is created before files are copied into the workspace.
@@ -779,11 +824,27 @@ function SwarmAgentRow({
 function SwarmGroupCard({
   group,
   isCurrentChat,
+  focusAgentId,
 }: {
   group: SwarmGroupState;
   isCurrentChat: boolean;
+  focusAgentId?: string | null;
 }) {
   const cancelSwarmGroup = useApp((s) => s.cancelSwarmGroup);
+  const applySwarmGroup = useApp((s) => s.applySwarmGroup);
+  const diffSwarmAgent = useApp((s) => s.diffSwarmAgent);
+  const [groupApplying, setGroupApplying] = useState(false);
+  const [groupApplyError, setGroupApplyError] = useState<string | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareA, setCompareA] = useState("");
+  const [compareB, setCompareB] = useState("");
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareDiffs, setCompareDiffs] = useState<Record<string, WorktreeDiffResult>>({});
+  const worktreeAgents = group.agents.filter(
+    (agent) => Boolean(agent.worktreeAvailable) && !agent.discarded && agent.status !== "running" && agent.status !== "queued",
+  );
+  const applyCandidates = worktreeAgents.filter((agent) => agent.changedFiles.length > 0 && !agent.applied);
+  const canCompare = worktreeAgents.length >= 2;
   const total = group.agents.length;
   const done = group.agents.filter((agent) => agent.status === "completed").length;
   const recalled = group.agents.filter((agent) => agent.status === "recalled").length;
@@ -792,6 +853,57 @@ function SwarmGroupCard({
   const failed = group.agents.filter((agent) => ["failed", "aborted", "skipped"].includes(agent.status)).length;
   const workspaceShort = basenameOf(group.cwd);
   const progressPct = total > 0 ? Math.round(((done + recalled + failed + group.agents.filter((a) => ["cancelled"].includes(a.status)).length) / total) * 100) : 0;
+
+  const handleGroupApply = async () => {
+    if (groupApplying || applyCandidates.length === 0) return;
+    setGroupApplying(true);
+    setGroupApplyError(null);
+    try {
+      const result = await applySwarmGroup(group.id, applyCandidates.map((agent) => agent.id));
+      if (!result.ok) setGroupApplyError(result.error || "Group apply failed");
+    } finally {
+      setGroupApplying(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!compareOpen) return;
+    if (worktreeAgents.length >= 2) {
+      setCompareA((prev) => (prev && worktreeAgents.some((agent) => agent.id === prev) ? prev : worktreeAgents[0].id));
+      setCompareB((prev) => (prev && worktreeAgents.some((agent) => agent.id === prev) ? prev : worktreeAgents[1].id));
+    }
+  }, [compareOpen, worktreeAgents.map((agent) => agent.id).join(",")]);
+
+  useEffect(() => {
+    if (!compareOpen || !compareA || !compareB || compareA === compareB) return;
+    let cancelled = false;
+    setCompareLoading(true);
+    void (async () => {
+      try {
+        const [a, b] = await Promise.all([diffSwarmAgent(group.id, compareA), diffSwarmAgent(group.id, compareB)]);
+        if (!cancelled) setCompareDiffs({ [compareA]: a, [compareB]: b });
+      } finally {
+        if (!cancelled) setCompareLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [compareOpen, compareA, compareB, group.id]);
+
+  const compareFiles = (() => {
+    const a = compareDiffs[compareA];
+    const b = compareDiffs[compareB];
+    if (!a && !b) return [];
+    const fileMap = new Map<string, { a?: string; b?: string }>();
+    for (const file of parseFileDiffs(a?.diff || "")) {
+      fileMap.set(file.file, { ...(fileMap.get(file.file) || {}), a: file.diff });
+    }
+    for (const file of parseFileDiffs(b?.diff || "")) {
+      fileMap.set(file.file, { ...(fileMap.get(file.file) || {}), b: file.diff });
+    }
+    return [...fileMap.entries()].map(([file, docs]) => ({ file, ...docs }));
+  })();
 
   return (
     <section className={`swarm-group status-${group.status}`}>
@@ -837,6 +949,28 @@ function SwarmGroupCard({
             {group.partial && !group.awaitingDecision && <span className="swarm-partial-chip">Partial</span>}
             <span className={`swarm-status-text status-${group.status}`}>{STATUS_LABEL[group.status] || group.status}</span>
           </div>
+          {applyCandidates.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary btn-small swarm-group-apply"
+              onClick={() => void handleGroupApply()}
+              disabled={groupApplying}
+              title={`Apply worktree changes from ${applyCandidates.length} subagent${applyCandidates.length === 1 ? "" : "s"} (conflict pre-check + safety snapshot)`}
+            >
+              {groupApplying ? <Spinner size={13} /> : <IconCheck size={13} />} Apply all ({applyCandidates.length})
+            </button>
+          )}
+          {canCompare && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-small swarm-group-compare-btn"
+              onClick={() => setCompareOpen((value) => !value)}
+              aria-expanded={compareOpen}
+              title="Compare two subagents side by side"
+            >
+              <IconArrowsExchange size={13} /> Compare
+            </button>
+          )}
           {group.status === "running" && (
             <button
               type="button"
@@ -860,17 +994,94 @@ function SwarmGroupCard({
           <span>{group.error}</span>
         </div>
       )}
+      {groupApplyError && (
+        <div className="swarm-group-error swarm-group-apply-error">
+          <IconAlertTriangle size={14} />
+          <span>{groupApplyError}</span>
+        </div>
+      )}
+      {compareOpen && canCompare && (
+        <div className="swarm-compare">
+          <div className="swarm-compare-head">
+            <div className="swarm-compare-title"><IconArrowsExchange size={14} /> Compare subagents</div>
+            <div className="swarm-compare-controls">
+              <label>
+                <span>A</span>
+                <select aria-label="Compare agent A" value={compareA} onChange={(event) => setCompareA(event.target.value)}>
+                  {worktreeAgents.map((agent) => (
+                    <option key={agent.id} value={agent.id}>{agent.displayName || agent.id} [{agent.id}]</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>B</span>
+                <select aria-label="Compare agent B" value={compareB} onChange={(event) => setCompareB(event.target.value)}>
+                  {worktreeAgents.map((agent) => (
+                    <option key={agent.id} value={agent.id}>{agent.displayName || agent.id} [{agent.id}]</option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => setCompareOpen(false)}>Close</button>
+            </div>
+          </div>
+          {compareA === compareB && <div className="swarm-compare-hint">Pick two different subagents to compare.</div>}
+          {compareA !== compareB && compareLoading && !compareDiffs[compareA] && !compareDiffs[compareB] && (
+            <div className="swarm-review-loading"><Spinner size={14} /> Loading worktree diffs…</div>
+          )}
+          {compareA !== compareB && compareFiles.length > 0 && (
+            <div className="swarm-compare-files">
+              {compareFiles.map((item) => (
+                <div key={item.file} className="swarm-compare-file">
+                  <div className="swarm-review-file-head">
+                    <code className="swarm-review-file-path">{item.file}</code>
+                    <span className="swarm-review-file-stat">
+                      {item.a ? "A changed · " : "A unchanged · "}
+                      {item.b ? "B changed" : "B unchanged"}
+                    </span>
+                  </div>
+                  <div className="swarm-compare-grid">
+                    <div className="swarm-compare-side side-a">
+                      <div className="swarm-compare-side-label">A · {worktreeAgents.find((agent) => agent.id === compareA)?.displayName || compareA}</div>
+                      {item.a ? <DiffViewer diff={item.a} binary={false} truncated={false} /> : <div className="swarm-compare-empty">No changes in file</div>}
+                    </div>
+                    <div className="swarm-compare-side side-b">
+                      <div className="swarm-compare-side-label">B · {worktreeAgents.find((agent) => agent.id === compareB)?.displayName || compareB}</div>
+                      {item.b ? <DiffViewer diff={item.b} binary={false} truncated={false} /> : <div className="swarm-compare-empty">No changes in file</div>}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="swarm-review-footer">Review only — changes are not applied to the workspace</div>
+        </div>
+      )}
 
       <div className="swarm-agents">
         {group.agents.map((agent) => (
-          <SwarmAgentRow key={agent.id} agent={agent} group={group} workspaceShort={workspaceShort} />
+          <SwarmAgentRow
+            key={agent.id}
+            agent={agent}
+            group={group}
+            workspaceShort={workspaceShort}
+            initiallyOpen={focusAgentId === agent.id}
+            focused={focusAgentId === agent.id}
+          />
         ))}
       </div>
     </section>
   );
 }
 
-export function SwarmPanel() {
+type SwarmView = "list" | "board" | "office";
+
+export interface SwarmPanelProps {
+  initialView?: SwarmView;
+  initialGroupId?: string;
+  initialAgentId?: string;
+}
+
+export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: SwarmPanelProps = {}) {
   const groups = useApp((s) => s.swarmGroups);
   const swarmModeActive = useApp((s) => s.swarmModeActive);
   const activeSessionId = useApp((s) => s.activeSessionId);
@@ -878,12 +1089,24 @@ export function SwarmPanel() {
   const refreshSwarm = useApp((s) => s.refreshSwarm);
   const setSwarmMode = useApp((s) => s.setSwarmMode);
   const cancelAllSwarms = useApp((s) => s.cancelAllSwarms);
+  const extendSwarmAgent = useApp((s) => s.extendSwarmAgent);
+  const recallSwarmAgent = useApp((s) => s.recallSwarmAgent);
+  const setModal = useApp((s) => s.setModal);
   const [filter, setFilter] = useState<SwarmFilter>("all");
+  const [view, setView] = useState<SwarmView>(initialView || "list");
+  const [focusedAgentId, setFocusedAgentId] = useState<string | null>(initialAgentId || null);
+  const [selectedBoardGroup, setSelectedBoardGroup] = useState<string | null>(initialGroupId || null);
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     void refreshSwarm();
   }, [refreshSwarm]);
+
+  useEffect(() => {
+    if (initialView) setView(initialView);
+    if (initialGroupId) setSelectedBoardGroup(initialGroupId);
+    if (initialAgentId) setFocusedAgentId(initialAgentId);
+  }, [initialView, initialGroupId, initialAgentId]);
 
   const stats = useMemo(() => {
     let runningGroups = 0;
@@ -911,6 +1134,26 @@ export function SwarmPanel() {
     if (filter === "done") return groups.filter((group) => group.status !== "running");
     return groups;
   }, [groups, filter]);
+
+  const awaitingAgents = useMemo(() => {
+    const out: Array<{ group: SwarmGroupState; agent: SwarmAgentState }> = [];
+    for (const group of groups) {
+      for (const agent of group.agents) {
+        if (agent.awaitingDecision) out.push({ group, agent });
+      }
+    }
+    return out;
+  }, [groups]);
+
+  const focusAgentInList = (groupId: string, agentId: string) => {
+    setSelectedBoardGroup(groupId);
+    setFocusedAgentId(agentId);
+    setView("list");
+  };
+
+  const openOfficeAgent = (groupId: string, agentId: string) => {
+    setModal({ kind: "swarm", payload: { view: "office", groupId, agentId } });
+  };
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -1024,8 +1267,91 @@ export function SwarmPanel() {
         </div>
       </div>
 
-      <div className="swarm-scroll">
-        {filtered.length === 0 ? (
+      <div className="swarm-toolbar swarm-view-toolbar">
+        <div className="segmented swarm-view-switch" role="tablist" aria-label="Swarm view">
+          {(
+            [
+              ["list", "List"],
+              ["board", "Board"],
+              ["office", "Office"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={view === value}
+              className={view === value ? "is-active" : ""}
+              onClick={() => setView(value)}
+            >
+              {value === "board" ? <IconSitemap size={13} /> : value === "office" ? <IconActivity size={13} /> : null}
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="swarm-toolbar-note">
+          Board shows the dependency graph · Office hosts every subagent as a Nook.
+        </div>
+      </div>
+
+      {awaitingAgents.length > 0 && (
+        <div className="swarm-attention-bar" role="status" aria-label="Subagents needing a decision">
+          <div className="swarm-attention-head">
+            <IconAlertTriangle size={15} />
+            <span>Needs decision</span>
+            <span className="swarm-attention-count">{awaitingAgents.length}</span>
+          </div>
+          <div className="swarm-attention-items">
+            {awaitingAgents.map(({ group, agent }) => (
+              <div key={`${group.id}:${agent.id}`} className="swarm-attention-item">
+                <button
+                  type="button"
+                  className="swarm-attention-who"
+                  onClick={() => openOfficeAgent(group.id, agent.id)}
+                  title="Open this subagent in Nook Office"
+                >
+                  {agent.displayName || agent.id}
+                  <span className="swarm-agent-id">{agent.id}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small swarm-attention-extend"
+                  onClick={() => void extendSwarmAgent(group.id, agent.id)}
+                  title="Extend soft deadline by 5 minutes"
+                >
+                  <IconClockPlus size={12} /> Extend
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-small swarm-attention-recall"
+                  onClick={() => void recallSwarmAgent(group.id, agent.id)}
+                  title="Recall partial result"
+                >
+                  <IconArrowBackUp size={12} /> Recall
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className={`swarm-scroll view-${view}`}>
+        {view === "office" ? (
+          <NookOffice
+            groups={groups}
+            initialGroupId={initialGroupId}
+            initialAgentId={initialAgentId}
+            onOpenList={focusAgentInList}
+          />
+        ) : view === "board" ? (
+          <SwarmBoard
+            groups={filtered}
+            initialGroupId={initialGroupId}
+            selectedGroupId={selectedBoardGroup}
+            onSelectGroup={(groupId) => setSelectedBoardGroup(groupId || null)}
+            onFocusAgent={focusAgentInList}
+          />
+        ) : filtered.length === 0 ? (
           <div className="swarm-empty">
             <div className="swarm-empty-icon">
               <IconSitemap size={26} />
@@ -1056,7 +1382,7 @@ export function SwarmPanel() {
         ) : (
           <div className="swarm-groups">
             {filtered.map((group) => (
-              <SwarmGroupCard key={group.id} group={group} isCurrentChat={isCurrentChat(group)} />
+              <SwarmGroupCard key={group.id} group={group} isCurrentChat={isCurrentChat(group)} focusAgentId={focusedAgentId} />
             ))}
           </div>
         )}

@@ -22,8 +22,9 @@ import path from "node:path";
 import { PiRpc } from "./pi-rpc.ts";
 import type { ResolvedPiRuntime } from "./pi-runtime.ts";
 import { CheckpointService } from "./checkpoints.ts";
-import { applyWorktreeChanges, getWorktreeDiff, type ApplyWorktreeResult, type WorktreeDiffResult } from "./swarm-apply.ts";
+import { applyWorktreeChanges, findWorktreeConflicts, getWorktreeDiff, type ApplyWorktreeResult, type WorktreeDiffResult } from "./swarm-apply.ts";
 import { generateSwarmNames, stableSwarmName } from "./swarm-names.ts";
+import { readSwarmTranscript, type SwarmTranscriptResult } from "./swarm-transcript.ts";
 
 export type SwarmIsolation = "shared" | "readonly" | "worktree";
 export type SwarmAgentStatus =
@@ -92,6 +93,35 @@ export interface SwarmFinalReport {
   structured: boolean;
 }
 
+export interface SwarmTimelineEvent {
+  seq: number;
+  groupId: string;
+  agentId?: string;
+  displayName?: string;
+  recordType: string;
+  timestamp: number;
+  role?: string;
+  toolName?: string;
+  toolCallId?: string;
+  argsPreview?: string;
+  argsTruncated?: boolean;
+  toolCalls?: number;
+  usage?: SwarmUsage;
+  cost?: number;
+  stopReason?: string;
+  errorMessage?: string;
+  isError?: boolean;
+  message?: string;
+  textPreview?: string;
+  extensionMs?: number;
+  extensionCount?: number;
+  timeoutMs?: number;
+  provisional?: string;
+  status?: string;
+  reason?: string;
+  partial?: boolean;
+}
+
 export interface SwarmAgentState {
   id: string;
   groupId: string;
@@ -144,6 +174,17 @@ export interface SwarmAgentState {
   briefWarnings?: string[];
   finalReport?: SwarmFinalReport;
   reportWarnings?: string[];
+  outputPreview?: string;
+}
+
+export interface SwarmApplyGroupResult {
+  ok: boolean;
+  appliedFiles: string[];
+  appliedAgents: string[];
+  safetyCheckpointId?: string;
+  conflicts?: string[];
+  error?: string;
+  group?: SwarmGroupState;
 }
 
 export interface SwarmGroupState {
@@ -191,6 +232,8 @@ interface InternalGroup extends SwarmGroupState {
   _resolveRun?: (group: SwarmGroupState) => void;
   _activeCount: number;
   _recalled?: boolean;
+  _events?: SwarmTimelineEvent[];
+  _seq?: number;
 }
 
 interface RunningHandle {
@@ -221,6 +264,10 @@ const DEFAULT_TASK_TIMEOUT_MS = 900_000;
 const MAX_TASK_TIMEOUT_MS = 3_600_000;
 const MAX_OUTPUT_CHARS = 50_000;
 const SNAPSHOT_OUTPUT_CHARS = 12_000;
+const STATE_OUTPUT_PREVIEW_CHARS = 2_000;
+const MAX_GROUP_EVENTS = 200;
+const MAX_EVENT_ARGS_CHARS = 2_048;
+const MAX_EVENT_TEXT_CHARS = 2_000;
 const MAX_GROUPS = 30;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -668,10 +715,13 @@ function cloneUsage(usage: SwarmUsage): SwarmUsage {
   };
 }
 
-function serializeAgent(agent: InternalAgent, includeOutput: boolean): SwarmAgentState {
-  const outputLimit = includeOutput ? MAX_OUTPUT_CHARS : SNAPSHOT_OUTPUT_CHARS;
+function serializeAgent(agent: InternalAgent, includeOutput: boolean, preview = false): SwarmAgentState {
+  const outputLimit = preview ? STATE_OUTPUT_PREVIEW_CHARS : includeOutput ? MAX_OUTPUT_CHARS : SNAPSHOT_OUTPUT_CHARS;
   const output = agent.output.length > outputLimit ? `${agent.output.slice(0, outputLimit)}\n...[truncated]` : agent.output;
   const lastText = agent.lastText.length > 2000 ? `${agent.lastText.slice(0, 2000)}…` : agent.lastText;
+  const provisionalText = preview && agent.provisionalText && agent.provisionalText.length > STATE_OUTPUT_PREVIEW_CHARS
+    ? `${agent.provisionalText.slice(0, STATE_OUTPUT_PREVIEW_CHARS)}…`
+    : agent.provisionalText;
   return {
     id: agent.id,
     groupId: agent.groupId,
@@ -719,15 +769,16 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean): SwarmAgen
     deadlineExceededAt: agent.deadlineExceededAt,
     awaitingDecision: Boolean(agent.awaitingDecision && !agent._finished),
     extensionCount: agent.extensionCount ?? 0,
-    provisionalText: agent.provisionalText,
+    provisionalText,
     interimSummaries: Array.isArray(agent.interimSummaries) ? agent.interimSummaries.slice(-8).map((item) => ({ ...item })) : undefined,
     briefWarnings: Array.isArray(agent.briefWarnings) && agent.briefWarnings.length > 0 ? [...agent.briefWarnings] : undefined,
     finalReport: agent.finalReport ? { ...agent.finalReport, changes: [...agent.finalReport.changes], verification: [...agent.finalReport.verification], evidence: [...agent.finalReport.evidence], risks: [...agent.finalReport.risks], nextSteps: [...agent.finalReport.nextSteps] } : undefined,
     reportWarnings: Array.isArray(agent.reportWarnings) && agent.reportWarnings.length > 0 ? [...agent.reportWarnings] : undefined,
+    outputPreview: agent.output.length > STATE_OUTPUT_PREVIEW_CHARS ? `${agent.output.slice(0, STATE_OUTPUT_PREVIEW_CHARS)}…` : agent.output,
   };
 }
 
-function serializeGroup(group: InternalGroup, includeOutput: boolean): SwarmGroupState {
+function serializeGroup(group: InternalGroup, includeOutput: boolean, preview = false): SwarmGroupState {
   return {
     id: group.id,
     title: group.title,
@@ -748,12 +799,32 @@ function serializeGroup(group: InternalGroup, includeOutput: boolean): SwarmGrou
     error: group.error,
     awaitingDecision: group.agents.some((agent) => Boolean(agent.awaitingDecision && !agent._finished)),
     partial: Boolean(group.partial || group.agents.some((agent) => agent.status === "recalled")),
-    agents: group.agents.map((agent) => serializeAgent(agent, includeOutput)),
+    agents: group.agents.map((agent) => serializeAgent(agent, includeOutput, preview)),
   };
 }
 
 function groupHasAwaitingDecision(group: InternalGroup): boolean {
   return group.agents.some((agent) => Boolean(agent.awaitingDecision && !agent._finished && !agent._finishing));
+}
+
+function previewEventArgs(args: unknown): { argsPreview?: string; argsTruncated?: boolean } {
+  if (args === undefined || args === null) return {};
+  let text: string;
+  try {
+    text = typeof args === "string" ? args : JSON.stringify(args);
+  } catch {
+    text = String(args);
+  }
+  if (!text) return {};
+  if (text.length <= MAX_EVENT_ARGS_CHARS) return { argsPreview: text, argsTruncated: false };
+  return { argsPreview: `${text.slice(0, MAX_EVENT_ARGS_CHARS)}…`, argsTruncated: true };
+}
+
+function capEventString(value: unknown, max = MAX_EVENT_TEXT_CHARS): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const text = typeof value === "string" ? value : String(value);
+  if (text.length <= max) return text;
+  return `${text.slice(0, max)}…`;
 }
 
 function ndjsonHeaders(res: ServerResponse): void {
@@ -930,12 +1001,46 @@ export class SwarmRuntime {
   listGroups(): SwarmGroupState[] {
     return [...this.groups.values()]
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map((group) => serializeGroup(group, false));
+      .map((group) => serializeGroup(group, true));
+  }
+
+  /** Slim state payload for IPC broadcasts and live streams (outputPreview ≤ 2KB). */
+  listGroupsPreview(): SwarmGroupState[] {
+    return [...this.groups.values()]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((group) => serializeGroup(group, false, true));
   }
 
   getGroup(groupId: string): SwarmGroupState | null {
+    this.loadHistory();
     const group = this.groups.get(groupId);
     return group ? serializeGroup(group, true) : null;
+  }
+
+  getGroupEvents(groupId: string, limit?: number): SwarmTimelineEvent[] {
+    this.loadHistory();
+    const group = this.groups.get(String(groupId || ""));
+    if (!group) return [];
+    const events = Array.isArray(group._events) ? group._events : [];
+    const cap = limit && Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : MAX_GROUP_EVENTS;
+    return events.slice(-Math.min(cap, MAX_GROUP_EVENTS)).map((event) => ({ ...event }));
+  }
+
+  getAgentTranscript(groupId: string, agentId: string): SwarmTranscriptResult & { groupId: string; agentId: string; displayName?: string; status?: string } {
+    this.loadHistory();
+    const group = this.groups.get(String(groupId || ""));
+    const agent = group?.agents.find((candidate) => candidate.id === agentId);
+    if (!group || !agent) {
+      return { groupId: String(groupId || ""), agentId: String(agentId || ""), sessionPath: "", events: [], error: "Subagent not found" };
+    }
+    const result = readSwarmTranscript(this.options.getAgentDir(), agent.sessionPath);
+    return {
+      ...result,
+      groupId: group.id,
+      agentId: agent.id,
+      displayName: agent.displayName || stableSwarmName(`${group.id}:${agent.id}`),
+      status: agent.status,
+    };
   }
 
   cancel(groupId: string, agentId?: string): boolean {
@@ -944,9 +1049,12 @@ export class SwarmRuntime {
     if (agentId) {
       const agent = group.agents.find((candidate) => candidate.id === agentId);
       if (!agent) return false;
-      return this.cancelAgentById(group, agent.id, "cancelled", "Cancelled by client");
+      const ok = this.cancelAgentById(group, agent.id, "cancelled", "Cancelled by client");
+      if (ok) this.recordEvent(group, { recordType: "cancel", agentId: agent.id, status: "cancelled", message: "Cancelled by client" });
+      return ok;
     }
     this.cancelGroupInternal(group, "Cancelled by client");
+    this.recordEvent(group, { recordType: "cancel", message: "Cancelled by client", status: "cancelled" });
     return true;
   }
 
@@ -955,6 +1063,7 @@ export class SwarmRuntime {
     for (const group of this.groups.values()) {
       if (!group._finished) {
         this.cancelGroupInternal(group, "Cancelled by client");
+        this.recordEvent(group, { recordType: "cancel", message: "Cancelled by client", status: "cancelled" });
         any = true;
       }
     }
@@ -1019,6 +1128,7 @@ export class SwarmRuntime {
       } else if (agent.status === "running") {
         if (this.cancelAgentById(group, agent.id, "recalled", reason, true)) recalled += 1;
       }
+      this.recordEvent(group, { recordType: "recall", agentId: agent.id, status: "recalled", partial: true, message: reason });
     }
     group.updatedAt = Date.now();
     this.emitState(group, true);
@@ -1082,6 +1192,131 @@ export class SwarmRuntime {
     return { ...result, agent: serializeAgent(agent, true) };
   }
 
+  async applyGroup(
+    groupId: string,
+    agentIds?: string[],
+  ): Promise<SwarmApplyGroupResult> {
+    this.loadHistory();
+    const group = this.groups.get(String(groupId || ""));
+    if (!group) return { ok: false, appliedFiles: [], appliedAgents: [], error: "Swarm group not found" };
+    const requested = Array.isArray(agentIds) && agentIds.length > 0 ? new Set(agentIds.map(String)) : null;
+    const candidates = group.agents.filter((agent) => {
+      if (requested && !requested.has(agent.id)) return false;
+      if (agent.status === "running" || agent.status === "queued") return false;
+      if (agent.discarded) return false;
+      if (!agent.worktreePath || !existsSync(agent.worktreePath)) return false;
+      return true;
+    });
+    if (candidates.length === 0) {
+      return { ok: false, appliedFiles: [], appliedAgents: [], error: "No retained worktree changes to apply in this group", group: serializeGroup(group, true) };
+    }
+    // Refresh changed files and resolve repository roots before touching anything.
+    const prep: Array<{ agent: InternalAgent; files: string[]; repoRoot: string }> = [];
+    for (const agent of candidates) {
+      if (!agent.changedFiles.length) {
+        agent.changedFiles = (await getWorktreeDiff(agent.worktreePath!)).files || [];
+      }
+      if (!agent.changedFiles.length) continue;
+      let repoRoot = agent.worktreeRepoRoot || "";
+      if (!repoRoot) {
+        const top = await executeGit(agent.cwd || group.cwd, ["rev-parse", "--show-toplevel"], 5000);
+        repoRoot = top.ok ? top.stdout.trim() : "";
+      }
+      if (!repoRoot) {
+        return { ok: false, appliedFiles: [], appliedAgents: [], error: "Cannot resolve git repository root", group: serializeGroup(group, true) };
+      }
+      prep.push({ agent, files: [...agent.changedFiles], repoRoot });
+    }
+    if (prep.length === 0) {
+      return { ok: false, appliedFiles: [], appliedAgents: [], error: "Subagents did not change any files", group: serializeGroup(group, true) };
+    }
+    // Pre-check overlaps between subagents (would cause silent last-writer-wins).
+    const owners = new Map<string, string>();
+    const overlaps: string[] = [];
+    for (const item of prep) {
+      for (const file of item.files) {
+        const owner = owners.get(file);
+        if (owner && owner !== item.agent.id) {
+          if (!overlaps.includes(file)) overlaps.push(file);
+        } else {
+          owners.set(file, item.agent.id);
+        }
+      }
+    }
+    if (overlaps.length > 0) {
+      return {
+        ok: false,
+        appliedFiles: [],
+        appliedAgents: [],
+        conflicts: overlaps,
+        error: `Multiple subagents changed the same file: ${overlaps.join(", ")}. Apply them one by one after choosing which version to keep.`,
+        group: serializeGroup(group, true),
+      };
+    }
+    // Pre-check conflicts against the main workspace for every agent before writing.
+    const conflicts: string[] = [];
+    for (const item of prep) {
+      const found = await findWorktreeConflicts(item.repoRoot, item.agent.worktreePath!, item.files);
+      for (const file of found) {
+        if (!conflicts.includes(file)) conflicts.push(file);
+      }
+    }
+    if (conflicts.length > 0) {
+      return {
+        ok: false,
+        appliedFiles: [],
+        appliedAgents: [],
+        conflicts,
+        error: `Main workspace has uncommitted changes in: ${conflicts.join(", ")}. Resolve or revert them before applying.`,
+        group: serializeGroup(group, true),
+      };
+    }
+    const appliedFiles: string[] = [];
+    const appliedAgents: string[] = [];
+    let safetyCheckpointId: string | undefined;
+    let failed: { error?: string; conflicts?: string[] } | null = null;
+    for (const item of prep) {
+      const result = await applyWorktreeChanges({
+        repoRoot: item.repoRoot,
+        worktreePath: item.agent.worktreePath!,
+        files: item.files,
+        selectedFiles: item.files,
+        checkpoints: this.checkpoints,
+        sessionId: group.sessionId || "swarm",
+        agentId: item.agent.id,
+      });
+      if (result.safetyCheckpointId && !safetyCheckpointId) safetyCheckpointId = result.safetyCheckpointId;
+      if (!result.ok) {
+        failed = { error: result.error, conflicts: result.conflicts };
+        break;
+      }
+      const appliedSet = new Set(item.agent.appliedFiles || []);
+      for (const file of result.appliedFiles) appliedSet.add(file);
+      item.agent.appliedFiles = [...appliedSet];
+      item.agent.applied = item.agent.changedFiles.length > 0 && item.agent.changedFiles.every((file) => appliedSet.has(file));
+      item.agent.worktreeAvailable = existsSync(item.agent.worktreePath!);
+      for (const file of result.appliedFiles) {
+        if (!appliedFiles.includes(file)) appliedFiles.push(file);
+      }
+      appliedAgents.push(item.agent.id);
+    }
+    group.updatedAt = Date.now();
+    this.persistHistory();
+    this.emitState(group, true);
+    if (failed) {
+      return {
+        ok: false,
+        appliedFiles,
+        appliedAgents,
+        safetyCheckpointId,
+        conflicts: failed.conflicts,
+        error: failed.error || "Group apply failed",
+        group: serializeGroup(group, true),
+      };
+    }
+    return { ok: true, appliedFiles, appliedAgents, safetyCheckpointId, group: serializeGroup(group, true) };
+  }
+
   async discardAgent(groupId: string, agentId: string): Promise<{ ok: boolean; error?: string }> {
     this.loadHistory();
     const group = this.groups.get(String(groupId || ""));
@@ -1130,6 +1365,13 @@ export class SwarmRuntime {
         handle.agent.timeoutMs = timeout;
         this.armTimeoutTimer(handle, timeout);
       }
+      this.recordEvent(handle.group, {
+        recordType: "steer",
+        agentId: handle.agent.id,
+        message: text,
+        extensionMs: options?.extensionMs,
+        extensionCount: handle.agent.extensionCount ?? 0,
+      });
       this.scheduleEmit(handle.group);
       return true;
     } catch {
@@ -1384,7 +1626,9 @@ export class SwarmRuntime {
     const runPromise = new Promise<SwarmGroupState>((resolve) => {
       group._resolveRun = resolve;
     });
-    this.writeStream(group, { type: "state", group: serializeGroup(group, false) });
+    this.writeStream(group, { type: "state", group: serializeGroup(group, false, true) });
+    this.options.onState?.(this.listGroupsPreview());
+    this.recordEvent(group, { recordType: "group_start", status: group.status, message: group.title });
     this.emitState();
     this.log(`group ${group.id}: ${group.title} (${group.agents.length} tasks, concurrency ${group.concurrency})`);
     this.pump(group);
@@ -1444,6 +1688,7 @@ export class SwarmRuntime {
       agent.activity = "starting";
       group._activeCount += 1;
       group.updatedAt = Date.now();
+      this.recordEvent(group, { recordType: "agent_start", agentId: agent.id, message: agent.role });
       this.emitState(group, true);
       void this.startAgent(group, agent);
     }
@@ -1708,18 +1953,16 @@ export class SwarmRuntime {
           agent.activity = agent.awaitingDecision ? "awaiting decision" : "thinking";
           this.recomputeTotals(group);
           this.scheduleEmit(group);
-          this.options.onRecord?.({
-            type: "swarm:record",
-            groupId: group.id,
-            agentId: agent.id,
+          this.recordEvent(group, {
             recordType: "message_end",
+            agentId: agent.id,
             role: message.role,
             stopReason: message.stopReason,
             errorMessage: message.errorMessage,
             toolCalls: agent.toolCalls,
             usage: cloneUsage(agent.tokens),
             cost: agent.cost,
-            timestamp: Date.now(),
+            textPreview: capEventString(text || agent.lastText || agent.provisionalText || ""),
           });
           if (this.checkBudget(group)) return;
         }
@@ -1728,29 +1971,23 @@ export class SwarmRuntime {
       case "tool_execution_start":
         agent.activity = `tool ${String(record.toolName || "tool")}`;
         this.scheduleEmit(group);
-        this.options.onRecord?.({
-          type: "swarm:record",
-          groupId: group.id,
-          agentId: agent.id,
+        this.recordEvent(group, {
           recordType: "tool_start",
+          agentId: agent.id,
           toolName: record.toolName,
           toolCallId: record.toolCallId,
-          args: record.args,
-          timestamp: Date.now(),
+          ...previewEventArgs(record.args),
         });
         break;
       case "tool_execution_end":
         agent.activity = "thinking";
         this.scheduleEmit(group);
-        this.options.onRecord?.({
-          type: "swarm:record",
-          groupId: group.id,
-          agentId: agent.id,
+        this.recordEvent(group, {
           recordType: "tool_end",
+          agentId: agent.id,
           toolName: record.toolName,
           toolCallId: record.toolCallId,
           isError: Boolean(record.isError),
-          timestamp: Date.now(),
         });
         break;
       case "agent_end":
@@ -1808,6 +2045,7 @@ export class SwarmRuntime {
     group._budgetError = over;
     group.error = over;
     group.updatedAt = Date.now();
+    this.recordEvent(group, { recordType: "budget_error", errorMessage: over, status: "failed" });
     this.emitState(group, true);
     for (const agent of group.agents) {
       if (agent.status === "queued") {
@@ -1858,6 +2096,13 @@ export class SwarmRuntime {
     const handle = this.running.get(agent.id) || agent._handle;
     if (handle) this.armTimeoutTimer(handle, timeout);
     group.updatedAt = Date.now();
+    this.recordEvent(group, {
+      recordType: "extend",
+      agentId: agent.id,
+      extensionMs: timeout,
+      extensionCount: agent.extensionCount ?? 0,
+      timeoutMs: timeout,
+    });
     return true;
   }
 
@@ -1880,13 +2125,12 @@ export class SwarmRuntime {
       deadlineExceededAt: agent.deadlineExceededAt,
       provisional: agent.provisionalText || "",
     });
-    this.options.onRecord?.({
-      type: "swarm:record",
-      groupId: group.id,
-      agentId: agent.id,
+    this.recordEvent(group, {
       recordType: "timeout",
+      agentId: agent.id,
       timeoutMs: agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS,
-      timestamp: Date.now(),
+      extensionCount: agent.extensionCount ?? 0,
+      provisional: agent.provisionalText || "",
     });
     this.log(`group ${group.id}: subagent ${agent.id} reached soft deadline; awaiting orchestrator decision`);
   }
@@ -1910,7 +2154,7 @@ export class SwarmRuntime {
         group._streamOwner = false;
       }
     });
-    this.writeStream(group, { type: "state", group: serializeGroup(group, false) });
+    this.writeStream(group, { type: "state", group: serializeGroup(group, false, true) });
   }
 
   private cancelRunningHandle(handle: RunningHandle, reason: string): void {
@@ -2011,6 +2255,14 @@ export class SwarmRuntime {
         group._activeCount = Math.max(0, group._activeCount - 1);
         group.updatedAt = Date.now();
         this.recomputeTotals(group);
+        this.recordEvent(group, {
+          recordType: "agent_end",
+          agentId: agent.id,
+          status,
+          stopReason: agent.stopReason,
+          errorMessage: agent.error,
+          message: agent.error ? undefined : agent.finalReport?.outcome || agent.stopReason,
+        });
         this.emitState(group, true);
         if (this.checkBudget(group)) {
           if (group._activeCount === 0) this.finalizeGroup(group);
@@ -2134,6 +2386,7 @@ export class SwarmRuntime {
     group._finished = true;
     group._finishing = false;
     this.recomputeTotals(group);
+    this.recordEvent(group, { recordType: "group_end", status: group.status, errorMessage: group.error, partial: Boolean(group.partial) });
     this.persistHistory();
     const snapshot = serializeGroup(group, true);
     const text = buildSummaryText(snapshot);
@@ -2191,9 +2444,23 @@ export class SwarmRuntime {
           _finished: true,
           _finishing: false,
         }));
+        const rawEvents = Array.isArray(raw.events) ? raw.events : [];
+        const events = rawEvents
+          .filter((event: any) => event && typeof event === "object" && typeof event.recordType === "string")
+          .slice(-MAX_GROUP_EVENTS)
+          .map((event: any, index: number) => ({
+            ...event,
+            seq: Number.isFinite(Number(event.seq)) ? Number(event.seq) : index + 1,
+            groupId: raw.id,
+            timestamp: Number.isFinite(Number(event.timestamp)) ? Number(event.timestamp) : Date.now(),
+            recordType: String(event.recordType),
+          })) as SwarmTimelineEvent[];
         const group: InternalGroup = {
           ...raw,
+          events: undefined,
           agents,
+          _events: events,
+          _seq: Math.max(events.length ? Number(events[events.length - 1]?.seq) || 0 : 0, Number(raw._seq) || 0),
           tokens: {
             input: Number(raw.tokens?.input) || 0,
             output: Number(raw.tokens?.output) || 0,
@@ -2223,7 +2490,11 @@ export class SwarmRuntime {
           if (agent.worktreePath) void removeWorktree(agent.worktreeRepoRoot, agent.worktreePath);
         }
       }
-      const groups = finished.filter((group) => keep.has(group.id)).map((group) => serializeGroup(group, false));
+      const groups = finished.filter((group) => keep.has(group.id)).map((group) => ({
+        ...serializeGroup(group, false),
+        events: Array.isArray(group._events) ? group._events.slice(-MAX_GROUP_EVENTS) : [],
+        _seq: group._seq || 0,
+      }));
       const file = this.historyPath();
       mkdirSync(path.dirname(file), { recursive: true });
       const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -2247,6 +2518,36 @@ export class SwarmRuntime {
     }, 150);
   }
 
+  private recordEvent(
+    group: InternalGroup,
+    input: Partial<SwarmTimelineEvent> & { recordType: string; agentId?: string },
+  ): SwarmTimelineEvent {
+    group._seq = (group._seq || 0) + 1;
+    const event: SwarmTimelineEvent = {
+      ...input,
+      seq: group._seq,
+      groupId: group.id,
+      timestamp: typeof input.timestamp === "number" ? input.timestamp : Date.now(),
+      recordType: String(input.recordType),
+      message: capEventString(input.message),
+      errorMessage: capEventString(input.errorMessage),
+      provisional: capEventString(input.provisional),
+      textPreview: capEventString(input.textPreview),
+    };
+    if (event.agentId) {
+      const agent = group.agents.find((candidate) => candidate.id === event.agentId);
+      if (agent?.displayName && !event.displayName) event.displayName = agent.displayName;
+    }
+    const events = Array.isArray(group._events) ? group._events : [];
+    events.push(event);
+    if (events.length > MAX_GROUP_EVENTS) events.splice(0, events.length - MAX_GROUP_EVENTS);
+    group._events = events;
+    try {
+      this.options.onRecord?.({ type: "swarm:record", ...event });
+    } catch {}
+    return event;
+  }
+
   private emitState(group?: InternalGroup, immediate = false): void {
     if (group && !immediate) {
       this.scheduleEmit(group);
@@ -2257,10 +2558,10 @@ export class SwarmRuntime {
         clearTimeout(group._stateTimer);
         group._stateTimer = undefined;
       }
-      this.writeStream(group, { type: "state", group: serializeGroup(group, false) });
+      this.writeStream(group, { type: "state", group: serializeGroup(group, false, true) });
     }
     try {
-      this.options.onState?.(this.listGroups());
+      this.options.onState?.(this.listGroupsPreview());
     } catch {}
   }
 
@@ -2291,14 +2592,30 @@ export class SwarmRuntime {
       }
       if (req.method === "GET" && url.pathname === "/state") {
         const sessionId = url.searchParams.get("sessionId") || undefined;
-        const groups = this.listGroups().filter((group) => !sessionId || group.sessionId === sessionId);
+        const groups = this.listGroupsPreview().filter((group) => !sessionId || group.sessionId === sessionId);
         sendJson(res, 200, { ok: true, groups, active: this.running.size });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/events") {
+        const groupId = url.searchParams.get("groupId") || "";
+        if (!groupId) {
+          sendJson(res, 400, { ok: false, error: "groupId is required" });
+          return;
+        }
+        const limitParam = url.searchParams.get("limit");
+        const limit = limitParam ? Number(limitParam) : undefined;
+        const events = this.getGroupEvents(groupId, limit);
+        if (!this.groups.has(groupId)) {
+          sendJson(res, 404, { ok: false, error: "Swarm group not found", events: [] });
+          return;
+        }
+        sendJson(res, 200, { ok: true, groupId, events });
         return;
       }
       if (req.method === "GET" && url.pathname === "/group") {
         const groupId = url.searchParams.get("groupId") || "";
         if (!groupId) {
-          sendJson(res, 200, { ok: true, groups: this.listGroups() });
+          sendJson(res, 200, { ok: true, groups: this.listGroupsPreview() });
           return;
         }
         this.loadHistory();

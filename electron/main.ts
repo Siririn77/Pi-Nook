@@ -487,6 +487,15 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("swarm:list", () => swarm.listGroups());
+  ipcMain.handle("swarm:get-group", (_event, payload: { groupId?: string }) =>
+    swarm.getGroup(String(payload?.groupId || "")),
+  );
+  ipcMain.handle("swarm:events", (_event, payload: { groupId?: string; limit?: number }) =>
+    swarm.getGroupEvents(String(payload?.groupId || ""), typeof payload?.limit === "number" ? payload.limit : undefined),
+  );
+  ipcMain.handle("swarm:agent-transcript", (_event, payload: { groupId?: string; agentId?: string }) =>
+    swarm.getAgentTranscript(String(payload?.groupId || ""), String(payload?.agentId || "")),
+  );
   ipcMain.handle("swarm:cancel", (_event, payload: { groupId?: string; agentId?: string }) => {
     const groupId = typeof payload?.groupId === "string" ? payload.groupId : "";
     const agentId = typeof payload?.agentId === "string" && payload.agentId ? payload.agentId : undefined;
@@ -519,6 +528,12 @@ function registerIpc(): void {
       String(payload?.groupId || ""),
       String(payload?.agentId || ""),
       Array.isArray(payload?.files) ? payload.files.map(String) : undefined,
+    ),
+  );
+  ipcMain.handle("swarm:apply-group", (_event, payload: { groupId?: string; agentIds?: string[] }) =>
+    swarm.applyGroup(
+      String(payload?.groupId || ""),
+      Array.isArray(payload?.agentIds) ? payload.agentIds.map(String) : undefined,
     ),
   );
   ipcMain.handle("swarm:discard", (_event, payload: { groupId?: string; agentId?: string }) =>

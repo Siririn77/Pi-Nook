@@ -24,8 +24,10 @@ import type {
   SessionStats,
   SkillsState,
   StatusItem,
+  SwarmApplyGroupResult,
   SwarmApplyResult,
   SwarmGroupState,
+  SwarmTimelineEvent,
   ToastItem,
   WorktreeDiffResult,
   TodoItem,
@@ -43,6 +45,7 @@ import {
 } from "../lib/messages";
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
+import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
 
 export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "flight" | "mcp" | "diagnostics" | "skills";
 export interface ModalState {
@@ -256,6 +259,7 @@ export interface AppState {
   gitLoading: boolean;
   gitError: string | null;
   swarmGroups: SwarmGroupState[];
+  swarmEvents: SwarmTimelineEvent[];
   swarmModeActive: boolean;
   modal: ModalState | null;
   modalBack: ModalState[];
@@ -308,7 +312,10 @@ export interface AppState {
   refreshGit: (silent?: boolean) => Promise<void>;
   refreshGitQuick: (silent?: boolean) => Promise<void>;
   refreshSwarm: () => Promise<void>;
-  applySwarmState: (groups: SwarmGroupState[]) => void;
+  applySwarmState: (groups: SwarmGroupState[], replace?: boolean) => void;
+  handleSwarmRecord: (record: any) => void;
+  loadSwarmEvents: (groupId: string) => Promise<void>;
+  hydrateSwarmGroup: (groupId: string) => Promise<void>;
   setSwarmMode: (active: boolean) => Promise<void>;
   cancelSwarmGroup: (groupId: string) => Promise<void>;
   cancelSwarmAgent: (groupId: string, agentId: string) => Promise<void>;
@@ -318,6 +325,7 @@ export interface AppState {
   recallSwarmAgent: (groupId: string, agentId?: string) => Promise<boolean>;
   diffSwarmAgent: (groupId: string, agentId: string) => Promise<WorktreeDiffResult>;
   applySwarmAgent: (groupId: string, agentId: string, files?: string[]) => Promise<SwarmApplyResult>;
+  applySwarmGroup: (groupId: string, agentIds?: string[]) => Promise<SwarmApplyGroupResult>;
   discardSwarmAgent: (groupId: string, agentId: string) => Promise<boolean>;
   reloadApp: () => Promise<void>;
   importPiSessions: () => Promise<MigrationResult | null>;
@@ -503,6 +511,7 @@ export const useApp = create<AppState>((set, get) => ({
   gitLoading: false,
   gitError: null,
   swarmGroups: [],
+  swarmEvents: [],
   swarmModeActive: false,
   modal: null,
   modalBack: [],
@@ -1480,10 +1489,11 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  applySwarmState: (groups) => {
-    const next = Array.isArray(groups) ? groups : [];
+  applySwarmState: (groups, replace = false) => {
+    const incoming = Array.isArray(groups) ? groups : [];
     const previous = get().swarmGroups;
     const prevById = new Map(previous.map((group) => [group.id, group]));
+    const next = mergeSwarmGroups(previous, incoming, replace);
     const finished = next.filter((group) => {
       const before = prevById.get(group.id);
       return before && before.status === "running" && group.status !== "running";
@@ -1501,6 +1511,39 @@ export const useApp = create<AppState>((set, get) => ({
       if (get().settings.notifications && (!document.hasFocus() || document.hidden)) {
         void window.piDesktop.notify("Pi Nook · Swarm", `${group.title} — ${group.status}`);
       }
+    }
+  },
+
+  handleSwarmRecord: (record) => {
+    if (!record || typeof record !== "object" || record.type !== "swarm:record") return;
+    const event = record as SwarmTimelineEvent;
+    if (!event.groupId || !event.recordType) return;
+    set((state) => ({ swarmEvents: mergeSwarmEvents(state.swarmEvents, [event]) }));
+    if (event.recordType === "timeout") {
+      const group = get().swarmGroups.find((candidate) => candidate.id === event.groupId);
+      const agent = group?.agents.find((candidate) => candidate.id === event.agentId);
+      const name = event.displayName || agent?.displayName || event.agentId || "Subagent";
+      get().pushToast(`Needs decision · ${name}`, "warning");
+    }
+  },
+
+  loadSwarmEvents: async (groupId) => {
+    try {
+      const events = await window.piDesktop.swarm.events({ groupId });
+      if (Array.isArray(events) && events.length > 0) {
+        set((state) => ({ swarmEvents: mergeSwarmEvents(state.swarmEvents, events) }));
+      }
+    } catch {
+      // swarm history is best-effort
+    }
+  },
+
+  hydrateSwarmGroup: async (groupId) => {
+    try {
+      const group = await window.piDesktop.swarm.getGroup({ groupId });
+      if (group) get().applySwarmState([group]);
+    } catch {
+      // best-effort full payload hydration
     }
   },
 
@@ -1630,6 +1673,23 @@ export const useApp = create<AppState>((set, get) => ({
       const message = error instanceof Error ? error.message : String(error);
       get().pushToast(`Apply failed: ${message}`, "error");
       return { ok: false, appliedFiles: [], error: message };
+    }
+  },
+
+  applySwarmGroup: async (groupId, agentIds) => {
+    try {
+      const result = await window.piDesktop.swarm.applyGroup({ groupId, agentIds });
+      if (result.group) get().applySwarmState([result.group]);
+      if (!result.ok) {
+        get().pushToast(`Group apply failed: ${result.error || "unknown error"}`, "error");
+      } else {
+        get().pushToast(`Applied ${result.appliedFiles.length} file${result.appliedFiles.length === 1 ? "" : "s"} from ${result.appliedAgents.length} subagent${result.appliedAgents.length === 1 ? "" : "s"}`, "info");
+      }
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Group apply failed: ${message}`, "error");
+      return { ok: false, appliedFiles: [], appliedAgents: [], error: message };
     }
   },
 

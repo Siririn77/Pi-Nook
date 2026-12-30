@@ -154,6 +154,39 @@ function pruneEmptyParents(root: string, filePath: string): void {
   }
 }
 
+/**
+ * Check selected worktree files for conflicts against the main workspace
+ * without creating a checkpoint or writing anything. Used both before a
+ * single-agent apply and for group pre-checks.
+ */
+export async function findWorktreeConflicts(
+  repoRoot: string,
+  worktreePath: string,
+  selected: string[],
+): Promise<string[]> {
+  const conflicts: string[] = [];
+  for (const relative of selected) {
+    try {
+      resolveInside(worktreePath, relative);
+      resolveInside(repoRoot, relative);
+    } catch {
+      conflicts.push(relative);
+      continue;
+    }
+    const mainPath = resolveInside(repoRoot, relative);
+    const worktreeFile = resolveInside(worktreePath, relative);
+    const mainStatus = await runGitCheckpoint(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", relative]);
+    const mainDirty = mainStatus.ok && mainStatus.stdout.replace(/\0/g, "").trim().length > 0;
+    if (!mainDirty) continue;
+    const proposedExists = fileExists(worktreeFile);
+    const mainExists = fileExists(mainPath);
+    if (!proposedExists && !mainExists) continue; // both deleted — same outcome
+    if (proposedExists && mainExists && sameFileContent(worktreeFile, mainPath)) continue;
+    conflicts.push(relative);
+  }
+  return conflicts;
+}
+
 export async function applyWorktreeChanges(options: ApplyWorktreeOptions): Promise<ApplyWorktreeResult> {
   const repoRoot = path.resolve(options.repoRoot);
   const worktreePath = path.resolve(options.worktreePath);
@@ -186,19 +219,7 @@ export async function applyWorktreeChanges(options: ApplyWorktreeOptions): Promi
   }
 
   // Conflict detection against the current main workspace.
-  const conflicts: string[] = [];
-  for (const relative of selected) {
-    const mainPath = resolveInside(repoRoot, relative);
-    const worktreeFile = resolveInside(worktreePath, relative);
-    const mainStatus = await runGitCheckpoint(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", relative]);
-    const mainDirty = mainStatus.ok && mainStatus.stdout.replace(/\0/g, "").trim().length > 0;
-    if (!mainDirty) continue;
-    const proposedExists = fileExists(worktreeFile);
-    const mainExists = fileExists(mainPath);
-    if (!proposedExists && !mainExists) continue; // both deleted — same outcome
-    if (proposedExists && mainExists && sameFileContent(worktreeFile, mainPath)) continue;
-    conflicts.push(relative);
-  }
+  const conflicts = await findWorktreeConflicts(repoRoot, worktreePath, selected);
   if (conflicts.length) {
     return {
       ok: false,
