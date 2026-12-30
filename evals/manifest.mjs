@@ -35,6 +35,7 @@ export const cases = [
   { name: "stage", file: "cases/stage.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "chronicle", file: "cases/chronicle.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "vision", file: "cases/vision.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "profiles", file: "cases/profiles.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "providers", file: "cases/providers.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "doctor", file: "cases/doctor.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "checkpoints", file: "cases/checkpoints.mjs", suite: "unit", timeoutMs: 90_000 },

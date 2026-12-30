@@ -14736,3 +14736,23 @@ html[data-reduced-motion="true"] .office-scene * {
 .stage-compare-card { display: flex; flex-direction: column; gap: 5px; padding: 9px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-raised); }
 .stage-compare-prompt { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 .stage-compare-files { margin: 0; padding-left: 16px; font-family: var(--font-mono); font-size: 11px; color: var(--text); line-height: 1.5; }
+
+/* Agent Profiles */
+.profiles-body { display: flex; flex-direction: column; gap: 12px; min-height: 420px; }
+.profiles-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.profiles-create { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; }
+.profiles-desc-input { max-width: 220px; }
+.profiles-clone-select { max-width: 190px; height: 30px; }
+.profiles-toolbar-actions { display: flex; align-items: center; gap: 6px; }
+.profiles-import-btn { cursor: pointer; }
+.profiles-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 440px; }
+.profile-card { display: flex; flex-direction: column; gap: 10px; padding: 11px 12px; border-radius: 11px; border: 1px solid var(--border); background: var(--panel-soft); }
+.profile-card.is-active { border-color: var(--success); background: var(--panel-raised); }
+.profile-card-head { display: flex; align-items: flex-start; gap: 10px; }
+.profile-avatar { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: var(--panel-raised); color: var(--accent); flex: none; }
+.profile-card-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.profile-card-name { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text); flex-wrap: wrap; }
+.profile-card-desc { font-size: 12px; color: var(--muted); }
+.profile-card-meta { font-size: 11.5px; color: var(--muted); font-family: var(--font-mono); }
+.profile-card-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.profiles-footer { font-size: 11.5px; color: var(--muted); line-height: 1.45; }

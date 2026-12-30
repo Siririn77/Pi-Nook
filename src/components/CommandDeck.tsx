@@ -27,6 +27,7 @@ import {
   IconSparkles,
   IconStethoscope,
   IconTerminal2,
+  IconUserCircle,
   IconWorld,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
@@ -76,6 +77,7 @@ const ACTION_ICONS: Record<string, React.ReactNode> = {
   "swarm-mode": <IconSitemap size={15} />,
   model: <IconCpu size={15} />,
   providers: <IconServer size={15} />,
+  profiles: <IconUserCircle size={15} />,
   doctor: <IconStethoscope size={15} />,
   thinking: <IconBolt size={15} />,
   rename: <IconPencil size={15} />,
@@ -223,6 +225,7 @@ export function CommandDeck() {
       diagnostics: () => app.setModal({ kind: "diagnostics" }),
       skills: () => app.setModal({ kind: "skills" }),
       providers: () => app.setModal({ kind: "providers" }),
+      profiles: () => app.setModal({ kind: "profiles" }),
       doctor: () => app.setModal({ kind: "doctor" }),
       terminal: () => app.toggleTerminal(),
       swarm: () => app.setModal({ kind: "swarm", payload: { view: "list" } }),

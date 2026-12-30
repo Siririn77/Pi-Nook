@@ -44,6 +44,7 @@ import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 import { StageService } from "./stage.ts";
 import { buildChronicle } from "./chronicle.ts";
+import { createProfile, deleteProfile, exportProfileJson, importProfile, listProfiles, resolveActiveAgentDir, setActiveProfile } from "./profiles.ts";
 import { FlightRecorder } from "./flight-recorder.ts";
 import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
@@ -153,8 +154,12 @@ if (!gotSingleInstanceLock) {
   });
 }
 
-function getAgentDir(): string {
+function getBaseAgentDir(): string {
   return resolveAgentDir(loadPrefs());
+}
+
+function getAgentDir(): string {
+  return resolveActiveAgentDir(getBaseAgentDir());
 }
 
 function describeRpcCommand(command: Record<string, any>): Record<string, unknown> {
@@ -639,6 +644,25 @@ function registerIpc(): void {
     vlog("doctor_run", { live: Boolean(payload?.live), summary: report.summary, checks: report.checks?.length });
     return { report, text: redactDoctorReport(report) };
   });
+
+  ipcMain.handle("profiles:list", () => listProfiles(getBaseAgentDir()));
+  ipcMain.handle("profiles:create", (_event, payload: { id?: string; name?: string; description?: string; cloneFrom?: string; cloneMemory?: boolean } = {}) =>
+    createProfile(getBaseAgentDir(), payload || {}),
+  );
+  ipcMain.handle("profiles:set-active", async (_event, id: string) => {
+    const result = setActiveProfile(getBaseAgentDir(), String(id || "default"));
+    await stopIdleRpcAfterProviderChange();
+    vlog("profile_set_active", { activeId: result.activeId });
+    return result;
+  });
+  ipcMain.handle("profiles:delete", async (_event, id: string) => {
+    const result = deleteProfile(getBaseAgentDir(), String(id || ""));
+    await stopIdleRpcAfterProviderChange();
+    vlog("profile_deleted", { id: String(id || ""), activeId: result.activeId });
+    return result;
+  });
+  ipcMain.handle("profiles:export", (_event, id: string) => exportProfileJson(getBaseAgentDir(), String(id || "")));
+  ipcMain.handle("profiles:import", (_event, payload: unknown) => importProfile(getBaseAgentDir(), payload));
 
   ipcMain.handle("providers:catalog", () => providerCatalog());
   ipcMain.handle("providers:list", () => listProviders({ agentDir: getAgentDir() }));

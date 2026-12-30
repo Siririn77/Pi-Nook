@@ -38,6 +38,14 @@ const api = {
   media: {
     fetchImage: (payload: { url: string }) => ipcRenderer.invoke("media:fetch-image", payload),
   },
+  profiles: {
+    list: () => ipcRenderer.invoke("profiles:list"),
+    create: (payload: Record<string, unknown>) => ipcRenderer.invoke("profiles:create", payload),
+    setActive: (id: string) => ipcRenderer.invoke("profiles:set-active", id),
+    remove: (id: string) => ipcRenderer.invoke("profiles:delete", id),
+    exportJson: (id: string) => ipcRenderer.invoke("profiles:export", id),
+    importJson: (payload: string) => ipcRenderer.invoke("profiles:import", payload),
+  },
   providers: {
     catalog: () => ipcRenderer.invoke("providers:catalog"),
     list: () => ipcRenderer.invoke("providers:list"),

@@ -36,6 +36,7 @@ export interface ModalPayloadMap {
   recall: Loose<{ query?: string; workspace?: string; onlyWorkspace?: boolean; onlyChat?: boolean; role?: string; kind?: string; tool?: string }>;
   rewind: Loose<{ checkpointId?: string }>;
   stage: Loose<{ takeId?: string }>;
+  profiles: Loose<Record<string, any>>;
   chronicle: Loose<Record<string, any>>;
   flight: Loose<Record<string, any>>;
   mcp: Loose<Record<string, any>>;
@@ -44,6 +45,23 @@ export interface ModalPayloadMap {
   workbench: Loose<{ tab?: WorkbenchTab; target?: WorkbenchTarget }>;
   providers: Loose<{ providerId?: string; add?: boolean }>;
   doctor: Loose<Record<string, any>>;
+}
+
+export interface AgentProfileInfo {
+  id: string;
+  name: string;
+  description: string;
+  isDefault: boolean;
+  active: boolean;
+  agentDir: string;
+  createdAt: string;
+  docs: { soul: boolean; user: boolean; agents: boolean };
+  hasMemory: boolean;
+}
+
+export interface AgentProfileListResult {
+  profiles: AgentProfileInfo[];
+  activeId: string;
 }
 
 export interface StageTake {
@@ -1441,6 +1459,14 @@ declare global {
       };
       media: {
         fetchImage: (payload: { url: string }) => Promise<RemoteImageFetchResult>;
+      };
+      profiles: {
+        list: () => Promise<AgentProfileListResult>;
+        create: (payload: { id?: string; name?: string; description?: string; cloneFrom?: string; cloneMemory?: boolean }) => Promise<AgentProfileInfo>;
+        setActive: (id: string) => Promise<{ ok: boolean; activeId: string }>;
+        remove: (id: string) => Promise<{ ok: boolean; activeId: string }>;
+        exportJson: (id: string) => Promise<string>;
+        importJson: (payload: string) => Promise<AgentProfileInfo>;
       };
       providers: {
         catalog: () => Promise<LlmProviderPresetInfo[]>;
