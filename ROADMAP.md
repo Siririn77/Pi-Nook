@@ -1,7 +1,7 @@
 # ROADMAP.md — Pi Nook: планы и backlog
 
 > Рабочая карта развития Pi Nook. Здесь собрано всё, что уже сделано, что запланировано следующим этапом и что лежит в backlog «на потом».
-> Актуальный baseline репозитория: последние завершённые этапы — терминал Bash, бренд (версия в titlebar), фикс More-меню, Nook companion, вложения/@-меншны, контроль компактификации, режимы Ask/Plan/Build и дропдауны Mode/Agent (Sole Agent/Swarm), компактный Composer в духе Claude Desktop/Codex, @-выбор изображений со ссылкой в тексте, смена настроек агента во время компактификации без влияния на неё, Todo-лента над чатом, гибридный `<runtime_state/>` в начале системного промпта с recommended-not-forced конвенциями делегирования Swarm, индексная память SQLite/FTS5, откат/редактирование сообщений, evals-инфраструктура с perf-гейтом и Total Recall (v0.2.5); ветка `main`, remote `git@github.com:Siririn77/Pi-Nook.git`.
+> Актуальный baseline репозитория: последние завершённые этапы — терминал Bash, бренд (версия в titlebar), фикс More-меню, Nook companion, вложения/@-меншны, контроль компактификации, режимы Ask/Plan/Build и дропдауны Mode/Agent (Sole Agent/Swarm), компактный Composer в духе Claude Desktop/Codex, @-выбор изображений со ссылкой в тексте, смена настроек агента во время компактификации без влияния на неё, Todo-лента над чатом, гибридный `<runtime_state/>` в начале системного промпта с recommended-not-forced конвенциями делегирования Swarm, индексная память SQLite/FTS5, откат/редактирование сообщений, evals-инфраструктура с perf-гейтом и Total Recall и встроенный браузер + Nocturne Search + Vision QA (v0.2.6); ветка `main`, remote `git@github.com:Siririn77/Pi-Nook.git`.
 >
 > Связанные документы: [AGENTS.md](AGENTS.md) (правила и инварианты), [PROJECT-MAP.md](PROJECT-MAP.md) (автокарта репозитория, обновляется `/init`), [README.md](README.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
@@ -113,7 +113,7 @@
 
 ### 1.12. Evals в репозитории + стабильный perf-гейт (готово, v0.2.4)
 - ✅ **`evals/lib/`**: общие helpers — `paths.mjs` (ROOT, порт, artifacts), `temp.mjs` (изолированные XDG/profile/workspace/agentDir + sanitized env), `mock-provider.mjs` (SSE text/tool/slow streams, парсинг запросов), `fixtures.mjs` (mock models + JSONL-сессии с `usage.cost`, prefs), `electron.mjs` (detached Electron launch с process-group cleanup, CDP client, keyboard/composer helpers, screenshots), `jiti.mjs` (загрузка расширений + recorder), `assert.mjs`.
-- ✅ **`evals/cases/` + `manifest.mjs`**: перенесены проверенные unit/runtime/UI-тесты — memory-db, chat-control, modes-extension, plan-extension, runtime-state, swarm-extension (`WITH_BRIDGE=1`), attachments-lib, files, compaction-lib, nook-lib, swarm-runtime (с реальными assertions: bridge auth, DAG/роли/worktree-изоляция, budget/cancel/timeout, события), memory-ui, message-edit, swarm-ui, composer-ui, attachments, compaction, compaction-settings, todo-strip, mode-dropdowns; в v0.2.5 добавлены `recall-indexer` (unit) и `recall` (ui); добавлены новые `speed-context` (splash, sessions.list, context ring/modal, переключение сессий, live ring) и `sidebar-working` (Working badge/кубики, фоновый run после переключения, очистка, возврат к ответу).
+- ✅ **`evals/cases/` + `manifest.mjs`**: перенесены проверенные unit/runtime/UI-тесты — memory-db, chat-control, modes-extension, plan-extension, runtime-state, swarm-extension (`WITH_BRIDGE=1`), attachments-lib, files, compaction-lib, nook-lib, swarm-runtime (с реальными assertions: bridge auth, DAG/роли/worktree-изоляция, budget/cancel/timeout, события), memory-ui, message-edit, swarm-ui, composer-ui, attachments, compaction, compaction-settings, todo-strip, mode-dropdowns; в v0.2.5 добавлены `recall-indexer` (unit) и `recall` (ui); в v0.2.6 — `scrape`, `search`, `browser-extension` (unit) и `browser` (ui); добавлены новые `speed-context` (splash, sessions.list, context ring/modal, переключение сессий, live ring) и `sidebar-working` (Working badge/кубики, фоновый run после переключения, очистка, возврат к ответу).
 - ✅ **`evals/run.mjs`**: последовательный раннер (без гонок vendor/build/Electron lock), `--suite unit|runtime|ui|all`, `--case`, `--list`, `--report [--json]`, уникальный свободный CDP-порт на кейс, таймауты, свежий temp XDG/profile на кейс, отчёты `evals/reports/<timestamp>.json` + `.md` (+ `latest.*`), artifacts в `evals/reports/artifacts/<run-id>/`, exit 1 при падении; npm-скрипты `eval`, `eval:unit`, `eval:runtime`, `eval:ui`, `eval:report`.
 - ✅ **`scripts/perf-smoke.mjs`**: пороги не менялись; добавлена диагностика внешней нагрузки (loadavg, cores, free mem, top CPU processes из `/proc`) при падении, запись `externalLoad` в отчёт и повтор на свежем изолированном профиле (`PERF_ATTEMPTS`, по умолчанию 2); `PERF_KEEP`/`PERF_SMOKE_REPORT` сохранены.
 - ✅ **CI + docs**: `.github/workflows/evals.yml` (`typecheck`, `build`, `eval:unit`, `rpc-smoke`, `perf:smoke` под `xvfb-run`, artifact отчётов), `evals/README.md`, `AGENTS.md`/`README.md`/`PROJECT-MAP.md`; `evals/reports/` в `.gitignore`.
@@ -123,6 +123,13 @@
 - ✅ **Индекс**: `electron/recall-indexer.ts` + `electron/recall-worker.ts` — SQLite WAL + FTS5 `unicode61` в `<agentDir>/recall.db` (`sessions`, `messages`, триггеры, дедуп `(session_path, entry_id)`, индексы session/role/cwd); инкрементальный парсинг JSONL по byte offset/tail (как в `sessions.ts`), читаются все ветки (включая заброшенные/rolled-back), `user`/`assistant`/`toolCall`/`toolResult`/`bashExecution`/compaction+branch summaries, исключены `system` и thinking-шум; текст записи обрезается до 12 КБ. Worker thread строит индекс в фоне (25 МБ файл не блокирует main), `electron/recall.ts` владеет worker'ом, watcher'ом session root (debounce 650 мс + polling новых workspace-папок) и IPC `recall:search` (`{query, workspace?, role?, limit?}`), `recall:stats`, `recall:reindex`, событие `recall:index-progress`; безопасный FTS-запрос (экранирование спецсимволов, prefix для последнего токена, limit 50), сниппеты с `⟦…⟧`-маркерами, группировка по чатам, фильтры workspace/role.
 - ✅ **UI**: `src/components/RecallModal.tsx` — поиск с debounce 150 мс, tabs `All / Chats / Facts` (Facts через `memory.facts.search`), результаты группами (название чата, workspace, время, роль/инструмент, сниппет), ↑/↓/Enter/Esc, тихий статус индексации и Reindex; открывается из TopBar (quiet history icon), More-меню, Command Palette, Sidebar «Search chats» по Enter (с запросом) и `Ctrl/Cmd+Shift+F`. Клик/Enter открывает сессию через `store.jumpToRecallResult` + `store.recallJump`; `MessageList` находит сообщение по тексту/роли/toolCallId/timestamp (fallback после компактификации с info-тостом), разворачивает ранние страницы, скроллит к центру и подсвечивает `.message-row.is-recall-highlight`; клик по факту открывает Memory modal. Без `get_entries` — открытие сессии остаётся быстрым.
 - ✅ **Проверено**: `evals/cases/recall-indexer.mjs` (`RECALL_INDEXER_OK`: all-branch/tool/abandoned, prefix/role/workspace, FTS-escape, incremental append, full reindex, prune, 24.3 МБ файл за 1.5 с с обрезкой); `evals/cases/recall.mjs` (`RECALL_UI_OK`: worker index 2 сессий, watcher/reindex, grouped search с сниппетами и ↑↓, abandoned branch, переход с scroll/highlight, Facts-вкладка → Memory modal, Sidebar Enter, hotkey, Esc, no-results, console errors 0); `npm run typecheck`, `npm run build` (main 177.1 КБ + preload 6.1 КБ + recall-worker 19.5 КБ); регрессии `eval:unit` 11/11, `eval:ui` 12/12 (speed-context, sidebar-working, message-edit, composer-ui, swarm-ui и все остальные; 96.5 с), `PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs` ok, `npm run perf:smoke` ok:true на retry попытки 2 (попытка 1 — внешняя GPU-нагрузка, autoscrollPinned; пороги не менялись); скриншот `evals/reports/artifacts/.../recall.png`.
+
+### 1.14. Мощный браузер + Nocturne Search + Vision QA (готово, v0.2.6)
+- ✅ **BrowserManager + BrowserBridge** (`electron/browser.ts`, `electron/browser-bridge.ts`): правая resizable-панель `sidebar | chat | browser` (≤1180px overlay), до 8 вкладок `WebContentsView` (ленивое создание, `about:blank`-прогрев перед debugger-доменами), партиции `persist:pinook-browser[-<profile>]`, sandbox/contextIsolation/noNodeIntegration/webSecurity, permissions deny, downloads opt-in, reject invalid certificates, http/https-only навигация, `_blank` → новая вкладка; омнибокс (URL/поиск + история), find-in-page, zoom, меню, история в `<agentDir>/browser.db` (SQLite WAL + FTS5); профили/прокси/locale/timezone/stealth (Chrome UA, anti-fingerprint-скрипт, WebRTC non-proxied UDP off); loopback HTTP bridge `127.0.0.1:0` + bearer (timing-safe, body ≤1 МБ) и env `PI_NOOK_BROWSER_URL/TOKEN` для RPC-сессий.
+- ✅ **Nocturne Search + scrape** (`electron/search.ts`, `electron/scrape.ts`): цепочка провайдеров `searxng → exa → brave → tavily → ollama → firecrawl → jina → duckduckgo` (keyless fallback), TTL/LRU-кэш, `search:test-provider`, конфиг `<agentDir>/web-search.json` `0600` с маскированием ключей; SSRF-guard с DNS resolve, pinned lookup и ревалидацией редиректов, лимиты 10 с / 8 МБ / 5 редиректов, content-type whitelist, `@mozilla/readability` + `linkedom` + `turndown` → markdown/links, hosted Jina/Firecrawl только по явному `hostedOptIn`.
+- ✅ **UI**: `BrowserPanel.tsx` — вкладки, омнибокс с подсказками истории и индикатором провайдера, find bar, меню (Settings/History/Clear/zoom/Home/Close), встроенный экран результатов Nocturne Search (карточки с доменом/сниппетом, `Open` / `Open in tab` / `Ask agent`), скрытие native view под модалками/поиском/пустой вкладкой, bounds через `ResizeObserver` → `browser:set-bounds`; кнопка Browser в TopBar, More-меню, Command Palette, hotkey `Ctrl/Cmd+Shift+B`; настройки Settings → Search & Browser (провайдеры, маскированные ключи, тест, default engine, hosted opt-in, homepage/profile/proxy/locale/timezone/stealth/downloads); lazy-чанк.
+- ✅ **Агентский слой**: `agent/extensions/browser.ts` (только при bridge env) — 16 инструментов `browser_open/search/snapshot/click/type/press/scroll/wait/screenshot/extract/console/network/tabs/back/forward/reload`, реальные CDP input-события, snapshot с `ref` и лимитами, PNG-скриншоты как ImageContent, console/network кольцевые буферы 500/200, **без произвольного evaluate**; копия синхронизирована в `~/.pi/agent/extensions/browser.ts`.
+- ✅ **Проверено**: `evals/cases/scrape.mjs` (`SCRAPE_OK`: private/loopback/metadata/file/credentials blocked, readable/redirect/binary/hosted opt-in), `evals/cases/search.mjs` (`SEARCH_OK`: searxng, cache, exa fallback, ddg keyless, test, 0600, masking, reset), `evals/cases/browser-extension.mjs` (`BROWSER_EXTENSION_OK`: env-gating, 16 tools, snapshot/search/screenshot/extract/console/network/tabs), `evals/cases/browser.mjs` (`BROWSER_UI_OK`: RPC tool list, panel/omnibox, modal hides view, bridge 401/200, open/snapshot/click/type/wait/press/scroll, back/forward, extract, PNG screenshot, console/network, stealth probe, tabs, search screen + Ask agent, history FTS/dropdown, settings round-trip, hotkey, More menu, console errors 0); `npm run typecheck`, `npm run build`, `eval:unit` 14/14, `eval:ui` 13/13, `rpc-smoke`, `perf:smoke` (`ok:true` на retry попытки 2 из-за внешней GPU-нагрузки; пороги не менялись); `THIRD_PARTY_NOTICES.md` дополнен Readability/linkedom/turndown; `PROJECT-MAP.md` обновлён.
 
 ---
 
@@ -245,59 +252,18 @@
 
 ---
 
-## 4. Backlog: встроенный браузер, поиск и скрапинг ⏳
+## 4. Встроенный браузер, поиск и скрапинг — ✅ реализовано в v0.2.6
 
-### 14. Browser Panel
-- Панель на Electron `WebContentsView` (не `<webview>` и не iframe): раскладка `sidebar | chat | browser`, resizable-панель.
-- Партиция `persist:pinook-browser`; `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`; permissions deny; downloads cancel; блокировать `javascript:`/`data:`; `file://` только внутри workspace; `_blank` открывать в том же view; скрывать view при открытых модалках/Command Palette; bounds через `ResizeObserver` → IPC `browser:set-bounds`.
-- Loopback HTTP bridge (`127.0.0.1` + bearer token) через env `PI_NOOK_BROWSER_URL` / `PI_NOOK_BROWSER_TOKEN`; `agent/extensions/browser.ts` — инструменты `open/search/snapshot/click/type/press/scroll/wait/screenshot/console/network/back/forward/reload/info`; скриншоты как `ImageContent`; **без произвольного `evaluate`**.
-- Планируемые файлы: `electron/browser.ts`, `agent/extensions/browser.ts`, `src/components/BrowserPanel.tsx` (плюс IPC/preload/types).
-
-### 15. Nocturne Search
-- Поиск внутри BrowserPanel: поле поиска синхронизировано с address bar, провайдер-селектор, recency, карточки результатов с локальной буквой-иконкой домена, действия Open / Ask agent, история в localStorage.
-- `electron/search.ts`: читает `<agentDir>/web-search.json` + env, кеш TTL/LRU; ключи только в main; настройки в Settings → Search & Browser; секреты маскируются, файл `0600`.
-- CSP renderer остаётся строгой: renderer не ходит во внешнюю сеть, только через main.
-
-### 16. Scraping / Fetch Routing
-- `electron/scrape.ts`: маршрутизация `http → chromium → Jina Reader → Firecrawl → Crawl4AI → Exa Contents → Ollama Web Fetch → Bright Data (только явно)`.
-- SSRF-guard (private/local/link-local/metadata адреса запрещены), revalidation редиректов, лимиты размера/времени, PDF открывается через Chromium (PDF/YouTube-экстракция не в v1).
-- Внешние hosted-провайдеры скрапинга по умолчанию **выключены**; включение — осознанный opt-in `fetchRouting.allowRemoteHostedProviders: true`.
-- Ключи/токены только в main, маскирование в Settings, `0600`, не логировать.
-- Совместимость конфига с `<agentDir>/web-search.json` + секция `browser`.
-
-### 17. Провайдеры (утверждённый список)
-
-**Браузеры (только Chromium; без Firefox/WebKit):**
-- v1: Electron Chromium (встроенный `WebContentsView`).
-- v1.5: Local Chrome/Chromium via CDP; Generic remote CDP.
-- v1.5+: облачные пресеты Browserbase, Steel.dev, Browserless (по явному выбору пользователя).
-
-**Поиск (порядок приоритета):**
-1. SearXNG (опциональный внешний HTTP-сервис; AGPL-3.0-or-later — **не копировать и не бандлить**, только подключать по HTTP; Python/Redis/Docker, JSON-вывод по умолчанию выключен — включить в конфиге инстанса)
-2. Exa API
-3. Brave Search
-4. Tavily
-5. Ollama Web Search
-6. Firecrawl Search
-7. Jina Search
-8. Exa MCP keyless (`https://mcp.exa.ai/mcp?tools=web_search_exa`)
-9. DuckDuckGo HTML fallback
-
-**Скрапинг/fetch:**
-- `http` → Chromium → Jina Reader → Firecrawl → Crawl4AI → Exa Contents → Ollama Web Fetch → Bright Data (только явно).
-
-**Не в ядро UI** (доступны через пакет `pi-web-access`, при желании — позже): Perplexity, OpenAI/Codex, Gemini, Parallel, Kagi, Searchinfinity, Querit, Valyu, You.com, xAI, Mistral, DeepSeek, Tabstack, Cloudflare, degoog, TinyFish.
-
-**Переиспользование кода (MIT):**
-- Можно адаптировать MIT-модули `pi-web-access` (`exa`, `searxng`, `duckduckgo`, `brave`, `tavily`, `ollama`, `firecrawl`, `crawl4ai`, `jina`, `brightdata`, `extract`) в `electron/search.ts` / `electron/scrape.ts` / `electron/browser.ts` с сохранением copyright/license notice и записью в `THIRD_PARTY_NOTICES.md`.
-- AGPL-код (например, SearXNG) не копировать и не бандлить — только опциональный внешний сервис по HTTP.
-- Отбирать полезное, не тащить всё подряд.
-
----
+- ✅ **Browser Panel**: Chromium `WebContentsView` (lazy, до 8 вкладок), раскладка `sidebar | chat | browser`, resizable-панель (на узких окнах overlay), партиции профилей, sandbox/contextIsolation/noNodeIntegration/webSecurity, permissions deny, downloads opt-in, reject invalid certs, только http/https, `_blank` → новая вкладка, view скрывается под модалками/поиском; история в `browser.db` (FTS5); find/zoom/stop/back/forward/reload; stealth-слой (Chrome UA, минимальные anti-fingerprint-патчи, WebRTC non-proxied UDP off) — честная privacy-гигиена, без обещаний обхода CAPTCHA.
+- ✅ **Loopback bridge + агентские инструменты**: `127.0.0.1:0` + bearer в env `PI_NOOK_BROWSER_URL/TOKEN`; `agent/extensions/browser.ts` — 16 высокоуровневых инструментов, snapshot с `ref` (~200 элементов), реальные CDP input events, PNG-скриншоты (ImageContent), console/network буферы, readable extract; **без произвольного evaluate**.
+- ✅ **Nocturne Search**: встроенный React-экран результатов, карточки с доменом/сниппетом, `Open` / `Open in tab` / `Ask agent`; `electron/search.ts` — цепочка SearXNG → Exa → Brave → Tavily → Ollama → Firecrawl → Jina → DuckDuckGo (keyless fallback), TTL/LRU-кэш, `web-search.json` `0600`, ключи только в main и маскируются в Settings, тест-кнопка провайдера; CSP renderer остаётся строгой.
+- ✅ **Scraping / extraction**: `electron/scrape.ts` — SSRF-guard (DNS resolve, запрет private/loopback/link-local/multicast/metadata/CGNAT, pinned lookup, ревалидация каждого редиректа), лимиты 10 с / 8 МБ / 5 редиректов, content-type whitelist; `@mozilla/readability` + `linkedom` + `turndown`; hosted Jina/Firecrawl только по явному `scrape.hostedOptIn`.
+- ✅ **Провайдеры v1**: Electron Chromium + перечисленная цепочка поиска; AGPL SearXNG используется только как внешний HTTP-сервис, MIT-зависимости — с нотисами в `THIRD_PARTY_NOTICES.md`.
+- ⏳ **Backlog v1.5+**: Local Chrome/Chromium via CDP, remote CDP, облачные пресеты (Browserbase/Steel.dev/Browserless), дополнительные провайдеры (Exa MCP keyless, Crawl4AI, Bright Data только явно), opt-in canvas/WebGL-шум для anti-fingerprint, автоматическое визуальное сравнение состояний (Vision QA diff) поверх готовых скриншотов + console/network.
 
 ## 5. Дальние идеи / backlog 💡
 
-- **Vision QA** — визуальная проверка UI/результатов (скриншоты, сравнение состояний, замечания модели) как отдельный инструмент/панель.
+- **Vision QA** — базовый слой готов в v0.2.6 (`browser_screenshot` PNG + `browser_console`/`browser_network`); дальнейшее — автоматическое сравнение состояний/визуальные замечания модели как отдельный инструмент/панель.
 - **Flight Recorder** — запись и воспроизведение сессий/действий агента для отладки и разбора инцидентов.
 - ~~**Total Recall**~~ — ✅ реализовано в v0.2.5 (см. 1.13): локальный SQLite/FTS5-индекс, поиск по чатам/веткам/tool-вызовам/фактам, переход к сообщению.
 - Детали и UX этих идей проработать при старте; не смешивать с текущими этапами.

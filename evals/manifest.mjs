@@ -15,6 +15,9 @@ export const cases = [
   { name: "compaction-lib", file: "cases/compaction-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "nook-lib", file: "cases/nook-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "recall-indexer", file: "cases/recall-indexer.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "scrape", file: "cases/scrape.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "search", file: "cases/search.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "browser-extension", file: "cases/browser-extension.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "swarm-runtime", file: "cases/swarm-runtime.mjs", suite: "runtime", timeoutMs: 180_000 },
   { name: "memory-ui", file: "cases/memory-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "message-edit", file: "cases/message-edit.mjs", suite: "ui", timeoutMs: 180_000 },
@@ -28,6 +31,7 @@ export const cases = [
   { name: "speed-context", file: "cases/speed-context.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "sidebar-working", file: "cases/sidebar-working.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "recall", file: "cases/recall.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "browser", file: "cases/browser.mjs", suite: "ui", timeoutMs: 240_000 },
 ];
 
 export const suites = ["unit", "runtime", "ui"];

@@ -27,8 +27,8 @@ Every run writes `evals/reports/<timestamp>.json` and `.md` (plus `latest.json` 
 
 - `manifest.mjs` — case list, suite tags (`unit`, `runtime`, `ui`), timeouts and per-case env.
 - `run.mjs` — sequential runner, reports, `--suite` / `--case` / `--report` / `--list`.
-- `lib/` — shared helpers: `paths.mjs` (repo root, artifacts), `temp.mjs` (isolated XDG/profile/workspace/env sanitizer), `electron.mjs` (detached Electron launcher with process-group cleanup, CDP client, composer helpers, screenshots), `mock-provider.mjs` (SSE text/tool/slow streams), `fixtures.mjs` (mock models + JSONL sessions with `usage.cost`), `jiti.mjs` (extension loader + recorder), `assert.mjs`.
-- `cases/` — standalone Node scripts (`.mjs`) that exit non-zero on failure. Existing coverage: memory DB/UI, chat-control/message edit, modes/plan/runtime-state, Swarm extension/runtime/UI, composer UX, attachments/@, compaction lib/UI/settings, todo strip, mode dropdowns, speed/context, sidebar working, Total Recall indexer/UI, files, nook lib.
+- `lib/` — shared helpers: `paths.mjs` (repo root, artifacts), `temp.mjs` (isolated XDG/profile/workspace/env sanitizer), `electron.mjs` (detached Electron launcher with process-group cleanup, CDP client, composer helpers, screenshots), `mock-provider.mjs` (SSE text/tool/slow streams), `fixtures.mjs` (mock models + JSONL sessions with `usage.cost`), `jiti.mjs` (extension loader + recorder), `assert.mjs`, `fixture-server.mjs` (локальный 127.0.0.1 HTTP-сервер для browser/search/scrape-фикстур).
+- `cases/` — standalone Node scripts (`.mjs`) that exit non-zero on failure. Existing coverage: memory DB/UI, chat-control/message edit, modes/plan/runtime-state, Swarm extension/runtime/UI, composer UX, attachments/@, compaction lib/UI/settings, todo strip, mode dropdowns, speed/context, sidebar working, Total Recall indexer/UI, scrape SSRF/readable, search providers/masking/cache, browser extension tool formats, embedded browser UI/bridge/history/stealth/screenshot, files, nook lib.
 
 ## Add a case
 

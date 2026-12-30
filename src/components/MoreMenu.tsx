@@ -8,6 +8,7 @@ import {
   IconGitBranch,
   IconGitCommit,
   IconHistory,
+  IconWorld,
   IconInfoCircle,
   IconKeyboard,
   IconPencil,
@@ -39,6 +40,8 @@ export function MoreMenu({
   const cloneSession = useApp((s) => s.cloneSession);
   const exportSessionHtml = useApp((s) => s.exportSessionHtml);
   const reloadApp = useApp((s) => s.reloadApp);
+  const toggleBrowser = useApp((s) => s.toggleBrowser);
+  const browserOpen = useApp((s) => s.browserOpen);
   const swarmModeActive = useApp((s) => s.swarmModeActive);
   const setSwarmMode = useApp((s) => s.setSwarmMode);
   const [open, setOpen] = useState(false);
@@ -140,6 +143,19 @@ export function MoreMenu({
             <IconDownload size={14} /> Export HTML
           </button>
           <div className="popover-divider" />
+          <button
+            type="button"
+            className={`menu-item ${browserOpen ? "is-active" : ""}`}
+            role="menuitemcheckbox"
+            aria-checked={browserOpen}
+            onClick={() => {
+              close();
+              toggleBrowser();
+            }}
+          >
+            <IconWorld size={14} /> Browser
+            <span className="menu-shortcut">{browserOpen ? "On" : "Off"}</span>
+          </button>
           <button
             type="button"
             className="menu-item"

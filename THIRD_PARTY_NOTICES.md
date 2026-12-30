@@ -64,3 +64,25 @@ Pi Nook uses `@lydell/node-pty` 1.2.0-beta.19 (a smaller platform-specific distr
 
 - Source: <https://github.com/lydell/node-pty>, upstream <https://github.com/microsoft/node-pty>
 - License: MIT (Copyright (c) 2012-2015, Christopher Jeffrey; Copyright (c) 2016, Daniel Imms; Copyright (c) 2018, Microsoft Corporation)
+
+## @mozilla/readability
+
+Pi Nook uses `@mozilla/readability` 0.6.0 for readable-article extraction in the scrape/browser layer.
+
+- Source: <https://github.com/mozilla/readability>
+- License: Apache-2.0 (<https://www.apache.org/licenses/LICENSE-2.0>)
+- Copyright: Arc90, Inc. and Mozilla Foundation contributors
+
+## linkedom
+
+Pi Nook uses `linkedom` 0.18.15 as a lightweight DOM implementation for readable extraction and HTML parsing.
+
+- Source: <https://github.com/WebReflection/linkedom>
+- License: ISC (Copyright (c) 2022, Andrea Giammarchi)
+
+## turndown
+
+Pi Nook uses `turndown` 7.2.5 to convert extracted HTML into Markdown.
+
+- Source: <https://github.com/mixmark-io/turndown>
+- License: MIT (Copyright (c) 2017 Dom Christie)

@@ -546,6 +546,137 @@ export interface RecallJump extends RecallJumpTarget {
   seq: number;
 }
 
+export interface BrowserSettings {
+  homepage: string;
+  searchProvider: string;
+  profile: string;
+  stealth: boolean;
+  proxy: string;
+  locale: string;
+  timezone: string;
+  downloads: boolean;
+}
+
+export interface BrowserTabInfo {
+  id: string;
+  title: string;
+  url: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  zoom: number;
+  createdAt: number;
+  error: string | null;
+  isActive: boolean;
+}
+
+export interface BrowserBounds {
+  visible: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BrowserState {
+  tabs: BrowserTabInfo[];
+  activeTabId: string | null;
+  viewVisible: boolean;
+  bounds: BrowserBounds | null;
+  settings: BrowserSettings;
+}
+
+export interface BrowserHistoryEntry {
+  id: number;
+  url: string;
+  title: string;
+  visitedAt: number;
+  domain: string;
+}
+
+export interface BrowserFindResult {
+  matches: number;
+  activeMatch: number;
+  query: string;
+}
+
+export interface SearchResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+  provider: string;
+  domain: string;
+}
+
+export interface SearchAttempt {
+  provider: string;
+  ok: boolean;
+  ms: number;
+  count: number;
+  error?: string;
+  skipped?: boolean;
+}
+
+export interface SearchQueryResult {
+  ok: boolean;
+  query: string;
+  provider: string;
+  results: SearchResultItem[];
+  attempts: SearchAttempt[];
+  cached: boolean;
+  tookMs: number;
+  errors: string[];
+}
+
+export interface PublicProviderInfo {
+  id: string;
+  label: string;
+  configured: boolean;
+  enabled: boolean;
+  source: "config" | "env" | "none";
+  keyMasked: string;
+  baseUrl: string;
+  needsKey: boolean;
+}
+
+export interface PublicSearchConfig {
+  order: string[];
+  providers: PublicProviderInfo[];
+  scrape: { hostedOptIn: boolean; timeoutMs: number; maxBytes: number };
+  configPath: string;
+  parseError: string | null;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  provider: string;
+  ms: number;
+  count: number;
+  error?: string;
+  titles?: string[];
+}
+
+export interface BrowserBridgeInfo {
+  url: string;
+  token: string;
+}
+
+export interface ScrapePageResult {
+  url: string;
+  finalUrl: string;
+  title: string;
+  byline: string;
+  excerpt: string;
+  markdown: string;
+  text: string;
+  links: Array<{ text: string; url: string }>;
+  contentType: string;
+  bytes: number;
+  truncated: boolean;
+  hosted: boolean;
+  fetchedAt: number;
+}
+
 export interface CompactionSettingsResult {
   modelKey: string | null;
   provider: string;
@@ -630,6 +761,39 @@ declare global {
         stats: () => Promise<RecallStats>;
         reindex: () => Promise<{ started: boolean }>;
         onProgress: (callback: (progress: RecallProgress) => void) => () => void;
+      };
+      browser: {
+        state: () => Promise<BrowserState>;
+        createTab: (options?: { url?: string; activate?: boolean }) => Promise<BrowserTabInfo>;
+        closeTab: (tabId: string) => Promise<boolean>;
+        activateTab: (tabId: string) => Promise<BrowserTabInfo>;
+        navigate: (payload: { tabId?: string | null; url: string }) => Promise<BrowserTabInfo>;
+        openUrl: (payload: { url: string; newTab?: boolean }) => Promise<BrowserTabInfo>;
+        goBack: (tabId?: string | null) => Promise<BrowserTabInfo>;
+        goForward: (tabId?: string | null) => Promise<BrowserTabInfo>;
+        reload: (tabId?: string | null) => Promise<BrowserTabInfo>;
+        stop: (tabId?: string | null) => Promise<BrowserTabInfo>;
+        setBounds: (layout: BrowserBounds | null) => Promise<boolean>;
+        find: (payload: { tabId?: string | null; text: string; forward?: boolean; findNext?: boolean }) => Promise<BrowserFindResult>;
+        stopFind: (tabId?: string | null) => Promise<boolean>;
+        zoom: (payload: { tabId?: string | null; factor: number }) => Promise<BrowserTabInfo>;
+        history: (payload?: { query?: string; limit?: number }) => Promise<BrowserHistoryEntry[]>;
+        clearHistory: () => Promise<boolean>;
+        getSettings: () => Promise<BrowserSettings>;
+        setSettings: (patch: Partial<BrowserSettings>) => Promise<BrowserSettings>;
+        bridgeInfo: () => Promise<BrowserBridgeInfo | null>;
+        onState: (callback: (state: BrowserState) => void) => () => void;
+        onOpenRequested: (callback: () => void) => () => void;
+      };
+      search: {
+        query: (payload: { query: string; provider?: string | null; limit?: number }) => Promise<SearchQueryResult>;
+        getConfig: () => Promise<PublicSearchConfig>;
+        setConfig: (patch: Record<string, unknown>) => Promise<PublicSearchConfig>;
+        testProvider: (payload: { provider: string; query?: string }) => Promise<ProviderTestResult>;
+        clearCache: () => Promise<boolean>;
+      };
+      scrape: {
+        page: (payload: { url: string; maxChars?: number; hostedProvider?: "jina" | "firecrawl" | null }) => Promise<ScrapePageResult>;
       };
       migration: {
         info: () => Promise<MigrationInfo>;

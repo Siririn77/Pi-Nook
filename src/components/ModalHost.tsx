@@ -9,6 +9,7 @@ import {
   IconFolderOpen,
   IconGitBranch,
   IconHistory,
+  IconWorld,
   IconInfoCircle,
   IconKeyboard,
   IconMap,
@@ -35,6 +36,7 @@ import { PlanPanel, TodoPanel, MemoryPanel, ContextPanel } from "./Panels";
 import { GitPanel } from "./GitPanel";
 import { SwarmPanel } from "./SwarmPanel";
 import { RecallModal } from "./RecallModal";
+import { BrowserSettingsSection } from "./BrowserSettingsSection";
 
 function ModalShell({
   title,
@@ -356,6 +358,8 @@ function SettingsModal() {
           </div>
         </section>
 
+        <BrowserSettingsSection />
+
         <section className="settings-section">
           <div className="settings-section-title">Migration from Pi</div>
           <div className="settings-row">
@@ -517,6 +521,7 @@ function CommandPalette() {
     const list = [
       { id: "new", label: "New chat", hint: "Ctrl+N", icon: <IconPlus size={16} />, run: () => void app.newChat(app.cwd) },
       { id: "recall", label: "Search all chats (Recall)", hint: "Ctrl+Shift+F", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "recall" }) },
+      { id: "browser", label: app.browserOpen ? "Hide browser" : "Open browser", hint: "Ctrl+Shift+B", icon: <IconWorld size={16} />, run: () => app.toggleBrowser() },
       { id: "workspace", label: "Open workspace folder…", hint: "", icon: <IconFolderOpen size={16} />, run: () => void app.chooseWorkspace() },
       { id: "sidebar", label: "Toggle sidebar", hint: "Ctrl+B", icon: <IconLayoutSidebarLeftCollapse size={16} />, run: () => app.setSidebarOpen(!app.sidebarOpen) },
       { id: "plan", label: app.planState.active ? "Exit plan mode" : "Enter plan mode", hint: "F3", icon: <IconMap size={16} />, run: () => void app.togglePlanMode() },

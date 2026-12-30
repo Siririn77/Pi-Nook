@@ -1,8 +1,8 @@
 {
   "name": "pi-nook",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
-  "description": "Pi Nook \u2014 a standalone Nocturne desktop harness built on Pi",
+  "description": "Pi Nook — a standalone Nocturne desktop harness built on Pi",
   "author": "Siririn77",
   "license": "MIT",
   "desktopName": "pi-nook.desktop",
@@ -31,16 +31,19 @@
   },
   "dependencies": {
     "@lydell/node-pty": "^1.2.0-beta.19",
+    "@mozilla/readability": "^0.6.0",
     "@tabler/icons-react": "^3.64.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",
     "diff": "^10.0.1",
     "highlight.js": "^11.13.0",
+    "linkedom": "^0.18.15",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "turndown": "^7.2.5",
     "zustand": "^5.1.1"
   },
   "devDependencies": {

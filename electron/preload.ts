@@ -75,6 +75,50 @@ const api = {
       return () => ipcRenderer.removeListener("recall:index-progress", listener);
     },
   },
+  browser: {
+    state: () => ipcRenderer.invoke("browser:state"),
+    createTab: (options?: { url?: string; activate?: boolean }) => ipcRenderer.invoke("browser:create-tab", options || {}),
+    closeTab: (tabId: string) => ipcRenderer.invoke("browser:close-tab", tabId),
+    activateTab: (tabId: string) => ipcRenderer.invoke("browser:activate-tab", tabId),
+    navigate: (payload: { tabId?: string | null; url: string }) => ipcRenderer.invoke("browser:navigate", payload),
+    openUrl: (payload: { url: string; newTab?: boolean }) => ipcRenderer.invoke("browser:open-url", payload),
+    goBack: (tabId?: string | null) => ipcRenderer.invoke("browser:go-back", tabId ?? null),
+    goForward: (tabId?: string | null) => ipcRenderer.invoke("browser:go-forward", tabId ?? null),
+    reload: (tabId?: string | null) => ipcRenderer.invoke("browser:reload", tabId ?? null),
+    stop: (tabId?: string | null) => ipcRenderer.invoke("browser:stop", tabId ?? null),
+    setBounds: (layout: { visible: boolean; x: number; y: number; width: number; height: number } | null) =>
+      ipcRenderer.invoke("browser:set-bounds", layout),
+    find: (payload: { tabId?: string | null; text: string; forward?: boolean; findNext?: boolean }) =>
+      ipcRenderer.invoke("browser:find", payload),
+    stopFind: (tabId?: string | null) => ipcRenderer.invoke("browser:stop-find", tabId ?? null),
+    zoom: (payload: { tabId?: string | null; factor: number }) => ipcRenderer.invoke("browser:zoom", payload),
+    history: (payload?: { query?: string; limit?: number }) => ipcRenderer.invoke("browser:history", payload || {}),
+    clearHistory: () => ipcRenderer.invoke("browser:clear-history"),
+    getSettings: () => ipcRenderer.invoke("browser:settings:get"),
+    setSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke("browser:settings:set", patch),
+    bridgeInfo: () => ipcRenderer.invoke("browser:bridge-info"),
+    onState: (callback: (state: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("browser:state", listener);
+      return () => ipcRenderer.removeListener("browser:state", listener);
+    },
+    onOpenRequested: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("browser:open-requested", listener);
+      return () => ipcRenderer.removeListener("browser:open-requested", listener);
+    },
+  },
+  search: {
+    query: (payload: { query: string; provider?: string | null; limit?: number }) => ipcRenderer.invoke("search:query", payload),
+    getConfig: () => ipcRenderer.invoke("search:config:get"),
+    setConfig: (patch: Record<string, unknown>) => ipcRenderer.invoke("search:config:set", patch),
+    testProvider: (payload: { provider: string; query?: string }) => ipcRenderer.invoke("search:test-provider", payload),
+    clearCache: () => ipcRenderer.invoke("search:clear-cache"),
+  },
+  scrape: {
+    page: (payload: { url: string; maxChars?: number; hostedProvider?: "jina" | "firecrawl" | null }) =>
+      ipcRenderer.invoke("scrape:page", payload),
+  },
   migration: {
     info: () => ipcRenderer.invoke("migration:info"),
     importSessions: () => ipcRenderer.invoke("migration:import-sessions"),

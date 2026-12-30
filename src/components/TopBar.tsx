@@ -9,6 +9,7 @@ import {
   IconMessageCircleQuestion,
   IconGitBranch,
   IconHistory,
+  IconWorld,
   IconChevronDown,
   IconSitemap,
   IconTerminal2,
@@ -33,6 +34,8 @@ export function TopBar() {
   const gitInfo = useApp((s) => s.gitInfo);
   const terminalOpen = useApp((s) => s.terminalOpen);
   const toggleTerminal = useApp((s) => s.toggleTerminal);
+  const browserOpen = useApp((s) => s.browserOpen);
+  const toggleBrowser = useApp((s) => s.toggleBrowser);
   const swarmGroups = useApp((s) => s.swarmGroups);
   const swampRunningGroups = swarmGroups.filter((group) => group.status === "running");
   const swarmActiveAgents = swampRunningGroups.reduce(
@@ -107,6 +110,15 @@ export function TopBar() {
           <IconGitBranch size={14} />
           <span className="topbar-git-label">{gitBranch}</span>
           {gitDirty && <span className="topbar-git-count">{gitInfo?.changedCount}</span>}
+        </button>
+        <button
+          className={`icon-btn topbar-browser ${browserOpen ? "is-active" : ""}`}
+          onClick={() => toggleBrowser()}
+          title={`${browserOpen ? "Hide" : "Open"} browser (Ctrl/Cmd+Shift+B)`}
+          aria-label="Toggle browser"
+          aria-pressed={browserOpen}
+        >
+          <IconWorld size={17} />
         </button>
         <button
           className="icon-btn topbar-recall"

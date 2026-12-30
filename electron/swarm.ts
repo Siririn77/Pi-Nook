@@ -1127,6 +1127,8 @@ export class SwarmRuntime {
         PI_NOOK_SWARM_TOKEN: "",
         PI_NOOK_SWARM_DEPTH: "",
         PI_NOOK_SWARM_PARENT: agent.id,
+        PI_NOOK_BROWSER_URL: "",
+        PI_NOOK_BROWSER_TOKEN: "",
       };
       handle = {
         child,

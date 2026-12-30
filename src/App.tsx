@@ -12,12 +12,14 @@ import { ExtensionDialogHost } from "./components/ExtensionDialogHost";
 import { Toasts } from "./components/Toasts";
 
 const TerminalPanel = React.lazy(() => import("./components/TerminalPanel"));
+const BrowserPanel = React.lazy(() => import("./components/BrowserPanel").then((module) => ({ default: module.BrowserPanel })));
 
 const PANEL_KEYS = ["plan", "todo", "memory", "context", "git"] as const;
 
 export default function App() {
   const booted = useApp((s) => s.boot);
   const sidebarOpen = useApp((s) => s.sidebarOpen);
+  const browserOpen = useApp((s) => s.browserOpen);
   const settings = useApp((s) => s.settings);
   const rpcStatus = useApp((s) => s.rpcStatus);
   const rpcError = useApp((s) => s.rpcError);
@@ -34,6 +36,17 @@ export default function App() {
   useEffect(() => {
     void booted();
   }, [booted]);
+
+  useEffect(() => {
+    const off = window.piDesktop.browser?.onOpenRequested?.(() => {
+      useApp.getState().setBrowserOpen(true);
+    });
+    return () => {
+      try {
+        off?.();
+      } catch {}
+    };
+  }, []);
 
   useEffect(() => {
     if (!appReady) return;
@@ -111,6 +124,9 @@ export default function App() {
       if (key === "f" && event.shiftKey) {
         event.preventDefault();
         if (!event.repeat) state.setModal({ kind: "recall" });
+      } else if (key === "b" && event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) state.toggleBrowser();
       } else if (key === "r" && event.shiftKey) {
         event.preventDefault();
         if (!event.repeat) void state.reloadApp();
@@ -141,7 +157,7 @@ export default function App() {
   return (
     <div className="app">
       <TitleBar />
-      <div className="app-body">
+      <div className={`app-body ${browserOpen ? "browser-open" : ""}`}>
         {sidebarOpen && <Sidebar />}
         <main className="main-pane">
           <TopBar />
@@ -169,6 +185,11 @@ export default function App() {
             </Suspense>
           )}
         </main>
+        {browserOpen && (
+          <Suspense fallback={null}>
+            <BrowserPanel />
+          </Suspense>
+        )}
       </div>
       <ModalHost />
       <ExtensionDialogHost />

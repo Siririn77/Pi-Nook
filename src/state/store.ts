@@ -234,6 +234,7 @@ export interface AppState {
   toasts: ToastItem[];
   dialogs: ExtensionDialog[];
   sidebarOpen: boolean;
+  browserOpen: boolean;
   sidebarSearch: string;
   gitInfo: GitInfo | null;
   gitLoading: boolean;
@@ -290,6 +291,8 @@ export interface AppState {
   reloadApp: () => Promise<void>;
   importPiSessions: () => Promise<MigrationResult | null>;
   setSidebarOpen: (open: boolean) => void;
+  setBrowserOpen: (open: boolean) => void;
+  toggleBrowser: () => void;
   setSidebarSearch: (value: string) => void;
   setTerminalOpen: (open: boolean) => void;
   toggleTerminal: () => void;
@@ -454,6 +457,7 @@ export const useApp = create<AppState>((set, get) => ({
   toasts: [],
   dialogs: [],
   sidebarOpen: true,
+  browserOpen: false,
   sidebarSearch: "",
   gitInfo: null,
   gitLoading: false,
@@ -1403,6 +1407,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
+  setBrowserOpen: (open) => set({ browserOpen: open }),
+  toggleBrowser: () => set((state) => ({ browserOpen: !state.browserOpen })),
   setSidebarSearch: (value) => set({ sidebarSearch: value }),
   setTerminalOpen: (open) => set({ terminalOpen: Boolean(open) }),
   toggleTerminal: () => set((state) => ({ terminalOpen: !state.terminalOpen })),

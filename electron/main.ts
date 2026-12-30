@@ -36,6 +36,10 @@ import { TerminalManager } from "./terminal.ts";
 import { listWorkspaceFiles, readWorkspaceFile, stageAttachment } from "./files.ts";
 import { applyCompactionSettings, getCompactionSettings } from "./compaction.ts";
 import { RecallService } from "./recall.ts";
+import { BrowserManager, loadBrowserSettings, type BrowserBounds } from "./browser.ts";
+import { SearchService, getPublicSearchConfig, scrapeOptionsFromSearchConfig } from "./search.ts";
+import { BrowserBridge } from "./browser-bridge.ts";
+import { scrapePage } from "./scrape.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -51,6 +55,9 @@ let stopWatching: (() => void) | null = null;
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let quitting = false;
 let recall: RecallService | null = null;
+let browserManager: BrowserManager | null = null;
+let searchService: SearchService | null = null;
+let browserBridge: BrowserBridge | null = null;
 
 const swarm = new SwarmRuntime({
   getAgentDir: () => getAgentDir(),
@@ -239,6 +246,7 @@ function createWindow(): void {
     terminal.killAll();
     mainWindow = null;
   });
+  browserManager?.attachWindow(mainWindow);
 }
 
 function registerIpc(): void {
@@ -323,10 +331,13 @@ function registerIpc(): void {
       const swarmEnv: Record<string, string> = swarm.available
         ? { PI_NOOK_SWARM_URL: swarm.bridgeUrl, PI_NOOK_SWARM_TOKEN: swarm.bridgeToken }
         : {};
+      const browserEnv: Record<string, string> = browserBridge?.available
+        ? { PI_NOOK_BROWSER_URL: browserBridge.bridgeUrl, PI_NOOK_BROWSER_TOKEN: browserBridge.bridgeToken }
+        : {};
       await instance.start({
         executable: runtime.executable,
         args,
-        env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir, ...swarmEnv },
+        env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir, ...swarmEnv, ...browserEnv },
         cwd,
       });
       evictIdleRpc();
@@ -564,6 +575,133 @@ function registerIpc(): void {
   );
   ipcMain.handle("recall:reindex", () => (recall ? recall.reindex() : { started: false }));
 
+  ipcMain.handle("browser:state", () => {
+    if (browserManager) return browserManager.getState();
+    const agentDir = getAgentDir();
+    return { tabs: [], activeTabId: null, viewVisible: false, bounds: null, settings: loadBrowserSettings(agentDir) };
+  });
+  ipcMain.handle("browser:create-tab", async (_event, options: { url?: string; activate?: boolean } = {}) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.createTab({ url: options?.url ? String(options.url) : undefined, activate: options?.activate });
+  });
+  ipcMain.handle("browser:close-tab", async (_event, tabId: string) => {
+    if (!browserManager) return false;
+    await browserManager.closeTab(String(tabId));
+    return true;
+  });
+  ipcMain.handle("browser:activate-tab", async (_event, tabId: string) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.activateTab(String(tabId));
+  });
+  ipcMain.handle("browser:navigate", async (_event, payload: { tabId?: string | null; url?: string }) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.navigate(payload?.tabId ?? null, String(payload?.url || ""));
+  });
+  ipcMain.handle("browser:open-url", async (_event, payload: { url?: string; newTab?: boolean }) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.openUrl(String(payload?.url || ""), { newTab: Boolean(payload?.newTab) });
+  });
+  ipcMain.handle("browser:go-back", async (_event, tabId?: string | null) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.goBack(tabId ?? null);
+  });
+  ipcMain.handle("browser:go-forward", async (_event, tabId?: string | null) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.goForward(tabId ?? null);
+  });
+  ipcMain.handle("browser:reload", async (_event, tabId?: string | null) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.reload(tabId ?? null);
+  });
+  ipcMain.handle("browser:stop", async (_event, tabId?: string | null) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.stop(tabId ?? null);
+  });
+  ipcMain.handle("browser:set-bounds", (_event, layout: BrowserBounds | null) => {
+    if (!browserManager) return false;
+    if (!layout) {
+      browserManager.setLayout(null);
+      return true;
+    }
+    browserManager.setLayout({
+      visible: Boolean(layout.visible),
+      x: Number(layout.x) || 0,
+      y: Number(layout.y) || 0,
+      width: Number(layout.width) || 1,
+      height: Number(layout.height) || 1,
+    });
+    return true;
+  });
+  ipcMain.handle("browser:find", async (_event, payload: { tabId?: string | null; text?: string; forward?: boolean; findNext?: boolean }) => {
+    if (!browserManager) return { matches: 0, activeMatch: 0, query: "" };
+    return await browserManager.findInPage(payload?.tabId ?? null, String(payload?.text || ""), {
+      forward: payload?.forward,
+      findNext: payload?.findNext,
+    });
+  });
+  ipcMain.handle("browser:stop-find", (_event, tabId?: string | null) => {
+    browserManager?.stopFind(tabId ?? null);
+    return true;
+  });
+  ipcMain.handle("browser:zoom", async (_event, payload: { tabId?: string | null; factor?: number }) => {
+    if (!browserManager) throw new Error("Browser is not available");
+    return await browserManager.setZoom(payload?.tabId ?? null, Number(payload?.factor) || 1);
+  });
+  ipcMain.handle("browser:history", (_event, payload: { query?: string; limit?: number } = {}) =>
+    browserManager ? browserManager.history(String(payload?.query || ""), Number(payload?.limit) || 10) : [],
+  );
+  ipcMain.handle("browser:clear-history", () => {
+    browserManager?.clearHistory();
+    return true;
+  });
+  ipcMain.handle("browser:settings:get", () => (browserManager ? browserManager.getSettings() : loadBrowserSettings(getAgentDir())));
+  ipcMain.handle("browser:settings:set", (_event, patch: Record<string, unknown>) =>
+    browserManager ? browserManager.updateSettings(patch || {}) : loadBrowserSettings(getAgentDir()),
+  );
+  ipcMain.handle("browser:bridge-info", () =>
+    process.env.PI_NOOK_EXPOSE_BROWSER_BRIDGE === "1" && browserBridge?.available
+      ? { url: browserBridge.bridgeUrl, token: browserBridge.bridgeToken }
+      : null,
+  );
+
+  ipcMain.handle(
+    "search:query",
+    async (_event, payload: { query?: string; provider?: string | null; limit?: number } = {}) => {
+      if (!searchService) {
+        return { ok: false, query: String(payload?.query || ""), provider: "", results: [], attempts: [], cached: false, tookMs: 0, errors: ["Search service unavailable"] };
+      }
+      return await searchService.query(String(payload?.query || ""), {
+        provider: payload?.provider ? String(payload.provider) : null,
+        limit: Number(payload?.limit) || undefined,
+      });
+    },
+  );
+  ipcMain.handle("search:config:get", () => (searchService ? searchService.getConfig() : getPublicSearchConfig(getAgentDir())));
+  ipcMain.handle("search:config:set", (_event, patch: Record<string, unknown>) =>
+    searchService ? searchService.updateConfig(patch || {}) : getPublicSearchConfig(getAgentDir()),
+  );
+  ipcMain.handle("search:test-provider", async (_event, payload: { provider?: string; query?: string } = {}) => {
+    if (!searchService) return { ok: false, provider: "searxng", ms: 0, count: 0, error: "Search service unavailable" };
+    return await searchService.testProvider(String(payload?.provider || ""), payload?.query ? String(payload.query) : undefined);
+  });
+  ipcMain.handle("search:clear-cache", () => {
+    searchService?.clearCache();
+    return true;
+  });
+  ipcMain.handle("scrape:page", async (_event, payload: { url?: string; maxChars?: number; hostedProvider?: "jina" | "firecrawl" | null } = {}) => {
+    const cfg = scrapeOptionsFromSearchConfig(getAgentDir());
+    return await scrapePage(String(payload?.url || ""), {
+      timeoutMs: cfg.timeoutMs,
+      maxBytes: cfg.maxBytes,
+      hostedOptIn: cfg.hostedOptIn,
+      jinaApiKey: cfg.jinaApiKey,
+      firecrawlApiKey: cfg.firecrawlApiKey,
+      firecrawlBaseUrl: cfg.firecrawlBaseUrl,
+      maxChars: payload?.maxChars,
+      hostedProvider: payload?.hostedProvider || null,
+    });
+  });
+
   ipcMain.handle("git:info", (_event, cwd: string) => getGitInfo(String(cwd || "")));
   ipcMain.handle("git:quick", (_event, cwd: string) => getGitQuick(String(cwd || "")));
   ipcMain.handle("git:diff", (_event, payload: { cwd?: string; path?: string; staged?: boolean; untracked?: boolean; origPath?: string }) =>
@@ -660,6 +798,23 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start recall indexer: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    searchService = new SearchService(agentDir);
+    browserManager = new BrowserManager({
+      agentDir,
+      onState: (state) => sendToRenderer("browser:state", state),
+      onOpenRequested: () => sendToRenderer("browser:open-requested"),
+      log: (message) => process.stderr.write(`[browser] ${message}\n`),
+    });
+    browserBridge = new BrowserBridge({
+      browser: browserManager,
+      search: searchService,
+      log: (message) => process.stderr.write(`[browser] ${message}\n`),
+    });
+    await browserBridge.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start browser layer: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   registerIpc();
   createWindow();
   try {
@@ -685,6 +840,15 @@ app.on("before-quit", () => {
     recall.stop();
     recall = null;
   }
+  if (browserBridge) {
+    browserBridge.stop();
+    browserBridge = null;
+  }
+  if (browserManager) {
+    browserManager.stopManager();
+    browserManager = null;
+  }
+  searchService = null;
   const old = rpc;
   rpc = null;
   activeRpcKey = null;
