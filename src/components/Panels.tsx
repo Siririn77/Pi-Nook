@@ -151,10 +151,10 @@ export function TodoPanel() {
   );
 }
 
-export function MemoryPanel() {
+export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: string; embedded?: boolean } = {}) {
   const pushToast = useApp((s) => s.pushToast);
   const modal = useApp((s) => s.modal);
-  const linkedFactId = modal?.kind === "memory" && typeof modal.payload?.factId === "string" ? modal.payload.factId : null;
+  const linkedFactId = initialFactId ?? (modal?.kind === "memory" && typeof modal.payload?.factId === "string" ? modal.payload.factId : null);
   const [tab, setTab] = useState<"facts" | "docs">("facts");
   const [indexInfo, setIndexInfo] = useState<MemoryIndexInfo | null>(null);
   const [docs, setDocs] = useState<MemoryFileInfo[]>([]);
@@ -620,7 +620,7 @@ export function MemoryPanel() {
   );
 
   return (
-    <div className="memory-panel">
+    <div className={`memory-panel ${embedded ? "is-embedded" : ""}`}>
       <div className="memory-tabs" role="tablist" aria-label="Memory sections">
         <button
           type="button"

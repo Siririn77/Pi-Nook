@@ -30,6 +30,10 @@ import type {
   SwarmTimelineEvent,
   ToastItem,
   WorktreeDiffResult,
+  ModalPayloadMap,
+  WorkbenchState,
+  WorkbenchTab,
+  WorkbenchTarget,
   TodoItem,
   ToolExecution,
   UIMessage,
@@ -47,10 +51,21 @@ import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
 
-export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "flight" | "mcp" | "diagnostics" | "skills";
-export interface ModalState {
-  kind: ModalKind;
-  payload?: any;
+export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench";
+export type ModalState = {
+  [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
+}[ModalKind];
+
+function workbenchForModal(modal: ModalState | null, current: WorkbenchState): WorkbenchState {
+  if (modal?.kind === "workbench") {
+    const payload = modal.payload || {};
+    return {
+      open: true,
+      tab: payload.tab || current.tab || "overview",
+      target: payload.target || {},
+    };
+  }
+  return { ...current, open: false };
 }
 
 export interface AppSettings {
@@ -263,6 +278,7 @@ export interface AppState {
   swarmModeActive: boolean;
   modal: ModalState | null;
   modalBack: ModalState[];
+  workbench: WorkbenchState;
   composerPatch: { text: string; seq: number } | null;
   pendingEdit: PendingEdit | null;
   recallJump: RecallJump | null;
@@ -309,6 +325,9 @@ export interface AppState {
   setModal: (modal: AppState["modal"]) => void;
   pushModal: (modal: ModalState) => void;
   backModal: () => void;
+  openWorkbench: (tab?: WorkbenchTab, target?: WorkbenchTarget) => void;
+  setWorkbenchTab: (tab: WorkbenchTab, target?: WorkbenchTarget) => void;
+  closeWorkbench: () => void;
   refreshGit: (silent?: boolean) => Promise<void>;
   refreshGitQuick: (silent?: boolean) => Promise<void>;
   refreshSwarm: () => Promise<void>;
@@ -515,6 +534,7 @@ export const useApp = create<AppState>((set, get) => ({
   swarmModeActive: false,
   modal: null,
   modalBack: [],
+  workbench: { open: false, tab: "overview", target: {} },
   composerPatch: null,
   pendingEdit: null,
   recallJump: null,
@@ -1325,20 +1345,53 @@ export const useApp = create<AppState>((set, get) => ({
 
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
 
-  setModal: (modal) => set({ modal, modalBack: [] }),
+  setModal: (modal) =>
+    set((state) => ({
+      modal,
+      modalBack: [],
+      workbench: workbenchForModal(modal, state.workbench),
+    })),
 
   pushModal: (modal) =>
     set((state) => ({
-      modalBack: state.modal ? [...state.modalBack, { kind: state.modal.kind, payload: state.modal.payload }] : state.modalBack,
+      modalBack: state.modal ? [...state.modalBack, { kind: state.modal.kind, payload: state.modal.payload } as ModalState] : state.modalBack,
       modal,
+      workbench: workbenchForModal(modal, state.workbench),
     })),
 
   backModal: () =>
     set((state) => {
       const previous = state.modalBack[state.modalBack.length - 1];
-      if (!previous) return { modal: null, modalBack: [] };
-      return { modal: previous, modalBack: state.modalBack.slice(0, -1) };
+      if (!previous) return { modal: null, modalBack: [], workbench: { ...state.workbench, open: false } };
+      return {
+        modal: previous,
+        modalBack: state.modalBack.slice(0, -1),
+        workbench: workbenchForModal(previous, state.workbench),
+      };
     }),
+
+  openWorkbench: (tab = "overview", target = {}) =>
+    set((state) => ({
+      modal: { kind: "workbench", payload: { tab, target } },
+      modalBack: [],
+      workbench: { open: true, tab, target },
+    })),
+
+  setWorkbenchTab: (tab, target) =>
+    set((state) => {
+      const nextTarget = target ?? state.workbench.target ?? {};
+      return {
+        workbench: { ...state.workbench, open: true, tab, target: nextTarget },
+        modal: state.modal?.kind === "workbench" ? { kind: "workbench", payload: { tab, target: nextTarget } } : state.modal,
+      };
+    }),
+
+  closeWorkbench: () =>
+    set((state) => ({
+      modal: state.modal?.kind === "workbench" ? null : state.modal,
+      modalBack: state.modal?.kind === "workbench" ? [] : state.modalBack,
+      workbench: { ...state.workbench, open: false },
+    })),
 
   refreshGit: async (silent = false) => {
     const cwd = get().cwd;

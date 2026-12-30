@@ -414,6 +414,9 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
   }
   const writeContent = typeof args?.content === "string" ? args.content : "";
 
+  const filePath = typeof args?.path === "string" ? args.path : "";
+  const canOpenFile = Boolean(filePath) && (name === "read" || name === "write" || name === "edit");
+
   const showBody =
     open &&
     (isPlan
@@ -442,6 +445,20 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
           {summary ? <span className="tool-summary">{summary}</span> : null}
         </button>
         <div className="tool-card-meta">
+          {canOpenFile && (
+            <button
+              type="button"
+              className="tool-file-open icon-btn"
+              title="Open file in Workbench"
+              aria-label={`Open ${filePath} in Workbench`}
+              onClick={(event) => {
+                event.stopPropagation();
+                useApp.getState().openWorkbench("files", { file: filePath });
+              }}
+            >
+              <IconFileText size={13} />
+            </button>
+          )}
           {isTodo && todoItems.length > 0 && (
             <span className="tool-progress-count" title={`${todoDone} of ${todoItems.length} done`}>
               {todoDone}/{todoItems.length}

@@ -31,7 +31,7 @@ function formatClock(timestamp: number): string {
   }
 }
 
-export function DiagnosticsPanel() {
+export function DiagnosticsPanel({ onOpenFile }: { onOpenFile?: (path: string) => void } = {}) {
   const lspState = useApp((s) => s.lspState);
   const loading = useApp((s) => s.lspLoading);
   const cwd = useApp((s) => s.cwd);
@@ -198,6 +198,16 @@ export function DiagnosticsPanel() {
                     {file.timedOut && <span className="mcp-badge is-warn">timed out</span>}
                   </div>
                   <div className="lsp-file-counts">
+                    {onOpenFile && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small lsp-file-open"
+                        onClick={() => onOpenFile(file.relativePath || file.path)}
+                        title="Open file in Workbench"
+                      >
+                        Open
+                      </button>
+                    )}
                     {file.errors > 0 && <span className="lsp-count is-error">{file.errors} E</span>}
                     {file.warnings > 0 && <span className="lsp-count is-warning">{file.warnings} W</span>}
                     {file.infos > 0 && <span className="lsp-count">{file.infos} I</span>}

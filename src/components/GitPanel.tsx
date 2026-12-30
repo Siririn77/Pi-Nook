@@ -247,7 +247,7 @@ function EmptyState({
   );
 }
 
-export function GitPanel() {
+export function GitPanel({ initialPath }: { initialPath?: string } = {}) {
   const cwd = useApp((s) => s.cwd);
   const info = useApp((s) => s.gitInfo);
   const loading = useApp((s) => s.gitLoading);
@@ -286,6 +286,16 @@ export function GitPanel() {
       ].filter((group) => group.files.length > 0),
     [files],
   );
+
+  useEffect(() => {
+    if (!initialPath) return;
+    setTab("changes");
+    setSelectedPath(initialPath);
+    const target = files.find((file) => file.path === initialPath);
+    if (target) {
+      setDiffSide(target.untracked || target.unstaged ? "worktree" : "staged");
+    }
+  }, [initialPath, files]);
 
   useEffect(() => {
     if (!files.length) {

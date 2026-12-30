@@ -380,6 +380,30 @@ try {
   await waitFor(() => app.evaluate(`!document.querySelector('.recall-modal')`), 4000);
   ok(true, "Escape closes Recall");
 
+  // Persisted query/filters restore on reopen; workspace scope narrows results and can be cleared.
+  await app.evaluate(`document.querySelector('.topbar-recall').click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.recall-modal'))`), 5000);
+  const restoredRecall = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const input = document.querySelector('.recall-input');
+        const active = document.querySelector('.recall-scope-chip.is-active');
+        if (!input) return null;
+        return { query: input.value || '', scope: active?.textContent?.trim() || '' };
+      })()`),
+    5000,
+  );
+  ok(restoredRecall.query === "quartz" && restoredRecall.scope === "This workspace", "Recall restores persisted query and workspace scope: " + JSON.stringify(restoredRecall));
+  await typeRecallQuery("Active alpha prompt");
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-empty'))`), 6000);
+  const scopedEmpty = await app.evaluate(`document.querySelector('.modal-empty')?.textContent || ''`);
+  ok(scopedEmpty.includes("No matches"), "workspace scope excludes other workspaces: " + scopedEmpty.trim());
+  await app.evaluate(`[...document.querySelectorAll('.recall-scope-chip')].find((el) => el.textContent.includes('This workspace'))?.click()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 1`), 8000);
+  ok(true, "clearing workspace scope finds results in other workspaces");
+  await app.key("Escape", "Escape", 27);
+  await waitFor(() => app.evaluate(`!document.querySelector('.recall-modal')`), 4000);
+
   // Empty search state.
   await app.evaluate(`document.querySelector('.topbar-recall').click()`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.recall-modal'))`), 5000);

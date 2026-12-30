@@ -1,3 +1,47 @@
+
+export type WorkbenchTab = "overview" | "files" | "changes" | "diagnostics" | "memory" | "history";
+
+export interface WorkbenchTarget {
+  file?: string;
+  factId?: string;
+  checkpointId?: string;
+  query?: string;
+  sessionPath?: string;
+  line?: number;
+}
+
+export interface WorkbenchState {
+  open: boolean;
+  tab: WorkbenchTab;
+  target: WorkbenchTarget;
+}
+
+type Loose<T> = T & Record<string, any>;
+
+export interface ModalPayloadMap {
+  settings: Loose<Record<string, any>>;
+  shortcuts: Loose<Record<string, any>>;
+  about: Loose<Record<string, any>>;
+  model: Loose<Record<string, any>>;
+  thinking: Loose<Record<string, any>>;
+  rename: Loose<Record<string, any>>;
+  command: Loose<Record<string, any>>;
+  fork: Loose<Record<string, any>>;
+  plan: Loose<Record<string, any>>;
+  todo: Loose<Record<string, any>>;
+  memory: Loose<{ factId?: string }>;
+  context: Loose<Record<string, any>>;
+  git: Loose<Record<string, any>>;
+  swarm: Loose<{ view?: "list" | "board" | "office"; groupId?: string; agentId?: string }>;
+  recall: Loose<{ query?: string; workspace?: string; onlyWorkspace?: boolean; onlyChat?: boolean; role?: string; kind?: string; tool?: string }>;
+  rewind: Loose<{ checkpointId?: string }>;
+  flight: Loose<Record<string, any>>;
+  mcp: Loose<Record<string, any>>;
+  diagnostics: Loose<Record<string, any>>;
+  skills: Loose<Record<string, any>>;
+  workbench: Loose<{ tab?: WorkbenchTab; target?: WorkbenchTarget }>;
+}
+
 export interface AppInfo {
   name: string;
   version: string;

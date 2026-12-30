@@ -79,6 +79,39 @@ function normalizeTime(iso: string | null): string {
   return formatTime(iso);
 }
 
+const RECALL_STORAGE_KEY = "pi-nook-recall-filters-v1";
+
+interface StoredRecallState {
+  query: string;
+  tab: Tab;
+  roleFilter: string;
+  kindFilter: string;
+  toolFilter: string;
+  fromFilter: string;
+  toFilter: string;
+  onlyChat: boolean;
+  onlyWorkspace: boolean;
+  workspaceScope: string;
+}
+
+function loadStoredRecallState(): Partial<StoredRecallState> {
+  try {
+    const raw = localStorage.getItem(RECALL_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    return parsed as Partial<StoredRecallState>;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredRecallState(state: StoredRecallState): void {
+  try {
+    localStorage.setItem(RECALL_STORAGE_KEY, JSON.stringify(state));
+  } catch {}
+}
+
 export function RecallModal() {
   const modal = useApp((s) => s.modal);
   const setModal = useApp((s) => s.setModal);
@@ -86,22 +119,42 @@ export function RecallModal() {
   const appInfo = useApp((s) => s.appInfo);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const cwd = useApp((s) => s.cwd);
-  const initialQuery = typeof modal?.payload?.query === "string" ? modal.payload.query : "";
+  const payload = modal?.kind === "recall" ? modal.payload || {} : {};
+  const stored = useMemo(() => loadStoredRecallState(), []);
+  const payloadHasScope =
+    payload.onlyChat !== undefined ||
+    payload.onlyWorkspace !== undefined ||
+    Boolean(payload.workspace) ||
+    Boolean(payload.sessionPath);
+  const initialQuery = typeof payload.query === "string" ? payload.query : stored.query || "";
   const [query, setQuery] = useState(initialQuery);
-  const [tab, setTab] = useState<Tab>("all");
+  const [tab, setTab] = useState<Tab>(
+    typeof payload.query === "string"
+      ? "all"
+      : stored.tab === "chats" || stored.tab === "facts"
+        ? stored.tab
+        : "all",
+  );
   const [chats, setChats] = useState<RecallSearchResult[]>([]);
   const [facts, setFacts] = useState<MemorySearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<RecallStats | null>(null);
   const [progress, setProgress] = useState<RecallProgress | null>(null);
   const [selected, setSelected] = useState(0);
-  const [roleFilter, setRoleFilter] = useState("");
-  const [kindFilter, setKindFilter] = useState("");
-  const [toolFilter, setToolFilter] = useState("");
-  const [fromFilter, setFromFilter] = useState("");
-  const [toFilter, setToFilter] = useState("");
-  const [onlyChat, setOnlyChat] = useState(false);
-  const [onlyWorkspace, setOnlyWorkspace] = useState(false);
+  const [roleFilter, setRoleFilter] = useState(typeof payload.role === "string" ? payload.role : stored.roleFilter || "");
+  const [kindFilter, setKindFilter] = useState(typeof payload.kind === "string" ? payload.kind : stored.kindFilter || "");
+  const [toolFilter, setToolFilter] = useState(typeof payload.tool === "string" ? payload.tool : stored.toolFilter || "");
+  const [fromFilter, setFromFilter] = useState(stored.fromFilter || "");
+  const [toFilter, setToFilter] = useState(stored.toFilter || "");
+  const [onlyChat, setOnlyChat] = useState(
+    Boolean(payload.onlyChat ?? (payload.sessionPath ? true : payloadHasScope ? false : stored.onlyChat)),
+  );
+  const [onlyWorkspace, setOnlyWorkspace] = useState(
+    Boolean(payload.onlyWorkspace ?? (payload.workspace ? true : payloadHasScope ? false : stored.onlyWorkspace)),
+  );
+  const [workspaceScope, setWorkspaceScope] = useState(
+    typeof payload.workspace === "string" ? payload.workspace : stored.workspaceScope || "",
+  );
   const [total, setTotal] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -113,7 +166,7 @@ export function RecallModal() {
   const home = appInfo?.homeDir || "";
   const q = query.trim();
   const effectiveSessionPath = onlyChat ? activeSessionPath || "" : "";
-  const effectiveWorkspace = onlyWorkspace ? cwd || "" : "";
+  const effectiveWorkspace = onlyWorkspace ? workspaceScope || cwd || "" : "";
   const fromIso = fromFilter ? `${fromFilter}T00:00:00.000Z` : "";
   const toIso = toFilter ? `${toFilter}T23:59:59.999Z` : "";
   const hasFilters = Boolean(
@@ -122,6 +175,21 @@ export function RecallModal() {
   const shouldSearch = Boolean(q) || hasFilters;
 
   const close = () => setModal(null);
+
+  useEffect(() => {
+    saveStoredRecallState({
+      query,
+      tab,
+      roleFilter,
+      kindFilter,
+      toolFilter,
+      fromFilter,
+      toFilter,
+      onlyChat,
+      onlyWorkspace,
+      workspaceScope,
+    });
+  }, [query, tab, roleFilter, kindFilter, toolFilter, fromFilter, toFilter, onlyChat, onlyWorkspace, workspaceScope]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -391,6 +459,7 @@ export function RecallModal() {
     setToFilter("");
     setOnlyChat(false);
     setOnlyWorkspace(false);
+    setWorkspaceScope("");
   };
 
   const indexedText = stats
@@ -542,7 +611,7 @@ export function RecallModal() {
           />
           <button
             type="button"
-            className={`recall-filter-toggle ${onlyChat ? "is-active" : ""}`}
+            className={`recall-filter-toggle recall-scope-chip ${onlyChat ? "is-active" : ""}`}
             aria-pressed={onlyChat}
             disabled={!activeSessionPath}
             onClick={() => setOnlyChat((value) => !value)}
@@ -553,7 +622,7 @@ export function RecallModal() {
           </button>
           <button
             type="button"
-            className={`recall-filter-toggle ${onlyWorkspace ? "is-active" : ""}`}
+            className={`recall-filter-toggle recall-scope-chip ${onlyWorkspace ? "is-active" : ""}`}
             aria-pressed={onlyWorkspace}
             disabled={!cwd}
             onClick={() => setOnlyWorkspace((value) => !value)}

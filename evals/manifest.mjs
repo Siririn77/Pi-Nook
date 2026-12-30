@@ -20,6 +20,7 @@ export const cases = [
   { name: "nook-lib", file: "cases/nook-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "stream-lib", file: "cases/stream-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "frame-lib", file: "cases/frame-lib.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "command-deck-lib", file: "cases/command-deck-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "recall-indexer", file: "cases/recall-indexer.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "flight-recorder", file: "cases/flight-recorder.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "scrape", file: "cases/scrape.mjs", suite: "unit", timeoutMs: 60_000 },
@@ -54,6 +55,8 @@ export const cases = [
   { name: "flight-recorder-ui", file: "cases/flight-recorder-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "browser", file: "cases/browser.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "integrations-ui", file: "cases/integrations-ui.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "command-deck", file: "cases/command-deck.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "workbench-ui", file: "cases/workbench-ui.mjs", suite: "ui", timeoutMs: 180_000 },
 ];
 
 export const suites = ["unit", "runtime", "ui"];

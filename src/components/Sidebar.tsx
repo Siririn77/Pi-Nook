@@ -140,7 +140,7 @@ export function Sidebar() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && search.trim()) {
                 e.preventDefault();
-                setModal({ kind: "recall", payload: { query: search.trim() } });
+                setModal({ kind: "recall", payload: { query: search.trim(), workspace: cwd, onlyWorkspace: true } });
               }
             }}
             placeholder="Search chats"

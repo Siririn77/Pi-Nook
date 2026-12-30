@@ -34,6 +34,7 @@ import {
   IconArrowLeft,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { ModalShell } from "./ModalShell";
 import { LogoMark } from "./LogoMark";
 import { cleanLabel, homeShorten } from "../lib/format";
 import { PlanPanel, TodoPanel, MemoryPanel, ContextPanel } from "./Panels";
@@ -47,104 +48,9 @@ import { McpPanel } from "./McpPanel";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { SHORTCUT_ROWS } from "../lib/keymap";
-import { matchesCommandQuery } from "../lib/commands";
+import { CommandDeck } from "./CommandDeck";
+import { WorkbenchModal } from "./Workbench";
 
-function ModalShell({
-  title,
-  subtitle,
-  size = "medium",
-  onClose,
-  children,
-}: {
-  title: string;
-  subtitle?: string;
-  size?: "small" | "medium" | "large" | "xlarge";
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  const titleId = useId();
-  const cardRef = useRef<HTMLDivElement>(null);
-  const hasBack = useApp((s) => s.modalBack.length > 0);
-  const backModal = useApp((s) => s.backModal);
-
-  useEffect(() => {
-    const card = cardRef.current;
-    if (!card || card.contains(document.activeElement)) return;
-    const first = card.querySelector<HTMLElement>(
-      'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])',
-    );
-    (first || card).focus();
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const card = cardRef.current;
-      if (!card) return;
-      const nodes = Array.from(
-        card.querySelectorAll<HTMLElement>(
-          'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.getClientRects().length > 0);
-      if (!nodes.length) {
-        e.preventDefault();
-        card.focus();
-        return;
-      }
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-      if (e.shiftKey) {
-        if (!card.contains(active) || active === first || active === card) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else if (!card.contains(active) || active === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        ref={cardRef}
-        className={`modal-card modal-${size}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div className="modal-head-main">
-            {hasBack && (
-              <button type="button" className="icon-btn modal-back-btn" onClick={backModal} aria-label="Back" title="Back">
-                <IconArrowLeft size={16} />
-              </button>
-            )}
-            <div>
-              <div className="modal-title" id={titleId}>{title}</div>
-              {subtitle && <div className="modal-subtitle">{subtitle}</div>}
-            </div>
-          </div>
-          <button className="icon-btn" onClick={onClose} aria-label="Close modal">
-            <IconX size={17} />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
 function ModelPicker() {
   const models = useApp((s) => s.availableModels);
   const current = useApp((s) => s.model);
@@ -586,120 +492,6 @@ function AboutModal() {
   );
 }
 
-function CommandPalette() {
-  const setModal = useApp((s) => s.setModal);
-  const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const actions = useMemo(() => {
-    const app = useApp.getState();
-    const list = [
-      { id: "new", label: "New chat", hint: "Ctrl+N", icon: <IconPlus size={16} />, run: () => void app.newChat(app.cwd) },
-      { id: "recall", label: "Search all chats (Recall)", hint: "Ctrl+Shift+F", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "recall" }) },
-      { id: "browser", label: app.browserOpen ? "Hide browser" : "Open browser", hint: "Ctrl+Shift+B", icon: <IconWorld size={16} />, run: () => app.toggleBrowser() },
-      { id: "workspace", label: "Open workspace folder…", hint: "", icon: <IconFolderOpen size={16} />, run: () => void app.chooseWorkspace() },
-      { id: "sidebar", label: "Toggle sidebar", hint: "Ctrl+B", icon: <IconLayoutSidebarLeftCollapse size={16} />, run: () => app.setSidebarOpen(!app.sidebarOpen) },
-      { id: "plan", label: app.planState.active ? "Exit plan mode" : "Enter plan mode", hint: "F3", icon: <IconMap size={16} />, run: () => void app.togglePlanMode() },
-      { id: "plan-view", label: "Open plan", hint: "Ctrl+1 · F4", icon: <IconMap size={16} />, run: () => app.setModal({ kind: "plan" }) },
-      { id: "todo", label: "Open todo", hint: "Ctrl+2 · F2", icon: <IconClipboardList size={16} />, run: () => app.setModal({ kind: "todo" }) },
-      { id: "memory", label: "Open memory editor", hint: "Ctrl+3", icon: <IconBrain size={16} />, run: () => app.setModal({ kind: "memory" }) },
-      { id: "context", label: "Open context", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setModal({ kind: "context" }) },
-      { id: "git", label: "Open git repository", hint: "Ctrl+5", icon: <IconGitBranch size={16} />, run: () => app.setModal({ kind: "git" }) },
-      { id: "rewind", label: "Open file checkpoints (Rewind)", hint: "Ctrl+6", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "rewind" }) },
-      { id: "flight", label: "Open Flight Recorder", hint: "Ctrl+7", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "flight" }) },
-      { id: "mcp", label: "Open MCP servers", hint: "", icon: <IconServer size={16} />, run: () => app.setModal({ kind: "mcp" }) },
-      { id: "diagnostics", label: "Open LSP diagnostics", hint: "", icon: <IconStethoscope size={16} />, run: () => app.setModal({ kind: "diagnostics" }) },
-      { id: "skills", label: "Open skills", hint: "", icon: <IconBook2 size={16} />, run: () => app.setModal({ kind: "skills" }) },
-      { id: "terminal", label: app.terminalOpen ? "Hide terminal" : "Open terminal", hint: "Ctrl+`", icon: <IconTerminal2 size={16} />, run: () => app.toggleTerminal() },
-      { id: "swarm", label: "Open Swarm Mission Control", hint: "F6", icon: <IconSitemap size={16} />, run: () => app.setModal({ kind: "swarm" }) },
-      {
-        id: "swarm-mode",
-        label: app.swarmModeActive ? "Turn off Swarm mode" : "Turn on Swarm mode",
-        hint: "",
-        icon: <IconSitemap size={16} />,
-        run: () => void app.setSwarmMode(!app.swarmModeActive),
-      },
-      { id: "model", label: "Switch model…", hint: "", icon: <IconCpu size={16} />, run: () => app.setModal({ kind: "model" }) },
-      { id: "thinking", label: "Switch reasoning level…", hint: "", icon: <IconBolt size={16} />, run: () => app.setModal({ kind: "thinking" }) },
-      { id: "rename", label: "Rename chat…", hint: "", icon: <IconPencil size={16} />, run: () => app.setModal({ kind: "rename" }) },
-      { id: "clone", label: "Clone session", hint: "", icon: <IconGitBranch size={16} />, run: () => void app.cloneSession() },
-      { id: "fork", label: "Fork from a prompt…", hint: "", icon: <IconGitBranch size={16} />, run: () => app.setModal({ kind: "fork" }) },
-      { id: "compact", label: "Compact context", hint: "", icon: <IconRotateClockwise size={16} />, run: () => void app.compactSession() },
-      { id: "export", label: "Export session as HTML", hint: "", icon: <IconDownload size={16} />, run: () => void app.exportSessionHtml() },
-      { id: "stats", label: "Refresh stats", hint: "", icon: <IconRefresh size={16} />, run: () => void app.refreshStats() },
-      { id: "import-sessions", label: "Import sessions from Pi", hint: "", icon: <IconDownload size={16} />, run: () => void app.importPiSessions() },
-      { id: "reload", label: "Reload Pi Nook", hint: "F5", icon: <IconRefresh size={16} />, run: () => void app.reloadApp() },
-      { id: "shortcuts", label: "Keyboard shortcuts", hint: "", icon: <IconKeyboard size={16} />, run: () => app.setModal({ kind: "shortcuts" }) },
-      { id: "settings", label: "Settings", hint: "Ctrl+,", icon: <IconSettings size={16} />, run: () => app.setModal({ kind: "settings" }) },
-      { id: "about", label: "About Pi Nook", hint: "", icon: <IconSparkles size={16} />, run: () => app.setModal({ kind: "about" }) },
-    ];
-    return list;
-  }, []);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? actions.filter((a) => matchesCommandQuery(q, [a.label, a.id])) : actions;
-  }, [actions, query]);
-
-  useEffect(() => {
-    setSelected(0);
-  }, [query]);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-
-  const runSelected = (index: number) => {
-    const action = filtered[index];
-    if (!action) return;
-    setModal(null);
-    setTimeout(() => action.run(), 0);
-  };
-
-  return (
-    <ModalShell title="Command palette" size="medium" onClose={() => setModal(null)}>
-      <div className="modal-search">
-        <IconCommand size={15} />
-        <input
-          ref={inputRef}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Type a command…"
-          spellCheck={false}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setSelected((s) => Math.min(filtered.length - 1, s + 1));
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setSelected((s) => Math.max(0, s - 1));
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              runSelected(selected);
-            }
-          }}
-        />
-      </div>
-      <div className="modal-scroll palette-list">
-        {filtered.map((action, idx) => (
-          <button
-            key={action.id}
-            className={`palette-item ${idx === selected ? "is-active" : ""}`}
-            onMouseEnter={() => setSelected(idx)}
-            onClick={() => runSelected(idx)}
-          >
-            <span className="palette-icon">{action.icon}</span>
-            <span className="palette-label">{action.label}</span>
-            {action.hint && <span className="palette-hint">{action.hint}</span>}
-          </button>
-        ))}
-        {!filtered.length && <div className="modal-empty">No matching commands.</div>}
-      </div>
-    </ModalShell>
-  );
-}
-
 function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) {
   const setModal = useApp((s) => s.setModal);
   const planState = useApp((s) => s.planState);
@@ -841,22 +633,35 @@ export function ModalHost() {
   const modal = useApp((s) => s.modal);
   const prevOpenRef = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
+  const restoreRafRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const open = Boolean(modal);
     if (open && !prevOpenRef.current) {
+      if (restoreRafRef.current !== null) {
+        window.cancelAnimationFrame(restoreRafRef.current);
+        restoreRafRef.current = null;
+      }
       const active = document.activeElement;
-      openerRef.current =
-        active instanceof HTMLElement && !active.closest('[role="dialog"]') ? active : null;
+      if (active instanceof HTMLElement && active !== document.body && !active.closest('[role="dialog"]')) {
+        openerRef.current = active;
+      }
     } else if (!open && prevOpenRef.current) {
       const opener = openerRef.current;
-      openerRef.current = null;
-      window.requestAnimationFrame(() => {
-        if (opener?.isConnected) opener.focus();
+      if (restoreRafRef.current !== null) window.cancelAnimationFrame(restoreRafRef.current);
+      restoreRafRef.current = window.requestAnimationFrame(() => {
+        restoreRafRef.current = null;
+        if (!useApp.getState().modal && opener?.isConnected) opener.focus();
       });
     }
     prevOpenRef.current = open;
   }, [modal]);
+
+  useEffect(() => {
+    return () => {
+      if (restoreRafRef.current !== null) window.cancelAnimationFrame(restoreRafRef.current);
+    };
+  }, []);
 
   if (!modal) return null;
   switch (modal.kind) {
@@ -875,7 +680,9 @@ export function ModalHost() {
     case "about":
       return <AboutModal />;
     case "command":
-      return <CommandPalette />;
+      return <CommandDeck />;
+    case "workbench":
+      return <WorkbenchModal />;
     case "recall":
       return <RecallModal />;
     case "rewind":
