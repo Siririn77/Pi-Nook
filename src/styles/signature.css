@@ -52,6 +52,11 @@
   z-index: 1;
 }
 
+/* Topbar dropdowns must paint above the chat, composer and terminal dock. */
+.main-pane > .topbar {
+  z-index: 30;
+}
+
 /* Thin light along the top edge of the window */
 .titlebar {
   background:

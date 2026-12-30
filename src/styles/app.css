@@ -3934,7 +3934,7 @@
   align-items: center;
 }
 .more-menu-wrap .dropdown-menu {
-  max-height: min(70vh, 520px);
+  max-height: min(70vh, calc(100vh - 100px));
   overflow-y: auto;
 }
 .more-menu-wrap.is-up .dropdown-menu {
