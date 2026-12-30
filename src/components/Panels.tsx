@@ -5,7 +5,6 @@ import {
   IconCircleCheck,
   IconClipboardList,
   IconAlertTriangle,
-  IconLoader2,
   IconMap,
   IconCpu,
   IconCopy,
@@ -21,6 +20,7 @@ import {
 import { useApp } from "../state/store";
 import { basenameOf, formatBytes, formatCost, formatNumber, formatTime, homeShorten } from "../lib/format";
 import { Markdown } from "./chat/Markdown";
+import { Spinner } from "./Spinner";
 import type { MemoryFileInfo, TodoItem } from "../types";
 
 export function PlanPanel() {
@@ -78,7 +78,7 @@ export function PlanPanel() {
 
 function TodoStatusIcon({ status }: { status: TodoItem["status"] }) {
   if (status === "done") return <IconCircleCheck size={17} />;
-  if (status === "in_progress") return <IconLoader2 size={17} className="spin" />;
+  if (status === "in_progress") return <Spinner size={17} />;
   if (status === "blocked") return <IconAlertTriangle size={17} />;
   return <span className="todo-pending-dot" />;
 }
@@ -229,7 +229,7 @@ export function MemoryPanel() {
           disabled={!dirty || saving}
           title="Save memory file"
         >
-          {saving ? <IconLoader2 size={14} className="spin" /> : <IconDeviceFloppy size={14} />}
+          {saving ? <Spinner size={14} /> : <IconDeviceFloppy size={14} />}
           <span>Save</span>
         </button>
       </div>

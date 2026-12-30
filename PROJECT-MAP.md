@@ -1,6 +1,6 @@
 # PROJECT-MAP.md — pi-nook
 
-> Сгенерировано командой `/init` в 2026-12-29T23:45:55.763Z.
+> Сгенерировано командой `/init` в 2026-12-30T04:42:01.211Z.
 >
 > Этот файл автоматически читается и инжектится в системный промпт Pi Nook (расширение project-context) на каждом запуске агента — вручную подключать его не нужно.
 > Карта описывает репозиторий `/home/siririn/projects/pi-nook`: стек, зависимости, раскладку, модули, элементы и перелинковки.
@@ -8,7 +8,7 @@
 
 ## 1. Обзор
 
-- Языки: TypeScript (52 файлов, 18237 строк), CSS (4 файлов, 7255 строк), Markdown (4 файлов, 1174 строк), HTML (1 файлов, 329 строк), JavaScript (4 файлов, 308 строк), JSON (3 файлов, 68 строк), Shell (1 файлов, 43 строк), Other (2 файлов, 35 строк)
+- Языки: TypeScript (56 файлов, 22482 строк), CSS (4 файлов, 8509 строк), JavaScript (5 файлов, 1275 строк), Markdown (4 файлов, 1189 строк), HTML (1 файлов, 329 строк), JSON (3 файлов, 69 строк), Shell (1 файлов, 43 строк), Other (2 файлов, 35 строк)
 - Фреймворки/инструменты: Electron, React, Vite, Zustand
 - Тип проекта: electron-desktop, web-frontend
 - Пакетные менеджеры/тулчейн: npm
@@ -19,12 +19,12 @@
 
 | Язык | Файлов | Строк |
 | --- | --- | --- |
-| TypeScript | 52 | 18237 |
-| CSS | 4 | 7255 |
-| Markdown | 4 | 1174 |
+| TypeScript | 56 | 22482 |
+| CSS | 4 | 8509 |
+| JavaScript | 5 | 1275 |
+| Markdown | 4 | 1189 |
 | HTML | 1 | 329 |
-| JavaScript | 4 | 308 |
-| JSON | 3 | 68 |
+| JSON | 3 | 69 |
 | Shell | 1 | 43 |
 | Other | 2 | 35 |
 | YAML | 1 | 35 |
@@ -46,6 +46,7 @@
 | `npm run build:renderer` | vite build | `package.json` |
 | `npm run dev` | node scripts/dev.mjs | `package.json` |
 | `npm run dist` | npm run build && electron-builder --linux AppImage | `package.json` |
+| `npm run perf:smoke` | node scripts/perf-smoke.mjs | `package.json` |
 | `npm run prebuild` | npm run vendor:pi | `package.json` |
 | `npm run predev` | npm run vendor:pi | `package.json` |
 | `npm run presmoke:rpc` | npm run vendor:pi | `package.json` |
@@ -60,6 +61,7 @@
 - `electron/preload.ts` — electron preload (Electron preload bridge)
 - `index.html` — web entry (HTML entry point)
 - `scripts/install-linux.sh` — script (/bin/sh)
+- `scripts/perf-smoke.mjs` — script (/usr/bin/env node)
 - `src/App.tsx` — app root (React root component)
 - `src/main.tsx` — frontend entry (React/Vite renderer entry)
 
@@ -91,7 +93,7 @@
 
 ## 5. Раскладка репозитория
 
-Файлов: **78** · прочитано текстовых: **71** · исходных: **57** · строк: **27484** · элементов: **603**.
+Файлов: **83** · прочитано текстовых: **76** · исходных: **62** · строк: **33966** · элементов: **771**.
 
 ```text
 pi-nook/
@@ -112,6 +114,7 @@ pi-nook/
 │       ├── memory.ts — TypeScript · 745 LOC
 │       ├── plan.ts — TypeScript · 668 LOC
 │       ├── project-context.ts — TypeScript · 136 LOC
+│       ├── swarm.ts — TypeScript · 697 LOC
 │       └── todo.ts — TypeScript · 1110 LOC
 ├── build/
 │   ├── icon.png — Binary · asset
@@ -123,68 +126,72 @@ pi-nook/
 │   │   └── plan.png — Binary · docs
 │   └── logo.svg — SVG · docs
 ├── electron/
-│   ├── git.ts — TypeScript · 505 LOC
-│   ├── main.ts — TypeScript · 551 LOC
+│   ├── git.ts — TypeScript · 591 LOC
+│   ├── main.ts — TypeScript · 584 LOC
 │   ├── memory.ts — TypeScript · 85 LOC
 │   ├── migration.ts — TypeScript · 264 LOC
 │   ├── pi-binary.ts — TypeScript · 64 LOC
 │   ├── pi-rpc.ts — TypeScript · 241 LOC
 │   ├── pi-runtime.ts — TypeScript · 130 LOC
 │   ├── prefs.ts — TypeScript · 79 LOC
-│   ├── preload.ts — TypeScript · 64 LOC
-│   └── sessions.ts — TypeScript · 395 LOC
+│   ├── preload.ts — TypeScript · 76 LOC
+│   ├── sessions.ts — TypeScript · 400 LOC
+│   └── swarm.ts — TypeScript · 1736 LOC
 ├── scripts/
 │   ├── build-electron.mjs — JavaScript · 41 LOC
 │   ├── dev.mjs — JavaScript · 49 LOC
 │   ├── install-linux.sh — Shell · 43 LOC
+│   ├── perf-smoke.mjs — JavaScript · 967 LOC
 │   ├── rpc-smoke.mjs — JavaScript · 163 LOC
 │   └── vendor-pi.mjs — JavaScript · 55 LOC
 ├── src/
 │   ├── components/
 │   │   ├── chat/
 │   │   │   ├── EmptyState.tsx — TypeScript · 70 LOC
-│   │   │   ├── Markdown.tsx — TypeScript · 101 LOC
-│   │   │   ├── MessageItem.tsx — TypeScript · 226 LOC
-│   │   │   ├── MessageList.tsx — TypeScript · 110 LOC
-│   │   │   ├── ThinkingBlock.tsx — TypeScript · 50 LOC
-│   │   │   └── ToolCard.tsx — TypeScript · 480 LOC
+│   │   │   ├── Markdown.tsx — TypeScript · 132 LOC
+│   │   │   ├── MessageItem.tsx — TypeScript · 248 LOC
+│   │   │   ├── MessageList.tsx — TypeScript · 161 LOC
+│   │   │   ├── ThinkingBlock.tsx — TypeScript · 69 LOC
+│   │   │   └── ToolCard.tsx — TypeScript · 647 LOC
 │   │   ├── Composer.tsx — TypeScript · 555 LOC
 │   │   ├── ConfirmDialog.tsx — TypeScript · 38 LOC
 │   │   ├── ContextRing.tsx — TypeScript · 51 LOC
 │   │   ├── ExtensionDialogHost.tsx — TypeScript · 150 LOC
 │   │   ├── GitPanel.tsx — TypeScript · 839 LOC
-│   │   ├── LogoMark.tsx — TypeScript · 101 LOC
-│   │   ├── ModalHost.tsx — TypeScript · 686 LOC
-│   │   ├── MoreMenu.tsx — TypeScript · 233 LOC
+│   │   ├── LogoMark.tsx — TypeScript · 185 LOC
+│   │   ├── ModalHost.tsx — TypeScript · 722 LOC
+│   │   ├── MoreMenu.tsx — TypeScript · 262 LOC
 │   │   ├── Panels.tsx — TypeScript · 425 LOC
 │   │   ├── Sidebar.tsx — TypeScript · 415 LOC
-│   │   ├── TitleBar.tsx — TypeScript · 100 LOC
+│   │   ├── Spinner.tsx — TypeScript · 28 LOC
+│   │   ├── SwarmPanel.tsx — TypeScript · 690 LOC
+│   │   ├── TitleBar.tsx — TypeScript · 105 LOC
 │   │   ├── Toasts.tsx — TypeScript · 29 LOC
-│   │   └── TopBar.tsx — TypeScript · 92 LOC
+│   │   └── TopBar.tsx — TypeScript · 110 LOC
 │   ├── lib/
 │   │   ├── context.ts — TypeScript · 72 LOC
 │   │   ├── format.ts — TypeScript · 72 LOC
-│   │   └── messages.ts — TypeScript · 124 LOC
+│   │   └── messages.ts — TypeScript · 134 LOC
 │   ├── state/
-│   │   └── store.ts — TypeScript · 1350 LOC
+│   │   └── store.ts — TypeScript · 1704 LOC
 │   ├── styles/
 │   │   ├── app.css — CSS · 5177 LOC · style
-│   │   ├── base.css — CSS · 129 LOC · style
-│   │   ├── signature.css — CSS · 1871 LOC · style
+│   │   ├── base.css — CSS · 157 LOC · style
+│   │   ├── signature.css — CSS · 3097 LOC · style
 │   │   └── tokens.css — CSS · 78 LOC · style
-│   ├── App.tsx — TypeScript · 151 LOC
-│   ├── main.tsx — TypeScript · 23 LOC
-│   ├── types.ts — TypeScript · 335 LOC
+│   ├── App.tsx — TypeScript · 154 LOC
+│   ├── main.tsx — TypeScript · 40 LOC
+│   ├── types.ts — TypeScript · 447 LOC
 │   └── vite-env.d.ts — TypeScript · 1 LOC
 ├── .gitignore — Other · 14 LOC · config
-├── AGENTS.md — Markdown · 111 LOC · docs
+├── AGENTS.md — Markdown · 117 LOC · docs
 ├── electron-builder.yml — YAML · 35 LOC · config
 ├── index.html — HTML · 329 LOC · docs
 ├── LICENSE — Other · 21 LOC · docs
 ├── package-lock.json — JSON · config
-├── package.json — JSON · 48 LOC · config
-├── PROJECT-MAP.md — Markdown · 824 LOC · docs
-├── README.md — Markdown · 189 LOC · docs
+├── package.json — JSON · 49 LOC · config
+├── PROJECT-MAP.md — Markdown · 827 LOC · docs
+├── README.md — Markdown · 195 LOC · docs
 ├── THIRD_PARTY_NOTICES.md — Markdown · 50 LOC · docs
 ├── tsconfig.json — JSON · 20 LOC · config
 └── vite.config.ts — TypeScript · 17 LOC · config
@@ -214,7 +221,7 @@ _Other · 21 LOC · docs_
 - **Входящие ссылки:** ← `README.md` (markdown link)
 
 #### `README.md`
-_Markdown · 189 LOC · docs_
+_Markdown · 195 LOC · docs_
 
 - **Исходящие связи:** → `docs/screenshots/chat.png` (markdown link), → `docs/screenshots/plan.png` (markdown link), → `THIRD_PARTY_NOTICES.md` (markdown link), → `LICENSE` (markdown link)
 
@@ -256,6 +263,12 @@ _TypeScript · 136 LOC · source · 8 элементов_
 
 - **Элементы:** `function isRegularFile`, `function canonical`, `function readDoc`, `function findLocalAgents`, `function buildProjectDocsSection`, `function projectContextExtension`, `interface LocalDoc`, `const MAX_INJECT_CHARS`
 - **Внешние импорты:** `node:fs`, `node:path`, `@earendil-works/pi-coding-agent`
+
+#### `agent/extensions/swarm.ts`
+_TypeScript · 697 LOC · source · 29 элементов_
+
+- **Элементы:** `function reconstructMode`, `function updateStatus`, `function swarmModeSection`, `function groupProgressText`, `function compactAgents`, `function truncateText`, `function summarizeGroupForModel`, `function bridgeJson`, `function spawnSwarm`, `function commonRequestFields`, `function failedResult`, `function cancelledResult`, `function swarmExtension`, `interface SwarmUsage`, `interface SwarmAgentSnapshot`, `interface SwarmGroupSnapshot`, `interface SpawnResult`, `type ProgressCallback`, `const BRIDGE_URL`, `const BRIDGE_TOKEN`, `const BRIDGE_DEPTH`, `const BRIDGE_AVAILABLE`, `const STATE_TYPE`, `const DEFAULT_CONCURRENCY`, `const MAX_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const MAX_OUTPUT_CHARS`, `const ROLE_DESCRIPTIONS`, `const swarmModeActive`
+- **Внешние импорты:** `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, `typebox`
 
 #### `agent/extensions/todo.ts`
 _TypeScript · 1110 LOC · source · 20 элементов_
@@ -372,17 +385,17 @@ _Binary · docs_
 ### `electron/`
 
 #### `electron/git.ts`
-_TypeScript · 505 LOC · source · 29 элементов_
+_TypeScript · 591 LOC · source · 31 элементов_
 
-- **Элементы:** `function runGit`, `function emptyInfo`, `function checkWorkspace`, `function resolveRepoRoot`, `function parseNumstatZ`, `function parseStatusZ`, `function parseCommits`, `function parseRemotes`, `function parseBranches`, `function parseStashes`, `function parseAheadBehind`, `function getGitInfo`, `function capDiff`, `function isBinaryDiff`, `function resolveInsideRoot`, `function getGitFileDiff`, `function getGitCommit`, `interface GitFileChange`, `interface GitCommit`, `interface GitRemote`, `interface GitBranch`, `interface GitStash`, `interface GitInfo`, `interface GitFileDiff`, `interface GitCommitDiff`, `interface GitResult`, `const MAX_OUTPUT`, `const MAX_DIFF_CHARS`, `const GIT_TIMEOUT_MS`
+- **Элементы:** `function runGit`, `function emptyInfo`, `function checkWorkspace`, `function resolveRepoRoot`, `function parseNumstatZ`, `function parseStatusZ`, `function parseCommits`, `function parseRemotes`, `function parseBranches`, `function parseStashes`, `function parseAheadBehind`, `function getGitInfo`, `function getGitQuick`, `function capDiff`, `function isBinaryDiff`, `function resolveInsideRoot`, `function getGitFileDiff`, `function getGitCommit`, `interface GitFileChange`, `interface GitCommit`, `interface GitRemote`, `interface GitBranch`, `interface GitStash`, `interface GitInfo`, `interface GitQuickInfo`, `interface GitFileDiff`, `interface GitCommitDiff`, `interface GitResult`, `const MAX_OUTPUT`, `const MAX_DIFF_CHARS`, `const GIT_TIMEOUT_MS`
 - **Внешние импорты:** `node:child_process`, `node:fs`, `node:path`
 - **Входящие ссылки:** ← `electron/main.ts` (import)
 
 #### `electron/main.ts`
-_TypeScript · 551 LOC · source · 22 элементов_
+_TypeScript · 584 LOC · source · 23 элементов_
 
-- **Элементы:** `function getAgentDir`, `function getPiRuntime`, `function sendToRenderer`, `function rpcKeyFor`, `function workingSessionPaths`, `function notifyWorkingChanged`, `function evictIdleRpc`, `function createWindow`, `function registerIpc`, `const __filename`, `const __dirname`, `const projectRoot`, `const mainWindow`, `const rpc`, `const activeRpcKey`, `const rpcPool`, `const MAX_RPC_PROCESSES`, `const lastWorkingSig`, `const stopWatching`, `const saveBoundsTimer`, `const quitting`, `const gotSingleInstanceLock`
-- **Исходящие связи:** → `electron/pi-rpc.ts` (import), → `electron/pi-binary.ts` (import), → `electron/pi-runtime.ts` (import), → `electron/sessions.ts` (import), → `electron/prefs.ts` (import), → `electron/memory.ts` (import), → `electron/migration.ts` (import), → `electron/git.ts` (import)
+- **Элементы:** `function getAgentDir`, `function getPiRuntime`, `function sendToRenderer`, `function rpcKeyFor`, `function workingSessionPaths`, `function notifyWorkingChanged`, `function evictIdleRpc`, `function createWindow`, `function registerIpc`, `const __filename`, `const __dirname`, `const projectRoot`, `const mainWindow`, `const rpc`, `const activeRpcKey`, `const rpcPool`, `const MAX_RPC_PROCESSES`, `const lastWorkingSig`, `const stopWatching`, `const saveBoundsTimer`, `const quitting`, `const swarm`, `const gotSingleInstanceLock`
+- **Исходящие связи:** → `electron/pi-rpc.ts` (import), → `electron/pi-binary.ts` (import), → `electron/pi-runtime.ts` (import), → `electron/sessions.ts` (import), → `electron/prefs.ts` (import), → `electron/memory.ts` (import), → `electron/migration.ts` (import), → `electron/git.ts` (import), → `electron/swarm.ts` (import)
 - **Внешние импорты:** `node:fs`, `node:os`, `node:path`, `node:url`
 
 #### `electron/memory.ts`
@@ -412,7 +425,7 @@ _TypeScript · 241 LOC · source · 4 элементов_
 
 - **Элементы:** `class PiRpc`, `interface RpcStartOptions`, `interface PendingCommand`, `const DEFAULT_TIMEOUTS`
 - **Внешние импорты:** `node:child_process`, `node:events`, `node:string_decoder`
-- **Входящие ссылки:** ← `electron/main.ts` (import)
+- **Входящие ссылки:** ← `electron/main.ts` (import), ← `electron/swarm.ts` (import)
 
 #### `electron/pi-runtime.ts`
 _TypeScript · 130 LOC · source · 6 элементов_
@@ -420,7 +433,7 @@ _TypeScript · 130 LOC · source · 6 элементов_
 - **Элементы:** `function readJsonVersion`, `function hasUserExtension`, `function userHasOllamaProvider`, `function resolvePiRuntime`, `interface ResolvedPiRuntime`, `interface ResolveOptions`
 - **Исходящие связи:** → `electron/pi-binary.ts` (import)
 - **Внешние импорты:** `node:fs`, `node:path`
-- **Входящие ссылки:** ← `electron/main.ts` (import)
+- **Входящие ссылки:** ← `electron/main.ts` (import), ← `electron/swarm.ts` (import)
 
 #### `electron/prefs.ts`
 _TypeScript · 79 LOC · source · 6 элементов_
@@ -430,17 +443,25 @@ _TypeScript · 79 LOC · source · 6 элементов_
 - **Входящие ссылки:** ← `electron/main.ts` (import)
 
 #### `electron/preload.ts`
-_TypeScript · 64 LOC · source · 1 элементов_
+_TypeScript · 76 LOC · source · 1 элементов_
 
 - **Элементы:** `const api`
 - **Внешние импорты:** `electron`
 
 #### `electron/sessions.ts`
-_TypeScript · 395 LOC · source · 18 элементов_
+_TypeScript · 400 LOC · source · 18 элементов_
 
 - **Элементы:** `function cleanText`, `function contentToText`, `function createState`, `function applyLine`, `function finalizeInfo`, `function readRange`, `function parseFull`, `function parseIncremental`, `function getSessionRoot`, `function listSessions`, `function getSessionBranchState`, `function deleteSession`, `function watchSessions`, `interface SessionInfo`, `interface SessionBranchState`, `interface ParseState`, `interface CacheEntry`, `const cache`
 - **Исходящие связи:** → `electron/pi-binary.ts` (import)
 - **Внешние импорты:** `node:fs`, `node:path`, `electron`
+- **Входящие ссылки:** ← `electron/main.ts` (import)
+
+#### `electron/swarm.ts`
+_TypeScript · 1736 LOC · source · 51 элементов_
+
+- **Элементы:** `function emptyUsage`, `function num`, `function clamp`, `function normalizeRole`, `function normalizeIsolation`, `function resolveTools`, `function extractText`, `function countToolCalls`, `function parseModelSpec`, `function roleSystemPrompt`, `function buildTaskPrompt`, `function executeGit`, `function listChangedFiles`, `function createWorktree`, `function removeWorktree`, `function cloneUsage`, `function serializeAgent`, `function serializeGroup`, `function buildSummaryText`, `function sendJson`, `function readJsonBody`, `class SwarmRuntime`, `interface SwarmUsage`, `interface SwarmAgentRequest`, `interface SwarmRunRequest`, `interface SwarmAgentState`, `interface SwarmGroupState`, `interface InternalAgent`, `interface InternalGroup`, `interface RunningHandle`, `interface SwarmRuntimeOptions`, `interface RolePolicy`, `type SwarmIsolation`, `type SwarmAgentStatus`, `type SwarmGroupStatus`, `const MAX_TASKS`, `const MAX_CONCURRENCY`, `const DEFAULT_CONCURRENCY`, `const DEFAULT_MAX_DEPTH`, `const DEFAULT_TASK_TIMEOUT_MS`, `const MAX_TASK_TIMEOUT_MS`, `const MAX_OUTPUT_CHARS`, `const SNAPSHOT_OUTPUT_CHARS`, `const MAX_GROUPS`, `const MAX_BODY_BYTES`, `const READONLY_TOOLS`, `const WRITE_TOOLS`, `const VALID_TOOLS`, `const THINKING_LEVELS`, `const ROLE_POLICIES`, `const ROLE_ALIASES`
+- **Исходящие связи:** → `electron/pi-rpc.ts` (import), → `electron/pi-runtime.ts` (import)
+- **Внешние импорты:** `node:child_process`, `node:crypto`, `node:fs`, `node:http`, `node:path`
 - **Входящие ссылки:** ← `electron/main.ts` (import)
 
 ### `scripts/`
@@ -462,6 +483,12 @@ _Shell · 43 LOC · source_
 
 - Элементы/связи не обнаружены автоматически.
 
+#### `scripts/perf-smoke.mjs`
+_JavaScript · 967 LOC · source · 23 элементов_
+
+- **Элементы:** `function log`, `function readTextIfExists`, `function makeFixtureSession`, `function writeIsolatedConfig`, `function startMockProvider`, `function connectCdp`, `function childEnv`, `function listProcesses`, `function measureIdleCpu`, `function frameStats`, `function main`, `const root`, `const electronBin`, `const cdpPort`, `const sleep`, `const keepTemp`, `const tmpRoot`, `const xdg`, `const profile`, `const workspace`, `const legacyDir`, `const sessionId`, `const thresholds`
+- **Внешние импорты:** `node:child_process`, `node:fs`, `node:http`, `node:os`, `node:path`, `node:url`
+
 #### `scripts/rpc-smoke.mjs`
 _JavaScript · 163 LOC · source · 19 элементов_
 
@@ -477,7 +504,7 @@ _JavaScript · 55 LOC · source · 8 элементов_
 ### `src/`
 
 #### `src/App.tsx`
-_TypeScript · 151 LOC · source · 2 элементов_
+_TypeScript · 154 LOC · source · 2 элементов_
 
 - **Элементы:** `function App`, `const PANEL_KEYS`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/TitleBar.tsx` (import), → `src/components/Sidebar.tsx` (import), → `src/components/TopBar.tsx` (import), → `src/components/chat/MessageList.tsx` (import), → `src/components/Composer.tsx` (import), → `src/components/ModalHost.tsx` (import), → `src/components/ExtensionDialogHost.tsx` (import), → `src/components/Toasts.tsx` (import)
@@ -485,17 +512,18 @@ _TypeScript · 151 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `src/main.tsx` (import)
 
 #### `src/main.tsx`
-_TypeScript · 23 LOC · source_
+_TypeScript · 40 LOC · source · 2 элементов_
 
+- **Элементы:** `const sessionsRefreshTimer`, `const scheduleSessionsRefresh`
 - **Исходящие связи:** → `src/App.tsx` (import), → `src/state/store.ts` (import), → `src/styles/tokens.css` (side-effect import), → `src/styles/base.css` (side-effect import), → `src/styles/app.css` (side-effect import), → `src/styles/signature.css` (side-effect import)
 - **Внешние импорты:** `react`, `react-dom`
 - **Входящие ссылки:** ← `index.html` (asset/ref)
 
 #### `src/types.ts`
-_TypeScript · 335 LOC · source · 26 элементов_
+_TypeScript · 447 LOC · source · 34 элементов_
 
-- **Элементы:** `interface AppInfo`, `interface MigrationResult`, `interface MigrationInfo`, `interface SessionInfo`, `interface GitFileChange`, `interface GitCommit`, `interface GitRemote`, `interface GitBranch`, `interface GitStash`, `interface GitInfo`, `interface GitFileDiff`, `interface GitCommitDiff`, `interface MemoryFileInfo`, `interface Prefs`, `interface ToolExecution`, `interface UIMessage`, `interface TodoItem`, `interface PlanState`, `interface ExtensionDialog`, `interface ToastItem`, `interface StatusItem`, `interface ModelInfo`, `interface RpcCommandItem`, `interface QueueState`, `interface SessionStats`, `interface RpcRecord`
-- **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/ExtensionDialogHost.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/lib/context.ts` (import), ← `src/lib/messages.ts` (import)
+- **Элементы:** `interface AppInfo`, `interface MigrationResult`, `interface MigrationInfo`, `interface SessionInfo`, `interface GitFileChange`, `interface GitCommit`, `interface GitRemote`, `interface GitBranch`, `interface GitStash`, `interface GitInfo`, `interface GitQuickInfo`, `interface GitFileDiff`, `interface GitCommitDiff`, `interface SwarmUsage`, `interface SwarmAgentState`, `interface SwarmGroupState`, `interface SwarmRecord`, `interface MemoryFileInfo`, `interface Prefs`, `interface ToolExecution`, `interface UIMessage`, `interface TodoItem`, `interface PlanState`, `interface ExtensionDialog`, `interface ToastItem`, `interface StatusItem`, `interface ModelInfo`, `interface RpcCommandItem`, `interface QueueState`, `interface SessionStats`, `interface RpcRecord`, `type SwarmIsolation`, `type SwarmAgentStatus`, `type SwarmGroupStatus`
+- **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/ExtensionDialogHost.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/SwarmPanel.tsx` (import), ← `src/lib/context.ts` (import), ← `src/lib/messages.ts` (import)
 
 #### `src/vite-env.d.ts`
 _TypeScript · 1 LOC · source_
@@ -508,7 +536,7 @@ _TypeScript · 1 LOC · source_
 _TypeScript · 555 LOC · source · 4 элементов_
 
 - **Элементы:** `function fileToAttachment`, `function Composer`, `interface Attachment`, `const attachCounter`
-- **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/components/ContextRing.tsx` (import), → `src/components/MoreMenu.tsx` (import)
+- **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/components/ContextRing.tsx` (import), → `src/components/MoreMenu.tsx` (import), → `src/components/Spinner.tsx` (import)
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/App.tsx` (import)
 
@@ -539,27 +567,27 @@ _TypeScript · 150 LOC · source · 1 элементов_
 _TypeScript · 839 LOC · source · 13 элементов_
 
 - **Элементы:** `function splitPath`, `function relativeDate`, `function parseDiffRows`, `function DiffViewer`, `function statusBadge`, `function CopyButton`, `function ChangedFileRow`, `function EmptyState`, `function GitPanel`, `interface DiffRow`, `type GitTab`, `type DiffSide`, `type FileGroup`
-- **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/types.ts` (import)
+- **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/Spinner.tsx` (import), → `src/lib/format.ts` (import), → `src/types.ts` (import)
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/components/ModalHost.tsx` (import)
 
 #### `src/components/LogoMark.tsx`
-_TypeScript · 101 LOC · source · 4 элементов_
+_TypeScript · 185 LOC · source · 17 элементов_
 
-- **Элементы:** `function LogoMark`, `interface LogoMarkProps`, `interface CubeDef`, `const CUBES`
+- **Элементы:** `function addWaveTicker`, `function removeWaveTicker`, `function sample`, `function prefersReducedMotion`, `interface LogoMarkProps`, `interface CubeDef`, `type WaveTicker`, `const FILLS`, `const CUBES`, `const WAVE_MS`, `const waveTickers`, `const waveTimer`, `const OPACITY_POINTS`, `const SCALE_POINTS`, `const LIFT_POINTS`, `const GLOW_POINTS`, `const LogoMark`
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/components/chat/EmptyState.tsx` (import), ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/ModalHost.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/TitleBar.tsx` (import)
 
 #### `src/components/ModalHost.tsx`
-_TypeScript · 686 LOC · source · 14 элементов_
+_TypeScript · 722 LOC · source · 15 элементов_
 
-- **Элементы:** `function ModalShell`, `function ModelPicker`, `function ThinkingPicker`, `function RenameModal`, `function ForkPicker`, `function SettingsModal`, `function ShortcutsModal`, `function AboutModal`, `function CommandPalette`, `function PanelModal`, `function GitModal`, `function ModalHost`, `const THINKING_HINTS`, `const SHORTCUTS`
-- **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/lib/format.ts` (import), → `src/components/Panels.tsx` (import), → `src/components/GitPanel.tsx` (import)
+- **Элементы:** `function ModalShell`, `function ModelPicker`, `function ThinkingPicker`, `function RenameModal`, `function ForkPicker`, `function SettingsModal`, `function ShortcutsModal`, `function AboutModal`, `function CommandPalette`, `function PanelModal`, `function SwarmModal`, `function GitModal`, `function ModalHost`, `const THINKING_HINTS`, `const SHORTCUTS`
+- **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/lib/format.ts` (import), → `src/components/Panels.tsx` (import), → `src/components/GitPanel.tsx` (import), → `src/components/SwarmPanel.tsx` (import)
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/App.tsx` (import)
 
 #### `src/components/MoreMenu.tsx`
-_TypeScript · 233 LOC · source · 2 элементов_
+_TypeScript · 262 LOC · source · 2 элементов_
 
 - **Элементы:** `function MoreMenu`, `interface MoreMenuProps`
 - **Исходящие связи:** → `src/state/store.ts` (import)
@@ -570,7 +598,7 @@ _TypeScript · 233 LOC · source · 2 элементов_
 _TypeScript · 425 LOC · source · 5 элементов_
 
 - **Элементы:** `function PlanPanel`, `function TodoStatusIcon`, `function TodoPanel`, `function MemoryPanel`, `function ContextPanel`
-- **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/components/chat/Markdown.tsx` (import), → `src/types.ts` (import)
+- **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/Spinner.tsx` (import), → `src/types.ts` (import)
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/components/ModalHost.tsx` (import)
 
@@ -582,8 +610,23 @@ _TypeScript · 415 LOC · source · 3 элементов_
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/App.tsx` (import)
 
+#### `src/components/Spinner.tsx`
+_TypeScript · 28 LOC · source · 1 элементов_
+
+- **Элементы:** `function Spinner`
+- **Внешние импорты:** `react`
+- **Входящие ссылки:** ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Composer.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/SwarmPanel.tsx` (import)
+
+#### `src/components/SwarmPanel.tsx`
+_TypeScript · 690 LOC · source · 11 элементов_
+
+- **Элементы:** `function roleIcon`, `function StatusGlyph`, `function modelShort`, `function isAgentActive`, `function SwarmAgentRow`, `function SwarmGroupCard`, `function SwarmPanel`, `type SwarmFilter`, `const STATUS_LABEL`, `const ISOLATION_LABEL`, `const ROLE_GUIDE`
+- **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/types.ts` (import), → `src/components/Spinner.tsx` (import)
+- **Внешние импорты:** `react`
+- **Входящие ссылки:** ← `src/components/ModalHost.tsx` (import)
+
 #### `src/components/TitleBar.tsx`
-_TypeScript · 100 LOC · source · 2 элементов_
+_TypeScript · 105 LOC · source · 2 элементов_
 
 - **Элементы:** `function formatElapsed`, `function TitleBar`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/lib/format.ts` (import)
@@ -599,7 +642,7 @@ _TypeScript · 29 LOC · source · 1 элементов_
 - **Входящие ссылки:** ← `src/App.tsx` (import)
 
 #### `src/components/TopBar.tsx`
-_TypeScript · 92 LOC · source · 1 элементов_
+_TypeScript · 110 LOC · source · 1 элементов_
 
 - **Элементы:** `function TopBar`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/lib/format.ts` (import), → `src/components/ContextRing.tsx` (import), → `src/components/MoreMenu.tsx` (import)
@@ -617,22 +660,22 @@ _TypeScript · 70 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `src/components/chat/MessageList.tsx` (import)
 
 #### `src/components/chat/Markdown.tsx`
-_TypeScript · 101 LOC · source · 4 элементов_
+_TypeScript · 132 LOC · source · 10 элементов_
 
-- **Элементы:** `function escapeHtml`, `function CodeBlock`, `function codeText`, `function Markdown`
+- **Элементы:** `function escapeHtml`, `function highlightCode`, `function codeText`, `const highlightCache`, `const HIGHLIGHT_CACHE_LIMIT`, `const CodeBlock`, `const MarkdownStreamingContext`, `const remarkPlugins`, `const markdownComponents`, `const Markdown`
 - **Внешние импорты:** `react`, `react-markdown`, `remark-gfm`, `highlight.js`, `@tabler/icons-react`
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Panels.tsx` (import)
 
 #### `src/components/chat/MessageItem.tsx`
-_TypeScript · 226 LOC · source · 6 элементов_
+_TypeScript · 248 LOC · source · 8 элементов_
 
-- **Элементы:** `function CopyButton`, `function UserMessage`, `function AssistantMessage`, `function NoticeMessage`, `function MessageItem`, `interface MessageItemProps`
+- **Элементы:** `function CopyButton`, `function UserMessage`, `function AssistantMessage`, `function NoticeMessage`, `function MessageItemInner`, `function sameMessageItemProps`, `interface MessageItemProps`, `const MessageItem`
 - **Исходящие связи:** → `src/types.ts` (import), → `src/lib/messages.ts` (import), → `src/components/LogoMark.tsx` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/chat/ThinkingBlock.tsx` (import), → `src/components/chat/ToolCard.tsx` (import)
 - **Внешние импорты:** `react`
 - **Входящие ссылки:** ← `src/components/chat/MessageList.tsx` (import)
 
 #### `src/components/chat/MessageList.tsx`
-_TypeScript · 110 LOC · source · 2 элементов_
+_TypeScript · 161 LOC · source · 2 элементов_
 
 - **Элементы:** `function MessageList`, `const PAGE_SIZE`
 - **Исходящие связи:** → `src/state/store.ts` (import), → `src/components/chat/MessageItem.tsx` (import), → `src/components/chat/EmptyState.tsx` (import)
@@ -640,17 +683,17 @@ _TypeScript · 110 LOC · source · 2 элементов_
 - **Входящие ссылки:** ← `src/App.tsx` (import)
 
 #### `src/components/chat/ThinkingBlock.tsx`
-_TypeScript · 50 LOC · source · 1 элементов_
+_TypeScript · 69 LOC · source · 1 элементов_
 
-- **Элементы:** `function ThinkingBlock`
+- **Элементы:** `const ThinkingBlock`
 - **Внешние импорты:** `react`, `@tabler/icons-react`
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import)
 
 #### `src/components/chat/ToolCard.tsx`
-_TypeScript · 480 LOC · source · 9 элементов_
+_TypeScript · 647 LOC · source · 15 элементов_
 
-- **Элементы:** `function ToolIcon`, `function DiffView`, `function TodoInline`, `function toolStatus`, `function summarizeTodoGroup`, `function TodoGroupCard`, `function ToolCard`, `interface ToolCardProps`, `interface TodoGroupCardProps`
-- **Исходящие связи:** → `src/lib/format.ts` (import), → `src/lib/messages.ts` (import), → `src/types.ts` (import), → `src/components/chat/Markdown.tsx` (import)
+- **Элементы:** `function ToolIcon`, `function toolStatus`, `function SwarmAgentGlyph`, `function summarizeTodoGroup`, `function TodoGroupCardInner`, `function sameTodoGroupProps`, `function ToolCardInner`, `function sameToolCardProps`, `interface ToolCardProps`, `interface TodoGroupCardProps`, `const DiffView`, `const TodoInline`, `const SWARM_AGENT_STATUS_LABEL`, `const TodoGroupCard`, `const ToolCard`
+- **Исходящие связи:** → `src/lib/format.ts` (import), → `src/lib/messages.ts` (import), → `src/types.ts` (import), → `src/components/chat/Markdown.tsx` (import), → `src/components/Spinner.tsx` (import), → `src/state/store.ts` (import)
 - **Внешние импорты:** `react`, `diff`
 - **Входящие ссылки:** ← `src/components/chat/MessageItem.tsx` (import)
 
@@ -667,10 +710,10 @@ _TypeScript · 72 LOC · source · 5 элементов_
 _TypeScript · 72 LOC · source · 9 элементов_
 
 - **Элементы:** `function formatTime`, `function dayGroup`, `function basenameOf`, `function homeShorten`, `function formatBytes`, `function formatDuration`, `function formatNumber`, `function formatCost`, `function cleanLabel`
-- **Входящие ссылки:** ← `src/components/chat/EmptyState.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Composer.tsx` (import), ← `src/components/ContextRing.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/ModalHost.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/TitleBar.tsx` (import), ← `src/components/TopBar.tsx` (import)
+- **Входящие ссылки:** ← `src/components/chat/EmptyState.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Composer.tsx` (import), ← `src/components/ContextRing.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/ModalHost.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/SwarmPanel.tsx` (import), ← `src/components/TitleBar.tsx` (import), ← `src/components/TopBar.tsx` (import)
 
 #### `src/lib/messages.ts`
-_TypeScript · 124 LOC · source · 9 элементов_
+_TypeScript · 134 LOC · source · 9 элементов_
 
 - **Элементы:** `function nextKey`, `function contentToText`, `function contentTextBlocks`, `function contentImages`, `function normalizeAssistantContent`, `function uiMessageFromRaw`, `function queueToTexts`, `function toolSummary`, `const keyCounter`
 - **Исходящие связи:** → `src/types.ts` (import)
@@ -679,12 +722,12 @@ _TypeScript · 124 LOC · source · 9 элементов_
 ### `src/state/`
 
 #### `src/state/store.ts`
-_TypeScript · 1350 LOC · source · 29 элементов_
+_TypeScript · 1704 LOC · source · 41 элементов_
 
-- **Элементы:** `function loadLocalSettings`, `function saveLocalSettings`, `function rpcCommand`, `function stripAnsi`, `function attachContextFallback`, `function normalizePlanState`, `function normalizeTodoItems`, `function extractToolResultState`, `function compactionErrorText`, `function compactionBlocked`, `function upsertToolResult`, `function hydrateFromRpc`, `function syncSessionAfterAgent`, `function syncSessionAfterBranchCommand`, `function selectStatusItems`, `interface AppSettings`, `interface QueuedPrompt`, `interface AppState`, `type ModalKind`, `const EMPTY_PLAN`, `const SETTINGS_KEY`, `const rpcEpoch`, `const toastCounter`, `const gitEpoch`, `const gitRefreshTimer`, `const statsFetchSeq`, `const compactionRunSeq`, `const useApp`, `const EMPTY_PLAN_STATE`
+- **Элементы:** `function loadLocalSettings`, `function saveLocalSettings`, `function rpcCommand`, `function stripAnsi`, `function attachContextFallback`, `function normalizePlanState`, `function normalizeTodoItems`, `function extractToolResultState`, `function compactionErrorText`, `function compactionBlocked`, `function scheduleStreamFlush`, `function clearPendingStream`, `function applyAssistantUpdates`, `function flushPendingStream`, `function upsertToolResult`, `function hydrateFromRpc`, `function syncSessionAfterAgent`, `function syncSessionAfterBranchCommand`, `function selectStatusItems`, `interface AppSettings`, `interface QueuedPrompt`, `interface AppState`, `interface PendingAssistantUpdate`, `type ModalKind`, `const EMPTY_PLAN`, `const SETTINGS_KEY`, `const rpcEpoch`, `const toastCounter`, `const gitEpoch`, `const gitQuickEpoch`, `const gitRefreshTimer`, `const statsFetchSeq`, `const sessionsRefreshInFlight`, `const sessionsRefreshAgain`, `const compactionRunSeq`, `const useApp`, `const STREAM_FLUSH_MS`, `const pendingAssistantUpdates`, `const pendingToolExecUpdates`, `const streamFlushTimer`, `const EMPTY_PLAN_STATE`
 - **Исходящие связи:** → `src/lib/context.ts` (import)
 - **Внешние импорты:** `zustand`
-- **Входящие ссылки:** ← `src/App.tsx` (import), ← `src/components/chat/EmptyState.tsx` (import), ← `src/components/chat/MessageList.tsx` (import), ← `src/components/Composer.tsx` (import), ← `src/components/ContextRing.tsx` (import), ← `src/components/ExtensionDialogHost.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/ModalHost.tsx` (import), ← `src/components/MoreMenu.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/TitleBar.tsx` (import), ← `src/components/Toasts.tsx` (import), ← `src/components/TopBar.tsx` (import), ← `src/main.tsx` (import)
+- **Входящие ссылки:** ← `src/App.tsx` (import), ← `src/components/chat/EmptyState.tsx` (import), ← `src/components/chat/MessageList.tsx` (import), ← `src/components/chat/ToolCard.tsx` (import), ← `src/components/Composer.tsx` (import), ← `src/components/ContextRing.tsx` (import), ← `src/components/ExtensionDialogHost.tsx` (import), ← `src/components/GitPanel.tsx` (import), ← `src/components/ModalHost.tsx` (import), ← `src/components/MoreMenu.tsx` (import), ← `src/components/Panels.tsx` (import), ← `src/components/Sidebar.tsx` (import), ← `src/components/SwarmPanel.tsx` (import), ← `src/components/TitleBar.tsx` (import), ← `src/components/Toasts.tsx` (import), ← `src/components/TopBar.tsx` (import), ← `src/main.tsx` (import)
 
 ### `src/styles/`
 
@@ -694,12 +737,12 @@ _CSS · 5177 LOC · style_
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/base.css`
-_CSS · 129 LOC · style_
+_CSS · 157 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
 #### `src/styles/signature.css`
-_CSS · 1871 LOC · style_
+_CSS · 3097 LOC · style_
 
 - **Входящие ссылки:** ← `src/main.tsx` (side-effect import)
 
@@ -710,7 +753,7 @@ _CSS · 78 LOC · style_
 
 ## 7. Внутренние связи, IPC и маршруты
 
-Всего связей: **206** · внутренних разрешённых: **96** · внешних пакетов: **29** · неразрешённых: **0**.
+Всего связей: **235** · внутренних разрешённых: **109** · внешних пакетов: **31** · неразрешённых: **0**.
 
 ### IPC-каналы Electron
 
@@ -734,6 +777,8 @@ _CSS · 78 LOC · style_
 | `git:diff` | renderer | `electron/preload.ts` |
 | `git:info` | main | `electron/main.ts` |
 | `git:info` | renderer | `electron/preload.ts` |
+| `git:quick` | main | `electron/main.ts` |
+| `git:quick` | renderer | `electron/preload.ts` |
 | `memory:list` | main | `electron/main.ts` |
 | `memory:list` | renderer | `electron/preload.ts` |
 | `memory:read` | main | `electron/main.ts` |
@@ -770,6 +815,14 @@ _CSS · 78 LOC · style_
 | `sessions:delete` | renderer | `electron/preload.ts` |
 | `sessions:list` | main | `electron/main.ts` |
 | `sessions:list` | renderer | `electron/preload.ts` |
+| `swarm:cancel` | main | `electron/main.ts` |
+| `swarm:cancel` | renderer | `electron/preload.ts` |
+| `swarm:list` | main | `electron/main.ts` |
+| `swarm:list` | renderer | `electron/preload.ts` |
+| `swarm:record` | renderer | `electron/preload.ts` |
+| `swarm:state` | renderer | `electron/preload.ts` |
+| `swarm:steer` | main | `electron/main.ts` |
+| `swarm:steer` | renderer | `electron/preload.ts` |
 | `window:close` | main | `electron/main.ts` |
 | `window:close` | renderer | `electron/preload.ts` |
 | `window:maximize` | main | `electron/main.ts` |
@@ -783,12 +836,12 @@ _CSS · 78 LOC · style_
 - Main process: `electron/main.ts`
 - Preload: `electron/preload.ts`
 - Renderer entry: `index.html`, `src/App.tsx`, `src/main.tsx`
-- IPC-каналов: 60
+- IPC-каналов: 70
 - Упаковка: `electron-builder.yml`
 
 ### Web frontend
 
-- Компонентных файлов: 21 (`src/App.tsx`, `src/components/chat/EmptyState.tsx`, `src/components/chat/Markdown.tsx`, `src/components/chat/MessageItem.tsx`, `src/components/chat/MessageList.tsx`, `src/components/chat/ThinkingBlock.tsx`, `src/components/chat/ToolCard.tsx`, `src/components/Composer.tsx`, `src/components/ConfirmDialog.tsx`, `src/components/ContextRing.tsx`, `src/components/ExtensionDialogHost.tsx`, `src/components/GitPanel.tsx`, `src/components/LogoMark.tsx`, `src/components/ModalHost.tsx`, `src/components/MoreMenu.tsx`, `src/components/Panels.tsx`, `src/components/Sidebar.tsx`, `src/components/TitleBar.tsx`, `src/components/Toasts.tsx`, `src/components/TopBar.tsx`, …)
+- Компонентных файлов: 23 (`src/App.tsx`, `src/components/chat/EmptyState.tsx`, `src/components/chat/Markdown.tsx`, `src/components/chat/MessageItem.tsx`, `src/components/chat/MessageList.tsx`, `src/components/chat/ThinkingBlock.tsx`, `src/components/chat/ToolCard.tsx`, `src/components/Composer.tsx`, `src/components/ConfirmDialog.tsx`, `src/components/ContextRing.tsx`, `src/components/ExtensionDialogHost.tsx`, `src/components/GitPanel.tsx`, `src/components/LogoMark.tsx`, `src/components/ModalHost.tsx`, `src/components/MoreMenu.tsx`, `src/components/Panels.tsx`, `src/components/Sidebar.tsx`, `src/components/Spinner.tsx`, `src/components/SwarmPanel.tsx`, `src/components/TitleBar.tsx`, …)
 - Стили: `src/styles/app.css`, `src/styles/base.css`, `src/styles/signature.css`, `src/styles/tokens.css`
 - State/store: `src/state/store.ts`
 - Файловые маршруты: 0
@@ -808,7 +861,7 @@ _CSS · 78 LOC · style_
 
 ### Env-переменные (только имена)
 
-`HOME`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `TERM`, `VITE_DEV_SERVER_URL`, `XDG_CONFIG_HOME`
+`ELECTRON_RUN_AS_NODE`, `HOME`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `TERM`, `VITE_DEV_SERVER_URL`, `XDG_CONFIG_HOME`
 
 ### CI / инфраструктура
 

@@ -39,8 +39,20 @@ const api = {
     info: () => ipcRenderer.invoke("migration:info"),
     importSessions: () => ipcRenderer.invoke("migration:import-sessions"),
   },
+  swarm: {
+    list: () => ipcRenderer.invoke("swarm:list"),
+    cancel: (payload: { groupId?: string; agentId?: string }) => ipcRenderer.invoke("swarm:cancel", payload),
+    steer: (payload: { agentId: string; message: string }) => ipcRenderer.invoke("swarm:steer", payload),
+    onState: (callback: (groups: any[]) => void) => {
+      ipcRenderer.on("swarm:state", (_event, groups) => callback(Array.isArray(groups) ? groups : []));
+    },
+    onRecord: (callback: (record: any) => void) => {
+      ipcRenderer.on("swarm:record", (_event, record) => callback(record));
+    },
+  },
   git: {
     info: (cwd: string) => ipcRenderer.invoke("git:info", cwd),
+    quick: (cwd: string) => ipcRenderer.invoke("git:quick", cwd),
     diff: (payload: { cwd: string; path: string; staged?: boolean; untracked?: boolean; origPath?: string }) => ipcRenderer.invoke("git:diff", payload),
     commit: (payload: { cwd: string; hash: string }) => ipcRenderer.invoke("git:commit", payload),
   },

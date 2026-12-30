@@ -73,6 +73,25 @@ export interface GitInfo {
   fetchedAt: number;
 }
 
+export interface GitQuickInfo {
+  available: boolean;
+  isRepo: boolean;
+  error?: string;
+  root?: string;
+  branch: string;
+  head: string;
+  detached: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  conflictedCount: number;
+  changedCount: number;
+  fetchedAt: number;
+}
+
 export interface GitFileDiff {
   path: string;
   staged: boolean;
@@ -419,6 +438,73 @@ export async function getGitInfo(cwd: string): Promise<GitInfo> {
     branches: branchesRes.ok ? parseBranches(branchesRes.stdout) : [],
     tags: tagsRes.ok ? tagsRes.stdout.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 40) : [],
     stashes: stashesRes.ok ? parseStashes(stashesRes.stdout) : [],
+    fetchedAt: Date.now(),
+  };
+}
+
+/**
+ * Lightweight repo snapshot for the background refresh after tool calls:
+ * branch/head/status only (no log, remotes, branches, tags, stashes or
+ * numstat). The full inspector runs when the Git modal is opened.
+ */
+export async function getGitQuick(cwd: string): Promise<GitQuickInfo> {
+  const resolved = await resolveRepoRoot(cwd);
+  if (!resolved.root) {
+    return {
+      available: !resolved.missing,
+      isRepo: false,
+      error: resolved.error || "Not a git repository",
+      branch: "",
+      head: "",
+      detached: false,
+      upstream: "",
+      ahead: 0,
+      behind: 0,
+      stagedCount: 0,
+      unstagedCount: 0,
+      untrackedCount: 0,
+      conflictedCount: 0,
+      changedCount: 0,
+      fetchedAt: Date.now(),
+    };
+  }
+  const root = resolved.root;
+  const [branchRes, headRes, upstreamRes, statusRes] = await Promise.all([
+    runGit(root, ["symbolic-ref", "--short", "-q", "HEAD"]),
+    runGit(root, ["rev-parse", "--short", "HEAD"]),
+    runGit(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+    runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+  ]);
+  const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : "";
+  let ahead = 0;
+  let behind = 0;
+  if (upstream) {
+    const ab = await runGit(root, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]);
+    if (ab.ok) {
+      const parsed = parseAheadBehind(ab.stdout);
+      ahead = parsed.ahead;
+      behind = parsed.behind;
+    }
+  }
+  const branch = branchRes.ok ? branchRes.stdout.trim() : "";
+  const head = headRes.ok ? headRes.stdout.trim() : "";
+  const detached = !branch && Boolean(head);
+  const files = statusRes.ok ? parseStatusZ(statusRes.stdout) : [];
+  return {
+    available: true,
+    isRepo: true,
+    root,
+    branch: detached ? "HEAD" : branch || "HEAD",
+    head,
+    detached,
+    upstream,
+    ahead,
+    behind,
+    stagedCount: files.filter((file) => file.staged).length,
+    unstagedCount: files.filter((file) => file.unstaged).length,
+    untrackedCount: files.filter((file) => file.untracked).length,
+    conflictedCount: files.filter((file) => file.conflicted).length,
+    changedCount: files.length,
     fetchedAt: Date.now(),
   };
 }

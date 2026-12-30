@@ -10,6 +10,7 @@ import {
   IconCircleCheck,
   IconCircleX,
   IconClipboardList,
+  IconClock,
   IconCopy,
   IconFilePencil,
   IconFilePlus,
@@ -19,17 +20,19 @@ import {
   IconGlobe,
   IconLink,
   IconListCheck,
-  IconLoader2,
   IconMap,
   IconMessageCircleQuestion,
   IconSearch,
+  IconSitemap,
   IconTerminal2,
   IconTool,
 } from "@tabler/icons-react";
-import { cleanLabel, formatDuration } from "../../lib/format";
+import { cleanLabel, formatDuration, formatNumber } from "../../lib/format";
 import { contentImages, contentToText, toolSummary } from "../../lib/messages";
 import type { ToolExecution, UIMessage } from "../../types";
 import { Markdown } from "./Markdown";
+import { Spinner } from "../Spinner";
+import { useApp } from "../../state/store";
 
 function ToolIcon({ name, size = 15 }: { name: string; size?: number }) {
   switch (name) {
@@ -53,6 +56,9 @@ function ToolIcon({ name, size = 15 }: { name: string; size?: number }) {
       return <IconMap size={size} />;
     case "memory":
       return <IconBrain size={size} />;
+    case "subagent":
+    case "swarm":
+      return <IconSitemap size={size} />;
     case "web_search":
     case "ollama_web_search":
       return <IconGlobe size={size} />;
@@ -66,7 +72,7 @@ function ToolIcon({ name, size = 15 }: { name: string; size?: number }) {
   }
 }
 
-function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
+const DiffView = React.memo(function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
   const parts = useMemo(() => diffLines(oldText, newText), [oldText, newText]);
   return (
     <div className="diff-view">
@@ -83,9 +89,9 @@ function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
       })}
     </div>
   );
-}
+});
 
-function TodoInline({ items }: { items: any[] }) {
+const TodoInline = React.memo(function TodoInline({ items, animateInProgress = true }: { items: any[]; animateInProgress?: boolean }) {
   return (
     <div className="todo-inline">
       {items.map((item) => (
@@ -93,7 +99,7 @@ function TodoInline({ items }: { items: any[] }) {
           {item.status === "done" ? (
             <IconCircleCheck size={15} />
           ) : item.status === "in_progress" ? (
-            <IconLoader2 size={15} className="spin" />
+            <Spinner size={15} animated={animateInProgress} />
           ) : item.status === "blocked" ? (
             <IconAlertTriangle size={15} />
           ) : (
@@ -116,7 +122,7 @@ function TodoInline({ items }: { items: any[] }) {
       ))}
     </div>
   );
-}
+});
 
 export interface ToolCardProps {
   block: any;
@@ -134,6 +140,25 @@ function toolStatus(
   if (execution) return execution.status;
   if (result) return result.isError ? "error" : "done";
   return message.streaming ? "running" : "done";
+}
+
+const SWARM_AGENT_STATUS_LABEL: Record<string, string> = {
+  queued: "Queued",
+  pending: "Pending",
+  running: "Running",
+  completed: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  aborted: "Aborted",
+  skipped: "Skipped",
+};
+
+function SwarmAgentGlyph({ status }: { status: string }) {
+  if (status === "running") return <Spinner size={13} />;
+  if (status === "completed") return <IconCircleCheck size={14} />;
+  if (status === "failed" || status === "aborted") return <IconCircleX size={14} />;
+  if (status === "cancelled" || status === "skipped") return <IconAlertTriangle size={14} />;
+  return <IconClock size={14} />;
 }
 
 function summarizeTodoGroup(calls: Array<{ args: any; summary: string }>): string {
@@ -162,7 +187,7 @@ export interface TodoGroupCardProps {
 }
 
 /** Renders a batch of consecutive `todo` tool calls from one assistant message as a single tool card. */
-export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGroupCardProps) {
+function TodoGroupCardInner({ blocks, message, toolResults, toolExec }: TodoGroupCardProps) {
   const calls = useMemo(
     () =>
       blocks.map((block, index) => {
@@ -228,7 +253,7 @@ export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGr
           )}
           {duration && <span className="tool-duration">{duration}</span>}
           {status === "running" ? (
-            <IconLoader2 size={15} className="spin tool-spinner" />
+            <Spinner size={15} className="tool-spinner" />
           ) : anyError ? (
             <IconCircleX size={16} className="tool-error-icon" />
           ) : (
@@ -245,7 +270,7 @@ export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGr
 
       {todoItems.length > 0 && !open && (
         <div className="tool-card-preview">
-          <TodoInline items={todoItems.slice(0, 2)} />
+          <TodoInline items={todoItems.slice(0, 2)} animateInProgress={false} />
           {todoItems.length > 2 && <div className="tool-more-note">+{todoItems.length - 2} more…</div>}
         </div>
       )}
@@ -269,7 +294,30 @@ export function TodoGroupCard({ blocks, message, toolResults, toolExec }: TodoGr
   );
 }
 
-export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: ToolCardProps) {
+function sameTodoGroupProps(prev: TodoGroupCardProps, next: TodoGroupCardProps): boolean {
+  if (Boolean(prev.message?.streaming) !== Boolean(next.message?.streaming)) return false;
+  if (prev.blocks.length !== next.blocks.length) return false;
+  for (let i = 0; i < prev.blocks.length; i++) {
+    if (prev.blocks[i] !== next.blocks[i]) return false;
+  }
+  if (prev.toolExec !== next.toolExec) {
+    for (const block of next.blocks) {
+      const id = String(block?.id || "");
+      if (id && prev.toolExec[id] !== next.toolExec[id]) return false;
+    }
+  }
+  if (prev.toolResults !== next.toolResults) {
+    for (const block of next.blocks) {
+      const id = String(block?.id || "");
+      if (id && prev.toolResults[id] !== next.toolResults[id]) return false;
+    }
+  }
+  return true;
+}
+
+export const TodoGroupCard = React.memo(TodoGroupCardInner, sameTodoGroupProps);
+
+function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: ToolCardProps) {
   const id = String(block?.id || "");
   const name = String(block?.name || execution?.name || toolResult?.toolName || "tool");
   const args = execution?.args ?? block?.arguments ?? {};
@@ -299,6 +347,28 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
 
   const isPlan = name === "plan";
   const isTodo = name === "todo";
+  const isSwarm = name === "subagent" || name === "swarm";
+  const swarmMode = String(details?.mode || name);
+  const swarmGroupStatus = String(details?.status || status);
+  const swarmDetailsAgents: any[] = Array.isArray(details?.agents) ? details.agents : [];
+  const swarmRequestTasks: any[] = Array.isArray(args?.tasks)
+    ? args.tasks
+    : args?.task
+      ? [{ id: "t1", role: args.role || "coder", task: args.task, isolation: args.isolation }]
+      : [];
+  const swarmItems = (swarmDetailsAgents.length > 0 ? swarmDetailsAgents : swarmRequestTasks).map((item: any, idx: number) => ({
+    id: String(item?.id || `t${idx + 1}`),
+    role: String(item?.role || "coder"),
+    task: String(item?.task || ""),
+    status: String(item?.status || (isError ? "failed" : status === "running" ? "queued" : "pending")),
+    isolation: typeof item?.isolation === "string" ? item.isolation : "",
+    tokens: Number(item?.tokens?.total || 0),
+    durationMs: typeof item?.durationMs === "number" ? item.durationMs : undefined,
+    output: String(item?.output || item?.lastText || ""),
+    activity: String(item?.activity || ""),
+    error: String(item?.error || ""),
+    changedFiles: Array.isArray(item?.changedFiles) ? item.changedFiles.map(String) : [],
+  }));
   const planMarkdown = typeof details?.plan === "string" ? details.plan : typeof args?.plan === "string" ? args.plan : "";
   const planTitle = details?.title || args?.title || "Plan";
   const todoItems = Array.isArray(details?.items) ? details.items : [];
@@ -338,7 +408,9 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
             ? editParts.length > 0 || Boolean(resultText)
             : name === "write"
               ? Boolean(writeContent) || Boolean(resultText)
-              : Boolean(resultText) || images.length > 0 || Boolean(args && Object.keys(args).length));
+              : isSwarm
+                ? swarmItems.length > 0 || Boolean(resultText) || Boolean(details?.error)
+                : Boolean(resultText) || images.length > 0 || Boolean(args && Object.keys(args).length));
 
   return (
     <div className={`tool-card ${open ? "is-open" : ""} status-${status} ${isError ? "is-error" : ""}`}>
@@ -359,7 +431,7 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
           )}
           {duration && <span className="tool-duration">{duration}</span>}
           {status === "running" ? (
-            <IconLoader2 size={15} className="spin tool-spinner" />
+            <Spinner size={15} className="tool-spinner" />
           ) : isError ? (
             <IconCircleX size={16} className="tool-error-icon" />
           ) : (
@@ -376,8 +448,27 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
 
       {isTodo && todoItems.length > 0 && !open && (
         <div className="tool-card-preview">
-          <TodoInline items={todoItems.slice(0, 2)} />
+          <TodoInline items={todoItems.slice(0, 2)} animateInProgress={false} />
           {todoItems.length > 2 && <div className="tool-more-note">+{todoItems.length - 2} more…</div>}
+        </div>
+      )}
+
+      {isSwarm && swarmItems.length > 0 && !open && (
+        <div className="tool-card-preview swarm-tool-preview">
+          {swarmItems.slice(0, 3).map((item) => (
+            <div key={item.id} className={`swarm-tool-agent-line status-${item.status}`}>
+              <span className="swarm-tool-agent-glyph">
+                <SwarmAgentGlyph status={item.status} />
+              </span>
+              <span className="swarm-role-chip">{item.role}</span>
+              <span className="swarm-tool-line-task">{item.task || item.id}</span>
+              {item.isolation && <span className={`swarm-iso-chip iso-${item.isolation}`}>{item.isolation}</span>}
+              <span className={`swarm-status-text status-${item.status}`}>
+                {SWARM_AGENT_STATUS_LABEL[item.status] || item.status}
+              </span>
+            </div>
+          ))}
+          {swarmItems.length > 3 && <div className="tool-more-note">+{swarmItems.length - 3} more…</div>}
         </div>
       )}
 
@@ -401,6 +492,72 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
           )}
 
           {isTodo && todoItems.length > 0 && <TodoInline items={todoItems} />}
+
+          {isSwarm && (
+            <div className="swarm-tool-body">
+              <div className="swarm-tool-head">
+                <span className="swarm-tool-mode">
+                  {swarmMode === "subagent" ? "Subagent" : "Swarm"}
+                  <span className="dot-sep">·</span>
+                  {swarmItems.length} agent{swarmItems.length === 1 ? "" : "s"}
+                </span>
+                {details?.groupId && (
+                  <code className="swarm-tool-group" title={String(details.groupId)}>
+                    {String(details.groupId).replace(/^swarm-/, "")}
+                  </code>
+                )}
+                <span className={`swarm-status-text status-${swarmGroupStatus}`}>
+                  {SWARM_AGENT_STATUS_LABEL[swarmGroupStatus] || swarmGroupStatus}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small swarm-tool-open"
+                  onClick={() => useApp.getState().setModal({ kind: "swarm" })}
+                >
+                  Open Mission Control
+                </button>
+              </div>
+              {swarmItems.length > 0 && (
+                <div className="swarm-tool-agents">
+                  {swarmItems.map((item) => (
+                    <div key={item.id} className={`swarm-tool-agent status-${item.status}`}>
+                      <div className="swarm-tool-agent-head">
+                        <span className="swarm-tool-agent-glyph">
+                          <SwarmAgentGlyph status={item.status} />
+                        </span>
+                        <span className="swarm-role-chip">{item.role}</span>
+                        <span className="swarm-agent-id">{item.id}</span>
+                        <span className="swarm-tool-agent-task">{item.task || "(no task)"}</span>
+                        <span className="swarm-tool-agent-meta">
+                          {item.isolation && <span className={`swarm-iso-chip iso-${item.isolation}`}>{item.isolation}</span>}
+                          {item.activity && <span className="swarm-tool-activity">{item.activity}</span>}
+                          {item.durationMs != null && <span>{formatDuration(item.durationMs)}</span>}
+                          {item.tokens > 0 && <span>{formatNumber(item.tokens)} tok</span>}
+                          <span className={`swarm-status-text status-${item.status}`}>
+                            {SWARM_AGENT_STATUS_LABEL[item.status] || item.status}
+                          </span>
+                        </span>
+                      </div>
+                      {item.error && (
+                        <div className="swarm-tool-agent-error">
+                          <IconAlertTriangle size={13} /> {item.error}
+                        </div>
+                      )}
+                      {item.output && (
+                        <pre className="swarm-tool-agent-output">
+                          {item.output.length > 3000 ? `${item.output.slice(0, 3000)}…` : item.output}
+                        </pre>
+                      )}
+                      {item.changedFiles.length > 0 && (
+                        <div className="swarm-tool-agent-files">Changed: {item.changedFiles.join(", ")}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {swarmItems.length === 0 && resultText && <pre className="tool-output-pre">{resultText}</pre>}
+            </div>
+          )}
 
           {name === "bash" && (bashOutput || status === "running") && (
             <div className="terminal-block">
@@ -460,7 +617,7 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
             </div>
           )}
 
-          {!isPlan && !isTodo && name !== "bash" && name !== "edit" && name !== "write" && (
+          {!isPlan && !isTodo && !isSwarm && name !== "bash" && name !== "edit" && name !== "write" && (
             <>
               {name === "read" && images.length === 0 && resultText ? (
                 <pre className="tool-output-pre">{resultText}</pre>
@@ -478,3 +635,13 @@ export function ToolCard({ block, message, toolResult, execution, onOpenPlan }: 
     </div>
   );
 }
+
+function sameToolCardProps(prev: ToolCardProps, next: ToolCardProps): boolean {
+  if (prev.onOpenPlan !== next.onOpenPlan) return false;
+  if (prev.toolResult !== next.toolResult || prev.execution !== next.execution) return false;
+  if (prev.block !== next.block) return false;
+  if (prev.message !== next.message && Boolean(prev.message?.streaming) !== Boolean(next.message?.streaming)) return false;
+  return true;
+}
+
+export const ToolCard = React.memo(ToolCardInner, sameToolCardProps);

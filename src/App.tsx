@@ -85,6 +85,9 @@ export default function App() {
         } else if (event.key === "F5") {
           event.preventDefault();
           if (!event.repeat) void state.reloadApp();
+        } else if (event.key === "F6") {
+          event.preventDefault();
+          state.setModal({ kind: "swarm" });
         }
         return;
       }

@@ -1,0 +1,1736 @@
+/**
+ * Swarm runtime — orchestrates isolated Pi subagent processes for Pi Nook.
+ *
+ * The active agent session talks to this runtime through a loopback HTTP bridge
+ * (PI_NOOK_SWARM_URL + PI_NOOK_SWARM_TOKEN) from agent/extensions/swarm.ts.
+ * The Electron renderer observes the same state through IPC (swarm:*).
+ *
+ * Guarantees:
+ *  - child Pi processes run with their own sessions under <agentDir>/sessions/swarm
+ *  - concurrency cap (default 4, max 8), DAG dependencies, depth limit (default 2)
+ *  - per-task timeout, token/cost budgets, cascading cancellation
+ *  - role policies: readonly roles never receive edit/write tools
+ *  - isolation modes: shared | readonly | worktree (git worktree, auto-cleaned)
+ *  - nested spawning is disabled by default (children do not receive bridge env)
+ */
+
+import { execFile } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import path from "node:path";
+import { PiRpc } from "./pi-rpc.ts";
+import type { ResolvedPiRuntime } from "./pi-runtime.ts";
+
+export type SwarmIsolation = "shared" | "readonly" | "worktree";
+export type SwarmAgentStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "aborted"
+  | "cancelled"
+  | "skipped";
+export type SwarmGroupStatus = "running" | "completed" | "failed" | "cancelled" | "aborted";
+
+export interface SwarmUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  total: number;
+}
+
+export interface SwarmAgentRequest {
+  id?: string;
+  task: string;
+  role?: string;
+  model?: string;
+  provider?: string;
+  thinking?: string;
+  isolation?: SwarmIsolation;
+  cwd?: string;
+  dependsOn?: string[];
+  tools?: string[];
+  timeoutMs?: number;
+}
+
+export interface SwarmRunRequest {
+  title?: string;
+  cwd: string;
+  sessionId?: string;
+  sessionPath?: string;
+  depth?: number;
+  tasks: SwarmAgentRequest[];
+  concurrency?: number;
+  maxDepth?: number;
+  budgetTokens?: number;
+  budgetCostUsd?: number;
+  timeoutMs?: number;
+  model?: string;
+  provider?: string;
+  thinking?: string;
+}
+
+export interface SwarmAgentState {
+  id: string;
+  groupId: string;
+  index: number;
+  task: string;
+  role: string;
+  model?: string;
+  provider?: string;
+  thinking?: string;
+  isolation: SwarmIsolation;
+  requestedIsolation?: SwarmIsolation;
+  isolationFallback?: string;
+  tools: string[];
+  cwd: string;
+  effectiveCwd?: string;
+  worktreePath?: string;
+  dependsOn: string[];
+  status: SwarmAgentStatus;
+  depth: number;
+  createdAt: number;
+  startedAt?: number;
+  endedAt?: number;
+  durationMs?: number;
+  tokens: SwarmUsage;
+  cost: number;
+  turns: number;
+  toolCalls: number;
+  lastText: string;
+  output: string;
+  error?: string;
+  stopReason?: string;
+  errorMessage?: string;
+  sessionPath?: string;
+  changedFiles: string[];
+  activity?: string;
+}
+
+export interface SwarmGroupState {
+  id: string;
+  title: string;
+  cwd: string;
+  sessionId?: string;
+  sessionPath?: string;
+  createdAt: number;
+  updatedAt: number;
+  endedAt?: number;
+  status: SwarmGroupStatus;
+  concurrency: number;
+  maxDepth: number;
+  depth: number;
+  tokenBudget?: number;
+  costBudgetUsd?: number;
+  tokens: SwarmUsage;
+  cost: number;
+  error?: string;
+  agents: SwarmAgentState[];
+}
+
+interface InternalAgent extends SwarmAgentState {
+  _finishing?: boolean;
+  _finished?: boolean;
+  _cancel?: { status: SwarmAgentStatus; reason: string };
+  _partialText?: string;
+  _handle?: RunningHandle;
+  _timeoutMs?: number;
+}
+
+interface InternalGroup extends SwarmGroupState {
+  agents: InternalAgent[];
+  _cancelled?: boolean;
+  _cancelReason?: string;
+  _budgetError?: string;
+  _finishing?: boolean;
+  _finished?: boolean;
+  _stateTimer?: ReturnType<typeof setTimeout>;
+  _response?: ServerResponse;
+  _resolveRun?: (group: SwarmGroupState) => void;
+  _activeCount: number;
+}
+
+interface RunningHandle {
+  child: PiRpc;
+  agent: InternalAgent;
+  group: InternalGroup;
+  startedAt: number;
+  timeoutTimer?: ReturnType<typeof setTimeout>;
+  promptDir?: string;
+  worktreeRepoRoot?: string;
+  aborting?: boolean;
+}
+
+export interface SwarmRuntimeOptions {
+  getAgentDir: () => string;
+  resolveRuntime: (cwd: string, agentDir: string) => ResolvedPiRuntime;
+  onState?: (groups: SwarmGroupState[]) => void;
+  onRecord?: (record: Record<string, any>) => void;
+  log?: (message: string) => void;
+}
+
+const MAX_TASKS = 64;
+const MAX_CONCURRENCY = 8;
+const DEFAULT_CONCURRENCY = 4;
+const DEFAULT_MAX_DEPTH = 2;
+const DEFAULT_TASK_TIMEOUT_MS = 300_000;
+const MAX_TASK_TIMEOUT_MS = 1_800_000;
+const MAX_OUTPUT_CHARS = 50_000;
+const SNAPSHOT_OUTPUT_CHARS = 12_000;
+const MAX_GROUPS = 30;
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+const READONLY_TOOLS = ["read", "grep", "find", "ls"];
+const WRITE_TOOLS = new Set(["edit", "write"]);
+const VALID_TOOLS = new Set([
+  "read",
+  "bash",
+  "edit",
+  "write",
+  "grep",
+  "find",
+  "ls",
+  "todo",
+  "plan",
+  "memory",
+]);
+const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+interface RolePolicy {
+  tools: string[];
+  isolation: SwarmIsolation;
+  description: string;
+}
+
+const ROLE_POLICIES: Record<string, RolePolicy> = {
+  researcher: {
+    tools: READONLY_TOOLS,
+    isolation: "readonly",
+    description: "Read-only investigation: explores files, searches symbols and summarizes findings.",
+  },
+  reviewer: {
+    tools: READONLY_TOOLS,
+    isolation: "readonly",
+    description: "Read-only code review: checks diffs, risks, tests and gives concrete feedback.",
+  },
+  tester: {
+    tools: ["read", "bash", "grep", "find", "ls"],
+    isolation: "worktree",
+    description: "Runs tests, builds and inspections in an isolated worktree without editing source files.",
+  },
+  coder: {
+    tools: ["read", "bash", "edit", "write", "grep", "find", "ls"],
+    isolation: "worktree",
+    description: "Implements changes with edit/write/bash inside an isolated worktree by default.",
+  },
+};
+
+const ROLE_ALIASES: Record<string, string> = {
+  explore: "researcher",
+  explorer: "researcher",
+  research: "researcher",
+  analyst: "researcher",
+  analysis: "researcher",
+  review: "reviewer",
+  qa: "tester",
+  test: "tester",
+  dev: "coder",
+  developer: "coder",
+  implementer: "coder",
+  implement: "coder",
+  builder: "coder",
+  worker: "coder",
+};
+
+function emptyUsage(): SwarmUsage {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+}
+
+function num(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function normalizeRole(raw: unknown): { role: string; policy: RolePolicy } | { error: string } {
+  const key = String(raw ?? "coder").trim().toLowerCase();
+  const mapped = ROLE_ALIASES[key] || key;
+  const policy = ROLE_POLICIES[mapped];
+  if (!policy) {
+    return { error: `Unknown role "${key}". Available roles: ${Object.keys(ROLE_POLICIES).join(", ")}.` };
+  }
+  return { role: mapped, policy };
+}
+
+function normalizeIsolation(raw: unknown): SwarmIsolation | undefined | { error: string } {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const value = String(raw).trim().toLowerCase();
+  if (value === "shared" || value === "readonly" || value === "worktree") return value;
+  return { error: `Invalid isolation "${String(raw)}". Use shared, readonly, or worktree.` };
+}
+
+function resolveTools(
+  role: string,
+  policy: RolePolicy,
+  requestedTools: unknown,
+  effectiveIsolation: SwarmIsolation,
+): string[] | { error: string } {
+  let tools: string[];
+  if (Array.isArray(requestedTools) && requestedTools.length > 0) {
+    const cleaned = requestedTools
+      .map((tool) => String(tool ?? "").trim())
+      .filter((tool) => tool.length > 0);
+    if (cleaned.length === 0) return { error: "tools must be a non-empty array of tool names" };
+    if (cleaned.length > 16) return { error: "tools must contain at most 16 entries" };
+    for (const tool of cleaned) {
+      if (!VALID_TOOLS.has(tool)) {
+        return { error: `Unknown or disallowed tool "${tool}". Allowed: ${[...VALID_TOOLS].join(", ")}.` };
+      }
+    }
+    tools = [...new Set(cleaned)];
+  } else {
+    tools = [...policy.tools];
+  }
+
+  // Read-only roles and read-only isolation must never expose edit/write tools.
+  const readOnly = policy.isolation === "readonly" || effectiveIsolation === "readonly";
+  if (readOnly) {
+    tools = tools.filter((tool) => !WRITE_TOOLS.has(tool));
+    if (effectiveIsolation === "readonly") {
+      tools = tools.filter((tool) => READONLY_TOOLS.includes(tool));
+    }
+  }
+  // Never allow recursive delegation from a child (nested spawning is off by default).
+  tools = tools.filter((tool) => tool !== "swarm" && tool !== "subagent");
+  if (tools.length === 0) tools = [...READONLY_TOOLS];
+  return [...new Set(tools)];
+}
+
+function extractText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (block && typeof block === "object" && (block as any).type === "text" && typeof (block as any).text === "string") {
+      if ((block as any).text.trim()) parts.push((block as any).text);
+    }
+  }
+  return parts.join("\n\n");
+}
+
+function countToolCalls(content: unknown): number {
+  if (!Array.isArray(content)) return 0;
+  let count = 0;
+  for (const block of content) {
+    if (block && typeof block === "object" && (block as any).type === "toolCall") count += 1;
+  }
+  return count;
+}
+
+function parseModelSpec(spec: unknown): { provider?: string; model?: string } {
+  if (typeof spec !== "string") return {};
+  const raw = spec.trim();
+  if (!raw) return {};
+  const slash = raw.indexOf("/");
+  if (slash > 0 && slash < raw.length - 1) {
+    return { provider: raw.slice(0, slash), model: raw.slice(slash + 1) };
+  }
+  return { model: raw };
+}
+
+function roleSystemPrompt(agent: InternalAgent): string {
+  const policy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
+  const readonly = policy.isolation === "readonly" || agent.isolation === "readonly";
+  const lines = [
+    "You are a Pi Nook swarm subagent working autonomously inside a delegated task.",
+    "",
+    `Role: ${agent.role} — ${policy.description}`,
+    `Isolation: ${agent.isolation}`,
+    `Working directory: ${agent.effectiveCwd || agent.cwd}`,
+    "",
+    "Rules:",
+    "- Work autonomously on the task; do not ask the user questions. Make reasonable assumptions and state them.",
+    "- Do not spawn or delegate to other subagents; nested spawning is disabled.",
+    "- Keep the final answer concise but complete: findings, files changed, commands run, verification results, and any remaining risks.",
+  ];
+  if (readonly) {
+    lines.push("- This role is READ-ONLY: do not modify files (edit/write are disabled).");
+  } else if (agent.isolation === "worktree") {
+    lines.push("- You are working in an isolated git worktree; changes do not affect the main workspace.");
+  }
+  if (agent.isolationFallback) {
+    lines.push(`- Isolation note: ${agent.isolationFallback}.`);
+  }
+  return lines.join("\n");
+}
+
+function buildTaskPrompt(group: InternalGroup, agent: InternalAgent): string {
+  const parts: string[] = [];
+  parts.push(`Task: ${agent.task}`);
+  parts.push("");
+  parts.push(`Swarm group: ${group.title} (${group.id})`);
+  parts.push(`Working directory: ${agent.effectiveCwd || agent.cwd}`);
+  const deps = agent.dependsOn
+    .map((depId) => group.agents.find((candidate) => candidate.id === depId))
+    .filter((dep): dep is InternalAgent => Boolean(dep));
+  if (deps.length > 0) {
+    parts.push("");
+    parts.push("Context from dependency tasks:");
+    for (const dep of deps) {
+      const output = (dep.output || dep.lastText || "(no output)").trim();
+      const clipped = output.length > 6000 ? `${output.slice(0, 6000)}\n...[truncated]` : output;
+      parts.push("");
+      parts.push(`### ${dep.id} · ${dep.role} · ${dep.status}`);
+      parts.push(clipped);
+    }
+  }
+  return parts.join("\n");
+}
+
+function executeGit(
+  cwd: string,
+  args: string[],
+  timeoutMs = 10_000,
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      ["-C", cwd, ...args],
+      {
+        timeout: timeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_OPTIONAL_LOCKS: "0",
+          LC_ALL: "C",
+        },
+      },
+      (error, stdout, stderr) => {
+        resolve({
+          ok: !error,
+          stdout: String(stdout ?? ""),
+          stderr: String(stderr ?? (error ? error.message : "")),
+        });
+      },
+    );
+  });
+}
+
+async function listChangedFiles(cwd: string): Promise<string[]> {
+  const status = await executeGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+  if (!status.ok) return [];
+  const tokens = status.stdout.split("\0");
+  const files: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token || token.length < 4) continue;
+    const xy = token.slice(0, 2);
+    const filePath = token.slice(3);
+    if (filePath) files.push(filePath);
+    if (xy.includes("R") || xy.includes("C")) i += 1;
+    if (files.length >= 200) break;
+  }
+  return [...new Set(files)];
+}
+
+async function createWorktree(
+  agentDir: string,
+  groupId: string,
+  agentId: string,
+  cwd: string,
+): Promise<{ ok: true; path: string; repoRoot: string } | { ok: false; error: string }> {
+  const top = await executeGit(cwd, ["rev-parse", "--show-toplevel"], 5000);
+  if (!top.ok) return { ok: false, error: "not a git repository" };
+  const repoRoot = top.stdout.trim();
+  if (!repoRoot) return { ok: false, error: "cannot resolve git repository root" };
+  const worktreePath = path.join(agentDir, "swarm", "worktrees", groupId, agentId);
+  try {
+    mkdirSync(path.dirname(worktreePath), { recursive: true });
+    if (existsSync(worktreePath)) rmSync(worktreePath, { recursive: true, force: true });
+  } catch (error) {
+    return { ok: false, error: `cannot prepare worktree dir: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const add = await executeGit(repoRoot, ["worktree", "add", "--detach", worktreePath, "HEAD"], 20_000);
+  if (!add.ok) {
+    try {
+      rmSync(worktreePath, { recursive: true, force: true });
+    } catch {}
+    return { ok: false, error: add.stderr.trim() || add.stdout.trim() || "git worktree add failed" };
+  }
+  return { ok: true, path: worktreePath, repoRoot };
+}
+
+async function removeWorktree(repoRoot: string | undefined, worktreePath: string | undefined): Promise<void> {
+  if (!worktreePath) return;
+  if (repoRoot) {
+    await executeGit(repoRoot, ["worktree", "remove", "--force", worktreePath], 15_000);
+    await executeGit(repoRoot, ["worktree", "prune"], 5000);
+  }
+  try {
+    rmSync(worktreePath, { recursive: true, force: true });
+  } catch {}
+}
+
+function cloneUsage(usage: SwarmUsage): SwarmUsage {
+  return {
+    input: usage.input,
+    output: usage.output,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    total: usage.total,
+  };
+}
+
+function serializeAgent(agent: InternalAgent, includeOutput: boolean): SwarmAgentState {
+  const outputLimit = includeOutput ? MAX_OUTPUT_CHARS : SNAPSHOT_OUTPUT_CHARS;
+  const output = agent.output.length > outputLimit ? `${agent.output.slice(0, outputLimit)}\n...[truncated]` : agent.output;
+  const lastText = agent.lastText.length > 2000 ? `${agent.lastText.slice(0, 2000)}…` : agent.lastText;
+  return {
+    id: agent.id,
+    groupId: agent.groupId,
+    index: agent.index,
+    task: agent.task,
+    role: agent.role,
+    model: agent.model,
+    provider: agent.provider,
+    thinking: agent.thinking,
+    isolation: agent.isolation,
+    requestedIsolation: agent.requestedIsolation,
+    isolationFallback: agent.isolationFallback,
+    tools: [...agent.tools],
+    cwd: agent.cwd,
+    effectiveCwd: agent.effectiveCwd,
+    worktreePath: agent.worktreePath,
+    dependsOn: [...agent.dependsOn],
+    status: agent.status,
+    depth: agent.depth,
+    createdAt: agent.createdAt,
+    startedAt: agent.startedAt,
+    endedAt: agent.endedAt,
+    durationMs: agent.durationMs,
+    tokens: cloneUsage(agent.tokens),
+    cost: agent.cost,
+    turns: agent.turns,
+    toolCalls: agent.toolCalls,
+    lastText,
+    output,
+    error: agent.error,
+    stopReason: agent.stopReason,
+    errorMessage: agent.errorMessage,
+    sessionPath: agent.sessionPath,
+    changedFiles: [...agent.changedFiles],
+    activity: agent.activity,
+  };
+}
+
+function serializeGroup(group: InternalGroup, includeOutput: boolean): SwarmGroupState {
+  return {
+    id: group.id,
+    title: group.title,
+    cwd: group.cwd,
+    sessionId: group.sessionId,
+    sessionPath: group.sessionPath,
+    createdAt: group.createdAt,
+    updatedAt: group.updatedAt,
+    endedAt: group.endedAt,
+    status: group.status,
+    concurrency: group.concurrency,
+    maxDepth: group.maxDepth,
+    depth: group.depth,
+    tokenBudget: group.tokenBudget,
+    costBudgetUsd: group.costBudgetUsd,
+    tokens: cloneUsage(group.tokens),
+    cost: group.cost,
+    error: group.error,
+    agents: group.agents.map((agent) => serializeAgent(agent, includeOutput)),
+  };
+}
+
+function buildSummaryText(group: SwarmGroupState): string {
+  const lines: string[] = [];
+  const done = group.agents.filter((agent) => agent.status === "completed").length;
+  lines.push(
+    `Swarm ${group.status} · ${done}/${group.agents.length} completed · ${group.tokens.total} tokens · $${group.cost.toFixed(4)}` +
+      (group.error ? ` · ${group.error}` : ""),
+  );
+  for (const agent of group.agents) {
+    lines.push("");
+    lines.push(`### [${agent.id}] ${agent.role} · ${agent.status}`);
+    if (agent.error) lines.push(`Error: ${agent.error}`);
+    if (agent.changedFiles.length > 0) lines.push(`Changed files: ${agent.changedFiles.join(", ")}`);
+    const output = (agent.output || agent.lastText || "").trim();
+    lines.push(output || "(no output)");
+  }
+  return lines.join("\n");
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  if (res.writableEnded || res.destroyed) return;
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+  });
+  res.end(body);
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<any> {
+  return await new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error("Request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve(text.trim() ? JSON.parse(text) : {});
+      } catch (error) {
+        reject(new Error(`Invalid JSON body: ${error instanceof Error ? error.message : String(error)}`));
+      }
+    });
+    req.on("error", (error) => reject(error));
+  });
+}
+
+export class SwarmRuntime {
+  private options: SwarmRuntimeOptions;
+  private server: Server | null = null;
+  private token = "";
+  private url = "";
+  private groups = new Map<string, InternalGroup>();
+  private running = new Map<string, RunningHandle>();
+  private stopping = false;
+  private stopPromise: Promise<void> | null = null;
+  private log: (message: string) => void;
+
+  constructor(options: SwarmRuntimeOptions) {
+    this.options = options;
+    this.log = options.log || (() => undefined);
+  }
+
+  get bridgeUrl(): string {
+    return this.url;
+  }
+
+  get bridgeToken(): string {
+    return this.token;
+  }
+
+  get available(): boolean {
+    return Boolean(this.server && this.url);
+  }
+
+  async start(): Promise<void> {
+    if (this.server) return;
+    this.token = randomBytes(32).toString("hex");
+    const server = createServer((req, res) => {
+      void this.handleHttp(req, res);
+    });
+    this.server = server;
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    this.url = `http://127.0.0.1:${port}`;
+    this.log(`bridge listening on ${this.url}`);
+  }
+
+  async stop(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise;
+    this.stopping = true;
+    this.stopPromise = (async () => {
+      const server = this.server;
+      this.server = null;
+      if (server) {
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          try {
+            server.closeAllConnections?.();
+          } catch {}
+          setTimeout(resolve, 400);
+        });
+      }
+      for (const group of this.groups.values()) {
+        if (!group._finished) this.cancelGroupInternal(group, "Pi Nook is shutting down");
+      }
+      const handles = [...this.running.values()];
+      await Promise.race([
+        Promise.allSettled(handles.map((handle) => handle.child.stop())),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+      this.running.clear();
+      for (const group of this.groups.values()) {
+        if (group._stateTimer) {
+          clearTimeout(group._stateTimer);
+          group._stateTimer = undefined;
+        }
+        if (!group._finished) {
+          group._finished = true;
+          group._finishing = true;
+          group.status = "cancelled";
+          group.error = group.error || group._cancelReason || "Runtime stopped";
+          group.endedAt = Date.now();
+          group.updatedAt = group.endedAt;
+          for (const agent of group.agents) {
+            if (agent.status === "queued" || agent.status === "running") {
+              agent.status = "cancelled";
+              agent.error = agent.error || group.error;
+              agent.endedAt = group.endedAt;
+            }
+          }
+          try {
+            group._response?.end();
+          } catch {}
+        }
+      }
+      this.url = "";
+    })();
+    return this.stopPromise;
+  }
+
+  listGroups(): SwarmGroupState[] {
+    return [...this.groups.values()]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((group) => serializeGroup(group, false));
+  }
+
+  getGroup(groupId: string): SwarmGroupState | null {
+    const group = this.groups.get(groupId);
+    return group ? serializeGroup(group, true) : null;
+  }
+
+  cancel(groupId: string, agentId?: string): boolean {
+    const group = this.groups.get(groupId);
+    if (!group || group._finished) return false;
+    if (agentId) {
+      const agent = group.agents.find((candidate) => candidate.id === agentId);
+      if (!agent) return false;
+      return this.cancelAgentById(group, agent.id, "cancelled", "Cancelled by client");
+    }
+    this.cancelGroupInternal(group, "Cancelled by client");
+    return true;
+  }
+
+  cancelAll(): boolean {
+    let any = false;
+    for (const group of this.groups.values()) {
+      if (!group._finished) {
+        this.cancelGroupInternal(group, "Cancelled by client");
+        any = true;
+      }
+    }
+    return any;
+  }
+
+  async steer(agentId: string, message: string): Promise<boolean> {
+    const text = String(message ?? "").trim();
+    if (!text) return false;
+    const handle = this.running.get(agentId);
+    if (!handle || !handle.child.isRunning) return false;
+    try {
+      await handle.child.command({ type: "steer", message: text }, 5000);
+      handle.agent.activity = "steered";
+      this.scheduleEmit(handle.group);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Validation & group creation
+  // -------------------------------------------------------------------------
+
+  private buildGroup(request: SwarmRunRequest): InternalGroup {
+    if (!request || typeof request !== "object") throw new Error("Invalid swarm request");
+    const agentDir = this.options.getAgentDir();
+    const baseCwd = path.resolve(String(request.cwd || process.cwd()));
+    if (!existsSync(baseCwd)) throw new Error(`Workspace does not exist: ${baseCwd}`);
+    const depth = clamp(Math.floor(num(request.depth)), 0, 10);
+    const maxDepth = clamp(Math.floor(num(request.maxDepth ?? DEFAULT_MAX_DEPTH)), 1, 4);
+    if (depth >= maxDepth) {
+      throw new Error(`Maximum swarm depth (${maxDepth}) reached; nested spawning is disabled.`);
+    }
+    const tasks = Array.isArray(request.tasks) ? request.tasks : [];
+    if (tasks.length === 0) throw new Error("tasks must contain at least one task");
+    if (tasks.length > MAX_TASKS) throw new Error(`Too many tasks (${tasks.length}); maximum is ${MAX_TASKS}.`);
+    const concurrency = clamp(Math.floor(num(request.concurrency ?? DEFAULT_CONCURRENCY)), 1, MAX_CONCURRENCY);
+    const groupTimeout = clamp(
+      Math.floor(num(request.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
+      1000,
+      MAX_TASK_TIMEOUT_MS,
+    );
+    const tokenBudget =
+      request.budgetTokens === undefined || request.budgetTokens === null || Number(request.budgetTokens) <= 0
+        ? undefined
+        : Math.floor(Number(request.budgetTokens));
+    const costBudgetUsd =
+      request.budgetCostUsd === undefined || request.budgetCostUsd === null || Number(request.budgetCostUsd) <= 0
+        ? undefined
+        : Number(request.budgetCostUsd);
+
+    const idSet = new Set<string>();
+    const normalizedTasks: Array<{
+      id: string;
+      task: string;
+      role: string;
+      policy: RolePolicy;
+      model?: string;
+      provider?: string;
+      thinking?: string;
+      isolation: SwarmIsolation;
+      requestedIsolation?: SwarmIsolation;
+      isolationFallback?: string;
+      tools: string[];
+      cwd: string;
+      dependsOn: string[];
+      timeoutMs: number;
+    }> = [];
+
+    const defaultModel = parseModelSpec(request.model);
+    const defaultProvider = typeof request.provider === "string" && request.provider.trim() ? request.provider.trim() : defaultModel.provider;
+    const defaultModelId = typeof request.model === "string" && request.model.trim() ? defaultModel.model : undefined;
+    const defaultThinking =
+      typeof request.thinking === "string" && THINKING_LEVELS.has(request.thinking) ? request.thinking : undefined;
+
+    for (let index = 0; index < tasks.length; index++) {
+      const raw = tasks[index];
+      if (!raw || typeof raw !== "object") throw new Error(`Task #${index + 1} must be an object`);
+      const taskText = typeof raw.task === "string" ? raw.task.trim() : "";
+      if (!taskText) throw new Error(`Task #${index + 1} requires a non-empty task`);
+      if (taskText.length > 60_000) throw new Error(`Task #${index + 1} is too long (max 60000 chars)`);
+      let id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `t${index + 1}`;
+      if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) {
+        throw new Error(`Task id "${id}" is invalid; use letters, digits, _ or - (max 32)`);
+      }
+      if (idSet.has(id)) throw new Error(`Duplicate task id "${id}"`);
+      idSet.add(id);
+      const roleResult = normalizeRole(raw.role);
+      if ("error" in roleResult) throw new Error(roleResult.error);
+      const isolationResult = normalizeIsolation(raw.isolation);
+      if (isolationResult && typeof isolationResult === "object" && "error" in isolationResult) {
+        throw new Error(isolationResult.error);
+      }
+      const requestedIsolation = isolationResult as SwarmIsolation | undefined;
+      const effectiveIsolation = requestedIsolation || roleResult.policy.isolation;
+      const toolsResult = resolveTools(roleResult.role, roleResult.policy, raw.tools, effectiveIsolation);
+      if (!Array.isArray(toolsResult)) throw new Error((toolsResult as { error: string }).error);
+      const taskCwd = raw.cwd
+        ? path.resolve(baseCwd, String(raw.cwd))
+        : baseCwd;
+      if (!existsSync(taskCwd)) throw new Error(`Task "${id}" cwd does not exist: ${taskCwd}`);
+      const timeoutMs = clamp(
+        Math.floor(num(raw.timeoutMs ?? groupTimeout)),
+        1000,
+        MAX_TASK_TIMEOUT_MS,
+      );
+      const dependsOn = Array.isArray(raw.dependsOn)
+        ? [...new Set(raw.dependsOn.map((dep) => String(dep ?? "").trim()).filter(Boolean))]
+        : [];
+      if (dependsOn.includes(id)) throw new Error(`Task "${id}" cannot depend on itself`);
+      const taskModel = parseModelSpec(raw.model);
+      const provider =
+        (typeof raw.provider === "string" && raw.provider.trim() ? raw.provider.trim() : undefined) ||
+        taskModel.provider ||
+        defaultProvider;
+      const model = (typeof raw.model === "string" && raw.model.trim() ? taskModel.model : undefined) || defaultModelId;
+      const thinking =
+        typeof raw.thinking === "string" && THINKING_LEVELS.has(raw.thinking)
+          ? raw.thinking
+          : defaultThinking;
+      normalizedTasks.push({
+        id,
+        task: taskText,
+        role: roleResult.role,
+        policy: roleResult.policy,
+        model,
+        provider: provider || undefined,
+        thinking,
+        isolation: effectiveIsolation,
+        requestedIsolation,
+        isolationFallback: undefined as string | undefined,
+        tools: toolsResult,
+        cwd: taskCwd,
+        dependsOn,
+        timeoutMs,
+      });
+    }
+
+    // Validate dependencies and cycles.
+    const byId = new Map(normalizedTasks.map((task) => [task.id, task]));
+    for (const task of normalizedTasks) {
+      for (const dep of task.dependsOn) {
+        if (!byId.has(dep)) throw new Error(`Task "${task.id}" depends on unknown task "${dep}"`);
+      }
+    }
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const visit = (id: string) => {
+      if (visited.has(id)) return;
+      if (visiting.has(id)) throw new Error(`Dependency cycle detected at task "${id}"`);
+      visiting.add(id);
+      for (const dep of byId.get(id)!.dependsOn) visit(dep);
+      visiting.delete(id);
+      visited.add(id);
+    };
+    for (const task of normalizedTasks) visit(task.id);
+
+    const groupId = `swarm-${randomUUID().slice(0, 8)}`;
+    const now = Date.now();
+    const group: InternalGroup = {
+      id: groupId,
+      title:
+        typeof request.title === "string" && request.title.trim()
+          ? request.title.trim().slice(0, 120)
+          : normalizedTasks.length === 1
+            ? "Subagent"
+            : `Swarm · ${normalizedTasks.length} tasks`,
+      cwd: baseCwd,
+      sessionId: typeof request.sessionId === "string" ? request.sessionId : undefined,
+      sessionPath: typeof request.sessionPath === "string" ? request.sessionPath : undefined,
+      createdAt: now,
+      updatedAt: now,
+      status: "running",
+      concurrency,
+      maxDepth,
+      depth,
+      tokenBudget,
+      costBudgetUsd,
+      tokens: emptyUsage(),
+      cost: 0,
+      agents: normalizedTasks.map((task, index) => ({
+        id: task.id,
+        groupId,
+        index,
+        task: task.task,
+        role: task.role,
+        model: task.model,
+        provider: task.provider,
+        thinking: task.thinking,
+        isolation: task.isolation,
+        requestedIsolation: task.requestedIsolation,
+        isolationFallback: task.isolationFallback,
+        tools: task.tools,
+        cwd: task.cwd,
+        effectiveCwd: task.cwd,
+        dependsOn: task.dependsOn,
+        status: "queued",
+        depth: depth + 1,
+        createdAt: now,
+        tokens: emptyUsage(),
+        cost: 0,
+        turns: 0,
+        toolCalls: 0,
+        lastText: "",
+        output: "",
+        changedFiles: [],
+        _timeoutMs: task.timeoutMs,
+      })),
+      _activeCount: 0,
+    };
+    return group;
+  }
+
+  async run(request: SwarmRunRequest, res?: ServerResponse): Promise<SwarmGroupState> {
+    if (this.stopping) throw new Error("Swarm runtime is stopping");
+    const group = this.buildGroup(request);
+    this.groups.set(group.id, group);
+    if (this.groups.size > MAX_GROUPS) {
+      const finished = [...this.groups.values()]
+        .filter((candidate) => candidate._finished)
+        .sort((a, b) => a.createdAt - b.createdAt);
+      while (this.groups.size > MAX_GROUPS && finished.length > 0) {
+        const oldest = finished.shift()!;
+        this.groups.delete(oldest.id);
+      }
+    }
+    if (res) {
+      group._response = res;
+      res.writeHead(200, {
+        "content-type": "application/x-ndjson; charset=utf-8",
+        "cache-control": "no-store",
+        "x-accel-buffering": "no",
+      });
+      res.flushHeaders?.();
+      res.on("close", () => {
+        if (!res.writableEnded && !group._finished) {
+          this.cancelGroupInternal(group, "Client disconnected");
+        }
+      });
+    }
+    const runPromise = new Promise<SwarmGroupState>((resolve) => {
+      group._resolveRun = resolve;
+    });
+    this.writeStream(group, { type: "state", group: serializeGroup(group, false) });
+    this.emitState();
+    this.log(`group ${group.id}: ${group.title} (${group.agents.length} tasks, concurrency ${group.concurrency})`);
+    this.pump(group);
+    return await runPromise;
+  }
+
+  // -------------------------------------------------------------------------
+  // Scheduler
+  // -------------------------------------------------------------------------
+
+  private pump(group: InternalGroup): void {
+    if (group._finished || group._finishing) return;
+    if (group._budgetError) {
+      if (group._activeCount === 0) this.finalizeGroup(group);
+      return;
+    }
+    if (group._cancelled) {
+      if (group._activeCount === 0) this.finalizeGroup(group);
+      return;
+    }
+
+    // Resolve dependency failures first.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const agent of group.agents) {
+        if (agent.status !== "queued") continue;
+        const deps = agent.dependsOn
+          .map((depId) => group.agents.find((candidate) => candidate.id === depId))
+          .filter((dep): dep is InternalAgent => Boolean(dep));
+        const badDep = deps.find(
+          (dep) => dep.status === "failed" || dep.status === "aborted" || dep.status === "cancelled" || dep.status === "skipped",
+        );
+        if (badDep) {
+          agent.status = "skipped";
+          agent.error = `Dependency ${badDep.id} ${badDep.status}`;
+          agent.endedAt = Date.now();
+          agent.durationMs = 0;
+          agent.activity = "skipped";
+          group.updatedAt = Date.now();
+          changed = true;
+          this.emitState();
+        }
+      }
+    }
+
+    for (const agent of group.agents) {
+      if (group._finished || group._finishing) return;
+      if (group._activeCount >= group.concurrency) break;
+      if (agent.status !== "queued") continue;
+      const deps = agent.dependsOn
+        .map((depId) => group.agents.find((candidate) => candidate.id === depId))
+        .filter((dep): dep is InternalAgent => Boolean(dep));
+      if (!deps.every((dep) => dep.status === "completed")) continue;
+      agent.status = "running";
+      agent.startedAt = Date.now();
+      agent.activity = "starting";
+      group._activeCount += 1;
+      group.updatedAt = Date.now();
+      this.emitState(group, true);
+      void this.startAgent(group, agent);
+    }
+
+    const queuedOrRunning = group.agents.some((agent) => agent.status === "queued" || agent.status === "running");
+    if (!queuedOrRunning && group._activeCount === 0) {
+      this.finalizeGroup(group);
+    }
+  }
+
+  private async startAgent(group: InternalGroup, agent: InternalAgent): Promise<void> {
+    const agentDir = this.options.getAgentDir();
+    let promptDir: string | undefined;
+    let handle: RunningHandle | undefined;
+    try {
+      if (agent._cancel) {
+        this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
+        return;
+      }
+      const rolePolicy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
+      let effectiveCwd = agent.cwd;
+      let worktreeRepoRoot: string | undefined;
+
+      if (agent.isolation === "worktree") {
+        const worktree = await createWorktree(agentDir, group.id, agent.id, agent.cwd);
+        if (worktree.ok) {
+          effectiveCwd = worktree.path;
+          worktreeRepoRoot = worktree.repoRoot;
+          agent.worktreePath = worktree.path;
+        } else {
+          const worktreeError = "error" in worktree ? worktree.error : "unknown error";
+          if (agent.requestedIsolation === "worktree") {
+            throw new Error(`Worktree isolation failed: ${worktreeError}`);
+          }
+          agent.isolation = "shared";
+          agent.isolationFallback = `worktree unavailable (${worktreeError}); running in shared workspace`;
+          effectiveCwd = agent.cwd;
+        }
+      }
+      agent.effectiveCwd = effectiveCwd;
+
+      if (agent._cancel) {
+        await removeWorktree(worktreeRepoRoot, agent.worktreePath);
+        this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
+        return;
+      }
+
+      let runtime: ResolvedPiRuntime;
+      try {
+        runtime = this.options.resolveRuntime(effectiveCwd, agentDir);
+      } catch (error) {
+        throw new Error(error instanceof Error ? error.message : String(error));
+      }
+
+      promptDir = path.join(agentDir, "swarm", "runtime", group.id, agent.id);
+      mkdirSync(promptDir, { recursive: true });
+      const promptPath = path.join(promptDir, "role.md");
+      writeFileSync(promptPath, roleSystemPrompt(agent), { encoding: "utf8", mode: 0o600 });
+
+      const args = [...runtime.baseArgs];
+      args.push("--session-dir", path.join(agentDir, "sessions", "swarm"));
+      args.push("--name", `swarm · ${agent.role}`);
+      args.push("--append-system-prompt", promptPath);
+      let provider = agent.provider;
+      let model = agent.model;
+      if (!provider && model && model.includes("/")) {
+        const parsed = parseModelSpec(model);
+        provider = parsed.provider;
+        model = parsed.model;
+      }
+      if (provider) args.push("--provider", provider);
+      if (model) args.push("--model", model);
+      if (agent.thinking) args.push("--thinking", agent.thinking);
+      if (agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
+      if (agent.isolation === "readonly" || rolePolicy.isolation === "readonly") {
+        args.push("--no-mcp");
+      }
+
+      const child = new PiRpc();
+      const env: Record<string, string> = {
+        ...runtime.env,
+        PI_CODING_AGENT_DIR: agentDir,
+        // Nested spawning is disabled: child processes never receive the bridge.
+        PI_NOOK_SWARM_URL: "",
+        PI_NOOK_SWARM_TOKEN: "",
+        PI_NOOK_SWARM_DEPTH: "",
+        PI_NOOK_SWARM_PARENT: agent.id,
+      };
+      handle = {
+        child,
+        agent,
+        group,
+        startedAt: Date.now(),
+        promptDir,
+        worktreeRepoRoot,
+      };
+      agent._handle = handle;
+      this.running.set(agent.id, handle);
+
+      child.on("record", (record: any) => this.onChildRecord(handle!, record));
+      child.on("exit", (info: any) => {
+        if (agent._finished || agent._finishing) return;
+        if (agent._cancel) {
+          this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
+          return;
+        }
+        const code = info?.code ?? info?.signal ?? "unknown";
+        this.completeAgent(group, agent, "failed", `Pi RPC exited (${code})`);
+      });
+
+      mkdirSync(path.join(agentDir, "sessions", "swarm"), { recursive: true });
+      await child.start({
+        executable: runtime.executable,
+        args,
+        env,
+        cwd: effectiveCwd,
+      });
+      const stateResult = await child.command<any>({ type: "get_state" }, 20_000).catch(() => null);
+      if (stateResult) {
+        const sessionFile =
+          typeof stateResult.sessionFile === "string"
+            ? stateResult.sessionFile
+            : typeof stateResult.session === "string"
+              ? stateResult.session
+              : undefined;
+        if (sessionFile) agent.sessionPath = sessionFile;
+        if (stateResult.model?.id && !agent.model) agent.model = stateResult.model.id;
+        if (stateResult.model?.provider && !agent.provider) agent.provider = stateResult.model.provider;
+        if (stateResult.thinkingLevel && !agent.thinking) agent.thinking = stateResult.thinkingLevel;
+      }
+      if (agent._cancel) {
+        this.cancelRunningHandle(handle, agent._cancel.reason);
+        return;
+      }
+      const taskTimeout = clamp(
+        Math.floor(num(agent._timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
+        1000,
+        MAX_TASK_TIMEOUT_MS,
+      );
+      handle.timeoutTimer = setTimeout(() => {
+        if (agent._finished || agent._finishing) return;
+        const seconds = taskTimeout >= 1000 ? `${taskTimeout / 1000 >= 10 ? Math.round(taskTimeout / 1000) : (taskTimeout / 1000).toFixed(1).replace(/\.0$/, "")}s` : `${taskTimeout}ms`;
+        this.cancelAgentById(group, agent.id, "aborted", `Timed out after ${seconds}`, false);
+      }, taskTimeout);
+
+      handle.timeoutTimer.unref?.();
+      const prompt = buildTaskPrompt(group, agent);
+      const promptResult = await child.command<any>({ type: "prompt", message: prompt }, 60_000);
+      if (promptResult?.disposition === "handled") {
+        // Extension command consumed the prompt without starting a run; settle.
+        this.completeAgent(group, agent, "completed", undefined);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (agent._cancel) {
+        await removeWorktree(handle?.worktreeRepoRoot, agent.worktreePath);
+        this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
+      } else {
+        if (handle?.child.isRunning) {
+          try {
+            await handle.child.stop();
+          } catch {}
+        }
+        await removeWorktree(handle?.worktreeRepoRoot, agent.worktreePath);
+        if (promptDir) {
+          try {
+            rmSync(promptDir, { recursive: true, force: true });
+          } catch {}
+        }
+        this.completeAgent(group, agent, "failed", message);
+      }
+    }
+  }
+
+  private onChildRecord(handle: RunningHandle, record: any): void {
+    const { group, agent, child } = handle;
+    if (!record || typeof record !== "object") return;
+    if (record.type === "extension_ui_request") {
+      const method = String(record.method || "");
+      if (["select", "confirm", "input", "editor"].includes(method) && typeof record.id === "string") {
+        try {
+          child.writeRaw({ type: "extension_ui_response", id: record.id, cancelled: true });
+        } catch {}
+      }
+      return;
+    }
+    switch (record.type) {
+      case "agent_start":
+        agent.activity = "thinking";
+        this.scheduleEmit(group);
+        break;
+      case "message_start":
+        if (record.message?.role === "assistant") {
+          agent._partialText = "";
+          agent.activity = "thinking";
+          this.scheduleEmit(group);
+        }
+        break;
+      case "message_update": {
+        const event = record.assistantMessageEvent;
+        if (event?.type === "text_delta" && typeof event.delta === "string") {
+          agent.activity = "writing";
+          agent._partialText = `${agent._partialText || ""}${event.delta}`;
+          if (agent._partialText.length > 6000) agent._partialText = agent._partialText.slice(-6000);
+          agent.lastText = agent._partialText;
+          this.scheduleEmit(group);
+        } else if (event?.type === "thinking_delta") {
+          agent.activity = "thinking";
+        } else if (event?.type === "toolcall_delta") {
+          agent.activity = "calling tool";
+        }
+        break;
+      }
+      case "message_end": {
+        const message = record.message;
+        if (!message || typeof message !== "object") break;
+        if (message.role === "assistant") {
+          agent.turns += 1;
+          agent.toolCalls += countToolCalls(message.content);
+          const usage = message.usage;
+          if (usage) {
+            agent.tokens.input += num(usage.input);
+            agent.tokens.output += num(usage.output);
+            agent.tokens.cacheRead += num(usage.cacheRead);
+            agent.tokens.cacheWrite += num(usage.cacheWrite);
+            const total =
+              num(usage.totalTokens) ||
+              num(usage.input) + num(usage.output) + num(usage.cacheRead) + num(usage.cacheWrite);
+            agent.tokens.total += total;
+            const cost = typeof usage.cost === "number" ? usage.cost : num(usage.cost?.total);
+            agent.cost += cost;
+          }
+          if (message.model) agent.model = message.model;
+          if (message.provider) agent.provider = message.provider;
+          if (message.stopReason) agent.stopReason = message.stopReason;
+          if (message.errorMessage) agent.errorMessage = message.errorMessage;
+          const text = extractText(message.content);
+          if (text) {
+            agent.output = text.slice(0, MAX_OUTPUT_CHARS);
+            agent.lastText = text.slice(-2000);
+            agent._partialText = "";
+          }
+          agent.activity = "thinking";
+          this.recomputeTotals(group);
+          this.scheduleEmit(group);
+          this.options.onRecord?.({
+            type: "swarm:record",
+            groupId: group.id,
+            agentId: agent.id,
+            recordType: "message_end",
+            role: message.role,
+            stopReason: message.stopReason,
+            errorMessage: message.errorMessage,
+            toolCalls: agent.toolCalls,
+            usage: cloneUsage(agent.tokens),
+            cost: agent.cost,
+            timestamp: Date.now(),
+          });
+          if (this.checkBudget(group)) return;
+        }
+        break;
+      }
+      case "tool_execution_start":
+        agent.activity = `tool ${String(record.toolName || "tool")}`;
+        this.scheduleEmit(group);
+        this.options.onRecord?.({
+          type: "swarm:record",
+          groupId: group.id,
+          agentId: agent.id,
+          recordType: "tool_start",
+          toolName: record.toolName,
+          toolCallId: record.toolCallId,
+          args: record.args,
+          timestamp: Date.now(),
+        });
+        break;
+      case "tool_execution_end":
+        agent.activity = "thinking";
+        this.scheduleEmit(group);
+        this.options.onRecord?.({
+          type: "swarm:record",
+          groupId: group.id,
+          agentId: agent.id,
+          recordType: "tool_end",
+          toolName: record.toolName,
+          toolCallId: record.toolCallId,
+          isError: Boolean(record.isError),
+          timestamp: Date.now(),
+        });
+        break;
+      case "agent_end":
+        agent.activity = "finishing";
+        this.scheduleEmit(group);
+        break;
+      case "agent_settled": {
+        if (agent._finishing || agent._finished) break;
+        if (agent._cancel) {
+          this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
+          break;
+        }
+        const stopReason = agent.stopReason;
+        if (stopReason === "aborted") {
+          this.completeAgent(group, agent, "aborted", agent.errorMessage || "Subagent aborted");
+        } else if (stopReason === "error") {
+          this.completeAgent(group, agent, "failed", agent.errorMessage || "Subagent reported an error");
+        } else {
+          this.completeAgent(group, agent, "completed", undefined);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private recomputeTotals(group: InternalGroup): void {
+    const tokens = emptyUsage();
+    let cost = 0;
+    for (const agent of group.agents) {
+      tokens.input += agent.tokens.input;
+      tokens.output += agent.tokens.output;
+      tokens.cacheRead += agent.tokens.cacheRead;
+      tokens.cacheWrite += agent.tokens.cacheWrite;
+      tokens.total += agent.tokens.total;
+      cost += agent.cost;
+    }
+    group.tokens = tokens;
+    group.cost = cost;
+    group.updatedAt = Date.now();
+  }
+
+  private checkBudget(group: InternalGroup): boolean {
+    if (group._finished || group._finishing) return Boolean(group._budgetError);
+    if (group._budgetError) return true;
+    this.recomputeTotals(group);
+    let over: string | undefined;
+    if (group.tokenBudget !== undefined && group.tokens.total > group.tokenBudget) {
+      over = `Token budget exceeded (${group.tokens.total} > ${group.tokenBudget})`;
+    } else if (group.costBudgetUsd !== undefined && group.cost > group.costBudgetUsd) {
+      over = `Cost budget exceeded ($${group.cost.toFixed(4)} > $${group.costBudgetUsd.toFixed(4)})`;
+    }
+    if (!over) return false;
+    group._budgetError = over;
+    group.error = over;
+    group.updatedAt = Date.now();
+    this.emitState(group, true);
+    for (const agent of group.agents) {
+      if (agent.status === "queued") {
+        agent.status = "cancelled";
+        agent.error = over;
+        agent.endedAt = Date.now();
+        agent.activity = "cancelled";
+      } else if (agent.status === "running") {
+        this.cancelAgentById(group, agent.id, "cancelled", over, false);
+      }
+    }
+    if (group._activeCount === 0) this.finalizeGroup(group);
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Completion and cancellation
+  // -------------------------------------------------------------------------
+
+  private cancelRunningHandle(handle: RunningHandle, reason: string): void {
+    if (handle.aborting) return;
+    handle.aborting = true;
+    void (async () => {
+      try {
+        if (handle.child.isRunning) {
+          try {
+            await handle.child.command({ type: "clear_queue" }, 1500);
+          } catch {}
+          try {
+            await handle.child.command({ type: "abort" }, 2500);
+          } catch {}
+        }
+      } catch {}
+      const agent = handle.agent;
+      if (!agent._finished && !agent._finishing) {
+        const status = agent._cancel?.status || "cancelled";
+        const message = agent._cancel?.reason || reason;
+        this.completeAgent(handle.group, agent, status, message);
+      }
+    })();
+  }
+
+  private completeAgent(
+    group: InternalGroup,
+    agent: InternalAgent,
+    status: SwarmAgentStatus,
+    error: string | undefined,
+  ): void {
+    if (agent._finished || agent._finishing) return;
+    agent._finishing = true;
+    const handle = this.running.get(agent.id) || agent._handle;
+    if (handle) {
+      this.running.delete(agent.id);
+      if (handle.timeoutTimer) {
+        clearTimeout(handle.timeoutTimer);
+        handle.timeoutTimer = undefined;
+      }
+    }
+    if (agent._cancel) {
+      status = agent._cancel.status;
+      error = agent._cancel.reason;
+    }
+    const finish = async () => {
+      try {
+        if (handle) {
+          if (handle.child.isRunning) {
+            await handle.child.stop();
+          }
+          if (agent.worktreePath && handle.worktreeRepoRoot) {
+            agent.changedFiles = await listChangedFiles(agent.worktreePath);
+            await removeWorktree(handle.worktreeRepoRoot, agent.worktreePath);
+          } else if (agent.worktreePath) {
+            await removeWorktree(undefined, agent.worktreePath);
+          }
+          if (handle.promptDir) {
+            try {
+              rmSync(handle.promptDir, { recursive: true, force: true });
+            } catch {}
+          }
+        } else if (agent.worktreePath) {
+          agent.changedFiles = await listChangedFiles(agent.worktreePath);
+          await removeWorktree(undefined, agent.worktreePath);
+        }
+      } catch {
+        // best-effort cleanup
+      } finally {
+        agent.status = status;
+        agent.error = error;
+        if (error && !agent.errorMessage) agent.errorMessage = error;
+        agent.endedAt = Date.now();
+        agent.durationMs = Math.max(0, agent.endedAt - (agent.startedAt || agent.createdAt));
+        agent.activity = status;
+        agent._finished = true;
+        agent._finishing = false;
+        group._activeCount = Math.max(0, group._activeCount - 1);
+        group.updatedAt = Date.now();
+        this.recomputeTotals(group);
+        this.emitState(group, true);
+        if (this.checkBudget(group)) {
+          if (group._activeCount === 0) this.finalizeGroup(group);
+        } else {
+          this.pump(group);
+        }
+      }
+    };
+    void finish();
+  }
+
+  private cancelAgentById(
+    group: InternalGroup,
+    agentId: string,
+    status: SwarmAgentStatus,
+    reason: string,
+    cascade = true,
+  ): boolean {
+    const agent = group.agents.find((candidate) => candidate.id === agentId);
+    if (!agent || agent._finished || agent._finishing) return false;
+    if (agent.status === "queued") {
+      agent.status = status === "aborted" ? "cancelled" : status;
+      agent.error = reason;
+      agent.endedAt = Date.now();
+      agent.durationMs = 0;
+      agent.activity = "cancelled";
+      group.updatedAt = Date.now();
+      this.emitState(group, true);
+      if (cascade) this.cascadeCancellation(group, agent.id, reason);
+      this.pump(group);
+      return true;
+    }
+    if (agent.status !== "running") return false;
+    agent._cancel = { status, reason };
+    agent.activity = "cancelling";
+    group.updatedAt = Date.now();
+    this.emitState(group, true);
+    const handle = this.running.get(agent.id) || agent._handle;
+    if (handle) {
+      this.cancelRunningHandle(handle, reason);
+    }
+    // If startAgent is still preparing the worktree/runtime, it checks _cancel
+    // at the next checkpoint and finishes with the requested status.
+    if (cascade) this.cascadeCancellation(group, agent.id, reason);
+    return true;
+  }
+
+  private cascadeCancellation(group: InternalGroup, sourceId: string, reason: string): void {
+    const dependents = group.agents.filter(
+      (candidate) => candidate.dependsOn.includes(sourceId) && !candidate._finished && !candidate._finishing,
+    );
+    for (const dependent of dependents) {
+      const message = `Dependency ${sourceId} cancelled: ${reason}`;
+      if (dependent.status === "queued") {
+        dependent.status = "skipped";
+        dependent.error = message;
+        dependent.endedAt = Date.now();
+        dependent.durationMs = 0;
+        dependent.activity = "skipped";
+        group.updatedAt = Date.now();
+        this.cascadeCancellation(group, dependent.id, message);
+      } else if (dependent.status === "running") {
+        this.cancelAgentById(group, dependent.id, "cancelled", message, true);
+      }
+    }
+    this.emitState();
+  }
+
+  private cancelGroupInternal(group: InternalGroup, reason: string): void {
+    if (group._finished || group._finishing) return;
+    group._cancelled = true;
+    group._cancelReason = reason;
+    group.error = group.error || reason;
+    const queued = group.agents.filter((agent) => agent.status === "queued");
+    for (const agent of queued) {
+      agent.status = "cancelled";
+      agent.error = reason;
+      agent.endedAt = Date.now();
+      agent.durationMs = 0;
+      agent.activity = "cancelled";
+    }
+    const running = group.agents.filter((agent) => agent.status === "running");
+    for (const agent of running) {
+      this.cancelAgentById(group, agent.id, "cancelled", reason, false);
+    }
+    group.updatedAt = Date.now();
+    this.emitState(group, true);
+    if (group._activeCount === 0 && !running.some((agent) => !agent._finished && !agent._finishing)) {
+      this.finalizeGroup(group);
+    }
+  }
+
+  private finalizeGroup(group: InternalGroup): void {
+    if (group._finished || group._finishing) return;
+    if (group._activeCount > 0) return;
+    if (group.agents.some((agent) => agent.status === "queued" || agent.status === "running")) return;
+    group._finishing = true;
+    if (group._stateTimer) {
+      clearTimeout(group._stateTimer);
+      group._stateTimer = undefined;
+    }
+    const now = Date.now();
+    const statuses = group.agents.map((agent) => agent.status);
+    if (group._cancelled) {
+      group.status = "cancelled";
+      group.error = group.error || group._cancelReason || "Cancelled";
+    } else if (group._budgetError) {
+      group.status = "failed";
+      group.error = group._budgetError;
+    } else if (statuses.some((status) => status === "failed" || status === "aborted" || status === "skipped")) {
+      group.status = "failed";
+      group.error = group.error || "One or more subagents failed";
+    } else if (statuses.every((status) => status === "completed")) {
+      group.status = "completed";
+    } else {
+      group.status = "completed";
+    }
+    group.endedAt = now;
+    group.updatedAt = now;
+    group._finished = true;
+    group._finishing = false;
+    this.recomputeTotals(group);
+    const snapshot = serializeGroup(group, true);
+    const text = buildSummaryText(snapshot);
+    this.writeStream(group, { type: "result", group: snapshot, text });
+    if (group._response && !group._response.writableEnded && !group._response.destroyed) {
+      try {
+        group._response.end();
+      } catch {}
+    }
+    group._response = undefined;
+    this.emitState();
+    group._resolveRun?.(snapshot);
+    this.log(
+      `group ${group.id} finished: ${group.status} (${group.agents.length} tasks, ${group.tokens.total} tokens, $${group.cost.toFixed(4)})`,
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Events / stream
+  // -------------------------------------------------------------------------
+
+  private scheduleEmit(group: InternalGroup): void {
+    if (group._stateTimer) return;
+    group._stateTimer = setTimeout(() => {
+      group._stateTimer = undefined;
+      if (group._finished) return;
+      this.emitState(group);
+    }, 150);
+  }
+
+  private emitState(group?: InternalGroup, immediate = false): void {
+    if (group && !immediate) {
+      this.scheduleEmit(group);
+      return;
+    }
+    if (group) {
+      if (group._stateTimer) {
+        clearTimeout(group._stateTimer);
+        group._stateTimer = undefined;
+      }
+      this.writeStream(group, { type: "state", group: serializeGroup(group, false) });
+    }
+    try {
+      this.options.onState?.(this.listGroups());
+    } catch {}
+  }
+
+  private writeStream(group: InternalGroup, payload: Record<string, unknown>): void {
+    const res = group._response;
+    if (!res || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`${JSON.stringify(payload)}\n`);
+    } catch {}
+  }
+
+  // -------------------------------------------------------------------------
+  // HTTP bridge
+  // -------------------------------------------------------------------------
+
+  private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      const auth = String(req.headers.authorization || "");
+      const expected = `Bearer ${this.token}`;
+      if (!this.token || auth !== expected) {
+        sendJson(res, 401, { ok: false, error: "Unauthorized" });
+        return;
+      }
+      const url = new URL(req.url || "/", this.url || "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/health") {
+        sendJson(res, 200, { ok: true, service: "pi-nook-swarm", version: 1 });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/state") {
+        const sessionId = url.searchParams.get("sessionId") || undefined;
+        const groups = this.listGroups().filter((group) => !sessionId || group.sessionId === sessionId);
+        sendJson(res, 200, { ok: true, groups, active: this.running.size });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/spawn") {
+        let body: SwarmRunRequest;
+        try {
+          body = await readJsonBody(req);
+        } catch (error) {
+          sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
+          return;
+        }
+        try {
+          await this.run(body, res);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!res.headersSent) sendJson(res, 400, { ok: false, error: message });
+          else if (!res.writableEnded) res.end(`${JSON.stringify({ type: "error", error: message })}\n`);
+        }
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/cancel") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        let cancelled = false;
+        if (body?.agentId) {
+          for (const group of this.groups.values()) {
+            if (group.agents.some((agent) => agent.id === String(body.agentId))) {
+              cancelled = this.cancel(group.id, String(body.agentId));
+              break;
+            }
+          }
+        } else if (body?.groupId) {
+          cancelled = this.cancel(String(body.groupId));
+        } else {
+          cancelled = this.cancelAll();
+        }
+        sendJson(res, 200, { ok: true, cancelled });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/steer") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const ok = await this.steer(String(body?.agentId || ""), String(body?.message || ""));
+        sendJson(res, 200, { ok, steered: ok });
+        return;
+      }
+      sendJson(res, 404, { ok: false, error: "Not found" });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!res.headersSent) sendJson(res, 500, { ok: false, error: message });
+      else if (!res.writableEnded) {
+        try {
+          res.end();
+        } catch {}
+      }
+    }
+  }
+}

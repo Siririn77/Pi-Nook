@@ -39,6 +39,8 @@
 - **Conversation-first** — markdown/GFM, syntax highlighting, quiet thinking notes, timeline tool rows, todo progress bars, streaming responses, queued steering/follow-ups, copy actions and a calm observatory-style empty state. The composer is the centre of gravity: grouped ghost metadata, action chips (plan, compact…), a gradient `Send/Steer/Queue` button, keycap hints and a More menu opening upward; the quiet top bar keeps workspace, branch, context and model.
 - **Tools that read well** — streaming bash terminals, edit diffs, write previews, read/grep/find/ls output, image attachments and lightboxes, todo checklists and plan cards.
 - **Plan · Todo · Memory · Context** — focused modals that follow the agent live: saved plans, task progress with completion reports, a validated memory editor (`soul.md` protected), live context meter and changed files. The context ring updates after each assistant message and tool result with tokens used / context window / tokens left / estimated cost; after compaction (when provider usage is pending) it shows a clearly marked `≈` estimate instead of a dash. Plan mode is planning-first with edits off the table: `edit` and `write` are disabled, while reading, search, normal shell chains (tests, builds, git) and memory/todo/plan stay available; a light guard blocks only destructive operations, and the system prompt always carries a bold `CURRENT MODE` block (normal vs plan) with can/can't lists that updates on every toggle. Plan mode and View plan remain separate buttons with separate icons and shortcuts.
+- **Swarm Mission Control** — delegate work to isolated subagents with the bundled `subagent` and `swarm` tools. Roles keep policies honest: `researcher` / `reviewer` are read-only (`read`, `grep`, `find`, `ls`), `tester` runs `bash` in an isolated worktree without edit/write, `coder` edits in its own git worktree that is cleaned up after the run. Swarms support `dependsOn` DAGs, bounded concurrency (default 4, max 8), timeouts, token/cost budgets, cascading cancellation and shared/readonly/worktree isolation. Open Mission Control with `F6`, the quiet top-bar chip while a swarm runs, More menu, or Command Palette to watch live agents, tokens and costs, steer or stop them, inspect changed files and open child sessions; `subagent`/`swarm` tool cards show the same progress inline in chat. Turn on Swarm mode (`/swarm on` or More → Swarm mode) and the agent proactively splits independent work; `/swarm status|roles|stop` inspects and controls runs. Child sessions stay out of the sidebar.
+- **Fast UI** — lightweight HTML/CSS logo cubes and CSS spinners (compositor-only), coalesced streaming deltas, memoized message/tool rendering, `content-visibility` for offscreen transcript rows, lightweight background git refresh, throttled session indexing and a `npm run perf:smoke` regression harness. The Nocturne look stays the same.
 - **Live chat activity in the sidebar** — runs keep going when you switch chats. The sidebar tracks background RPC processes and highlights any chat that is still working with a cobalt glow, a `Working` badge and the animated cube mark; the highlight clears when the run settles. New: context usage and splash screen included above.
 - **Fast session loading** — the JSONL session index is parsed incrementally (append-only reads), and opening a chat hydrates from `get_messages` + local branch state (`sessions:branch-state`) instead of transferring multi-megabyte `get_entries` payloads over RPC.
 - **Git repository inspector** — a full Git modal for the active workspace: branch, HEAD, upstream, ahead/behind, staged / unstaged / untracked / conflicted files with per-file +/- stats, inline unified diff preview (with Staged / Working tree switch), recent commits with full patch view, and a repository tab with root, remotes, branches, tags and stashes. Live refresh while open, branch + dirty count chips in the top bar and composer, plus a graceful “Not a git repository” state. Read-only — Pi Nook never runs mutating git commands.
@@ -120,6 +122,7 @@ npm run dev        # Vite dev server + Electron (runs vendor:pi first)
 npm run build      # renderer + Electron bundles (runs vendor:pi first)
 npm run typecheck  # TypeScript check
 npm run smoke:rpc  # embedded runtime smoke test (Electron-as-Node)
+npm run perf:smoke # UI performance regression harness (after build)
 ```
 
 Useful environment switches:
@@ -142,15 +145,17 @@ electron/
   prefs.ts         ~/.config/pi-nook/prefs.json
   migration.ts     Pi Nook agent bootstrap + Pi → Pi Nook session import
   git.ts           read-only git inspector (status, branches, diffs, commits, remotes)
+  swarm.ts         Swarm runtime: loopback bridge, DAG subagents, worktrees, roles, budgets
   pi-binary.ts     agent/session path resolution (Pi Nook dir, external fallback)
 scripts/
   vendor-pi.mjs    stages Pi Agent + export assets + bundled provider into vendor/
   rpc-smoke.mjs    embedded RPC smoke test (Electron-as-Node)
-agent/extensions/  bundled plan, todo, memory, init, project-context + UI modules
+  perf-smoke.mjs   isolated UI performance harness (idle, streaming, typing, scroll)
+agent/extensions/  bundled plan, todo, memory, init, project-context, swarm + UI modules
 src/
   state/store.ts   session state, RPC reducer, actions
   lib/context.ts   chars/4 context estimate fallback after compaction
-  components/      TitleBar, Sidebar, TopBar, Chat, Composer, Panels (modals), GitPanel, modals
+  components/      TitleBar, Sidebar, TopBar, Chat, Composer, Panels (modals), GitPanel, SwarmPanel, modals
   styles/          Nocturne tokens, core layout and signature scene/polish
 ```
 
@@ -160,7 +165,7 @@ In packaged builds, the embedded runtime lives under `resources/pi` and is start
 ELECTRON_RUN_AS_NODE=1 <electron> resources/pi/dist/bundle/rpc-entry.js --session <path> [--extension ...]
 ```
 
-pi extensions (`plan`, `todo`, `memory`, `init`, `project-context`, `ask_user_question`) are loaded by the embedded Pi process. TUI-only widgets are ignored in RPC mode; dialogs use the extension UI sub-protocol (`select`, `confirm`, `input`, `editor`).
+pi extensions (`plan`, `todo`, `memory`, `init`, `project-context`, `swarm`, `ask_user_question`) are loaded by the embedded Pi process. Swarm subagent sessions live under `<agentDir>/sessions/swarm` and are hidden from the sidebar; worktrees are created under `<agentDir>/swarm/worktrees` and removed after each run. TUI-only widgets are ignored in RPC mode; dialogs use the extension UI sub-protocol (`select`, `confirm`, `input`, `editor`).
 
 ### Project context
 
@@ -178,6 +183,7 @@ Run `/init` inside Pi Nook (or the TUI): the deterministic scanner regenerates `
 | `F3` | Toggle plan mode (does not open the plan modal) |
 | `F4` | View plan (opens the plan modal) |
 | `F5` / `Ctrl/Cmd + Shift + R` | Reload Pi Nook |
+| `F6` | Open Swarm Mission Control |
 | `Ctrl/Cmd + ,` | Settings |
 | `Ctrl/Cmd + 1…5` | Plan / Todo / Memory / Context / Git modals |
 | `Enter` | Send message |

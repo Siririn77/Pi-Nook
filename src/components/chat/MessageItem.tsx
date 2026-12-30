@@ -85,7 +85,11 @@ function AssistantMessage({
       continue;
     }
     if (block.type === "text") {
-      renderedBlocks.push(<Markdown key={idx}>{String(block.text || "")}</Markdown>);
+      renderedBlocks.push(
+        <Markdown key={idx} streaming={Boolean(message.streaming)}>
+          {String(block.text || "")}
+        </Markdown>,
+      );
       continue;
     }
     if (block.type === "toolCall") {
@@ -140,7 +144,7 @@ function AssistantMessage({
         {renderedBlocks}
         {message.streaming && !hasVisibleBlocks && (
           <div className="assistant-typing">
-            <LogoMark size={22} active />
+            <LogoMark size={22} />
             <span>Thinking…</span>
           </div>
         )}
@@ -215,7 +219,7 @@ function NoticeMessage({ message }: { message: UIMessage }) {
   return null;
 }
 
-export function MessageItem(props: MessageItemProps) {
+function MessageItemInner(props: MessageItemProps) {
   const { message } = props;
   if (message.role === "user") return <UserMessage message={message} />;
   if (message.role === "assistant") return <AssistantMessage {...props} />;
@@ -224,3 +228,21 @@ export function MessageItem(props: MessageItemProps) {
   }
   return null;
 }
+
+function sameMessageItemProps(prev: MessageItemProps, next: MessageItemProps): boolean {
+  if (prev.message !== next.message) return false;
+  if (prev.onOpenPlan !== next.onOpenPlan) return false;
+  if (prev.toolExec === next.toolExec && prev.toolResults === next.toolResults) return true;
+  if (next.message.role !== "assistant") return true;
+  const blocks = Array.isArray(next.message.content) ? next.message.content : [];
+  for (const block of blocks) {
+    if (!block || block.type !== "toolCall") continue;
+    const id = String(block.id || "");
+    if (!id) continue;
+    if (prev.toolExec[id] !== next.toolExec[id]) return false;
+    if (prev.toolResults[id] !== next.toolResults[id]) return false;
+  }
+  return true;
+}
+
+export const MessageItem = React.memo(MessageItemInner, sameMessageItemProps);

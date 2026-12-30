@@ -14,6 +14,7 @@ import type {
   SessionInfo,
   SessionStats,
   StatusItem,
+  SwarmGroupState,
   ToastItem,
   TodoItem,
   ToolExecution,
@@ -29,7 +30,7 @@ import {
 } from "../lib/messages";
 import { estimateMessageTokens } from "../lib/context";
 
-type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git";
+type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm";
 
 export interface AppSettings {
   notifications: boolean;
@@ -64,8 +65,11 @@ function saveLocalSettings(settings: AppSettings): void {
 let rpcEpoch = 0;
 let toastCounter = 1;
 let gitEpoch = 0;
+let gitQuickEpoch = 0;
 let gitRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let statsFetchSeq = 0;
+let sessionsRefreshInFlight: Promise<void> | null = null;
+let sessionsRefreshAgain = false;
 
 async function rpcCommand<T = any>(command: Record<string, unknown>): Promise<T> {
   return await window.piDesktop.rpc.command(command);
@@ -194,6 +198,8 @@ export interface AppState {
   gitInfo: GitInfo | null;
   gitLoading: boolean;
   gitError: string | null;
+  swarmGroups: SwarmGroupState[];
+  swarmModeActive: boolean;
   modal: { kind: ModalKind; payload?: any } | null;
   composerPatch: { text: string; seq: number } | null;
   queueMode: "steer" | "followUp";
@@ -223,6 +229,14 @@ export interface AppState {
   dismissToast: (id: string) => void;
   setModal: (modal: AppState["modal"]) => void;
   refreshGit: (silent?: boolean) => Promise<void>;
+  refreshGitQuick: (silent?: boolean) => Promise<void>;
+  refreshSwarm: () => Promise<void>;
+  applySwarmState: (groups: SwarmGroupState[]) => void;
+  setSwarmMode: (active: boolean) => Promise<void>;
+  cancelSwarmGroup: (groupId: string) => Promise<void>;
+  cancelSwarmAgent: (groupId: string, agentId: string) => Promise<void>;
+  cancelAllSwarms: () => Promise<void>;
+  steerSwarmAgent: (agentId: string, message: string) => Promise<boolean>;
   reloadApp: () => Promise<void>;
   importPiSessions: () => Promise<MigrationResult | null>;
   setSidebarOpen: (open: boolean) => void;
@@ -289,6 +303,8 @@ export const useApp = create<AppState>((set, get) => ({
   gitInfo: null,
   gitLoading: false,
   gitError: null,
+  swarmGroups: [],
+  swarmModeActive: false,
   modal: null,
   composerPatch: null,
   queueMode: "steer",
@@ -298,14 +314,15 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().booted) return;
     set({ booted: true, rpcStatus: "starting" });
     try {
-      const [appInfo, sessions, prefs, workingSessions] = await Promise.all([
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
         window.piDesktop.sessions.busy().catch(() => [] as string[]),
+        window.piDesktop.swarm.list().catch(() => [] as SwarmGroupState[]),
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
-      set({ appInfo, sessions, prefs, sessionsLoaded: true, workingSessions });
+      set({ appInfo, sessions, prefs, sessionsLoaded: true, workingSessions, swarmGroups });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (target) {
         await get().openSession(target);
@@ -322,28 +339,62 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   refreshSessions: async () => {
+    if (sessionsRefreshInFlight) {
+      sessionsRefreshAgain = true;
+      return sessionsRefreshInFlight;
+    }
+    const run = (async () => {
+      try {
+        const sessions = await window.piDesktop.sessions.list();
+        const state = get();
+        const activePath = state.activeSessionPath;
+        const active = activePath ? sessions.find((s) => s.path === activePath) : null;
+        const prev = state.sessions;
+        const sameList =
+          prev.length === sessions.length &&
+          prev.every((s, i) => {
+            const n = sessions[i];
+            return (
+              s.path === n.path &&
+              s.updatedAt === n.updatedAt &&
+              s.title === n.title &&
+              s.name === n.name &&
+              s.messageCount === n.messageCount &&
+              s.preview === n.preview &&
+              s.size === n.size
+            );
+          });
+        const patch: Partial<AppState> = {};
+        if (!sameList || !state.sessionsLoaded) {
+          patch.sessions = sessions;
+          patch.sessionsLoaded = true;
+        }
+        if (active) {
+          if (state.activeSessionId !== active.id) patch.activeSessionId = active.id;
+          if (active.name && active.name !== state.sessionName) patch.sessionName = active.name;
+          const title = active.name || state.activeTitle || active.title;
+          if (title !== state.activeTitle) patch.activeTitle = title;
+        }
+        if (Object.keys(patch).length > 0) set(patch);
+      } catch (error) {
+        get().pushToast(`Sessions refresh failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+      }
+    })();
+    sessionsRefreshInFlight = run;
     try {
-      const sessions = await window.piDesktop.sessions.list();
-      const activePath = get().activeSessionPath;
-      const active = activePath ? sessions.find((s) => s.path === activePath) : null;
-      set({
-        sessions,
-        sessionsLoaded: true,
-        ...(active
-          ? {
-              activeSessionId: active.id,
-              sessionName: active.name ?? get().sessionName,
-              activeTitle: active.name || get().activeTitle || active.title,
-            }
-          : {}),
-      });
-    } catch (error) {
-      get().pushToast(`Sessions refresh failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+      await run;
+    } finally {
+      sessionsRefreshInFlight = null;
+    }
+    if (sessionsRefreshAgain) {
+      sessionsRefreshAgain = false;
+      await get().refreshSessions();
     }
   },
 
   openSession: async (session) => {
     if (compactionBlocked(get)) return;
+    clearPendingStream();
     const epoch = ++rpcEpoch;
     const prefs = get().prefs;
     const cwd = session.cwd || prefs?.lastWorkspace || get().cwd;
@@ -368,6 +419,7 @@ export const useApp = create<AppState>((set, get) => ({
       gitInfo: null,
       gitLoading: false,
       gitError: null,
+      swarmModeActive: false,
       dialogs: [],
       modal: null,
       composerPatch: null,
@@ -379,7 +431,8 @@ export const useApp = create<AppState>((set, get) => ({
       await hydrateFromRpc(set, get, epoch, session.path ?? null);
       if (epoch !== rpcEpoch) return;
       set({ rpcStatus: "ready" });
-      void get().refreshGit(true);
+      void get().refreshGitQuick(true);
+      void get().refreshSwarm();
       await get().refreshSessions();
     } catch (error) {
       if (epoch !== rpcEpoch) return;
@@ -694,6 +747,215 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
+  refreshGitQuick: async (silent = false) => {
+    const cwd = get().cwd;
+    if (!cwd) return;
+    const epoch = ++gitQuickEpoch;
+    try {
+      const quick = await window.piDesktop.git.quick(cwd);
+      if (epoch !== gitQuickEpoch || get().cwd !== cwd) return;
+      const prev = get().gitInfo;
+      if (!quick.isRepo) {
+        if (prev && !prev.isRepo && prev.error === quick.error && prev.available === quick.available) return;
+        set({
+          gitInfo: {
+            available: quick.available,
+            isRepo: false,
+            error: quick.error,
+            branch: "",
+            head: "",
+            detached: false,
+            upstream: "",
+            ahead: 0,
+            behind: 0,
+            files: [],
+            stagedCount: 0,
+            unstagedCount: 0,
+            untrackedCount: 0,
+            conflictedCount: 0,
+            changedCount: 0,
+            insertions: 0,
+            deletions: 0,
+            commits: [],
+            remotes: [],
+            branches: [],
+            tags: [],
+            stashes: [],
+            fetchedAt: quick.fetchedAt,
+          },
+          gitLoading: false,
+          gitError: quick.error || null,
+        });
+        return;
+      }
+      if (prev && prev.isRepo && prev.root === quick.root) {
+        const same =
+          prev.branch === quick.branch &&
+          prev.head === quick.head &&
+          prev.detached === quick.detached &&
+          prev.upstream === quick.upstream &&
+          prev.ahead === quick.ahead &&
+          prev.behind === quick.behind &&
+          prev.stagedCount === quick.stagedCount &&
+          prev.unstagedCount === quick.unstagedCount &&
+          prev.untrackedCount === quick.untrackedCount &&
+          prev.conflictedCount === quick.conflictedCount &&
+          prev.changedCount === quick.changedCount;
+        if (same) return;
+        set({
+          gitInfo: {
+            ...prev,
+            available: true,
+            isRepo: true,
+            error: undefined,
+            root: quick.root,
+            branch: quick.branch,
+            head: quick.head,
+            detached: quick.detached,
+            upstream: quick.upstream,
+            ahead: quick.ahead,
+            behind: quick.behind,
+            stagedCount: quick.stagedCount,
+            unstagedCount: quick.unstagedCount,
+            untrackedCount: quick.untrackedCount,
+            conflictedCount: quick.conflictedCount,
+            changedCount: quick.changedCount,
+            fetchedAt: quick.fetchedAt,
+          },
+          gitLoading: false,
+          gitError: null,
+        });
+        return;
+      }
+      set({
+        gitInfo: {
+          available: true,
+          isRepo: true,
+          root: quick.root,
+          branch: quick.branch,
+          head: quick.head,
+          detached: quick.detached,
+          upstream: quick.upstream,
+          ahead: quick.ahead,
+          behind: quick.behind,
+          files: [],
+          stagedCount: quick.stagedCount,
+          unstagedCount: quick.unstagedCount,
+          untrackedCount: quick.untrackedCount,
+          conflictedCount: quick.conflictedCount,
+          changedCount: quick.changedCount,
+          insertions: 0,
+          deletions: 0,
+          commits: [],
+          remotes: [],
+          branches: [],
+          tags: [],
+          stashes: [],
+          fetchedAt: quick.fetchedAt,
+        },
+        gitLoading: false,
+        gitError: null,
+      });
+    } catch (error) {
+      if (!silent) {
+        const message = error instanceof Error ? error.message : String(error);
+        get().pushToast(`Git refresh failed: ${message}`, "warning");
+      }
+    }
+  },
+
+  refreshSwarm: async () => {
+    try {
+      const groups = await window.piDesktop.swarm.list();
+      set({ swarmGroups: Array.isArray(groups) ? groups : [] });
+    } catch {
+      // swarm bridge is optional
+    }
+  },
+
+  applySwarmState: (groups) => {
+    const next = Array.isArray(groups) ? groups : [];
+    const previous = get().swarmGroups;
+    const prevById = new Map(previous.map((group) => [group.id, group]));
+    const finished = next.filter((group) => {
+      const before = prevById.get(group.id);
+      return before && before.status === "running" && group.status !== "running";
+    });
+    set({ swarmGroups: next });
+    for (const group of finished) {
+      const agentCount = group.agents.length;
+      if (group.status === "completed") {
+        get().pushToast(`Swarm completed · ${group.title} (${agentCount} agent${agentCount === 1 ? "" : "s"})`, "info");
+      } else if (group.status === "failed") {
+        get().pushToast(`Swarm failed · ${group.title}${group.error ? ` · ${group.error}` : ""}`, "error");
+      } else {
+        get().pushToast(`Swarm ${group.status} · ${group.title}`, "warning");
+      }
+      if (get().settings.notifications && (!document.hasFocus() || document.hidden)) {
+        void window.piDesktop.notify("Pi Nook · Swarm", `${group.title} — ${group.status}`);
+      }
+    }
+  },
+
+  setSwarmMode: async (active) => {
+    if (get().rpcStatus !== "ready") return;
+    if (compactionBlocked(get)) return;
+    const previous = get().swarmModeActive;
+    set({ swarmModeActive: active });
+    try {
+      await rpcCommand({ type: "prompt", message: active ? "/swarm on" : "/swarm off" });
+    } catch (error) {
+      set({ swarmModeActive: previous });
+      get().pushToast(`Swarm mode failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  cancelSwarmGroup: async (groupId) => {
+    try {
+      await window.piDesktop.swarm.cancel({ groupId });
+      await get().refreshSwarm();
+    } catch (error) {
+      get().pushToast(`Stop swarm failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  cancelSwarmAgent: async (groupId, agentId) => {
+    try {
+      await window.piDesktop.swarm.cancel({ groupId, agentId });
+      await get().refreshSwarm();
+    } catch (error) {
+      get().pushToast(`Stop subagent failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  cancelAllSwarms: async () => {
+    try {
+      const cancelled = await window.piDesktop.swarm.cancel({});
+      await get().refreshSwarm();
+      if (cancelled) get().pushToast("Stopped active swarms", "info");
+    } catch (error) {
+      get().pushToast(`Stop swarms failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  steerSwarmAgent: async (agentId, message) => {
+    const text = message.trim();
+    if (!text) return false;
+    try {
+      const ok = await window.piDesktop.swarm.steer({ agentId, message: text });
+      if (ok) {
+        get().pushToast("Steer sent to subagent", "info");
+        await get().refreshSwarm();
+      } else {
+        get().pushToast("Subagent is no longer accepting steer messages", "warning");
+      }
+      return Boolean(ok);
+    } catch (error) {
+      get().pushToast(`Steer failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return false;
+    }
+  },
+
   reloadApp: async () => {
     if (get().busy && !window.confirm("Reload Pi Nook? Active runs will stop.")) return;
     try {
@@ -730,6 +992,9 @@ export const useApp = create<AppState>((set, get) => ({
     set((state) => ({ composerPatch: { text, seq: (state.composerPatch?.seq ?? 0) + 1 } })),
 
   handleRpcRecord: (record) => {
+    if (record.type !== "message_update" && record.type !== "tool_execution_update") {
+      flushPendingStream();
+    }
     const state = get();
     switch (record.type) {
       case "message_start": {
@@ -759,78 +1024,8 @@ export const useApp = create<AppState>((set, get) => ({
       case "message_update": {
         const event = record.assistantMessageEvent;
         if (!event) return;
-        const messages = [...state.messages];
-        let index = -1;
-        for (let i = messages.length - 1; i >= 0; i--) {
-          if (messages[i].role === "assistant" && messages[i].streaming) {
-            index = i;
-            break;
-          }
-        }
-        if (index < 0) {
-          const created: UIMessage = {
-            key: nextKey("asst"),
-            role: "assistant",
-            content: [],
-            timestamp: Date.now(),
-            streaming: true,
-          };
-          messages.push(created);
-          index = messages.length - 1;
-        }
-        const current = messages[index];
-        const blocks = Array.isArray(current.content) ? [...current.content] : [];
-        const contentIndex = typeof event.contentIndex === "number" ? event.contentIndex : 0;
-        const existing = blocks[contentIndex];
-
-        if (event.type === "text_start") {
-          blocks[contentIndex] = { type: "text", text: "" };
-        } else if (event.type === "text_delta") {
-          const block = existing?.type === "text" ? { ...existing } : { type: "text", text: "" };
-          block.text = `${block.text || ""}${event.delta || ""}`;
-          blocks[contentIndex] = block;
-        } else if (event.type === "text_end") {
-          const block = existing?.type === "text" ? { ...existing } : { type: "text", text: "" };
-          if (typeof event.content === "string") block.text = event.content;
-          blocks[contentIndex] = block;
-        } else if (event.type === "thinking_start") {
-          blocks[contentIndex] = { type: "thinking", thinking: "" };
-        } else if (event.type === "thinking_delta") {
-          const block = existing?.type === "thinking" ? { ...existing } : { type: "thinking", thinking: "" };
-          block.thinking = `${block.thinking || ""}${event.delta || ""}`;
-          blocks[contentIndex] = block;
-        } else if (event.type === "thinking_end") {
-          const block = existing?.type === "thinking" ? { ...existing } : { type: "thinking", thinking: "" };
-          if (typeof event.content === "string") block.thinking = event.content;
-          blocks[contentIndex] = block;
-        } else if (event.type === "toolcall_start") {
-          blocks[contentIndex] = {
-            type: "toolCall",
-            id: event.id,
-            name: event.toolName,
-            arguments: {},
-            _argText: "",
-          };
-        } else if (event.type === "toolcall_delta") {
-          const block = existing?.type === "toolCall" ? { ...existing } : { type: "toolCall", id: "", name: "", arguments: {} };
-          const argText = `${(block as any)._argText || ""}${event.delta || ""}`;
-          let parsed: any = block.arguments || {};
-          try {
-            parsed = JSON.parse(argText);
-          } catch {
-            // partial JSON
-          }
-          blocks[contentIndex] = { ...block, _argText: argText, arguments: parsed };
-        } else if (event.type === "toolcall_end") {
-          if (event.toolCall) blocks[contentIndex] = event.toolCall;
-        }
-        messages[index] = {
-          ...current,
-          content: blocks,
-          usage: record.usage ?? current.usage,
-          streaming: true,
-        };
-        set({ messages });
+        pendingAssistantUpdates.push({ event, usage: record.usage });
+        scheduleStreamFlush();
         return;
       }
       case "message_end": {
@@ -918,24 +1113,9 @@ export const useApp = create<AppState>((set, get) => ({
         return;
       }
       case "tool_execution_update": {
-        const id = String(record.toolCallId || "");
-        if (!id) return;
-        const existing = state.toolExec[id] || { id, name: String(record.toolName || "tool"), args: record.args, status: "running" as const };
-        const partial = record.partialResult;
-        const partialText = partial ? contentToText(partial.content) : existing.partialText;
-        set({
-          toolExec: {
-            ...state.toolExec,
-            [id]: {
-              ...existing,
-              args: existing.args ?? record.args,
-              status: "running",
-              partialText,
-              partialContent: partial?.content,
-              details: partial?.details ?? existing.details,
-            },
-          },
-        });
+        if (!record.toolCallId) return;
+        pendingToolExecUpdates.push(record);
+        scheduleStreamFlush();
         return;
       }
       case "tool_execution_end": {
@@ -984,8 +1164,8 @@ export const useApp = create<AppState>((set, get) => ({
           if (gitRefreshTimer) clearTimeout(gitRefreshTimer);
           gitRefreshTimer = setTimeout(() => {
             gitRefreshTimer = null;
-            void get().refreshGit(true);
-          }, 700);
+            void get().refreshGitQuick(true);
+          }, 1500);
         }
         return;
       }
@@ -998,7 +1178,7 @@ export const useApp = create<AppState>((set, get) => ({
         set({ busy: false, messages, queues: { steering: [], followUp: [] } });
         void get().refreshStats();
         void get().refreshSessions();
-        void get().refreshGit(true);
+        void get().refreshGitQuick(true);
         void syncSessionAfterAgent(set, get);
         if (state.settings.notifications && (!document.hasFocus() || document.hidden)) {
           const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
@@ -1018,6 +1198,9 @@ export const useApp = create<AppState>((set, get) => ({
       }
       case "entry_appended": {
         const entry = record.entry;
+        if (entry?.type === "custom" && entry.customType === "swarm-mode" && entry.data) {
+          set({ swarmModeActive: Boolean(entry.data.active) });
+        }
         if (entry?.type === "custom" && entry.customType === "plan-mode" && entry.data) {
           set({
             planState: normalizePlanState(
@@ -1141,6 +1324,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   handleRpcExit: (info) => {
+    clearPendingStream();
     const tail = String(info?.stderrTail || "").trim().split("\n").slice(-4).join("\n");
     const message = info?.code != null ? `Pi process exited (code ${info.code})` : `Pi process exited (${info?.signal || "unknown"})`;
     set((state) => ({
@@ -1167,6 +1351,7 @@ export const useApp = create<AppState>((set, get) => ({
       set({
         planState: normalizePlanState(data.plan, get().planState),
         todoItems: normalizeTodoItems(data.todo),
+        ...(typeof data.swarmActive === "boolean" ? { swarmModeActive: data.swarmActive } : {}),
       });
     } catch {
       // ignore
@@ -1174,6 +1359,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   refreshMessages: async () => {
+    clearPendingStream();
     try {
       const data = await rpcCommand<{ messages: any[] }>({ type: "get_messages" });
       const messages = (data?.messages || []).map((raw) => {
@@ -1190,6 +1376,168 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 }));
+
+// --- Streaming coalescing layer -------------------------------------------
+// Pi emits a separate RPC record for every token delta. Applying each one
+// synchronously re-renders the whole message list and re-parses Markdown at
+// token rate. Buffer deltas and flush them ~20 times/second instead.
+const STREAM_FLUSH_MS = 50;
+interface PendingAssistantUpdate {
+  event: any;
+  usage?: any;
+}
+let pendingAssistantUpdates: PendingAssistantUpdate[] = [];
+let pendingToolExecUpdates: any[] = [];
+let streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleStreamFlush(): void {
+  if (streamFlushTimer != null) return;
+  streamFlushTimer = setTimeout(() => {
+    streamFlushTimer = null;
+    flushPendingStream();
+  }, STREAM_FLUSH_MS);
+}
+
+function clearPendingStream(): void {
+  if (streamFlushTimer != null) {
+    clearTimeout(streamFlushTimer);
+    streamFlushTimer = null;
+  }
+  pendingAssistantUpdates = [];
+  pendingToolExecUpdates = [];
+}
+
+function applyAssistantUpdates(messages: UIMessage[], updates: PendingAssistantUpdate[]): UIMessage[] {
+  const nextMessages = [...messages];
+  let index = -1;
+  for (let i = nextMessages.length - 1; i >= 0; i--) {
+    if (nextMessages[i].role === "assistant" && nextMessages[i].streaming) {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) {
+    nextMessages.push({
+      key: nextKey("asst"),
+      role: "assistant",
+      content: [],
+      timestamp: Date.now(),
+      streaming: true,
+    });
+    index = nextMessages.length - 1;
+  }
+  const current = nextMessages[index];
+  const blocks = Array.isArray(current.content) ? [...current.content] : [];
+  let usage = current.usage;
+
+  for (const update of updates) {
+    const event = update.event;
+    if (update.usage !== undefined) usage = update.usage;
+    const contentIndex = typeof event.contentIndex === "number" ? event.contentIndex : 0;
+    const existing = blocks[contentIndex];
+
+    if (event.type === "text_start") {
+      blocks[contentIndex] = { type: "text", text: "" };
+    } else if (event.type === "text_delta") {
+      const block = existing?.type === "text" ? { ...existing } : { type: "text", text: "" };
+      block.text = `${block.text || ""}${event.delta || ""}`;
+      blocks[contentIndex] = block;
+    } else if (event.type === "text_end") {
+      const block = existing?.type === "text" ? { ...existing } : { type: "text", text: "" };
+      if (typeof event.content === "string") block.text = event.content;
+      blocks[contentIndex] = block;
+    } else if (event.type === "thinking_start") {
+      blocks[contentIndex] = { type: "thinking", thinking: "" };
+    } else if (event.type === "thinking_delta") {
+      const block = existing?.type === "thinking" ? { ...existing } : { type: "thinking", thinking: "" };
+      block.thinking = `${block.thinking || ""}${event.delta || ""}`;
+      blocks[contentIndex] = block;
+    } else if (event.type === "thinking_end") {
+      const block = existing?.type === "thinking" ? { ...existing } : { type: "thinking", thinking: "" };
+      if (typeof event.content === "string") block.thinking = event.content;
+      blocks[contentIndex] = block;
+    } else if (event.type === "toolcall_start") {
+      blocks[contentIndex] = {
+        type: "toolCall",
+        id: event.id,
+        name: event.toolName,
+        arguments: {},
+        _argText: "",
+      };
+    } else if (event.type === "toolcall_delta") {
+      // Do not JSON.parse partial tool arguments on every delta — that is
+      // quadratic on large write/edit calls. Parse once in toolcall_end.
+      const block = existing?.type === "toolCall" ? { ...existing } : { type: "toolCall", id: "", name: "", arguments: {} };
+      const argText = `${(block as any)._argText || ""}${event.delta || ""}`;
+      blocks[contentIndex] = { ...block, _argText: argText };
+    } else if (event.type === "toolcall_end") {
+      if (event.toolCall) {
+        blocks[contentIndex] = event.toolCall;
+      } else if (existing?.type === "toolCall") {
+        let parsed: any = existing.arguments || {};
+        try {
+          parsed = JSON.parse((existing as any)._argText || "{}");
+        } catch {
+          // leave partial arguments
+        }
+        blocks[contentIndex] = { ...existing, arguments: parsed };
+      }
+    }
+  }
+
+  nextMessages[index] = {
+    ...current,
+    content: blocks,
+    usage,
+    streaming: true,
+  };
+  return nextMessages;
+}
+
+function flushPendingStream(): void {
+  const assistantUpdates = pendingAssistantUpdates;
+  const toolUpdates = pendingToolExecUpdates;
+  pendingAssistantUpdates = [];
+  pendingToolExecUpdates = [];
+  if (assistantUpdates.length === 0 && toolUpdates.length === 0) return;
+
+  useApp.setState((state) => {
+    const patch: Partial<AppState> = {};
+    if (assistantUpdates.length > 0) {
+      patch.messages = applyAssistantUpdates(state.messages, assistantUpdates);
+    }
+    if (toolUpdates.length > 0) {
+      const latestById = new Map<string, any>();
+      for (const record of toolUpdates) {
+        const id = String(record.toolCallId || "");
+        if (id) latestById.set(id, record);
+      }
+      if (latestById.size > 0) {
+        const toolExec = { ...state.toolExec };
+        for (const [id, record] of latestById) {
+          const existing = toolExec[id] || {
+            id,
+            name: String(record.toolName || "tool"),
+            args: record.args,
+            status: "running" as const,
+          };
+          const partial = record.partialResult;
+          const partialText = partial ? contentToText(partial.content) : existing.partialText;
+          toolExec[id] = {
+            ...existing,
+            args: existing.args ?? record.args,
+            status: "running",
+            partialText,
+            partialContent: partial?.content,
+            details: partial?.details ?? existing.details,
+          };
+        }
+        patch.toolExec = toolExec;
+      }
+    }
+    return patch;
+  });
+}
 
 function upsertToolResult(messages: UIMessage[], next: UIMessage): UIMessage[] {
   if (next.toolCallId) {
@@ -1242,12 +1590,14 @@ async function hydrateFromRpc(
   // the RPC pipe, delaying every chat open. Local JSONL parsing is ~100x faster.
   let branchPlan = EMPTY_PLAN;
   let branchTodo: TodoItem[] = [];
+  let branchSwarmActive = false;
   if (candidatePath) {
     try {
       const branch = await window.piDesktop.sessions.branchState(candidatePath);
       if (branch) {
         branchPlan = normalizePlanState(branch.plan, EMPTY_PLAN);
         branchTodo = normalizeTodoItems(branch.todo);
+        branchSwarmActive = Boolean(branch.swarmActive);
       }
     } catch {
       // branch state is best-effort
@@ -1285,6 +1635,7 @@ async function hydrateFromRpc(
     messages,
     planState: fromMessages.plan,
     todoItems: fromMessages.todo,
+    swarmModeActive: branchSwarmActive,
     busy: Boolean(stateData?.isStreaming),
     rpcStatus: "ready",
     rpcError: null,
@@ -1309,7 +1660,10 @@ async function syncSessionAfterAgent(
       ...(name ? { sessionName: name, activeTitle: name } : {}),
     });
     if (path) {
-      await window.piDesktop.prefs.update({ lastSessionPath: path, lastWorkspace: get().cwd });
+      const isSwarmSession = /[\\/]sessions[\\/]swarm[\\/]/.test(path) || /[\\/]swarm[\\/]/.test(path);
+      if (!isSwarmSession) {
+        await window.piDesktop.prefs.update({ lastSessionPath: path, lastWorkspace: get().cwd });
+      }
       void window.piDesktop.rpc.rekey(path).catch(() => undefined);
     }
     await get().refreshSessions();

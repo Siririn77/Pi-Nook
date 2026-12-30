@@ -14,7 +14,13 @@ export function TitleBar() {
   const activeTitle = useApp((s) => s.activeTitle);
   const busy = useApp((s) => s.busy);
   const compacting = useApp((s) => s.compacting);
-  const toolExec = useApp((s) => s.toolExec);
+  const runningToolName = useApp((s) => {
+    let name = "";
+    for (const tool of Object.values(s.toolExec)) {
+      if (tool.status === "running") name = tool.name;
+    }
+    return name;
+  });
   const rpcStatus = useApp((s) => s.rpcStatus);
   const cwd = useApp((s) => s.cwd);
   const reloadApp = useApp((s) => s.reloadApp);
@@ -34,8 +40,7 @@ export function TitleBar() {
     return () => window.clearInterval(id);
   }, [busy]);
 
-  const runningTools = Object.values(toolExec).filter((tool) => tool.status === "running");
-  const runningTool = runningTools.length > 0 ? cleanLabel(runningTools[runningTools.length - 1].name) : "";
+  const runningTool = runningToolName ? cleanLabel(runningToolName) : "";
 
   const statusLabel =
     rpcStatus === "error" || rpcStatus === "exited"
@@ -69,7 +74,7 @@ export function TitleBar() {
         >
           {busy ? (
             <>
-              <LogoMark size={18} active />
+              <LogoMark size={18} />
               <span className="titlebar-status-label">{statusLabel}</span>
               <span className="titlebar-elapsed">{formatElapsed(elapsed)}</span>
             </>

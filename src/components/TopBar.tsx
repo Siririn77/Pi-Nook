@@ -8,6 +8,7 @@ import {
   IconMap,
   IconGitBranch,
   IconChevronDown,
+  IconSitemap,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, homeShorten } from "../lib/format";
@@ -26,6 +27,12 @@ export function TopBar() {
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const appInfo = useApp((s) => s.appInfo);
   const gitInfo = useApp((s) => s.gitInfo);
+  const swarmGroups = useApp((s) => s.swarmGroups);
+  const swampRunningGroups = swarmGroups.filter((group) => group.status === "running");
+  const swarmActiveAgents = swampRunningGroups.reduce(
+    (sum, group) => sum + group.agents.filter((agent) => agent.status === "running" || agent.status === "queued").length,
+    0,
+  );
 
   const gitBranch = gitInfo?.isRepo ? (gitInfo.detached ? "HEAD" : gitInfo.branch) : "Git";
   const gitDirty = Boolean(gitInfo?.isRepo && gitInfo.changedCount > 0);
@@ -68,6 +75,17 @@ export function TopBar() {
       </div>
 
       <div className="topbar-right">
+        {swampRunningGroups.length > 0 && (
+          <button
+            className="topbar-quiet topbar-swarm"
+            onClick={() => setModal({ kind: "swarm" })}
+            title={`Swarm · ${swampRunningGroups.length} running group${swampRunningGroups.length === 1 ? "" : "s"} · ${swarmActiveAgents} active agent${swarmActiveAgents === 1 ? "" : "s"} (F6)`}
+          >
+            <IconSitemap size={14} />
+            <span>Swarm</span>
+            <span className="topbar-swarm-count">{swarmActiveAgents}</span>
+          </button>
+        )}
         <button
           className={`topbar-quiet topbar-git ${gitDirty ? "is-dirty" : ""}`}
           onClick={() => setModal({ kind: "git" })}

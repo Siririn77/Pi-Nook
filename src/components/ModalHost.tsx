@@ -24,12 +24,14 @@ import {
   IconSearch,
   IconSparkles,
   IconExternalLink,
+  IconSitemap,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
 import { cleanLabel, homeShorten } from "../lib/format";
 import { PlanPanel, TodoPanel, MemoryPanel, ContextPanel } from "./Panels";
 import { GitPanel } from "./GitPanel";
+import { SwarmPanel } from "./SwarmPanel";
 
 function ModalShell({
   title,
@@ -419,6 +421,7 @@ const SHORTCUTS = [
   ["F3", "Toggle plan mode"],
   ["F4", "Open plan"],
   ["F5", "Reload Pi Nook"],
+  ["F6", "Open Swarm Mission Control"],
   ["Ctrl/Cmd + Shift + R", "Reload Pi Nook"],
   ["Ctrl/Cmd + ,", "Settings"],
   ["Enter", "Send message"],
@@ -517,6 +520,14 @@ function CommandPalette() {
       { id: "memory", label: "Open memory editor", hint: "Ctrl+3", icon: <IconBrain size={16} />, run: () => app.setModal({ kind: "memory" }) },
       { id: "context", label: "Open context", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setModal({ kind: "context" }) },
       { id: "git", label: "Open git repository", hint: "Ctrl+5", icon: <IconGitBranch size={16} />, run: () => app.setModal({ kind: "git" }) },
+      { id: "swarm", label: "Open Swarm Mission Control", hint: "F6", icon: <IconSitemap size={16} />, run: () => app.setModal({ kind: "swarm" }) },
+      {
+        id: "swarm-mode",
+        label: app.swarmModeActive ? "Turn off Swarm mode" : "Turn on Swarm mode",
+        hint: "",
+        icon: <IconSitemap size={16} />,
+        run: () => void app.setSwarmMode(!app.swarmModeActive),
+      },
       { id: "model", label: "Switch model…", hint: "", icon: <IconCpu size={16} />, run: () => app.setModal({ kind: "model" }) },
       { id: "thinking", label: "Switch reasoning level…", hint: "", icon: <IconBolt size={16} />, run: () => app.setModal({ kind: "thinking" }) },
       { id: "rename", label: "Rename chat…", hint: "", icon: <IconPencil size={16} />, run: () => app.setModal({ kind: "rename" }) },
@@ -631,6 +642,29 @@ function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) 
   );
 }
 
+function SwarmModal() {
+  const setModal = useApp((s) => s.setModal);
+  const groups = useApp((s) => s.swarmGroups);
+  const runningGroups = groups.filter((group) => group.status === "running");
+  const activeAgents = runningGroups.reduce(
+    (sum, group) => sum + group.agents.filter((agent) => agent.status === "running" || agent.status === "queued").length,
+    0,
+  );
+  const subtitle =
+    runningGroups.length > 0
+      ? `${runningGroups.length} running group${runningGroups.length === 1 ? "" : "s"} · ${activeAgents} active agent${activeAgents === 1 ? "" : "s"}`
+      : groups.length > 0
+        ? `${groups.length} group${groups.length === 1 ? "" : "s"} · idle`
+        : "Subagents, roles, isolation and budgets";
+  return (
+    <ModalShell title="Swarm" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+      <div className="swarm-modal-body">
+        <SwarmPanel />
+      </div>
+    </ModalShell>
+  );
+}
+
 function GitModal() {
   const info = useApp((s) => s.gitInfo);
   const error = useApp((s) => s.gitError);
@@ -680,6 +714,8 @@ export function ModalHost() {
       return <PanelModal kind={modal.kind} />;
     case "git":
       return <GitModal />;
+    case "swarm":
+      return <SwarmModal />;
     default:
       return null;
   }

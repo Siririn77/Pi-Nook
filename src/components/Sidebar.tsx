@@ -239,7 +239,7 @@ export function Sidebar() {
                     aria-busy={working || undefined}
                   >
                     <span className="session-item-icon">
-                      {working ? <LogoMark size={17} active /> : <IconMessage2 size={15} />}
+                      {working ? <LogoMark size={17} active={!active} /> : <IconMessage2 size={15} />}
                     </span>
                     <span className="session-item-main">
                       <span className="session-item-title-line">

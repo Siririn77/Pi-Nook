@@ -13,6 +13,8 @@ import {
   IconRefresh,
   IconRotateClockwise,
   IconSettings,
+  IconSitemap,
+  IconUsersGroup,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 
@@ -36,6 +38,8 @@ export function MoreMenu({
   const cloneSession = useApp((s) => s.cloneSession);
   const exportSessionHtml = useApp((s) => s.exportSessionHtml);
   const reloadApp = useApp((s) => s.reloadApp);
+  const swarmModeActive = useApp((s) => s.swarmModeActive);
+  const setSwarmMode = useApp((s) => s.setSwarmMode);
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -168,6 +172,31 @@ export function MoreMenu({
           >
             <IconGitCommit size={14} /> Git repository
             <span className="menu-shortcut">Ctrl 5</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
+              setModal({ kind: "swarm" });
+            }}
+          >
+            <IconUsersGroup size={14} /> Swarm Mission Control
+            <span className="menu-shortcut">F6</span>
+          </button>
+          <button
+            type="button"
+            className={`menu-item ${swarmModeActive ? "is-active" : ""}`}
+            role="menuitemcheckbox"
+            aria-checked={swarmModeActive}
+            onClick={() => {
+              close();
+              void setSwarmMode(!swarmModeActive);
+            }}
+          >
+            <IconSitemap size={14} /> Swarm mode
+            <span className="menu-shortcut">{swarmModeActive ? "On" : "Off"}</span>
           </button>
           <div className="popover-divider" />
           <button

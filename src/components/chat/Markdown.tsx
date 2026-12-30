@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useContext, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import hljs from "highlight.js";
@@ -12,7 +12,34 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function CodeBlock({ lang, text, html }: { lang: string; text: string; html: string }) {
+const highlightCache = new Map<string, string>();
+const HIGHLIGHT_CACHE_LIMIT = 160;
+
+function highlightCode(raw: string, requested: string | undefined, streaming: boolean): string {
+  // Highlighting unlabeled blocks with highlightAuto scans dozens of grammars
+  // and can stall the main thread for 100ms+; only highlight explicit
+  // languages, and defer even that until the streaming message is complete.
+  if (streaming || !requested || !hljs.getLanguage(requested) || raw.length > 60000) {
+    return escapeHtml(raw);
+  }
+  const cacheKey = `${requested}\u0000${raw}`;
+  const cached = highlightCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  let html: string;
+  try {
+    html = hljs.highlight(raw, { language: requested }).value;
+  } catch {
+    html = escapeHtml(raw);
+  }
+  if (highlightCache.size >= HIGHLIGHT_CACHE_LIMIT) {
+    const firstKey = highlightCache.keys().next().value;
+    if (firstKey !== undefined) highlightCache.delete(firstKey);
+  }
+  highlightCache.set(cacheKey, html);
+  return html;
+}
+
+const CodeBlock = React.memo(function CodeBlock({ lang, text, html }: { lang: string; text: string; html: string }) {
   const [copied, setCopied] = useState(false);
   const label = lang && lang !== "plaintext" ? lang : "text";
   return (
@@ -37,7 +64,7 @@ function CodeBlock({ lang, text, html }: { lang: string; text: string; html: str
       </pre>
     </div>
   );
-}
+});
 
 function codeText(children: React.ReactNode): string {
   if (typeof children === "string") return children;
@@ -49,53 +76,57 @@ function codeText(children: React.ReactNode): string {
   return String(children ?? "");
 }
 
-export function Markdown({ children, compact = false }: { children: string; compact?: boolean }) {
+const MarkdownStreamingContext = React.createContext(false);
+const remarkPlugins = [remarkGfm];
+
+const markdownComponents = {
+  pre: ({ children }: any) => <>{children}</>,
+  code: ({ className, children }: any) => {
+    const streaming = useContext(MarkdownStreamingContext);
+    const match = /language-([\w-]+)/.exec(className || "");
+    const raw = codeText(children).replace(/\n$/, "");
+    const isBlock = Boolean(match) || raw.includes("\n");
+    if (!isBlock) {
+      return <code className="inline-code">{children}</code>;
+    }
+    const requested = match?.[1]?.toLowerCase();
+    const html = highlightCode(raw, requested, streaming);
+    return <CodeBlock lang={requested || "text"} text={raw} html={html} />;
+  },
+  a: ({ href, children }: any) => (
+    <a
+      href={href || "#"}
+      onClick={(event: React.MouseEvent) => {
+        event.preventDefault();
+        if (href) void window.piDesktop.openExternal(href);
+      }}
+    >
+      {children}
+    </a>
+  ),
+  table: ({ children }: any) => (
+    <div className="table-wrap">
+      <table>{children}</table>
+    </div>
+  ),
+};
+
+export const Markdown = React.memo(function Markdown({
+  children,
+  compact = false,
+  streaming = false,
+}: {
+  children: string;
+  compact?: boolean;
+  streaming?: boolean;
+}) {
   return (
     <div className={`markdown ${compact ? "markdown-compact" : ""}`}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          pre: ({ children }) => <>{children}</>,
-          code: ({ className, children }) => {
-            const match = /language-([\w-]+)/.exec(className || "");
-            const raw = codeText(children).replace(/\n$/, "");
-            const isBlock = Boolean(match) || raw.includes("\n");
-            if (!isBlock) {
-              return <code className="inline-code">{children}</code>;
-            }
-            const requested = match?.[1]?.toLowerCase();
-            let html: string;
-            try {
-              if (requested && hljs.getLanguage(requested)) {
-                html = hljs.highlight(raw, { language: requested }).value;
-              } else {
-                html = hljs.highlightAuto(raw).value;
-              }
-            } catch {
-              html = escapeHtml(raw);
-            }
-            return <CodeBlock lang={requested || "text"} text={raw} html={html} />;
-          },
-          a: ({ href, children }) => (
-            <a
-              href={href || "#"}
-              onClick={(event) => {
-                event.preventDefault();
-                if (href) void window.piDesktop.openExternal(href);
-              }}
-            >
-              {children}
-            </a>
-          ),
-          table: ({ children }) => (
-            <div className="table-wrap">
-              <table>{children}</table>
-            </div>
-          ),
-        }}
-      >
-        {children || ""}
-      </ReactMarkdown>
+      <MarkdownStreamingContext.Provider value={streaming}>
+        <ReactMarkdown remarkPlugins={remarkPlugins} components={markdownComponents as any}>
+          {children || ""}
+        </ReactMarkdown>
+      </MarkdownStreamingContext.Provider>
     </div>
   );
-}
+});

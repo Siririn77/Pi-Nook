@@ -1,10 +1,17 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconBulb, IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 
-export function ThinkingBlock({ thinking, streaming }: { thinking: string; streaming?: boolean }) {
+export const ThinkingBlock = React.memo(function ThinkingBlock({
+  thinking,
+  streaming,
+}: {
+  thinking: string;
+  streaming?: boolean;
+}) {
   const [open, setOpen] = useState(Boolean(streaming));
   const bodyRef = useRef<HTMLDivElement>(null);
   const wasStreamingRef = useRef(Boolean(streaming));
+  const scrollRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (streaming) {
@@ -17,13 +24,25 @@ export function ThinkingBlock({ thinking, streaming }: { thinking: string; strea
     wasStreamingRef.current = Boolean(streaming);
   }, [streaming]);
 
-  // Keep the thinking view pinned to the bottom while the model streams.
+  // Keep the thinking view pinned to the bottom while the model streams,
+  // coalescing multiple deltas into one scroll per animation frame.
   useLayoutEffect(() => {
     if (!open || !streaming) return;
-    const el = bodyRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    if (scrollRafRef.current != null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = bodyRef.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+    });
   }, [thinking, streaming, open]);
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current != null) cancelAnimationFrame(scrollRafRef.current);
+    },
+    [],
+  );
 
   if (!thinking.trim() && !streaming) return null;
   return (
@@ -47,4 +66,4 @@ export function ThinkingBlock({ thinking, streaming }: { thinking: string; strea
       )}
     </div>
   );
-}
+});

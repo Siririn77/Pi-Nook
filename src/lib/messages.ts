@@ -116,6 +116,16 @@ export function toolSummary(name: string, args: any): string {
       return pick("url");
     case "ask_user_question":
       return Array.isArray(args.questions) ? `${args.questions.length} question(s)` : "";
+    case "subagent": {
+      const role = pick("role") || "coder";
+      const task = pick("task");
+      return task ? `${role} · ${task}` : role;
+    }
+    case "swarm": {
+      const count = Array.isArray(args.tasks) ? args.tasks.length : 0;
+      const title = pick("title");
+      return `${count} task${count === 1 ? "" : "s"}${title ? ` · ${title}` : ""}`;
+    }
     default: {
       const first = Object.values(args).find((v) => typeof v === "string" && v.trim());
       return typeof first === "string" ? first : "";

@@ -20,6 +20,7 @@ export interface SessionInfo {
 export interface SessionBranchState {
   plan: { active: boolean; plan: string; title: string; updatedAt: number | null };
   todo: any[];
+  swarmActive: boolean;
 }
 
 interface ParseState {
@@ -210,6 +211,7 @@ export function listSessions(agentDir: string): SessionInfo[] {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       const full = path.join(root, entry.name);
       if (entry.isDirectory()) {
+        if (entry.name === "swarm") continue; // subagent sessions live here, not in the sidebar
         try {
           for (const file of readdirSync(full, { withFileTypes: true })) {
             if (file.isFile()) considerFile(path.join(full, file.name));
@@ -271,6 +273,7 @@ export function getSessionBranchState(agentDir: string, sessionPath: string): Se
 
     let plan: SessionBranchState["plan"] = { active: false, plan: "", title: "", updatedAt: null };
     let todo: any[] = [];
+    let swarmActive = false;
     for (const entry of branch) {
       if (entry.type === "custom" && entry.customType === "plan-mode" && entry.data && typeof entry.data === "object") {
         plan = {
@@ -279,6 +282,8 @@ export function getSessionBranchState(agentDir: string, sessionPath: string): Se
           title: typeof entry.data.title === "string" ? entry.data.title : plan.title,
           updatedAt: typeof entry.data.updatedAt === "number" ? entry.data.updatedAt : plan.updatedAt,
         };
+      } else if (entry.type === "custom" && entry.customType === "swarm-mode" && entry.data && typeof entry.data === "object") {
+        swarmActive = Boolean(entry.data.active);
       } else if (entry.type === "message" && entry.message?.role === "toolResult") {
         const details = entry.message.details;
         if (entry.message.toolName === "todo" && Array.isArray(details?.items)) {
@@ -294,7 +299,7 @@ export function getSessionBranchState(agentDir: string, sessionPath: string): Se
         }
       }
     }
-    return { plan, todo };
+    return { plan, todo, swarmActive };
   } catch {
     return null;
   }
@@ -342,7 +347,7 @@ export function watchSessions(agentDir: string, onChange: () => void): () => voi
     watchDir(root);
     try {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (entry.isDirectory()) watchDir(path.join(root, entry.name));
+        if (entry.isDirectory() && entry.name !== "swarm") watchDir(path.join(root, entry.name));
       }
     } catch {
       // ignore
@@ -354,7 +359,7 @@ export function watchSessions(agentDir: string, onChange: () => void): () => voi
   if (existsSync(root)) {
     try {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (entry.isDirectory()) watchedDirs.add(path.join(root, entry.name));
+        if (entry.isDirectory() && entry.name !== "swarm") watchedDirs.add(path.join(root, entry.name));
       }
     } catch {
       // ignore
@@ -366,7 +371,7 @@ export function watchSessions(agentDir: string, onChange: () => void): () => voi
     if (existsSync(root)) {
       try {
         for (const entry of readdirSync(root, { withFileTypes: true })) {
-          if (entry.isDirectory()) {
+          if (entry.isDirectory() && entry.name !== "swarm") {
             const dir = path.join(root, entry.name);
             if (!watchedDirs.has(dir)) {
               watchedDirs.add(dir);

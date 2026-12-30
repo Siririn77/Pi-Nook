@@ -124,6 +124,34 @@ html[data-reduced-motion="true"] *::after {
     transform: rotate(360deg);
   }
 }
+@keyframes spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .spin {
+  display: inline-block;
   animation: spin 1s linear infinite;
+  transform: translateZ(0);
+  will-change: transform;
+}
+.spinner {
+  display: inline-block;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border: 1.8px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.82;
+  vertical-align: middle;
+  animation: spinner-rotate 0.9s linear infinite;
+  transform: translateZ(0);
+  will-change: transform;
+}
+.spinner.is-static {
+  animation: none;
+}
+html[data-reduced-motion="true"] .spinner,
+html[data-reduced-motion="true"] .spin {
+  animation: none;
 }

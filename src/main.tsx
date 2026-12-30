@@ -9,11 +9,28 @@ import "./styles/signature.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
 window.piDesktop.rpc.onExit((info) => useApp.getState().handleRpcExit(info));
-window.piDesktop.sessions.onChanged(() => {
-  void useApp.getState().refreshSessions();
-});
+let sessionsRefreshTimer: number | null = null;
+const scheduleSessionsRefresh = () => {
+  if (sessionsRefreshTimer != null) return;
+  sessionsRefreshTimer = window.setTimeout(() => {
+    sessionsRefreshTimer = null;
+    const state = useApp.getState();
+    // Session JSONL files are appended on every stream tick; do not churn the
+    // sidebar/session list while an agent is actively working. agent_settled
+    // performs the final refresh.
+    if (state.busy || state.compacting) {
+      scheduleSessionsRefresh();
+      return;
+    }
+    void state.refreshSessions();
+  }, 600);
+};
+window.piDesktop.sessions.onChanged(scheduleSessionsRefresh);
 window.piDesktop.sessions.onBusyChanged((paths) => {
   useApp.setState({ workingSessions: Array.isArray(paths) ? paths : [] });
+});
+window.piDesktop.swarm.onState((groups) => {
+  useApp.getState().applySwarmState(groups);
 });
 
 createRoot(document.getElementById("root")!).render(

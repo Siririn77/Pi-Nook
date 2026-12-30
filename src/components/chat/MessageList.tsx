@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconArrowDown, IconChevronUp } from "@tabler/icons-react";
 import { useApp } from "../../state/store";
 import { MessageItem } from "./MessageItem";
@@ -14,17 +14,27 @@ export function MessageList() {
   const setModal = useApp((s) => s.setModal);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
+  const scrollRafRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const toolResultsRef = useRef<Record<string, any>>({});
   const [showJump, setShowJump] = useState(false);
   const lastUserKeyRef = useRef<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const toolResults = useMemo(() => {
-    const map: Record<string, any> = {};
+    const next: Record<string, any> = {};
     for (const message of messages) {
-      if (message.role === "toolResult" && message.toolCallId) map[message.toolCallId] = message;
+      if (message.role === "toolResult" && message.toolCallId) next[message.toolCallId] = message;
     }
-    return map;
+    const prev = toolResultsRef.current;
+    const prevKeys = Object.keys(prev);
+    if (prevKeys.length === Object.keys(next).length && prevKeys.every((key) => prev[key] === next[key])) {
+      return prev;
+    }
+    toolResultsRef.current = next;
+    return next;
   }, [messages]);
 
   const visible = useMemo(
@@ -41,41 +51,82 @@ export function MessageList() {
   const hiddenCount = Math.max(0, visible.length - visibleCount);
   const shown = hiddenCount > 0 ? visible.slice(hiddenCount) : visible;
 
-  const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior });
     atBottomRef.current = true;
     setShowJump(false);
-  };
+  }, []);
+
+  const scheduleScroll = useCallback(() => {
+    if (scrollRafRef.current != null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      if (!atBottomRef.current) return;
+      const el = scrollRef.current;
+      if (!el) return;
+      // "instant" overrides CSS scroll-behavior:smooth; otherwise every
+      // follow tick restarts a long animation that content growth outruns.
+      el.scrollTo({ top: el.scrollHeight, behavior: "instant" as ScrollBehavior });
+    });
+  }, []);
 
   useEffect(() => {
     const last = visible[visible.length - 1];
     const isNewUser = last?.role === "user" && last.key !== lastUserKeyRef.current;
     if (last?.role === "user") lastUserKeyRef.current = last.key;
     if (isNewUser) atBottomRef.current = true;
-    if (atBottomRef.current) {
-      requestAnimationFrame(() => scrollToBottom(isNewUser ? "auto" : "auto"));
-    }
-  }, [visible.length, visible[visible.length - 1]?.content, busy]);
+    if (atBottomRef.current) scheduleScroll();
+  }, [messages, busy, scheduleScroll]);
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current != null) cancelAnimationFrame(scrollRafRef.current);
+    },
+    [],
+  );
+
+  // Keep the latest message pinned even when content-visibility rows above
+  // finish measuring and change the thread height asynchronously.
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => scheduleScroll());
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [scheduleScroll]);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onScroll = () => {
-      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const top = el.scrollTop;
+      const distance = el.scrollHeight - top - el.clientHeight;
       const atBottom = distance < 100;
-      atBottomRef.current = atBottom;
-      setShowJump(!atBottom);
+      if (atBottom) {
+        atBottomRef.current = true;
+        setShowJump(false);
+      } else if (top < lastScrollTopRef.current - 2) {
+        // Only an upward scroll is a user opting out of follow-mode. Content
+        // growth (streaming text, content-visibility rows) must not unpin it.
+        atBottomRef.current = false;
+        setShowJump(true);
+      } else if (!atBottomRef.current) {
+        setShowJump(true);
+      }
+      lastScrollTopRef.current = top;
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
   }, []);
 
+  const openPlan = useCallback(() => setModal({ kind: "plan" }), [setModal]);
+
   return (
     <div className="chat-area">
       <div className="chat-scroll" ref={scrollRef}>
-        <div className="thread">
+        <div className="thread" ref={contentRef}>
           {visible.length === 0 ? (
             <EmptyState />
           ) : (
@@ -92,7 +143,7 @@ export function MessageList() {
                   message={message}
                   toolResults={toolResults}
                   toolExec={toolExec}
-                  onOpenPlan={() => setModal({ kind: "plan" })}
+                  onOpenPlan={openPlan}
                 />
               ))}
             </>

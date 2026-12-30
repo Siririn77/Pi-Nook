@@ -1,0 +1,690 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  IconActivity,
+  IconAlertTriangle,
+  IconArrowForwardUp,
+  IconBan,
+  IconCheck,
+  IconChevronDown,
+  IconChevronRight,
+  IconCircleDot,
+  IconCircleX,
+  IconClock,
+  IconCode,
+  IconExternalLink,
+  IconFolder,
+  IconPlayerStop,
+  IconRefresh,
+  IconSearch,
+  IconSend,
+  IconShieldCheck,
+  IconSitemap,
+  IconTerminal2,
+} from "@tabler/icons-react";
+import { useApp } from "../state/store";
+import { basenameOf, formatCost, formatDuration, formatNumber, formatTime } from "../lib/format";
+import type { SwarmAgentState, SwarmGroupState } from "../types";
+import { Spinner } from "./Spinner";
+
+type SwarmFilter = "all" | "running" | "done";
+
+const STATUS_LABEL: Record<string, string> = {
+  running: "Running",
+  queued: "Queued",
+  completed: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  aborted: "Aborted",
+  skipped: "Skipped",
+};
+
+const ISOLATION_LABEL: Record<string, string> = {
+  readonly: "readonly",
+  worktree: "worktree",
+  shared: "shared",
+};
+
+const ROLE_GUIDE = [
+  {
+    role: "researcher",
+    icon: <IconSearch size={15} />,
+    summary: "Read-only investigation with read, grep, find and ls. Defaults to readonly isolation.",
+  },
+  {
+    role: "reviewer",
+    icon: <IconShieldCheck size={15} />,
+    summary: "Read-only review of diffs, risks and tests. Cannot edit or write files.",
+  },
+  {
+    role: "tester",
+    icon: <IconTerminal2 size={15} />,
+    summary: "Runs tests, builds and checks with bash in an isolated worktree; no edit/write.",
+  },
+  {
+    role: "coder",
+    icon: <IconCode size={15} />,
+    summary: "Implements scoped changes with edit, write and bash in an isolated git worktree.",
+  },
+];
+
+function roleIcon(role: string) {
+  switch (role) {
+    case "researcher":
+      return <IconSearch size={13} />;
+    case "reviewer":
+      return <IconShieldCheck size={13} />;
+    case "tester":
+      return <IconTerminal2 size={13} />;
+    case "coder":
+      return <IconCode size={13} />;
+    default:
+      return <IconCircleDot size={13} />;
+  }
+}
+
+function StatusGlyph({ status, size = 15 }: { status: string; size?: number }) {
+  if (status === "running") return <Spinner size={size} className="swarm-spinner" />;
+  if (status === "queued") return <IconClock size={size} />;
+  if (status === "completed") return <IconCheck size={size} />;
+  if (status === "failed") return <IconCircleX size={size} />;
+  if (status === "aborted") return <IconAlertTriangle size={size} />;
+  if (status === "cancelled" || status === "skipped") return <IconBan size={size} />;
+  return <IconCircleDot size={size} />;
+}
+
+function modelShort(model?: string) {
+  if (!model) return "";
+  const raw = model.replace(/^.*\//, "");
+  return raw.length > 22 ? `${raw.slice(0, 21)}…` : raw;
+}
+
+function isAgentActive(agent: SwarmAgentState) {
+  return agent.status === "running" || agent.status === "queued";
+}
+
+function SwarmAgentRow({
+  agent,
+  group,
+  workspaceShort,
+}: {
+  agent: SwarmAgentState;
+  group: SwarmGroupState;
+  workspaceShort: string;
+}) {
+  const cancelSwarmAgent = useApp((s) => s.cancelSwarmAgent);
+  const steerSwarmAgent = useApp((s) => s.steerSwarmAgent);
+  const openSession = useApp((s) => s.openSession);
+  const setModal = useApp((s) => s.setModal);
+  const [open, setOpen] = useState(false);
+  const [steerOpen, setSteerOpen] = useState(false);
+  const [steerText, setSteerText] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const running = agent.status === "running";
+  const active = isAgentActive(agent);
+  const output = (agent.output || agent.lastText || "").trim();
+  const previewSource = agent.error || (running ? agent.activity || output : output);
+  const preview = previewSource ? previewSource.replace(/\s+/g, " ").slice(0, 170) : "";
+
+  const handleStop = () => {
+    void cancelSwarmAgent(group.id, agent.id);
+  };
+
+  const handleSteer = async () => {
+    const text = steerText.trim();
+    if (!text || sending) return;
+    setSending(true);
+    const ok = await steerSwarmAgent(agent.id, text);
+    setSending(false);
+    if (ok) {
+      setSteerText("");
+      setSteerOpen(false);
+    }
+  };
+
+  const openAgentSession = () => {
+    if (!agent.sessionPath) return;
+    const cwd = agent.effectiveCwd || agent.cwd || group.cwd;
+    setModal(null);
+    void openSession({
+      path: agent.sessionPath,
+      cwd,
+      title: `${group.title} · ${agent.id}`,
+      name: null,
+      id: undefined,
+    });
+  };
+
+  const fileBase = agent.effectiveCwd || agent.cwd || group.cwd;
+  const worktreeFiles = agent.isolation === "worktree";
+  const isolationNote = agent.isolationFallback
+    ? `Isolation fallback: ${agent.isolationFallback}`
+    : worktreeFiles
+      ? "Changes live in an isolated worktree and are not applied to the workspace."
+      : agent.isolation === "readonly"
+        ? "Read-only role — edit and write are disabled."
+        : "Shared isolation — changes apply directly to the workspace.";
+
+  return (
+    <div className={`swarm-agent status-${agent.status} ${open ? "is-open" : ""}`}>
+      <div className="swarm-agent-head">
+        <button
+          type="button"
+          className="swarm-agent-toggle"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+          title={agent.task}
+        >
+          <span className="swarm-agent-chevron">{open ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}</span>
+          <span className="swarm-agent-glyph">
+            <StatusGlyph status={agent.status} />
+          </span>
+          <span className="swarm-role-chip">
+            {roleIcon(agent.role)}
+            {agent.role}
+          </span>
+          <span className="swarm-agent-id">{agent.id}</span>
+          <span className="swarm-agent-task">{agent.task || "(no task)"}</span>
+        </button>
+        <div className="swarm-agent-meta">
+          <span className={`swarm-iso-chip iso-${agent.isolation}`} title={isolationNote}>
+            {ISOLATION_LABEL[agent.isolation] || agent.isolation}
+          </span>
+          {agent.model && <span className="swarm-meta-text">{modelShort(agent.model)}</span>}
+          {agent.durationMs != null && <span>{formatDuration(agent.durationMs)}</span>}
+          {agent.tokens.total > 0 && <span>{formatNumber(agent.tokens.total)} tok</span>}
+          {agent.cost > 0 && <span>{formatCost(agent.cost)}</span>}
+          <span className={`swarm-status-text status-${agent.status}`}>{STATUS_LABEL[agent.status] || agent.status}</span>
+          {running && (
+            <button
+              type="button"
+              className="icon-btn swarm-agent-stop"
+              title={`Stop ${agent.id}`}
+              aria-label={`Stop subagent ${agent.id}`}
+              onClick={handleStop}
+            >
+              <IconPlayerStop size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {active && (
+        <div className="swarm-agent-live">
+          <span className="swarm-agent-activity">
+            <IconActivity size={13} />
+            <span>{agent.activity || (agent.status === "queued" ? "waiting for dependency / slot" : "working")}</span>
+          </span>
+          <span className="swarm-agent-live-meta">
+            {agent.turns} turn{agent.turns === 1 ? "" : "s"} · {agent.toolCalls} tool call{agent.toolCalls === 1 ? "" : "s"}
+            {agent.dependsOn.length > 0 ? ` · after ${agent.dependsOn.join(", ")}` : ""}
+          </span>
+          {running && (
+            <div className="swarm-steer-wrap">
+              {steerOpen ? (
+                <div className="swarm-steer-form">
+                  <input
+                    className="swarm-steer-input"
+                    autoFocus
+                    value={steerText}
+                    onChange={(event) => setSteerText(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void handleSteer();
+                      } else if (event.key === "Escape") {
+                        event.stopPropagation();
+                        setSteerOpen(false);
+                      }
+                    }}
+                    placeholder="Steer this subagent…"
+                    spellCheck={false}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-small swarm-steer-send"
+                    disabled={!steerText.trim() || sending}
+                    onClick={() => void handleSteer()}
+                    title="Send steer message (Enter)"
+                  >
+                    {sending ? <Spinner size={13} /> : <IconSend size={13} />}
+                    <span>Steer</span>
+                  </button>
+                  <button type="button" className="icon-btn" onClick={() => setSteerOpen(false)} title="Cancel steer">
+                    <IconBan size={14} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small swarm-steer-btn"
+                  onClick={() => setSteerOpen(true)}
+                  title="Send steering guidance to this subagent"
+                >
+                  <IconArrowForwardUp size={14} />
+                  <span>Steer</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!open && preview && (
+        <div className="swarm-agent-preview" title={previewSource}>
+          {agent.error && <IconAlertTriangle size={13} />}
+          <span>{preview}</span>
+        </div>
+      )}
+
+      {open && (
+        <div className="swarm-agent-body">
+          <div className="swarm-agent-details">
+            <div className="swarm-detail-row">
+              <span className="swarm-detail-label">Task</span>
+              <span className="swarm-detail-value">{agent.task}</span>
+            </div>
+            {agent.dependsOn.length > 0 && (
+              <div className="swarm-detail-row">
+                <span className="swarm-detail-label">Depends on</span>
+                <span className="swarm-detail-value">{agent.dependsOn.join(", ")}</span>
+              </div>
+            )}
+            <div className="swarm-detail-row">
+              <span className="swarm-detail-label">Isolation</span>
+              <span className="swarm-detail-value">
+                {ISOLATION_LABEL[agent.isolation] || agent.isolation}
+                {agent.requestedIsolation && agent.requestedIsolation !== agent.isolation
+                  ? ` (requested ${agent.requestedIsolation})`
+                  : ""}
+                {" · "}
+                {isolationNote}
+              </span>
+            </div>
+            <div className="swarm-detail-row">
+              <span className="swarm-detail-label">Tools</span>
+              <span className="swarm-detail-value">{agent.tools.length ? agent.tools.join(", ") : "—"}</span>
+            </div>
+            {agent.model && (
+              <div className="swarm-detail-row">
+                <span className="swarm-detail-label">Model</span>
+                <span className="swarm-detail-value">
+                  {agent.provider ? `${agent.provider}/` : ""}
+                  {agent.model}
+                  {agent.thinking ? ` · reasoning ${agent.thinking}` : ""}
+                </span>
+              </div>
+            )}
+            {agent.worktreePath && (
+              <div className="swarm-detail-row">
+                <span className="swarm-detail-label">Worktree</span>
+                <span className="swarm-detail-value swarm-mono" title={agent.worktreePath}>
+                  {agent.worktreePath}
+                </span>
+              </div>
+            )}
+            {agent.changedFiles.length > 0 && (
+              <div className="swarm-detail-row">
+                <span className="swarm-detail-label">Changed files</span>
+                <span className="swarm-detail-value swarm-files">
+                  {agent.changedFiles.map((file) => {
+                    const absolute = file.startsWith("/") ? file : `${fileBase.replace(/\/+$/, "")}/${file}`;
+                    return worktreeFiles ? (
+                      <span key={file} className="swarm-file-chip" title={absolute}>
+                        {file}
+                      </span>
+                    ) : (
+                      <button
+                        key={file}
+                        type="button"
+                        className="swarm-file-chip is-link"
+                        title={`Open ${absolute}`}
+                        onClick={() => void window.piDesktop.openPath(absolute).catch(() => undefined)}
+                      >
+                        {file}
+                      </button>
+                    );
+                  })}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {agent.error && (
+            <div className="swarm-agent-error">
+              <IconAlertTriangle size={14} />
+              <span>{agent.error}</span>
+            </div>
+          )}
+
+          {output && (
+            <pre className="swarm-agent-output" tabIndex={0}>
+              {output}
+            </pre>
+          )}
+          {!output && !agent.error && (
+            <div className="swarm-agent-output-empty">{active ? "Waiting for output…" : "No output captured."}</div>
+          )}
+
+          <div className="swarm-agent-actions">
+            <span className="swarm-agent-workspace" title={fileBase}>
+              <IconFolder size={13} /> {agent.effectiveCwd && agent.effectiveCwd !== group.cwd ? basenameOf(agent.effectiveCwd) : workspaceShort}
+            </span>
+            {agent.sessionPath && !active && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={openAgentSession}
+                title="Open this subagent's Pi session in the chat view"
+              >
+                <IconExternalLink size={13} /> Open session
+              </button>
+            )}
+            {running && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-small swarm-danger-btn"
+                onClick={handleStop}
+                title={`Stop ${agent.id}`}
+              >
+                <IconPlayerStop size={13} /> Stop agent
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SwarmGroupCard({
+  group,
+  isCurrentChat,
+}: {
+  group: SwarmGroupState;
+  isCurrentChat: boolean;
+}) {
+  const cancelSwarmGroup = useApp((s) => s.cancelSwarmGroup);
+  const total = group.agents.length;
+  const done = group.agents.filter((agent) => agent.status === "completed").length;
+  const running = group.agents.filter((agent) => agent.status === "running").length;
+  const queued = group.agents.filter((agent) => agent.status === "queued").length;
+  const failed = group.agents.filter((agent) => ["failed", "aborted", "skipped"].includes(agent.status)).length;
+  const workspaceShort = basenameOf(group.cwd);
+  const progressPct = total > 0 ? Math.round(((done + failed + group.agents.filter((a) => ["cancelled"].includes(a.status)).length) / total) * 100) : 0;
+
+  return (
+    <section className={`swarm-group status-${group.status}`}>
+      <div className="swarm-group-head">
+        <div className="swarm-group-heading">
+          <span className="swarm-group-glyph">
+            <StatusGlyph status={group.status} size={17} />
+          </span>
+          <div className="swarm-group-title-wrap">
+            <div className="swarm-group-title-row">
+              <span className="swarm-group-title">{group.title}</span>
+              {isCurrentChat && <span className="swarm-current-tag">This chat</span>}
+              <span className="swarm-group-id" title={group.id}>
+                {group.id.replace(/^swarm-/, "")}
+              </span>
+            </div>
+            <div className="swarm-group-sub">
+              <span>
+                {done}/{total} done
+                {running > 0 ? ` · ${running} running` : ""}
+                {queued > 0 ? ` · ${queued} queued` : ""}
+                {failed > 0 ? ` · ${failed} failed` : ""}
+              </span>
+              <span className="dot-sep">·</span>
+              <span title={group.cwd}>
+                <IconFolder size={11} /> {workspaceShort}
+              </span>
+              <span className="dot-sep">·</span>
+              <span>{formatTime(group.createdAt)}</span>
+              <span className="dot-sep">·</span>
+              <span>concurrency {group.concurrency}</span>
+              {group.tokenBudget != null && <span> · budget {formatNumber(group.tokenBudget)} tok</span>}
+              {group.costBudgetUsd != null && <span> · budget {formatCost(group.costBudgetUsd)}</span>}
+            </div>
+          </div>
+        </div>
+        <div className="swarm-group-side">
+          <div className="swarm-group-metrics">
+            {group.tokens.total > 0 && <span>{formatNumber(group.tokens.total)} tok</span>}
+            {group.cost > 0 && <span>{formatCost(group.cost)}</span>}
+            <span className={`swarm-status-text status-${group.status}`}>{STATUS_LABEL[group.status] || group.status}</span>
+          </div>
+          {group.status === "running" && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-small swarm-danger-btn"
+              onClick={() => void cancelSwarmGroup(group.id)}
+              title="Stop all agents in this swarm"
+            >
+              <IconPlayerStop size={13} /> Stop swarm
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="swarm-progress-track" aria-hidden="true">
+        <span style={{ width: `${progressPct}%` }} />
+      </div>
+
+      {group.error && (
+        <div className="swarm-group-error">
+          <IconAlertTriangle size={14} />
+          <span>{group.error}</span>
+        </div>
+      )}
+
+      <div className="swarm-agents">
+        {group.agents.map((agent) => (
+          <SwarmAgentRow key={agent.id} agent={agent} group={group} workspaceShort={workspaceShort} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function SwarmPanel() {
+  const groups = useApp((s) => s.swarmGroups);
+  const swarmModeActive = useApp((s) => s.swarmModeActive);
+  const activeSessionId = useApp((s) => s.activeSessionId);
+  const activeSessionPath = useApp((s) => s.activeSessionPath);
+  const refreshSwarm = useApp((s) => s.refreshSwarm);
+  const setSwarmMode = useApp((s) => s.setSwarmMode);
+  const cancelAllSwarms = useApp((s) => s.cancelAllSwarms);
+  const [filter, setFilter] = useState<SwarmFilter>("all");
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    void refreshSwarm();
+  }, [refreshSwarm]);
+
+  const stats = useMemo(() => {
+    let runningGroups = 0;
+    let activeAgents = 0;
+    let totalAgents = 0;
+    let tokens = 0;
+    let cost = 0;
+    for (const group of groups) {
+      if (group.status === "running") runningGroups += 1;
+      totalAgents += group.agents.length;
+      activeAgents += group.agents.filter((agent) => agent.status === "running" || agent.status === "queued").length;
+      tokens += group.tokens.total;
+      cost += group.cost;
+    }
+    return { runningGroups, activeAgents, totalAgents, tokens, cost };
+  }, [groups]);
+
+  const counts = useMemo(() => {
+    const running = groups.filter((group) => group.status === "running").length;
+    return { all: groups.length, running, done: groups.length - running };
+  }, [groups]);
+
+  const filtered = useMemo(() => {
+    if (filter === "running") return groups.filter((group) => group.status === "running");
+    if (filter === "done") return groups.filter((group) => group.status !== "running");
+    return groups;
+  }, [groups, filter]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await refreshSwarm();
+    setRefreshing(false);
+  };
+
+  const isCurrentChat = (group: SwarmGroupState) =>
+    Boolean(
+      (activeSessionPath && group.sessionPath && group.sessionPath === activeSessionPath) ||
+        (activeSessionId && group.sessionId && group.sessionId === activeSessionId),
+    );
+
+  return (
+    <div className="swarm-panel">
+      <div className="swarm-hero">
+        <div className="swarm-hero-main">
+          <span className="swarm-hero-icon">
+            <IconSitemap size={20} />
+          </span>
+          <div>
+            <div className="swarm-hero-title">Mission Control</div>
+            <div className="swarm-hero-sub">
+              Isolated Pi subagents with their own context, roles, budgets and worktrees.
+            </div>
+          </div>
+        </div>
+        <div className="swarm-hero-actions">
+          <button
+            type="button"
+            className={`swarm-mode-btn ${swarmModeActive ? "is-on" : ""}`}
+            onClick={() => void setSwarmMode(!swarmModeActive)}
+            title={
+              swarmModeActive
+                ? "Swarm mode is on — the agent proactively delegates independent work. Click to turn off."
+                : "Turn on Swarm mode so the agent proactively delegates independent work to subagents."
+            }
+            aria-pressed={swarmModeActive}
+          >
+            <span className="swarm-mode-dot" />
+            <span>Swarm mode</span>
+            <span className="swarm-mode-state">{swarmModeActive ? "On" : "Off"}</span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => void handleRefresh()}
+            title="Refresh swarm state"
+            aria-label="Refresh swarm state"
+          >
+            {refreshing ? <Spinner size={15} /> : <IconRefresh size={15} />}
+          </button>
+          {stats.runningGroups > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-small swarm-danger-btn"
+              onClick={() => void cancelAllSwarms()}
+              title="Stop every running subagent"
+            >
+              <IconPlayerStop size={14} /> Stop all
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="swarm-stats-row">
+        <div className="swarm-stat">
+          <span className="swarm-stat-label">Groups</span>
+          <span className="swarm-stat-value">{groups.length}</span>
+        </div>
+        <div className="swarm-stat">
+          <span className="swarm-stat-label">Active</span>
+          <span className="swarm-stat-value">
+            {stats.activeAgents}
+            <small>/{stats.totalAgents} agents</small>
+          </span>
+        </div>
+        <div className="swarm-stat">
+          <span className="swarm-stat-label">Tokens</span>
+          <span className="swarm-stat-value">{formatNumber(stats.tokens)}</span>
+        </div>
+        <div className="swarm-stat">
+          <span className="swarm-stat-label">Cost</span>
+          <span className="swarm-stat-value">{formatCost(stats.cost)}</span>
+        </div>
+      </div>
+
+      <div className="swarm-toolbar">
+        <div className="segmented swarm-filter" role="tablist" aria-label="Swarm runs filter">
+          {(
+            [
+              ["all", "All"],
+              ["running", "Running"],
+              ["done", "Done"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={filter === value}
+              className={filter === value ? "is-active" : ""}
+              onClick={() => setFilter(value)}
+            >
+              {label} <span className="swarm-filter-count">{counts[value]}</span>
+            </button>
+          ))}
+        </div>
+        <div className="swarm-toolbar-note">
+          <kbd>subagent</kbd> and <kbd>swarm</kbd> tool calls show up here automatically.
+        </div>
+      </div>
+
+      <div className="swarm-scroll">
+        {filtered.length === 0 ? (
+          <div className="swarm-empty">
+            <div className="swarm-empty-icon">
+              <IconSitemap size={26} />
+            </div>
+            <div className="swarm-empty-title">{groups.length === 0 ? "No swarm runs yet" : "No runs match this filter"}</div>
+            <p className="swarm-empty-text">
+              Ask the agent to delegate focused work with <code>subagent</code> or run a DAG of tasks with{" "}
+              <code>swarm</code>. Each child gets its own Pi session; changes from coder and tester roles stay in an
+              isolated git worktree unless shared isolation is requested explicitly.
+            </p>
+            <div className="swarm-role-grid">
+              {ROLE_GUIDE.map((item) => (
+                <div key={item.role} className="swarm-role-card">
+                  <div className="swarm-role-card-head">
+                    <span className="swarm-role-card-icon">{item.icon}</span>
+                    <span className="swarm-role-card-name">{item.role}</span>
+                  </div>
+                  <div className="swarm-role-card-text">{item.summary}</div>
+                </div>
+              ))}
+            </div>
+            {!swarmModeActive && (
+              <button type="button" className="btn btn-primary btn-small swarm-empty-action" onClick={() => void setSwarmMode(true)}>
+                <IconSitemap size={14} /> Turn on Swarm mode
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="swarm-groups">
+            {filtered.map((group) => (
+              <SwarmGroupCard key={group.id} group={group} isCurrentChat={isCurrentChat(group)} />
+            ))}
+          </div>
+        )}
+        <div className="swarm-footnote">
+          <IconShieldCheck size={13} />
+          <span>
+            Child sessions live under <code>sessions/swarm</code> and stay out of the sidebar · nested spawning is off ·
+            concurrency cap 8 · worktrees are removed after each run · <code>/swarm [on|off|status|roles|stop]</code>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

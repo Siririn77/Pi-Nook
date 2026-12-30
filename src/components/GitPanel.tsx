@@ -14,12 +14,12 @@ import {
   IconGitBranch,
   IconGitCommit,
   IconGitCompare,
-  IconLoader2,
   IconRefresh,
   IconTag,
   IconWorld,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { Spinner } from "./Spinner";
 import { basenameOf, formatTime, homeShorten } from "../lib/format";
 import type { GitCommit, GitFileChange, GitFileDiff, GitCommitDiff } from "../types";
 
@@ -386,7 +386,7 @@ export function GitPanel() {
     return (
       <div className="git-panel">
         <EmptyState
-          icon={<IconLoader2 size={26} className="spin" />}
+          icon={<Spinner size={26} />}
           title="Reading repository…"
           message="Inspecting branch, changed files and recent commits."
         />
@@ -488,7 +488,7 @@ export function GitPanel() {
             disabled={loading}
             title="Refresh repository status"
           >
-            {loading ? <IconLoader2 size={14} className="spin" /> : <IconRefresh size={14} />} Refresh
+            {loading ? <Spinner size={14} /> : <IconRefresh size={14} />} Refresh
           </button>
           <button type="button" className="btn btn-ghost btn-small" onClick={openRoot} title="Open repository folder">
             <IconFolderOpen size={14} /> Open folder
@@ -622,7 +622,7 @@ export function GitPanel() {
                 <div className="git-diff-scroll">
                   {diffLoading ? (
                     <div className="git-empty-inline">
-                      <IconLoader2 size={18} className="spin" />
+                      <Spinner size={18} />
                       <span>Loading diff…</span>
                     </div>
                   ) : diffError ? (
@@ -703,7 +703,7 @@ export function GitPanel() {
                 <div className="git-diff-scroll">
                   {commitLoading ? (
                     <div className="git-empty-inline">
-                      <IconLoader2 size={18} className="spin" />
+                      <Spinner size={18} />
                       <span>Loading commit…</span>
                     </div>
                   ) : commitError ? (

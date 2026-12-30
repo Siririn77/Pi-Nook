@@ -19,7 +19,8 @@ import { deleteSession, getSessionBranchState, listSessions, watchSessions } fro
 import { loadPrefs, updatePrefs, type WindowBounds } from "./prefs.ts";
 import { listMemory, readMemory, writeMemory } from "./memory.ts";
 import { ensurePiNookAgentDir, importSessionsFromPi, legacyPiAgentDir, legacyPiSessionRoot, migrationInfo } from "./migration.ts";
-import { getGitCommit, getGitFileDiff, getGitInfo } from "./git.ts";
+import { getGitCommit, getGitFileDiff, getGitInfo, getGitQuick } from "./git.ts";
+import { SwarmRuntime } from "./swarm.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +35,14 @@ let lastWorkingSig = "";
 let stopWatching: (() => void) | null = null;
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let quitting = false;
+
+const swarm = new SwarmRuntime({
+  getAgentDir: () => getAgentDir(),
+  resolveRuntime: (cwd: string, agentDir: string) => getPiRuntime(loadPrefs(), agentDir, cwd),
+  onState: (groups) => sendToRenderer("swarm:state", groups),
+  onRecord: (record) => sendToRenderer("swarm:record", record),
+  log: (message) => process.stderr.write(`[swarm] ${message}\n`),
+});
 
 app.setName("Pi Nook");
 if (process.platform === "linux" && typeof app.setDesktopName === "function") {
@@ -285,27 +294,33 @@ function registerIpc(): void {
       });
       const args = [...runtime.baseArgs];
       if (sessionPath) args.push("--session", sessionPath);
+      const swarmEnv: Record<string, string> = swarm.available
+        ? { PI_NOOK_SWARM_URL: swarm.bridgeUrl, PI_NOOK_SWARM_TOKEN: swarm.bridgeToken }
+        : {};
       await instance.start({
         executable: runtime.executable,
         args,
-        env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir },
+        env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir, ...swarmEnv },
         cwd,
       });
       evictIdleRpc();
       notifyWorkingChanged();
     }
     notifyWorkingChanged();
-    if (sessionPath) {
+    // Subagent sessions live under <sessionRoot>/swarm and are viewable from
+    // Mission Control; never persist them as the app's last chat.
+    const swarmRootPath = path.join(resolveSessionRoot(agentDir), "swarm");
+    const viewingSwarmSession = Boolean(sessionPath && (sessionPath === swarmRootPath || sessionPath.startsWith(`${swarmRootPath}${path.sep}`)));
+    if (sessionPath && !viewingSwarmSession) {
       updatePrefs({ lastSessionPath: sessionPath, lastWorkspace: cwd });
-      const current = loadPrefs();
-      const recent = [cwd, ...(current.recentWorkspaces || []).filter((p) => p !== cwd)].slice(0, 8);
-      updatePrefs({ recentWorkspaces: recent });
-    } else {
+    } else if (!sessionPath) {
       updatePrefs({ lastSessionPath: null, lastWorkspace: cwd });
-      const current = loadPrefs();
-      const recent = [cwd, ...(current.recentWorkspaces || []).filter((p) => p !== cwd)].slice(0, 8);
-      updatePrefs({ recentWorkspaces: recent });
+    } else {
+      updatePrefs({ lastWorkspace: cwd });
     }
+    const current = loadPrefs();
+    const recent = [cwd, ...(current.recentWorkspaces || []).filter((p) => p !== cwd)].slice(0, 8);
+    updatePrefs({ recentWorkspaces: recent });
     // Ensure session directory exists so watchers can observe new sessions.
     mkdirSync(resolveSessionRoot(agentDir), { recursive: true });
     return { cwd, sessionPath, binary: runtime.entry, runtime: runtime.kind, piVersion: runtime.version, reused };
@@ -393,6 +408,17 @@ function registerIpc(): void {
     return true;
   });
 
+  ipcMain.handle("swarm:list", () => swarm.listGroups());
+  ipcMain.handle("swarm:cancel", (_event, payload: { groupId?: string; agentId?: string }) => {
+    const groupId = typeof payload?.groupId === "string" ? payload.groupId : "";
+    const agentId = typeof payload?.agentId === "string" && payload.agentId ? payload.agentId : undefined;
+    if (groupId) return swarm.cancel(groupId, agentId);
+    return swarm.cancelAll();
+  });
+  ipcMain.handle("swarm:steer", (_event, payload: { agentId?: string; message?: string }) =>
+    swarm.steer(String(payload?.agentId || ""), String(payload?.message || "")),
+  );
+
   ipcMain.handle("sessions:list", () => listSessions(getAgentDir()));
   ipcMain.handle("sessions:busy", () => workingSessionPaths());
   ipcMain.handle("sessions:branch-state", (_event, sessionPath: string) =>
@@ -433,6 +459,7 @@ function registerIpc(): void {
   );
 
   ipcMain.handle("git:info", (_event, cwd: string) => getGitInfo(String(cwd || "")));
+  ipcMain.handle("git:quick", (_event, cwd: string) => getGitQuick(String(cwd || "")));
   ipcMain.handle("git:diff", (_event, payload: { cwd?: string; path?: string; staged?: boolean; untracked?: boolean; origPath?: string }) =>
     getGitFileDiff(String(payload?.cwd || ""), String(payload?.path || ""), {
       staged: Boolean(payload?.staged),
@@ -499,7 +526,7 @@ function registerIpc(): void {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const prefs = loadPrefs();
   const agentDir = getAgentDir();
   void prefs;
@@ -510,6 +537,11 @@ app.whenReady().then(() => {
     }
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to prepare agent dir: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    await swarm.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start swarm bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   registerIpc();
   createWindow();
@@ -526,6 +558,7 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   quitting = true;
+  void swarm.stop();
   if (stopWatching) {
     stopWatching();
     stopWatching = null;

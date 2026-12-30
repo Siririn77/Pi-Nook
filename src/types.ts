@@ -123,6 +123,25 @@ export interface GitInfo {
   fetchedAt: number;
 }
 
+export interface GitQuickInfo {
+  available: boolean;
+  isRepo: boolean;
+  error?: string;
+  root?: string;
+  branch: string;
+  head: string;
+  detached: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  conflictedCount: number;
+  changedCount: number;
+  fetchedAt: number;
+}
+
 export interface GitFileDiff {
   path: string;
   staged: boolean;
@@ -137,6 +156,91 @@ export interface GitCommitDiff {
   binary: boolean;
   truncated: boolean;
   diff: string;
+}
+
+export type SwarmIsolation = "shared" | "readonly" | "worktree";
+export type SwarmAgentStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "aborted"
+  | "cancelled"
+  | "skipped";
+export type SwarmGroupStatus = "running" | "completed" | "failed" | "cancelled" | "aborted";
+
+export interface SwarmUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  total: number;
+}
+
+export interface SwarmAgentState {
+  id: string;
+  groupId: string;
+  index: number;
+  task: string;
+  role: string;
+  model?: string;
+  provider?: string;
+  thinking?: string;
+  isolation: SwarmIsolation;
+  requestedIsolation?: SwarmIsolation;
+  isolationFallback?: string;
+  tools: string[];
+  cwd: string;
+  effectiveCwd?: string;
+  worktreePath?: string;
+  dependsOn: string[];
+  status: SwarmAgentStatus;
+  depth: number;
+  createdAt: number;
+  startedAt?: number;
+  endedAt?: number;
+  durationMs?: number;
+  tokens: SwarmUsage;
+  cost: number;
+  turns: number;
+  toolCalls: number;
+  lastText: string;
+  output: string;
+  error?: string;
+  stopReason?: string;
+  errorMessage?: string;
+  sessionPath?: string;
+  changedFiles: string[];
+  activity?: string;
+}
+
+export interface SwarmGroupState {
+  id: string;
+  title: string;
+  cwd: string;
+  sessionId?: string;
+  sessionPath?: string;
+  createdAt: number;
+  updatedAt: number;
+  endedAt?: number;
+  status: SwarmGroupStatus;
+  concurrency: number;
+  maxDepth: number;
+  depth: number;
+  tokenBudget?: number;
+  costBudgetUsd?: number;
+  tokens: SwarmUsage;
+  cost: number;
+  error?: string;
+  agents: SwarmAgentState[];
+}
+
+export interface SwarmRecord {
+  type: "swarm:record";
+  groupId: string;
+  agentId: string;
+  recordType: string;
+  [key: string]: any;
 }
 
 export interface MemoryFileInfo {
@@ -293,7 +397,7 @@ declare global {
       sessions: {
         list: () => Promise<SessionInfo[]>;
         busy: () => Promise<string[]>;
-        branchState: (sessionPath: string) => Promise<{ plan: { active: boolean; plan: string; title: string; updatedAt: number | null }; todo: any[] } | null>;
+        branchState: (sessionPath: string) => Promise<{ plan: { active: boolean; plan: string; title: string; updatedAt: number | null }; todo: any[]; swarmActive?: boolean } | null>;
         delete: (sessionPath: string) => Promise<boolean>;
         onChanged: (callback: () => void) => void;
         onBusyChanged: (callback: (paths: string[]) => void) => void;
@@ -310,8 +414,16 @@ declare global {
         info: () => Promise<MigrationInfo>;
         importSessions: () => Promise<MigrationResult>;
       };
+      swarm: {
+        list: () => Promise<SwarmGroupState[]>;
+        cancel: (payload: { groupId?: string; agentId?: string }) => Promise<boolean>;
+        steer: (payload: { agentId: string; message: string }) => Promise<boolean>;
+        onState: (callback: (groups: SwarmGroupState[]) => void) => void;
+        onRecord: (callback: (record: SwarmRecord) => void) => void;
+      };
       git: {
         info: (cwd: string) => Promise<GitInfo>;
+        quick: (cwd: string) => Promise<GitQuickInfo>;
         diff: (payload: { cwd: string; path: string; staged?: boolean; untracked?: boolean; origPath?: string }) => Promise<GitFileDiff>;
         commit: (payload: { cwd: string; hash: string }) => Promise<GitCommitDiff>;
       };

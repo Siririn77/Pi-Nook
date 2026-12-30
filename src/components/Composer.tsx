@@ -9,7 +9,6 @@ import {
   IconFolder,
   IconGitBranch,
   IconListCheck,
-  IconLoader2,
   IconMap,
   IconEye,
   IconPhoto,
@@ -21,6 +20,7 @@ import { useApp } from "../state/store";
 import { basenameOf } from "../lib/format";
 import { ContextRing } from "./ContextRing";
 import { MoreMenu } from "./MoreMenu";
+import { Spinner } from "./Spinner";
 
 interface Attachment {
   id: string;
@@ -518,7 +518,7 @@ export function Composer() {
               aria-label={sendLabel}
             >
               {composerBusySending ? (
-                <IconLoader2 size={16} className="spin" />
+                <Spinner size={16} />
               ) : (
                 <IconArrowUp size={16} />
               )}
