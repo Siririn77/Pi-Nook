@@ -114,6 +114,7 @@ export function MessageList() {
   const editMessage = useApp((s) => s.editMessage);
   const rollbackMessage = useApp((s) => s.rollbackMessage);
   const retryMessage = useApp((s) => s.retryMessage);
+  const openRewindAtMessage = useApp((s) => s.openRewindAtMessage);
   const recallJump = useApp((s) => s.recallJump);
   const rpcStatus = useApp((s) => s.rpcStatus);
   const pushToast = useApp((s) => s.pushToast);
@@ -345,6 +346,7 @@ export function MessageList() {
                   onEditMessage={editMessage}
                   onRollbackMessage={rollbackMessage}
                   onRetryMessage={retryMessage}
+                  onRestoreFiles={openRewindAtMessage}
                   highlighted={highlightedKey === message.key}
                 />
               ))}

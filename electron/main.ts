@@ -40,6 +40,7 @@ import { BrowserManager, loadBrowserSettings, type BrowserBounds } from "./brows
 import { SearchService, getPublicSearchConfig, scrapeOptionsFromSearchConfig } from "./search.ts";
 import { BrowserBridge } from "./browser-bridge.ts";
 import { scrapePage } from "./scrape.ts";
+import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -58,12 +59,19 @@ let recall: RecallService | null = null;
 let browserManager: BrowserManager | null = null;
 let searchService: SearchService | null = null;
 let browserBridge: BrowserBridge | null = null;
+let checkpointBridge: CheckpointBridge | null = null;
+
+const checkpoints = new CheckpointService({
+  onChange: () => sendToRenderer("checkpoints:changed"),
+  log: (message) => process.stderr.write(`[checkpoints] ${message}\n`),
+});
 
 const swarm = new SwarmRuntime({
   getAgentDir: () => getAgentDir(),
   resolveRuntime: (cwd: string, agentDir: string) => getPiRuntime(loadPrefs(), agentDir, cwd),
   onState: (groups) => sendToRenderer("swarm:state", groups),
   onRecord: (record) => sendToRenderer("swarm:record", record),
+  checkpoints,
   log: (message) => process.stderr.write(`[swarm] ${message}\n`),
 });
 
@@ -334,10 +342,13 @@ function registerIpc(): void {
       const browserEnv: Record<string, string> = browserBridge?.available
         ? { PI_NOOK_BROWSER_URL: browserBridge.bridgeUrl, PI_NOOK_BROWSER_TOKEN: browserBridge.bridgeToken }
         : {};
+      const checkpointEnv: Record<string, string> = checkpointBridge?.available
+        ? { PI_NOOK_CHECKPOINT_URL: checkpointBridge.bridgeUrl, PI_NOOK_CHECKPOINT_TOKEN: checkpointBridge.bridgeToken }
+        : {};
       await instance.start({
         executable: runtime.executable,
         args,
-        env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir, ...swarmEnv, ...browserEnv },
+        env: { ...runtime.env, PI_CODING_AGENT_DIR: agentDir, ...swarmEnv, ...browserEnv, ...checkpointEnv },
         cwd,
       });
       evictIdleRpc();
@@ -455,6 +466,34 @@ function registerIpc(): void {
   ipcMain.handle("swarm:steer", (_event, payload: { agentId?: string; message?: string }) =>
     swarm.steer(String(payload?.agentId || ""), String(payload?.message || "")),
   );
+  ipcMain.handle("swarm:agent-diff", (_event, payload: { groupId?: string; agentId?: string }) =>
+    swarm.getAgentDiff(String(payload?.groupId || ""), String(payload?.agentId || "")),
+  );
+  ipcMain.handle("swarm:apply", (_event, payload: { groupId?: string; agentId?: string; files?: string[] }) =>
+    swarm.applyAgent(
+      String(payload?.groupId || ""),
+      String(payload?.agentId || ""),
+      Array.isArray(payload?.files) ? payload.files.map(String) : undefined,
+    ),
+  );
+  ipcMain.handle("swarm:discard", (_event, payload: { groupId?: string; agentId?: string }) =>
+    swarm.discardAgent(String(payload?.groupId || ""), String(payload?.agentId || "")),
+  );
+
+  ipcMain.handle("checkpoints:list", (_event, payload: { cwd?: string; sessionId?: string } = {}) =>
+    checkpoints.listCheckpoints({
+      cwd: typeof payload?.cwd === "string" && payload.cwd ? payload.cwd : undefined,
+      sessionId: typeof payload?.sessionId === "string" && payload.sessionId ? payload.sessionId : undefined,
+    }),
+  );
+  ipcMain.handle("checkpoints:diff", (_event, id: string) => checkpoints.getCheckpointDiff(String(id || "")));
+  ipcMain.handle("checkpoints:restore", (_event, payload: { id?: string; sessionId?: string; label?: string }) =>
+    checkpoints.restoreCheckpoint(String(payload?.id || ""), {
+      sessionId: typeof payload?.sessionId === "string" && payload.sessionId ? payload.sessionId : undefined,
+      label: typeof payload?.label === "string" && payload.label ? payload.label : undefined,
+    }),
+  );
+  ipcMain.handle("checkpoints:delete", (_event, id: string) => checkpoints.deleteCheckpoint(String(id || "")));
 
   ipcMain.handle("terminal:create", (_event, options: { cwd?: string; cols?: number; rows?: number }) =>
     terminal.create({
@@ -788,6 +827,15 @@ app.whenReady().then(async () => {
     process.stderr.write(`[pi-nook] failed to start swarm bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   try {
+    checkpointBridge = new CheckpointBridge({
+      service: checkpoints,
+      log: (message) => process.stderr.write(`[checkpoints] ${message}\n`),
+    });
+    await checkpointBridge.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start checkpoint bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
     recall = new RecallService({
       agentDir,
       sessionRoot: resolveSessionRoot(agentDir),
@@ -839,6 +887,10 @@ app.on("before-quit", () => {
   if (recall) {
     recall.stop();
     recall = null;
+  }
+  if (checkpointBridge) {
+    checkpointBridge.stop();
+    checkpointBridge = null;
   }
   if (browserBridge) {
     browserBridge.stop();

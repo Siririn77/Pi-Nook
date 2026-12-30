@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8FB4FF?style=flat-square" alt="MIT License" /></a>
   <a href="https://pi.dev"><img src="https://img.shields.io/badge/built%20on-Pi-C4A7FF?style=flat-square" alt="Built on Pi" /></a>
-  <img src="https://img.shields.io/badge/version-0.2.7-6FD3D0?style=flat-square" alt="Version 0.2.7" />
+  <img src="https://img.shields.io/badge/version-0.2.8-6FD3D0?style=flat-square" alt="Version 0.2.8" />
   <img src="https://img.shields.io/badge/Electron-45-8FB4FF?style=flat-square" alt="Electron 45" />
   <img src="https://img.shields.io/badge/React-19-C4A7FF?style=flat-square" alt="React 19" />
   <img src="https://img.shields.io/badge/platform-Linux-FF96A9?style=flat-square" alt="Linux" />
@@ -50,7 +50,8 @@
 - **Integrated Bash terminal** — a full-bleed bottom dock with real PTY shells (`xterm.js` + `@lydell/node-pty`) and multiple parallel tabs. Open it with the quiet `Terminal` top-bar button, `Ctrl/Cmd + \``, or Command Palette; `+` adds a tab, each tab owns its shell and scrollback and keeps running in the background, closing a tab stops only that shell. Drag the top edge to resize (double-click resets to 280px, height persists), use Clear / Restart / Hide, and switch tabs freely — existing tabs keep their own workspace and cwd while new tabs open in the current workspace. The dock spans 100% of the main pane from the sidebar edge to the right window edge. Links open only through the external-link allowlist; PTYs are killed when the app quits.
 - **Task strip above the chat** — when a session has a todo list, a slim glass rail appears between the top bar and the conversation. Each task shows only its status (Done / In progress / Pending / Blocked with an icon and label) and its title, with a quiet `Tasks 2/5` header. Chat todo cards use the same minimal language: number, title, status — nothing else. Click any strip task, `Details`, or a chat todo card to open the full Todo modal with descriptions and completion reports; the strip updates live as the agent works and disappears in empty chats. It aligns with the composer column, fits five tasks in one row down to 1024×600, and never steals focus.
 - **Plan · Todo · Memory · Context** — focused modals that follow the agent live: saved plans, task progress with completion reports, indexed memory (Facts tab: search/list/editor/new/delete over SQLite/FTS5 facts with `ID — Title` prompt index only; Docs tab: protected `soul.md`, `01-user.md`, `AGENTS.md` full documents), live context meter, compaction controls and changed files. The context ring updates after each assistant message and tool result with tokens used / effective limit / tokens left / estimated cost; after compaction (when provider usage is pending) it shows a clearly marked `≈` estimate instead of a dash. Plan mode is planning-first with edits off the table: `edit` and `write` are disabled, while reading, search, normal shell chains (tests, builds, git) and memory/todo stay available; a light guard blocks only destructive operations. The composer Mode dropdown replaces the old Plan mode toggle, while View plan stays a separate button with its own icon and shortcut; the top bar shows a quiet `Ask mode` / `Plan mode` status only when one is active.
-- **Swarm Mission Control** — delegate work to isolated subagents with the bundled `subagent` and `swarm` tools. Roles keep policies honest: `researcher` / `reviewer` are read-only (`read`, `grep`, `find`, `ls`), `tester` runs `bash` in an isolated worktree without edit/write, `coder` edits in its own git worktree that is cleaned up after the run. Swarms support `dependsOn` DAGs, bounded concurrency (default 4, max 8), timeouts, token/cost budgets, cascading cancellation and shared/readonly/worktree isolation. Open Mission Control with `F6`, the quiet top-bar chip while a swarm runs, More menu, or Command Palette to watch live agents, tokens and costs, steer or stop them, inspect changed files and open child sessions; `subagent`/`swarm` tool cards show the same progress inline in chat. Pick **Swarm** in the composer agent dropdown (or `/swarm on`, or More → Swarm mode) and delegation is recommended, not forced, with explicit when/when-not rules and orchestrator-worker conventions in `swarm_mode`; **Sole Agent** keeps it working alone and explicitly blocks delegation; `/swarm status|roles|stop` inspects and controls runs. Child sessions stay out of the sidebar.
+- **Swarm Mission Control** — delegate work to isolated subagents with the bundled `subagent` and `swarm` tools. Roles keep policies honest: `researcher` / `reviewer` are read-only (`read`, `grep`, `find`, `ls`), `tester` runs `bash` in an isolated worktree without edit/write, `coder` edits in its own git worktree that is auto-cleaned when empty and retained for Review / Apply / Discard when it changed files. Swarms support `dependsOn` DAGs, bounded concurrency (default 4, max 8), timeouts, token/cost budgets, cascading cancellation and shared/readonly/worktree isolation. Open Mission Control with `F6`, the quiet top-bar chip while a swarm runs, More menu, or Command Palette to watch live agents, tokens and costs, steer or stop them, inspect changed files, review worktree diffs, apply changes (with per-file selection, conflict warnings and a mandatory safety checkpoint) or discard the worktree, and open child sessions; `subagent`/`swarm` tool cards show the same progress inline in chat. Pick **Swarm** in the composer agent dropdown (or `/swarm on`, or More → Swarm mode) and delegation is recommended, not forced, with explicit when/when-not rules and orchestrator-worker conventions in `swarm_mode`; **Sole Agent** keeps it working alone and explicitly blocks delegation; `/swarm status|roles|stop` inspects and controls runs. Child sessions stay out of the sidebar.
+- **File Rewind & safe Swarm promote** — every mutating file tool call (`edit`, `write`, and dangerous `bash` such as `rm`, `mv`, `git checkout/reset/restore`, in-place `sed`, installs or shell redirections) captures a shadow Git snapshot before execution through the bundled `agent/extensions/checkpoints.ts` and the authenticated loopback checkpoint bridge. Snapshots use an alternate `GIT_INDEX_FILE` + `git add -A` + `write-tree`/`commit-tree`, live under hidden `refs/pi-nook/checkpoints/<session>/<seq>` refs and never touch your index, branches or ignored files. Open **Rewind** (`Ctrl/Cmd + 6`, More menu, Command Palette, or the `Restore files` action on an assistant message with a mutating tool call) to browse the timeline, preview the diff between any checkpoint and the current workspace, and restore files. Restores always capture a mandatory safety snapshot first, remove files added after the point and leave ignored files untouched. Swarm worktree agents keep their worktree when they changed files; Mission Control now offers **Review diff**, **Apply** (per-file selection, conflict detection, mandatory safety checkpoint, safety-first copy into the workspace) and **Discard** (remove the worktree), and completed group history survives restarts (`swarm-history.json`, last 30 groups).
 - **Fast UI** — lightweight HTML/CSS logo cubes and CSS spinners (compositor-only), coalesced streaming deltas, memoized message/tool rendering, `content-visibility` for offscreen transcript rows, lightweight background git refresh, throttled session indexing and a `npm run perf:smoke` regression harness. The Nocturne look stays the same.
 - **Live chat activity in the sidebar** — runs keep going when you switch chats. The sidebar tracks background RPC processes and highlights any chat that is still working with a cobalt glow, a `Working` badge and the animated cube mark; the highlight clears when the run settles. New: context usage and splash screen included above.
 - **Fast session loading** — the JSONL session index is parsed incrementally (append-only reads), and opening a chat hydrates from `get_messages` + local branch state (`sessions:branch-state`) instead of transferring multi-megabyte `get_entries` payloads over RPC.
@@ -103,13 +104,13 @@ pi-nook
 
 ```bash
 npm run dist
-# release/Pi-Nook-0.2.7-x86_64.AppImage
+# release/Pi-Nook-0.2.8-x86_64.AppImage
 ```
 
 Run it with `--no-sandbox` on systems where the Electron SUID sandbox helper is not configured. AppImages need `libfuse2`; if FUSE is unavailable, extract and run it:
 
 ```bash
-./Pi-Nook-0.2.7-x86_64.AppImage --appimage-extract
+./Pi-Nook-0.2.8-x86_64.AppImage --appimage-extract
 ./squashfs-root/AppRun --no-sandbox
 ```
 
@@ -127,7 +128,7 @@ On first launch the new directory is created and seeded once from the legacy Pi 
 
 ## Evals
 
-`npm run build && npm run eval` runs the isolated regression suite: unit checks for the embedded extensions and libs (`eval:unit`), SwarmRuntime subagent execution (`eval:runtime`), and Electron/CDP UI tests on a local mock provider (`eval:ui`), including Total Recall (`recall-indexer`, `recall`), embedded browser/search/bridge (`browser`, `browser-extension`, `search`, `scrape`) and the complete tool catalog (`tools-catalog`). Every case gets a fresh temp XDG config, profile, workspace and CDP port, runs sequentially and writes JSON/Markdown reports to `evals/reports/` (`eval:report` prints the latest summary); failures exit non-zero. `scripts/perf-smoke.mjs` stays the strict performance gate, with a diagnostic retry on external system load without changing thresholds. See [evals/README.md](evals/README.md) and `.github/workflows/evals.yml`.
+`npm run build && npm run eval` runs the isolated regression suite: unit checks for the embedded extensions and libs (`eval:unit`), SwarmRuntime subagent execution (`eval:runtime`), and Electron/CDP UI tests on a local mock provider (`eval:ui`), including Total Recall (`recall-indexer`, `recall`), embedded browser/search/bridge (`browser`, `browser-extension`, `search`, `scrape`), the complete tool catalog (`tools-catalog`), file checkpoints/Rewind (`checkpoints`, `rewind`) and Swarm worktree review/apply (`swarm-apply`, extended `swarm-ui`). Every case gets a fresh temp XDG config, profile, workspace and CDP port, runs sequentially and writes JSON/Markdown reports to `evals/reports/` (`eval:report` prints the latest summary); failures exit non-zero. `scripts/perf-smoke.mjs` stays the strict performance gate, with a diagnostic retry on external system load without changing thresholds. See [evals/README.md](evals/README.md) and `.github/workflows/evals.yml`.
 
 ## Development
 
@@ -207,11 +208,12 @@ Run `/init` inside Pi Nook (or the TUI): the deterministic scanner regenerates `
 | `F4` | View plan (opens the plan modal) |
 | `Ctrl/Cmd + Shift + F` | Search all chats and memory (Total Recall) |
 | `Ctrl/Cmd + Shift + B` | Toggle embedded browser panel |
+| `Ctrl/Cmd + 6` | Open File Rewind (checkpoints) |
 | `F5` / `Ctrl/Cmd + Shift + R` | Reload Pi Nook |
 | `F6` | Open Swarm Mission Control |
 | `Ctrl/Cmd + \`` | Toggle terminal dock (tabs stay alive while hidden) |
 | `Ctrl/Cmd + ,` | Settings |
-| `Ctrl/Cmd + 1…5` | Plan / Todo / Memory / Context / Git modals |
+| `Ctrl/Cmd + 1…6` | Plan / Todo / Memory / Context / Git / Rewind modals |
 | `Enter` | Send message (selects the highlighted @-mention while the mention popover is open) |
 | `@` | Mention a workspace file or choose an image from disk — inserts an `@link` into the message and attaches the file/image (fuzzy find, images first, spaces supported, ↑/↓/Enter/Tab/Esc or click) |
 | `Shift + Enter` | New line in composer |

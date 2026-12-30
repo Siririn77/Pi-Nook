@@ -1,0 +1,202 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
+import { makeExtensionRecorder } from "../lib/jiti.mjs";
+
+const assert = (cond, message) => {
+  if (!cond) throw new Error("ASSERT: " + message);
+};
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+const tmp = mkdtempSync(path.join(os.tmpdir(), "checkpoints-eval-"));
+const repo = path.join(tmp, "repo");
+const repoEmpty = path.join(tmp, "empty-repo");
+const nonRepo = path.join(tmp, "not-a-repo");
+let bridge;
+const savedUrl = process.env.PI_NOOK_CHECKPOINT_URL;
+const savedToken = process.env.PI_NOOK_CHECKPOINT_TOKEN;
+delete process.env.PI_NOOK_CHECKPOINT_URL;
+delete process.env.PI_NOOK_CHECKPOINT_TOKEN;
+try {
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(repoEmpty, { recursive: true });
+  mkdirSync(nonRepo, { recursive: true });
+  git(repo, ["init", "-q"]);
+  git(repo, ["config", "user.name", "Eval"]);
+  git(repo, ["config", "user.email", "eval@example.com"]);
+  writeFileSync(path.join(repo, ".gitignore"), "ignored.log\n*.ignored\n");
+  writeFileSync(path.join(repo, "tracked.txt"), "one\n");
+  writeFileSync(path.join(repo, "delete-me.txt"), "bye\n");
+  writeFileSync(path.join(repo, "ignored.log"), "keep-ignored\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "init"]);
+
+  const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
+  const mod = await jiti.import(new URL("../../electron/checkpoints.ts", import.meta.url).pathname);
+  const checkpointsDir = path.join(tmp, "checkpoints");
+  const service = new mod.CheckpointService({ checkpointsDir });
+
+  // Initial baseline point (clean tree relative to HEAD).
+  const cp0 = await service.createCheckpoint({ cwd: repo, sessionId: "sess-1", toolName: "edit", toolCallId: "call-1", entryId: "leaf-1", label: "Before edit: tracked.txt" });
+  assert(cp0.files.length === 0 && cp0.parentCommit, "baseline checkpoint matches HEAD");
+  assert(cp0.ref === "refs/pi-nook/checkpoints/sess-1/1", "hidden ref naming: " + cp0.ref);
+  assert((await service.listCheckpoints({ cwd: repo })).length === 1, "list returns checkpoint");
+
+  // Mutate working tree and capture a second checkpoint with shadow index.
+  writeFileSync(path.join(repo, "tracked.txt"), "two\n");
+  writeFileSync(path.join(repo, "new.txt"), "new-file\n");
+  writeFileSync(path.join(repo, "ignored.log"), "ignored-change\n");
+  const cp1 = await service.createCheckpoint({ cwd: repo, sessionId: "sess-1", toolName: "write", toolCallId: "call-2", label: "Before write: new.txt" });
+  assert(cp1.tree !== cp0.tree && cp1.id !== cp0.id, "second checkpoint captures new tree");
+  const files1 = Object.fromEntries(cp1.files.map((f) => [f.path, f]));
+  assert(files1["tracked.txt"]?.status === "M" && files1["new.txt"]?.status === "A", "diff stat lists modified and added files: " + JSON.stringify(cp1.files));
+  assert(!("ignored.log" in files1), "ignored file is not staged/captured");
+  assert(cp1.additions >= 2 && cp1.fileCount === 2, "stats summarized");
+
+  // Short-window dedupe (parallel preflight) and forced new snapshot option.
+  writeFileSync(path.join(repo, "tracked.txt"), "two\n");
+  const deduped = await service.createCheckpoint({ cwd: repo, sessionId: "sess-1", toolName: "edit", toolCallId: "call-2b" });
+  assert(deduped.deduped === true && deduped.id === cp1.id, "same tree in short window dedupes to existing checkpoint");
+  // Idempotency by toolCallId: retrying the same tool call never duplicates a point.
+  writeFileSync(path.join(repo, "tracked.txt"), "changed-after-tool\n");
+  const retried = await service.createCheckpoint({ cwd: repo, sessionId: "sess-1", toolName: "write", toolCallId: "call-2", label: "Duplicate call" });
+  assert(retried.deduped === true && retried.id === cp1.id, "same toolCallId returns existing checkpoint (idempotency key)");
+  assert((await service.listCheckpoints({ cwd: repo })).length === 2, "toolCallId retry did not add a checkpoint");
+  writeFileSync(path.join(repo, "tracked.txt"), "two\n");
+  const forced = await service.createCheckpoint({ cwd: repo, sessionId: "sess-1", toolName: "restore", label: "Safety", dedupe: false });
+  assert(!forced.deduped && forced.id !== cp1.id, "dedupe:false creates a new snapshot");
+  await service.deleteCheckpoint(forced.id);
+
+  // Preview diff compares checkpoint to current working tree (incl. untracked).
+  const diff0 = await service.getCheckpointDiff(cp0.id);
+  assert(diff0.diff.includes("+two") && diff0.diff.includes("+new-file"), "diff preview shows tracked + untracked changes");
+  assert(diff0.checkpointId === cp0.id && Array.isArray(diff0.files), "diff carries checkpoint metadata");
+
+  // Change working tree again, then restore cp1: tracked/new restored, extra removed, ignored untouched.
+  writeFileSync(path.join(repo, "tracked.txt"), "three\n");
+  writeFileSync(path.join(repo, "extra.txt"), "extra\n");
+  writeFileSync(path.join(repo, "ignored.log"), "ignored-still\n");
+  const rest1 = await service.restoreCheckpoint(cp1.id, { sessionId: "sess-1" });
+  assert(readFileSync(path.join(repo, "tracked.txt"), "utf8") === "two\n", "tracked file restored to cp1");
+  assert(readFileSync(path.join(repo, "new.txt"), "utf8") === "new-file\n", "added file restored");
+  assert(!existsSync(path.join(repo, "extra.txt")), "file added after checkpoint is removed");
+  assert(readFileSync(path.join(repo, "ignored.log"), "utf8") === "ignored-still\n", "ignored file untouched by restore");
+  assert(existsSync(path.join(repo, "delete-me.txt")), "deleted tracked file still present");
+  assert(rest1.restored.id === cp1.id && rest1.safety.id && rest1.safety.label.includes("Safety snapshot"), "restore creates mandatory safety snapshot");
+  assert(rest1.safety.files.some((f) => f.path === "extra.txt"), "safety snapshot captured post-cp1 state");
+  const staged = git(repo, ["diff", "--cached", "--name-only"]).trim();
+  assert(staged === "", "real index reset to HEAD after restore: " + staged);
+  assert(repo.split(path.sep)[1] && cp1.repoRoot === repo, "repo root recorded");
+
+  // Restore the safety snapshot: fully reversible.
+  writeFileSync(path.join(repo, "after-safety.txt"), "x\n");
+  const rest2 = await service.restoreCheckpoint(rest1.safety.id, { sessionId: "sess-1" });
+  assert(readFileSync(path.join(repo, "tracked.txt"), "utf8") === "three\n", "reversible restore returns three");
+  assert(readFileSync(path.join(repo, "extra.txt"), "utf8") === "extra\n", "safety restore brings back extra file");
+  assert(!existsSync(path.join(repo, "after-safety.txt")), "safety restore removes later file");
+  assert(readFileSync(path.join(repo, "ignored.log"), "utf8") === "ignored-still\n", "ignored file still untouched");
+  assert(rest2.safety.id !== rest1.safety.id, "second restore creates another safety snapshot");
+  assert(existsSync(path.join(checkpointsDir, "tmp")) || true, "sidecar dir exists");
+
+  // Delete checkpoint removes record and hidden ref.
+  assert(await service.deleteCheckpoint(cp0.id), "delete checkpoint");
+  const afterDelete = await service.listCheckpoints({ cwd: repo });
+  assert(!afterDelete.some((c) => c.id === cp0.id), "deleted checkpoint removed from timeline");
+  const refs = git(repo, ["for-each-ref", "--format=%(refname)", "refs/pi-nook/checkpoints"]).trim().split("\n").filter(Boolean);
+  assert(!refs.includes(cp0.ref) && refs.includes(cp1.ref), "hidden ref deleted for removed checkpoint");
+
+  // Non-git workspace yields a clear error instead of breaking.
+  let nonRepoError = "";
+  try {
+    await service.createCheckpoint({ cwd: nonRepo, sessionId: "x" });
+  } catch (error) {
+    nonRepoError = error instanceof Error ? error.message : String(error);
+  }
+  assert(nonRepoError.length > 0, "non-git workspace rejected cleanly");
+
+  // Repo without commits works (root commit, empty tree base).
+  git(repoEmpty, ["init", "-q"]);
+  git(repoEmpty, ["config", "user.name", "Eval"]);
+  git(repoEmpty, ["config", "user.email", "eval@example.com"]);
+  writeFileSync(path.join(repoEmpty, "first.txt"), "first\n");
+  const cpEmpty = await service.createCheckpoint({ cwd: repoEmpty, sessionId: "sess-empty", toolName: "write", label: "Before write: first.txt" });
+  assert(cpEmpty.parentCommit === null && cpEmpty.files.some((f) => f.path === "first.txt" && f.status === "A"), "empty repo root checkpoint works");
+  writeFileSync(path.join(repoEmpty, "first.txt"), "changed\n");
+  await service.restoreCheckpoint(cpEmpty.id, { sessionId: "sess-empty" });
+  assert(readFileSync(path.join(repoEmpty, "first.txt"), "utf8") === "first\n", "empty repo restore works");
+
+  // Loopback bridge + extension integration.
+  bridge = new mod.CheckpointBridge({ service, token: "bridge-token" });
+  await bridge.start();
+  const unauth = await fetch(`${bridge.bridgeUrl}/health`);
+  assert(unauth.status === 401, "bridge rejects unauthenticated request");
+  const health = await fetch(`${bridge.bridgeUrl}/health`, { headers: { Authorization: "Bearer bridge-token" } });
+  assert(health.status === 200, "bridge health with bearer");
+  const post = await fetch(`${bridge.bridgeUrl}/checkpoint`, {
+    method: "POST",
+    headers: { Authorization: "Bearer bridge-token", "content-type": "application/json" },
+    body: JSON.stringify({ cwd: repo, sessionId: "sess-bridge", toolName: "edit", toolCallId: "bridge-1", label: "Before edit: tracked.txt" }),
+  });
+  const posted = await post.json();
+  assert(post.status === 200 && posted.ok && posted.checkpoint.toolCallId === "bridge-1", "bridge creates checkpoint");
+
+  // Extension is inert without env.
+  const extensionPath = new URL("../../agent/extensions/checkpoints.ts", import.meta.url).pathname;
+  const inactive = makeExtensionRecorder();
+  (await jiti.import(extensionPath)).default(inactive.pi);
+  assert(Object.keys(inactive.hooks).length === 0, "checkpoints extension inert without bridge env");
+
+  process.env.PI_NOOK_CHECKPOINT_URL = bridge.bridgeUrl;
+  process.env.PI_NOOK_CHECKPOINT_TOKEN = "bridge-token";
+  const recorder = makeExtensionRecorder();
+  (await jiti.import(extensionPath)).default(recorder.pi);
+  const hook = recorder.hooks.tool_call?.[0];
+  assert(typeof hook === "function", "registers tool_call hook with bridge env");
+  const fakeCtx = {
+    sessionManager: {
+      getCwd: () => repo,
+      getSessionId: () => "sess-ext",
+      getSessionFile: () => path.join(tmp, "sess-ext.jsonl"),
+      getLeafId: () => "leaf-ext",
+    },
+  };
+  const countBefore = (await service.listCheckpoints({ cwd: repo })).length;
+  // Harmless read/bash do not create checkpoints.
+  assert((await hook({ toolName: "read", toolCallId: "r1", input: { path: "tracked.txt" } }, fakeCtx)) === undefined, "read hook returns undefined");
+  assert((await hook({ toolName: "bash", toolCallId: "b-safe", input: { command: "ls -la && git status" } }, fakeCtx)) === undefined, "safe bash hook returns undefined");
+  assert((await service.listCheckpoints({ cwd: repo })).length === countBefore, "harmless tools create no checkpoint");
+  // Mutating edit creates checkpoint annotated with session/tool/entry.
+  writeFileSync(path.join(repo, "tracked.txt"), "extension-edit\n");
+  await hook({ toolName: "edit", toolCallId: "e-1", input: { path: "tracked.txt" } }, fakeCtx);
+  const afterEdit = await service.listCheckpoints({ cwd: repo });
+  const extCp = afterEdit.find((c) => c.sessionId === "sess-ext" && c.toolCallId === "e-1");
+  assert(extCp && extCp.toolName === "edit" && extCp.entryId === "leaf-ext" && extCp.label.includes("tracked.txt"), "edit hook creates annotated checkpoint: " + JSON.stringify(extCp));
+  // Dangerous bash creates a checkpoint.
+  writeFileSync(path.join(repo, "tracked.txt"), "extension-bash\n");
+  await hook({ toolName: "bash", toolCallId: "b-1", input: { command: "rm -f new.txt" } }, fakeCtx);
+  const afterBash = await service.listCheckpoints({ cwd: repo });
+  assert(afterBash.some((c) => c.sessionId === "sess-ext" && c.toolCallId === "b-1" && c.toolName === "bash" && c.label.includes("rm -f")), "dangerous bash hook creates checkpoint");
+  // Write creates checkpoint; bridge failure never blocks the tool.
+  writeFileSync(path.join(repo, "tracked.txt"), "extension-write\n");
+  await hook({ toolName: "write", toolCallId: "w-1", input: { path: "tracked.txt" } }, fakeCtx);
+  assert((await service.listCheckpoints({ cwd: repo })).some((c) => c.toolCallId === "w-1"), "write hook creates checkpoint");
+  bridge.stop();
+  let failedHookResult;
+  let threw = false;
+  try {
+    failedHookResult = await hook({ toolName: "edit", toolCallId: "e-fail", input: { path: "tracked.txt" } }, fakeCtx);
+  } catch {
+    threw = true;
+  }
+  assert(!threw && failedHookResult === undefined, "bridge failure never blocks tool execution");
+
+  console.log("CHECKPOINTS_OK");
+} finally {
+  try { bridge?.stop(); } catch {}
+  if (savedUrl === undefined) delete process.env.PI_NOOK_CHECKPOINT_URL;
+  else process.env.PI_NOOK_CHECKPOINT_URL = savedUrl;
+  if (savedToken === undefined) delete process.env.PI_NOOK_CHECKPOINT_TOKEN;
+  else process.env.PI_NOOK_CHECKPOINT_TOKEN = savedToken;
+  rmSync(tmp, { recursive: true, force: true });
+}

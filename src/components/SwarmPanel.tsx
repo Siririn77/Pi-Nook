@@ -12,8 +12,10 @@ import {
   IconClock,
   IconCode,
   IconExternalLink,
+  IconFileDiff,
   IconFolder,
   IconPlayerStop,
+  IconTrash,
   IconRefresh,
   IconSearch,
   IconSend,
@@ -23,8 +25,9 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, formatCost, formatDuration, formatNumber, formatTime } from "../lib/format";
-import type { SwarmAgentState, SwarmGroupState } from "../types";
+import type { SwarmAgentState, SwarmGroupState, WorktreeDiffResult } from "../types";
 import { Spinner } from "./Spinner";
+import { DiffViewer } from "./GitPanel";
 
 type SwarmFilter = "all" | "running" | "done";
 
@@ -113,12 +116,22 @@ function SwarmAgentRow({
 }) {
   const cancelSwarmAgent = useApp((s) => s.cancelSwarmAgent);
   const steerSwarmAgent = useApp((s) => s.steerSwarmAgent);
+  const diffSwarmAgent = useApp((s) => s.diffSwarmAgent);
+  const applySwarmAgent = useApp((s) => s.applySwarmAgent);
+  const discardSwarmAgent = useApp((s) => s.discardSwarmAgent);
   const openSession = useApp((s) => s.openSession);
   const setModal = useApp((s) => s.setModal);
   const [open, setOpen] = useState(false);
   const [steerOpen, setSteerOpen] = useState(false);
   const [steerText, setSteerText] = useState("");
   const [sending, setSending] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewDiff, setReviewDiff] = useState<WorktreeDiffResult | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<Record<string, boolean>>({});
+  const [applying, setApplying] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
 
   const running = agent.status === "running";
   const active = isAgentActive(agent);
@@ -128,6 +141,66 @@ function SwarmAgentRow({
 
   const handleStop = () => {
     void cancelSwarmAgent(group.id, agent.id);
+  };
+
+  const loadReview = async () => {
+    if (reviewLoading) return;
+    setReviewLoading(true);
+    setReviewError(null);
+    try {
+      const result = await diffSwarmAgent(group.id, agent.id);
+      if (!result.ok) {
+        setReviewDiff(null);
+        setReviewError(result.error || "Unable to load worktree diff");
+        return;
+      }
+      setReviewDiff(result);
+      const nextSelected: Record<string, boolean> = {};
+      for (const file of result.files) nextSelected[file] = true;
+      setSelectedFiles(nextSelected);
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const toggleReview = () => {
+    const next = !reviewOpen;
+    setReviewOpen(next);
+    if (next && !reviewDiff) void loadReview();
+  };
+
+  const chosenFiles = reviewDiff ? reviewDiff.files.filter((file) => selectedFiles[file] !== false) : [];
+
+  const handleApply = async (files?: string[]) => {
+    if (applying) return;
+    setApplying(true);
+    setReviewError(null);
+    try {
+      const result = await applySwarmAgent(group.id, agent.id, files);
+      if (result.ok) {
+        setReviewOpen(false);
+        setReviewDiff(null);
+      } else {
+        setReviewError(result.error || "Apply failed");
+      }
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleDiscard = async () => {
+    if (discarding) return;
+    setDiscarding(true);
+    try {
+      const ok = await discardSwarmAgent(group.id, agent.id);
+      if (ok) {
+        setReviewOpen(false);
+        setReviewDiff(null);
+        setReviewError(null);
+      }
+    } finally {
+      setDiscarding(false);
+    }
   };
 
   const handleSteer = async () => {
@@ -157,10 +230,17 @@ function SwarmAgentRow({
 
   const fileBase = agent.effectiveCwd || agent.cwd || group.cwd;
   const worktreeFiles = agent.isolation === "worktree";
+  const retainedWorktree = worktreeFiles && Boolean(agent.worktreeAvailable) && !agent.discarded;
   const isolationNote = agent.isolationFallback
     ? `Isolation fallback: ${agent.isolationFallback}`
     : worktreeFiles
-      ? "Changes live in an isolated worktree and are not applied to the workspace."
+      ? agent.discarded
+        ? "Worktree discarded — changes were not kept."
+        : agent.applied
+          ? "Changes were applied to the workspace; worktree retained until discarded."
+          : retainedWorktree
+            ? "Changes live in an isolated worktree. Review, apply to the workspace (safety snapshot first), or discard."
+            : "Changes live in an isolated worktree and are not applied to the workspace."
       : agent.isolation === "readonly"
         ? "Read-only role — edit and write are disabled."
         : "Shared isolation — changes apply directly to the workspace.";
@@ -357,6 +437,133 @@ function SwarmAgentRow({
             </div>
           )}
 
+          {worktreeFiles && (agent.applied || agent.discarded) && (
+            <div className="swarm-worktree-state">
+              {agent.applied && (
+                <span className="swarm-worktree-badge is-applied">
+                  <IconCheck size={13} /> Applied
+                  {agent.appliedFiles?.length ? ` · ${agent.appliedFiles.length} file${agent.appliedFiles.length === 1 ? "" : "s"}` : ""}
+                </span>
+              )}
+              {agent.discarded && (
+                <span className="swarm-worktree-badge is-discarded">
+                  <IconTrash size={13} /> Worktree discarded
+                </span>
+              )}
+            </div>
+          )}
+
+          {reviewError && !reviewOpen && (
+            <div className="swarm-agent-error">
+              <IconAlertTriangle size={14} />
+              <span>{reviewError}</span>
+            </div>
+          )}
+
+          {reviewOpen && retainedWorktree && (
+            <div className="swarm-review">
+              <div className="swarm-review-head">
+                <div className="swarm-review-title">
+                  <IconFileDiff size={14} /> Review worktree changes
+                  {reviewDiff && (
+                    <span className="swarm-review-meta">
+                      {reviewDiff.files.length} file{reviewDiff.files.length === 1 ? "" : "s"}
+                      {reviewDiff.binary ? " · binary" : ""}
+                    </span>
+                  )}
+                </div>
+                <div className="swarm-review-head-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    onClick={() => void loadReview()}
+                    disabled={reviewLoading || applying}
+                    title="Reload diff"
+                  >
+                    <IconRefresh size={13} /> {reviewLoading ? "Loading…" : "Refresh"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    onClick={() => setReviewOpen(false)}
+                    disabled={applying}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+              {reviewError && (
+                <div className="swarm-agent-error">
+                  <IconAlertTriangle size={14} />
+                  <span>{reviewError}</span>
+                </div>
+              )}
+              {reviewLoading && !reviewDiff ? (
+                <div className="swarm-review-loading">
+                  <Spinner size={14} /> Loading worktree diff…
+                </div>
+              ) : reviewDiff && reviewDiff.files.length > 0 ? (
+                <>
+                  <div className="swarm-review-files">
+                    {reviewDiff.files.map((file) => (
+                      <label key={file} className="swarm-review-file" title={file}>
+                        <input
+                          type="checkbox"
+                          checked={selectedFiles[file] !== false}
+                          onChange={(event) =>
+                            setSelectedFiles((prev) => ({ ...prev, [file]: event.target.checked }))
+                          }
+                        />
+                        <span className="swarm-review-file-path">{file}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="swarm-review-diff">
+                    {reviewDiff.diff.trim() ? (
+                      <DiffViewer
+                        diff={reviewDiff.diff}
+                        binary={reviewDiff.binary && !reviewDiff.diff.includes("@@")}
+                        truncated={reviewDiff.truncated}
+                      />
+                    ) : (
+                      <div className="swarm-review-empty">No textual changes in this worktree.</div>
+                    )}
+                  </div>
+                  <div className="swarm-review-actions">
+                    <span className="swarm-review-hint">
+                      A safety checkpoint is created before files are copied into the workspace.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-small"
+                      onClick={() => void handleDiscard()}
+                      disabled={discarding || applying}
+                      title="Delete this worktree without applying changes"
+                    >
+                      <IconTrash size={13} /> {discarding ? "Discarding…" : "Discard worktree"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-small"
+                      onClick={() => void handleApply(chosenFiles)}
+                      disabled={applying || discarding || chosenFiles.length === 0}
+                      title={
+                        chosenFiles.length === 0
+                          ? "Select at least one file to apply"
+                          : `Apply ${chosenFiles.length} selected file${chosenFiles.length === 1 ? "" : "s"} to the workspace`
+                      }
+                    >
+                      <IconCheck size={13} />{" "}
+                      {applying ? "Applying…" : `Apply ${chosenFiles.length === reviewDiff.files.length ? "all" : `${chosenFiles.length} selected`}`}
+                    </button>
+                  </div>
+                </>
+              ) : reviewDiff ? (
+                <div className="swarm-review-empty">This worktree has no changed files.</div>
+              ) : null}
+            </div>
+          )}
+
           {output && (
             <pre className="swarm-agent-output" tabIndex={0}>
               {output}
@@ -370,6 +577,43 @@ function SwarmAgentRow({
             <span className="swarm-agent-workspace" title={fileBase}>
               <IconFolder size={13} /> {agent.effectiveCwd && agent.effectiveCwd !== group.cwd ? basenameOf(agent.effectiveCwd) : workspaceShort}
             </span>
+            {retainedWorktree && !active && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small swarm-review-btn"
+                  onClick={toggleReview}
+                  title="Review the worktree diff"
+                  aria-expanded={reviewOpen}
+                >
+                  <IconFileDiff size={13} /> {reviewOpen ? "Hide diff" : "Review diff"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-small swarm-apply-btn"
+                  onClick={() => void handleApply()}
+                  disabled={applying || agent.applied || agent.changedFiles.length === 0}
+                  title={
+                    agent.applied
+                      ? "All worktree changes are already applied"
+                      : agent.changedFiles.length === 0
+                        ? "No changed files to apply"
+                        : "Apply worktree changes to the workspace (safety snapshot first)"
+                  }
+                >
+                  <IconCheck size={13} /> {applying ? "Applying…" : agent.applied ? "Applied" : "Apply"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small swarm-danger-btn swarm-discard-btn"
+                  onClick={() => void handleDiscard()}
+                  disabled={discarding || applying}
+                  title="Delete this worktree without applying changes"
+                >
+                  <IconTrash size={13} /> {discarding ? "Discarding…" : "Discard"}
+                </button>
+              </>
+            )}
             {agent.sessionPath && !active && (
               <button
                 type="button"

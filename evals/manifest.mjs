@@ -19,6 +19,8 @@ export const cases = [
   { name: "search", file: "cases/search.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "browser-extension", file: "cases/browser-extension.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "tools-catalog", file: "cases/tools-catalog.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "checkpoints", file: "cases/checkpoints.mjs", suite: "unit", timeoutMs: 90_000 },
+  { name: "swarm-apply", file: "cases/swarm-apply.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "swarm-runtime", file: "cases/swarm-runtime.mjs", suite: "runtime", timeoutMs: 180_000 },
   { name: "memory-ui", file: "cases/memory-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "message-edit", file: "cases/message-edit.mjs", suite: "ui", timeoutMs: 180_000 },
@@ -32,6 +34,7 @@ export const cases = [
   { name: "speed-context", file: "cases/speed-context.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "sidebar-working", file: "cases/sidebar-working.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "recall", file: "cases/recall.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "rewind", file: "cases/rewind.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "browser", file: "cases/browser.mjs", suite: "ui", timeoutMs: 240_000 },
 ];
 

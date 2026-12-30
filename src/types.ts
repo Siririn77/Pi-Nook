@@ -193,6 +193,11 @@ export interface SwarmAgentState {
   cwd: string;
   effectiveCwd?: string;
   worktreePath?: string;
+  worktreeRepoRoot?: string;
+  worktreeAvailable?: boolean;
+  applied?: boolean;
+  appliedFiles?: string[];
+  discarded?: boolean;
   dependsOn: string[];
   status: SwarmAgentStatus;
   depth: number;
@@ -233,6 +238,68 @@ export interface SwarmGroupState {
   cost: number;
   error?: string;
   agents: SwarmAgentState[];
+}
+
+export interface CheckpointFileStat {
+  path: string;
+  status: string;
+  additions: number | null;
+  deletions: number | null;
+}
+
+export interface CheckpointInfo {
+  id: string;
+  sessionId: string;
+  sessionFile?: string;
+  toolName?: string;
+  toolCallId?: string;
+  entryId?: string;
+  label: string;
+  cwd: string;
+  repoRoot: string;
+  createdAt: number;
+  tree: string;
+  commit: string;
+  parentCommit: string | null;
+  ref: string;
+  files: CheckpointFileStat[];
+  additions: number;
+  deletions: number;
+  fileCount: number;
+  deduped?: boolean;
+}
+
+export interface CheckpointDiff {
+  checkpointId: string;
+  diff: string;
+  binary: boolean;
+  truncated: boolean;
+  files: CheckpointFileStat[];
+}
+
+export interface RestoreCheckpointResult {
+  restored: CheckpointInfo;
+  safety: CheckpointInfo;
+  restoredFiles: string[];
+  deletedFiles: string[];
+}
+
+export interface WorktreeDiffResult {
+  ok: boolean;
+  diff: string;
+  binary: boolean;
+  truncated: boolean;
+  files: string[];
+  error?: string;
+}
+
+export interface SwarmApplyResult {
+  ok: boolean;
+  appliedFiles: string[];
+  safetyCheckpointId?: string;
+  conflicts?: string[];
+  error?: string;
+  agent?: SwarmAgentState;
 }
 
 export interface SwarmRecord {
@@ -799,10 +866,20 @@ declare global {
         info: () => Promise<MigrationInfo>;
         importSessions: () => Promise<MigrationResult>;
       };
+      checkpoints: {
+        list: (payload?: { cwd?: string; sessionId?: string }) => Promise<CheckpointInfo[]>;
+        diff: (id: string) => Promise<CheckpointDiff>;
+        restore: (payload: { id: string; sessionId?: string; label?: string }) => Promise<RestoreCheckpointResult>;
+        delete: (id: string) => Promise<boolean>;
+        onChanged: (callback: () => void) => () => void;
+      };
       swarm: {
         list: () => Promise<SwarmGroupState[]>;
         cancel: (payload: { groupId?: string; agentId?: string }) => Promise<boolean>;
         steer: (payload: { agentId: string; message: string }) => Promise<boolean>;
+        agentDiff: (payload: { groupId: string; agentId: string }) => Promise<WorktreeDiffResult>;
+        apply: (payload: { groupId: string; agentId: string; files?: string[] }) => Promise<SwarmApplyResult>;
+        discard: (payload: { groupId: string; agentId: string }) => Promise<{ ok: boolean; error?: string }>;
         onState: (callback: (groups: SwarmGroupState[]) => void) => void;
         onRecord: (callback: (record: SwarmRecord) => void) => void;
       };

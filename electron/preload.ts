@@ -123,10 +123,24 @@ const api = {
     info: () => ipcRenderer.invoke("migration:info"),
     importSessions: () => ipcRenderer.invoke("migration:import-sessions"),
   },
+  checkpoints: {
+    list: (payload?: { cwd?: string; sessionId?: string }) => ipcRenderer.invoke("checkpoints:list", payload || {}),
+    diff: (id: string) => ipcRenderer.invoke("checkpoints:diff", id),
+    restore: (payload: { id: string; sessionId?: string; label?: string }) => ipcRenderer.invoke("checkpoints:restore", payload),
+    delete: (id: string) => ipcRenderer.invoke("checkpoints:delete", id),
+    onChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("checkpoints:changed", listener);
+      return () => ipcRenderer.removeListener("checkpoints:changed", listener);
+    },
+  },
   swarm: {
     list: () => ipcRenderer.invoke("swarm:list"),
     cancel: (payload: { groupId?: string; agentId?: string }) => ipcRenderer.invoke("swarm:cancel", payload),
     steer: (payload: { agentId: string; message: string }) => ipcRenderer.invoke("swarm:steer", payload),
+    agentDiff: (payload: { groupId: string; agentId: string }) => ipcRenderer.invoke("swarm:agent-diff", payload),
+    apply: (payload: { groupId: string; agentId: string; files?: string[] }) => ipcRenderer.invoke("swarm:apply", payload),
+    discard: (payload: { groupId: string; agentId: string }) => ipcRenderer.invoke("swarm:discard", payload),
     onState: (callback: (groups: any[]) => void) => {
       ipcRenderer.on("swarm:state", (_event, groups) => callback(Array.isArray(groups) ? groups : []));
     },

@@ -208,6 +208,18 @@ export function MoreMenu({
             role="menuitem"
             onClick={() => {
               close();
+              setModal({ kind: "rewind" });
+            }}
+          >
+            <IconHistory size={14} /> Rewind files
+            <span className="menu-shortcut">Ctrl 6</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              close();
               setModal({ kind: "swarm" });
             }}
           >

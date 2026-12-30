@@ -14,7 +14,7 @@ import { Toasts } from "./components/Toasts";
 const TerminalPanel = React.lazy(() => import("./components/TerminalPanel"));
 const BrowserPanel = React.lazy(() => import("./components/BrowserPanel").then((module) => ({ default: module.BrowserPanel })));
 
-const PANEL_KEYS = ["plan", "todo", "memory", "context", "git"] as const;
+const PANEL_KEYS = ["plan", "todo", "memory", "context", "git", "rewind"] as const;
 
 export default function App() {
   const booted = useApp((s) => s.boot);
@@ -142,7 +142,7 @@ export default function App() {
       } else if (key === ",") {
         event.preventDefault();
         state.setModal({ kind: "settings" });
-      } else if (["1", "2", "3", "4", "5"].includes(key) && !event.shiftKey && !event.altKey) {
+      } else if (["1", "2", "3", "4", "5", "6"].includes(key) && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         const tab = PANEL_KEYS[Number(key) - 1];
         if (tab) state.setModal({ kind: tab });

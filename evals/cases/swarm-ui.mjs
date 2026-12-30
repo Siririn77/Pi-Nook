@@ -1,6 +1,6 @@
 delete process.env.ELECTRON_RUN_AS_NODE;
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -98,6 +98,21 @@ const mock = http.createServer((req, res) => {
         });
       } else {
         sendText(res, payload, "CANCEL_DONE", { prompt_tokens: 300, completion_tokens: 10, total_tokens: 310 });
+      }
+    } else if (/WORKTREE_WRITE/.test(lastUserText)) {
+      if (!hasTool) {
+        sendToolCall(res, payload, "write", { path: "worktree-marker.txt", content: "from-worktree\n" });
+      } else {
+        sendText(res, payload, "WORKTREE_WRITTEN", { prompt_tokens: 100, completion_tokens: 25, total_tokens: 125 });
+      }
+    } else if (/Launch worktree write/.test(lastUserText)) {
+      if (!hasTool) {
+        sendToolCall(res, payload, "swarm", {
+          title: "Worktree Mission",
+          tasks: [{ id: "w", role: "coder", task: "WORKTREE_WRITE" }],
+        });
+      } else {
+        sendText(res, payload, "MAIN_WORKTREE_DONE", { prompt_tokens: 300, completion_tokens: 10, total_tokens: 310 });
       }
     } else {
       sendText(res, payload, "MOCK_REPLY");
@@ -449,6 +464,75 @@ try {
   assert(cancelled.agents.every((a) => a.status === "cancelled"), "agent cancelled from UI");
   const cancelReady = await waitReady(250);
   assert(cancelReady, "main settled after cancel");
+
+  // Worktree review / apply / discard UI with a coder subagent
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await sleep(200);
+  await setComposer("Launch worktree write");
+  await sendComposer();
+  const wtGroup = await waitFor(async () => {
+    const groups = await evaluate(`window.piDesktop.swarm.list()`);
+    const group = groups.find((g) => g.title === "Worktree Mission");
+    return group && group.status === "completed" ? group : null;
+  }, 160, 100);
+  assert(wtGroup, "worktree mission completed");
+  const wtAgent = wtGroup.agents[0];
+  console.log("WT_AGENT:", JSON.stringify({ status: wtAgent.status, isolation: wtAgent.isolation, changed: wtAgent.changedFiles, available: wtAgent.worktreeAvailable, path: wtAgent.worktreePath }));
+  assert(wtAgent.isolation === "worktree" && wtAgent.changedFiles.includes("worktree-marker.txt"), "coder wrote file in isolated worktree");
+  assert(wtAgent.worktreeAvailable === true && wtAgent.worktreePath && existsSync(wtAgent.worktreePath), "changed worktree retained for review");
+  assert(!existsSync(path.join(workspace, "worktree-marker.txt")), "main workspace untouched before Apply");
+  const wtMainReady = await waitReady(200);
+  assert(wtMainReady, "main settled after worktree swarm");
+
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', code: 'F6', bubbles: true }))`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.swarm-panel'))`), 50);
+  const openedWt = await waitFor(() => evaluate(`(() => {
+    const group = Array.from(document.querySelectorAll('.swarm-group')).find((el) => el.querySelector('.swarm-group-title')?.innerText === 'Worktree Mission');
+    if (!group) return null;
+    const agent = group.querySelector('.swarm-agent');
+    if (!agent) return null;
+    if (!agent.classList.contains('is-open')) {
+      agent.querySelector('.swarm-agent-toggle')?.click();
+      return null;
+    }
+    return { expanded: true, hasReview: Boolean(agent.querySelector('.swarm-review-btn')), hasApply: Boolean(agent.querySelector('.swarm-apply-btn')), hasDiscard: Boolean(agent.querySelector('.swarm-discard-btn')), text: agent.innerText.replace(/\s+/g, ' ').slice(0, 300) };
+  })()`), 60, 100);
+  assert(openedWt && openedWt.hasReview && openedWt.hasApply && openedWt.hasDiscard, "worktree agent exposes Review/Apply/Discard: " + JSON.stringify(openedWt));
+  await evaluate(`(() => {
+    const group = Array.from(document.querySelectorAll('.swarm-group')).find((el) => el.querySelector('.swarm-group-title')?.innerText === 'Worktree Mission');
+    group?.querySelector('.swarm-review-btn')?.click();
+  })()`);
+  const review = await waitFor(() => evaluate(`(() => {
+    const review = document.querySelector('.swarm-review');
+    if (!review) return null;
+    const diff = review.querySelector('.swarm-review-diff')?.innerText || '';
+    return diff.includes('worktree-marker.txt') || diff.includes('from-worktree') ? { diff: diff.replace(/\s+/g, ' ').slice(0, 240), files: review.querySelectorAll('.swarm-review-file').length, action: review.querySelector('.swarm-review-actions .btn-primary')?.innerText || '' } : null;
+  })()`), 80, 100);
+  console.log("REVIEW:", JSON.stringify(review));
+  assert(review && review.files === 1 && /Apply/i.test(review.action), "review panel renders diff and apply action");
+  await screenshot("/tmp/pinook-swarm-review.png");
+  await evaluate(`document.querySelector('.swarm-review-actions .btn-primary')?.click()`);
+  const appliedState = await waitFor(async () => {
+    const groups = await evaluate(`window.piDesktop.swarm.list()`);
+    const group = groups.find((g) => g.title === "Worktree Mission");
+    const agent = group?.agents?.[0];
+    return agent && agent.applied === true ? agent : null;
+  }, 120, 100);
+  assert(appliedState && appliedState.appliedFiles.includes("worktree-marker.txt"), "Apply updated worktree agent state");
+  assert(readFileSync(path.join(workspace, "worktree-marker.txt"), "utf8") === "from-worktree\n", "Apply copied worktree file into main workspace");
+  const cpList = await evaluate(`window.piDesktop.checkpoints.list({ cwd: ${JSON.stringify(workspace)} })`);
+  console.log("APPLY_CHECKPOINTS:", JSON.stringify(cpList.map((c) => ({ label: c.label, tool: c.toolName }))));
+  assert(cpList.some((cp) => cp.toolName === "swarm-apply" && /Safety snapshot before applying/i.test(cp.label)), "Apply created safety checkpoint");
+  await evaluate(`document.querySelector('.swarm-discard-btn')?.click()`);
+  const discardedState = await waitFor(async () => {
+    const groups = await evaluate(`window.piDesktop.swarm.list()`);
+    const group = groups.find((g) => g.title === "Worktree Mission");
+    const agent = group?.agents?.[0];
+    return agent && agent.discarded === true ? agent : null;
+  }, 120, 100);
+  assert(discardedState && discardedState.worktreeAvailable === false, "Discard updated agent state");
+  assert(!existsSync(wtAgent.worktreePath), "Discard removed worktree directory");
+  assert(readFileSync(path.join(workspace, "worktree-marker.txt"), "utf8") === "from-worktree\n", "Discard leaves applied workspace file intact");
 
   // Toggle Swarm mode off through More menu
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

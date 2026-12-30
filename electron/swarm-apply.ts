@@ -1,0 +1,279 @@
+/**
+ * Review + apply helpers for Swarm worktree agents.
+ *
+ * Worktree agents keep their worktree after finishing so their changes can be
+ * inspected, applied to the main workspace (with a mandatory safety checkpoint)
+ * or discarded. Conflicts (main workspace has diverged for a selected file)
+ * are reported and nothing is written.
+ */
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import path from "node:path";
+import { CheckpointService, runGitCheckpoint } from "./checkpoints.ts";
+
+export const MAX_AGENT_DIFF_CHARS = 240_000;
+const MAX_UNTRACKED_FILES = 40;
+
+export interface WorktreeStatusEntry {
+  path: string;
+  xy: string;
+}
+
+export interface WorktreeDiffResult {
+  ok: boolean;
+  diff: string;
+  binary: boolean;
+  truncated: boolean;
+  files: string[];
+  error?: string;
+}
+
+export interface ApplyWorktreeOptions {
+  repoRoot: string;
+  worktreePath: string;
+  /** Full changed-file list reported by the worktree. */
+  files?: string[];
+  /** Optional subset to apply; defaults to all changed files. */
+  selectedFiles?: string[];
+  checkpoints: CheckpointService;
+  sessionId?: string;
+  agentId?: string;
+}
+
+export interface ApplyWorktreeResult {
+  ok: boolean;
+  appliedFiles: string[];
+  safetyCheckpointId?: string;
+  conflicts?: string[];
+  error?: string;
+}
+
+function resolveInside(root: string, relative: string): string {
+  const clean = String(relative || "").replace(/\\/g, "/");
+  if (!clean || clean.startsWith("/") || clean.split("/").some((part) => part === "..")) {
+    throw new Error(`Unsafe path: ${relative}`);
+  }
+  const absolute = path.resolve(root, clean);
+  const rootWithSep = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+  if (absolute !== root && !absolute.startsWith(rootWithSep)) throw new Error(`Path escapes directory: ${relative}`);
+  return absolute;
+}
+
+export async function listWorktreeStatus(worktreePath: string): Promise<WorktreeStatusEntry[]> {
+  const res = await runGitCheckpoint(worktreePath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+  if (!res.ok) return [];
+  const tokens = res.stdout.split("\0");
+  const entries: WorktreeStatusEntry[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token || token.length < 4) continue;
+    const xy = token.slice(0, 2);
+    const filePath = token.slice(3);
+    if (filePath) entries.push({ path: filePath, xy });
+    if (xy.includes("R") || xy.includes("C")) i += 1;
+    if (entries.length >= 200) break;
+  }
+  return entries;
+}
+
+export async function getWorktreeDiff(worktreePath: string): Promise<WorktreeDiffResult> {
+  if (!worktreePath || !existsSync(worktreePath)) {
+    return { ok: false, diff: "", binary: false, truncated: false, files: [], error: "Worktree no longer exists on disk" };
+  }
+  const status = await listWorktreeStatus(worktreePath);
+  if (!status.length) return { ok: true, diff: "", binary: false, truncated: false, files: [] };
+  const files = [...new Set(status.map((entry) => entry.path))];
+  const tracked = await runGitCheckpoint(worktreePath, ["--no-pager", "diff", "--no-color", "--no-ext-diff", "--unified=3", "HEAD", "--"], {
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  let diff = tracked.ok ? tracked.stdout : "";
+  let binary = /Binary files .* differ/.test(diff);
+  // Git diff HEAD does not include untracked files; add them explicitly.
+  for (const entry of status) {
+    if (entry.xy !== "??") continue;
+    const absolute = path.resolve(worktreePath, entry.path);
+    let size = 0;
+    let isDir = false;
+    try {
+      const stat = lstatSync(absolute);
+      size = stat.size;
+      isDir = stat.isDirectory();
+    } catch {
+      continue;
+    }
+    if (isDir || size > 1024 * 1024) continue;
+    const piece = await runGitCheckpoint(worktreePath, ["--no-pager", "diff", "--no-color", "--no-ext-diff", "--no-index", "--unified=3", "--", "/dev/null", entry.path], {
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const chunk = piece.stdout || "";
+    if (chunk) {
+      diff += `\n${chunk}`;
+      if (/Binary files .* differ/.test(chunk)) binary = true;
+    }
+  }
+  const truncated = diff.length > MAX_AGENT_DIFF_CHARS;
+  if (truncated) diff = diff.slice(0, MAX_AGENT_DIFF_CHARS);
+  return { ok: true, diff, binary, truncated, files };
+}
+
+function sameFileContent(leftPath: string, rightPath: string): boolean {
+  try {
+    const leftStat = lstatSync(leftPath);
+    const rightStat = lstatSync(rightPath);
+    if (leftStat.isSymbolicLink() || rightStat.isSymbolicLink()) {
+      if (!leftStat.isSymbolicLink() || !rightStat.isSymbolicLink()) return false;
+      return readlinkSync(leftPath) === readlinkSync(rightPath);
+    }
+    if (!leftStat.isFile() || !rightStat.isFile()) return false;
+    if (leftStat.size !== rightStat.size) return false;
+    return readFileSync(leftPath).equals(readFileSync(rightPath));
+  } catch {
+    return false;
+  }
+}
+
+function fileExists(pathname: string): boolean {
+  try {
+    lstatSync(pathname);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function pruneEmptyParents(root: string, filePath: string): void {
+  let parent = path.dirname(filePath);
+  while (parent !== root && parent.startsWith(root)) {
+    try {
+      const entries = readdirSync(parent);
+      if (entries.length > 0) break;
+      rmdirSync(parent);
+    } catch {
+      break;
+    }
+    parent = path.dirname(parent);
+  }
+}
+
+export async function applyWorktreeChanges(options: ApplyWorktreeOptions): Promise<ApplyWorktreeResult> {
+  const repoRoot = path.resolve(options.repoRoot);
+  const worktreePath = path.resolve(options.worktreePath);
+  if (!worktreePath || !existsSync(worktreePath)) {
+    return { ok: false, appliedFiles: [], error: "Worktree no longer exists on disk" };
+  }
+  const status = await listWorktreeStatus(worktreePath);
+  const changed = [...new Set(status.map((entry) => entry.path))];
+  const changedSet = new Set(changed);
+  if (!changed.length) return { ok: false, appliedFiles: [], error: "This subagent did not change any files" };
+
+  let selected: string[];
+  if (options.selectedFiles && options.selectedFiles.length) {
+    selected = [...new Set(options.selectedFiles.map(String))];
+    const invalid = selected.filter((file) => !changedSet.has(file));
+    if (invalid.length) return { ok: false, appliedFiles: [], error: `Not a changed file in this worktree: ${invalid.join(", ")}` };
+  } else {
+    selected = changed;
+  }
+  if (!selected.length) return { ok: false, appliedFiles: [], error: "No changed files selected" };
+
+  // Validate paths first.
+  for (const relative of selected) {
+    try {
+      resolveInside(worktreePath, relative);
+      resolveInside(repoRoot, relative);
+    } catch (error) {
+      return { ok: false, appliedFiles: [], error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  // Conflict detection against the current main workspace.
+  const conflicts: string[] = [];
+  for (const relative of selected) {
+    const mainPath = resolveInside(repoRoot, relative);
+    const worktreeFile = resolveInside(worktreePath, relative);
+    const mainStatus = await runGitCheckpoint(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", relative]);
+    const mainDirty = mainStatus.ok && mainStatus.stdout.replace(/\0/g, "").trim().length > 0;
+    if (!mainDirty) continue;
+    const proposedExists = fileExists(worktreeFile);
+    const mainExists = fileExists(mainPath);
+    if (!proposedExists && !mainExists) continue; // both deleted — same outcome
+    if (proposedExists && mainExists && sameFileContent(worktreeFile, mainPath)) continue;
+    conflicts.push(relative);
+  }
+  if (conflicts.length) {
+    return {
+      ok: false,
+      appliedFiles: [],
+      conflicts,
+      error: `Main workspace has uncommitted changes in: ${conflicts.join(", ")}. Resolve or revert them before applying.`,
+    };
+  }
+
+  // Mandatory safety snapshot before writing anything.
+  let safetyCheckpointId: string;
+  try {
+    const safety = await options.checkpoints.createCheckpoint({
+      cwd: repoRoot,
+      sessionId: options.sessionId || "swarm",
+      toolName: "swarm-apply",
+      label: `Safety snapshot before applying ${options.agentId || "subagent"} changes`,
+      dedupe: false,
+    });
+    safetyCheckpointId = safety.id;
+  } catch (error) {
+    return {
+      ok: false,
+      appliedFiles: [],
+      error: `Safety snapshot failed; nothing was applied: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  const appliedFiles: string[] = [];
+  try {
+    for (const relative of selected) {
+      const mainPath = resolveInside(repoRoot, relative);
+      const worktreeFile = resolveInside(worktreePath, relative);
+      const sourceExists = fileExists(worktreeFile);
+      if (!sourceExists) {
+        // Deletion: remove the main file if present, prune empty dirs.
+        try {
+          const stat = lstatSync(mainPath);
+          if (stat.isDirectory()) throw new Error(`Cannot delete directory ${relative}`);
+          unlinkSync(mainPath);
+        } catch (error: any) {
+          if (error?.code !== "ENOENT") throw error;
+        }
+        pruneEmptyParents(repoRoot, mainPath);
+        appliedFiles.push(relative);
+        continue;
+      }
+      const stat = lstatSync(worktreeFile);
+      mkdirSync(path.dirname(mainPath), { recursive: true });
+      try {
+        if (lstatSync(mainPath).isSymbolicLink() || lstatSync(mainPath).isFile()) unlinkSync(mainPath);
+      } catch {}
+      if (stat.isSymbolicLink()) {
+        const target = readlinkSync(worktreeFile);
+        try {
+          unlinkSync(mainPath);
+        } catch {}
+        symlinkSync(target, mainPath);
+      } else if (stat.isFile()) {
+        copyFileSync(worktreeFile, mainPath);
+        try {
+          chmodSync(mainPath, stat.mode & 0o777);
+        } catch {}
+      } else {
+        throw new Error(`Unsupported file type for ${relative}`);
+      }
+      appliedFiles.push(relative);
+    }
+    return { ok: true, appliedFiles, safetyCheckpointId };
+  } catch (error) {
+    return {
+      ok: false,
+      appliedFiles,
+      safetyCheckpointId,
+      error: `Apply failed after ${appliedFiles.length} file(s): ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}

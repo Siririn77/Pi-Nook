@@ -5,6 +5,7 @@ import {
   IconCheck,
   IconCopy,
   IconFileText,
+  IconHistory,
   IconPencil,
   IconPhoto,
   IconRefresh,
@@ -28,6 +29,7 @@ interface MessageItemProps {
   onEditMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRetryMessage?: (message: UIMessage) => Promise<boolean>;
+  onRestoreFiles?: (message: UIMessage) => void | Promise<void>;
   highlighted?: boolean;
 }
 
@@ -177,6 +179,7 @@ function AssistantMessage({
   actionsDisabledReason = null,
   onRollbackMessage,
   onRetryMessage,
+  onRestoreFiles,
   highlighted = false,
 }: {
   message: UIMessage;
@@ -187,6 +190,7 @@ function AssistantMessage({
   actionsDisabledReason?: string | null;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRetryMessage?: (message: UIMessage) => Promise<boolean>;
+  onRestoreFiles?: (message: UIMessage) => void | Promise<void>;
   highlighted?: boolean;
 }) {
   const blocks = Array.isArray(message.content) ? message.content : [];
@@ -195,6 +199,15 @@ function AssistantMessage({
     (Boolean(message.errorMessage) && message.stopReason !== "aborted" && message.stopReason !== "length");
   const finalText = contentTextBlocks(message.content);
   const hasVisibleBlocks = blocks.length > 0;
+  const canRestoreFiles = Boolean(
+    onRestoreFiles &&
+      blocks.some(
+        (block: any) =>
+          block &&
+          block.type === "toolCall" &&
+          (block.name === "edit" || block.name === "write" || block.name === "bash"),
+      ),
+  );
   const renderedBlocks: React.ReactNode[] = [];
   for (let idx = 0; idx < blocks.length; idx++) {
     const block = blocks[idx];
@@ -312,6 +325,19 @@ function AssistantMessage({
               <span>Rollback</span>
             </button>
           )}
+          {canRestoreFiles && onRestoreFiles && (
+            <button
+              type="button"
+              className="message-action-btn"
+              disabled={Boolean(actionsDisabledReason)}
+              title={actionsDisabledReason || "Restore files to this point (Rewind)"}
+              aria-label="Restore files to this point"
+              onClick={() => void onRestoreFiles(message)}
+            >
+              <IconHistory size={13} />
+              <span>Restore files</span>
+            </button>
+          )}
           <CopyButton text={finalText || ""} />
         </div>
       )}
@@ -397,6 +423,7 @@ function sameMessageItemProps(prev: MessageItemProps, next: MessageItemProps): b
   if (prev.onEditMessage !== next.onEditMessage) return false;
   if (prev.onRollbackMessage !== next.onRollbackMessage) return false;
   if (prev.onRetryMessage !== next.onRetryMessage) return false;
+  if (prev.onRestoreFiles !== next.onRestoreFiles) return false;
   if (Boolean(prev.highlighted) !== Boolean(next.highlighted)) return false;
   if (prev.toolExec === next.toolExec && prev.toolResults === next.toolResults) return true;
   if (next.message.role !== "assistant") return true;

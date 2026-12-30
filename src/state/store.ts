@@ -14,14 +14,17 @@ import type {
   RecallJump,
   RecallJumpTarget,
   PromptAttachment,
+  RestoreCheckpointResult,
   QueueState,
   RpcCommandItem,
   RpcRecord,
   SessionInfo,
   SessionStats,
   StatusItem,
+  SwarmApplyResult,
   SwarmGroupState,
   ToastItem,
+  WorktreeDiffResult,
   TodoItem,
   ToolExecution,
   UIMessage,
@@ -38,7 +41,7 @@ import {
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 
-type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall";
+type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind";
 
 export interface AppSettings {
   notifications: boolean;
@@ -288,6 +291,9 @@ export interface AppState {
   cancelSwarmAgent: (groupId: string, agentId: string) => Promise<void>;
   cancelAllSwarms: () => Promise<void>;
   steerSwarmAgent: (agentId: string, message: string) => Promise<boolean>;
+  diffSwarmAgent: (groupId: string, agentId: string) => Promise<WorktreeDiffResult>;
+  applySwarmAgent: (groupId: string, agentId: string, files?: string[]) => Promise<SwarmApplyResult>;
+  discardSwarmAgent: (groupId: string, agentId: string) => Promise<boolean>;
   reloadApp: () => Promise<void>;
   importPiSessions: () => Promise<MigrationResult | null>;
   setSidebarOpen: (open: boolean) => void;
@@ -304,6 +310,9 @@ export interface AppState {
   retryMessage: (message: UIMessage) => Promise<boolean>;
   clearPendingEdit: () => void;
   jumpToRecallResult: (target: RecallJumpTarget) => Promise<void>;
+  openRewindAtMessage: (message: UIMessage) => Promise<void>;
+  restoreCheckpoint: (checkpointId: string) => Promise<RestoreCheckpointResult | null>;
+  deleteCheckpoint: (checkpointId: string) => Promise<boolean>;
   handleRpcRecord: (record: RpcRecord) => void;
   handleRpcExit: (info: any) => void;
   appendRpcLog: (line: string) => void;
@@ -1383,6 +1392,54 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
+  diffSwarmAgent: async (groupId, agentId) => {
+    try {
+      return await window.piDesktop.swarm.agentDiff({ groupId, agentId });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Diff failed: ${message}`, "error");
+      return { ok: false, diff: "", binary: false, truncated: false, files: [], error: message };
+    }
+  },
+
+  applySwarmAgent: async (groupId, agentId, files) => {
+    try {
+      const result = await window.piDesktop.swarm.apply({ groupId, agentId, files });
+      if (result.ok) {
+        const count = result.appliedFiles.length;
+        get().pushToast(
+          `Applied ${count} file${count === 1 ? "" : "s"} from ${agentId}${result.safetyCheckpointId ? " · safety snapshot created" : ""}`,
+          "info",
+        );
+        await get().refreshSwarm();
+        await get().refreshGit(true);
+      } else {
+        get().pushToast(result.error || "Apply failed", "error");
+      }
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Apply failed: ${message}`, "error");
+      return { ok: false, appliedFiles: [], error: message };
+    }
+  },
+
+  discardSwarmAgent: async (groupId, agentId) => {
+    try {
+      const result = await window.piDesktop.swarm.discard({ groupId, agentId });
+      if (result.ok) {
+        get().pushToast(`Discarded worktree for ${agentId}`, "info");
+        await get().refreshSwarm();
+      } else {
+        get().pushToast(result.error || "Discard failed", "error");
+      }
+      return Boolean(result.ok);
+    } catch (error) {
+      get().pushToast(`Discard failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return false;
+    }
+  },
+
   reloadApp: async () => {
     if (get().busy && !window.confirm("Reload Pi Nook? Active runs will stop.")) return;
     try {
@@ -1447,6 +1504,59 @@ export const useApp = create<AppState>((set, get) => ({
       title: known?.title || target.sessionTitle || "Recall result",
       name: known?.name ?? null,
     });
+  },
+
+  openRewindAtMessage: async (message) => {
+    const ids = Array.isArray(message?.content)
+      ? (message.content as any[])
+          .filter((block) => block && block.type === "toolCall" && block.id)
+          .map((block) => String(block.id))
+      : [];
+    if (!ids.length) {
+      get().pushToast("No file checkpoint is attached to this message", "warning");
+      return;
+    }
+    try {
+      const list = await window.piDesktop.checkpoints.list({ cwd: get().cwd });
+      const match = list.find((checkpoint) => checkpoint.toolCallId && ids.includes(checkpoint.toolCallId));
+      if (!match) {
+        get().pushToast("No file checkpoint is attached to this message", "warning");
+        return;
+      }
+      set({ modal: { kind: "rewind", payload: { checkpointId: match.id } } });
+    } catch (error) {
+      get().pushToast(`Checkpoint lookup failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  },
+
+  restoreCheckpoint: async (checkpointId) => {
+    try {
+      const result = await window.piDesktop.checkpoints.restore({
+        id: checkpointId,
+        sessionId: get().activeSessionId || undefined,
+      });
+      const count = result.restoredFiles.length;
+      get().pushToast(
+        `Restored files to "${result.restored.label}" (${count} file${count === 1 ? "" : "s"}) · safety snapshot saved`,
+        "info",
+      );
+      await get().refreshGit(true);
+      return result;
+    } catch (error) {
+      get().pushToast(`Restore failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return null;
+    }
+  },
+
+  deleteCheckpoint: async (checkpointId) => {
+    try {
+      const ok = await window.piDesktop.checkpoints.delete(checkpointId);
+      if (ok) get().pushToast("Checkpoint deleted", "info");
+      return Boolean(ok);
+    } catch (error) {
+      get().pushToast(`Delete checkpoint failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      return false;
+    }
   },
 
   editMessage: async (message, ordinalFromEnd) => {

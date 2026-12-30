@@ -37,6 +37,7 @@ import { GitPanel } from "./GitPanel";
 import { SwarmPanel } from "./SwarmPanel";
 import { RecallModal } from "./RecallModal";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
+import { RewindModal } from "./RewindModal";
 
 function ModalShell({
   title,
@@ -530,6 +531,7 @@ function CommandPalette() {
       { id: "memory", label: "Open memory editor", hint: "Ctrl+3", icon: <IconBrain size={16} />, run: () => app.setModal({ kind: "memory" }) },
       { id: "context", label: "Open context", hint: "Ctrl+4", icon: <IconInfoCircle size={16} />, run: () => app.setModal({ kind: "context" }) },
       { id: "git", label: "Open git repository", hint: "Ctrl+5", icon: <IconGitBranch size={16} />, run: () => app.setModal({ kind: "git" }) },
+      { id: "rewind", label: "Open file checkpoints (Rewind)", hint: "Ctrl+6", icon: <IconHistory size={16} />, run: () => app.setModal({ kind: "rewind" }) },
       { id: "terminal", label: app.terminalOpen ? "Hide terminal" : "Open terminal", hint: "Ctrl+`", icon: <IconTerminal2 size={16} />, run: () => app.toggleTerminal() },
       { id: "swarm", label: "Open Swarm Mission Control", hint: "F6", icon: <IconSitemap size={16} />, run: () => app.setModal({ kind: "swarm" }) },
       {
@@ -720,6 +722,8 @@ export function ModalHost() {
       return <CommandPalette />;
     case "recall":
       return <RecallModal />;
+    case "rewind":
+      return <RewindModal />;
     case "plan":
     case "todo":
     case "memory":

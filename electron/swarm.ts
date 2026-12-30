@@ -16,11 +16,13 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { PiRpc } from "./pi-rpc.ts";
 import type { ResolvedPiRuntime } from "./pi-runtime.ts";
+import { CheckpointService } from "./checkpoints.ts";
+import { applyWorktreeChanges, getWorktreeDiff, type ApplyWorktreeResult, type WorktreeDiffResult } from "./swarm-apply.ts";
 
 export type SwarmIsolation = "shared" | "readonly" | "worktree";
 export type SwarmAgentStatus =
@@ -88,6 +90,11 @@ export interface SwarmAgentState {
   cwd: string;
   effectiveCwd?: string;
   worktreePath?: string;
+  worktreeRepoRoot?: string;
+  worktreeAvailable?: boolean;
+  applied?: boolean;
+  appliedFiles?: string[];
+  discarded?: boolean;
   dependsOn: string[];
   status: SwarmAgentStatus;
   depth: number;
@@ -168,6 +175,7 @@ export interface SwarmRuntimeOptions {
   resolveRuntime: (cwd: string, agentDir: string) => ResolvedPiRuntime;
   onState?: (groups: SwarmGroupState[]) => void;
   onRecord?: (record: Record<string, any>) => void;
+  checkpoints?: CheckpointService;
   log?: (message: string) => void;
 }
 
@@ -507,6 +515,11 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean): SwarmAgen
     cwd: agent.cwd,
     effectiveCwd: agent.effectiveCwd,
     worktreePath: agent.worktreePath,
+    worktreeRepoRoot: agent.worktreeRepoRoot,
+    worktreeAvailable: agent.worktreeAvailable ?? Boolean(agent.worktreePath && existsSync(agent.worktreePath)),
+    applied: agent.applied,
+    appliedFiles: agent.appliedFiles ? [...agent.appliedFiles] : undefined,
+    discarded: agent.discarded,
     dependsOn: [...agent.dependsOn],
     status: agent.status,
     depth: agent.depth,
@@ -616,10 +629,13 @@ export class SwarmRuntime {
   private stopping = false;
   private stopPromise: Promise<void> | null = null;
   private log: (message: string) => void;
+  private checkpoints: CheckpointService;
+  private historyLoaded = false;
 
   constructor(options: SwarmRuntimeOptions) {
     this.options = options;
     this.log = options.log || (() => undefined);
+    this.checkpoints = options.checkpoints || new CheckpointService();
   }
 
   get bridgeUrl(): string {
@@ -636,6 +652,7 @@ export class SwarmRuntime {
 
   async start(): Promise<void> {
     if (this.server) return;
+    this.loadHistory();
     this.token = randomBytes(32).toString("hex");
     const server = createServer((req, res) => {
       void this.handleHttp(req, res);
@@ -702,6 +719,7 @@ export class SwarmRuntime {
           } catch {}
         }
       }
+      this.persistHistory();
       this.url = "";
     })();
     return this.stopPromise;
@@ -739,6 +757,88 @@ export class SwarmRuntime {
       }
     }
     return any;
+  }
+
+  async getAgentDiff(groupId: string, agentId: string): Promise<WorktreeDiffResult> {
+    this.loadHistory();
+    const group = this.groups.get(String(groupId || ""));
+    const agent = group?.agents.find((candidate) => candidate.id === agentId);
+    if (!group || !agent) return { ok: false, diff: "", binary: false, truncated: false, files: [], error: "Subagent not found" };
+    if (!agent.worktreePath || !existsSync(agent.worktreePath)) {
+      return { ok: false, diff: "", binary: false, truncated: false, files: [], error: "No retained worktree for this subagent" };
+    }
+    return await getWorktreeDiff(agent.worktreePath);
+  }
+
+  async applyAgent(groupId: string, agentId: string, files?: string[]): Promise<ApplyWorktreeResult & { agent?: SwarmAgentState }> {
+    this.loadHistory();
+    const group = this.groups.get(String(groupId || ""));
+    const agent = group?.agents.find((candidate) => candidate.id === agentId);
+    if (!group || !agent) return { ok: false, appliedFiles: [], error: "Subagent not found" };
+    if (agent.status === "running" || agent.status === "queued") {
+      return { ok: false, appliedFiles: [], error: "Stop the subagent before applying its changes" };
+    }
+    if (agent.discarded) return { ok: false, appliedFiles: [], error: "This subagent's worktree was already discarded" };
+    if (!agent.worktreePath || !existsSync(agent.worktreePath)) {
+      return { ok: false, appliedFiles: [], error: "No retained worktree for this subagent" };
+    }
+    let repoRoot = agent.worktreeRepoRoot || "";
+    if (!repoRoot) {
+      const top = await executeGit(agent.cwd || group.cwd, ["rev-parse", "--show-toplevel"], 5000);
+      repoRoot = top.ok ? top.stdout.trim() : "";
+    }
+    if (!repoRoot) return { ok: false, appliedFiles: [], error: "Cannot resolve git repository root" };
+    if (!agent.changedFiles.length) {
+      // Refresh in case changedFiles was not captured yet.
+      agent.changedFiles = (await getWorktreeDiff(agent.worktreePath)).files || [];
+    }
+    const result = await applyWorktreeChanges({
+      repoRoot,
+      worktreePath: agent.worktreePath,
+      files: agent.changedFiles,
+      selectedFiles: files,
+      checkpoints: this.checkpoints,
+      sessionId: group.sessionId || "swarm",
+      agentId: agent.id,
+    });
+    if (result.ok) {
+      const applied = new Set(agent.appliedFiles || []);
+      for (const file of result.appliedFiles) applied.add(file);
+      agent.appliedFiles = [...applied];
+      agent.applied = agent.changedFiles.length > 0 && agent.changedFiles.every((file) => applied.has(file));
+      agent.worktreeAvailable = existsSync(agent.worktreePath);
+      group.updatedAt = Date.now();
+      this.persistHistory();
+      this.emitState(group, true);
+    }
+    return { ...result, agent: serializeAgent(agent, true) };
+  }
+
+  async discardAgent(groupId: string, agentId: string): Promise<{ ok: boolean; error?: string }> {
+    this.loadHistory();
+    const group = this.groups.get(String(groupId || ""));
+    const agent = group?.agents.find((candidate) => candidate.id === agentId);
+    if (!group || !agent) return { ok: false, error: "Subagent not found" };
+    if (agent.status === "running" || agent.status === "queued") {
+      return { ok: false, error: "Stop the subagent before discarding its worktree" };
+    }
+    if (agent.discarded) return { ok: true };
+    let repoRoot = agent.worktreeRepoRoot || "";
+    if (!repoRoot) {
+      const top = await executeGit(agent.cwd || group.cwd, ["rev-parse", "--show-toplevel"], 5000);
+      repoRoot = top.ok ? top.stdout.trim() : "";
+    }
+    if (agent.worktreePath) {
+      await removeWorktree(repoRoot || undefined, agent.worktreePath);
+    }
+    agent.worktreePath = undefined;
+    agent.worktreeRepoRoot = undefined;
+    agent.worktreeAvailable = false;
+    agent.discarded = true;
+    group.updatedAt = Date.now();
+    this.persistHistory();
+    this.emitState(group, true);
+    return { ok: true };
   }
 
   async steer(agentId: string, message: string): Promise<boolean> {
@@ -1069,6 +1169,8 @@ export class SwarmRuntime {
           effectiveCwd = worktree.path;
           worktreeRepoRoot = worktree.repoRoot;
           agent.worktreePath = worktree.path;
+          agent.worktreeRepoRoot = worktree.repoRoot;
+          agent.worktreeAvailable = true;
         } else {
           const worktreeError = "error" in worktree ? worktree.error : "unknown error";
           if (agent.requestedIsolation === "worktree") {
@@ -1083,6 +1185,11 @@ export class SwarmRuntime {
 
       if (agent._cancel) {
         await removeWorktree(worktreeRepoRoot, agent.worktreePath);
+        if (agent.worktreePath) {
+          agent.worktreePath = undefined;
+          agent.worktreeRepoRoot = undefined;
+          agent.worktreeAvailable = false;
+        }
         this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
         return;
       }
@@ -1129,6 +1236,8 @@ export class SwarmRuntime {
         PI_NOOK_SWARM_PARENT: agent.id,
         PI_NOOK_BROWSER_URL: "",
         PI_NOOK_BROWSER_TOKEN: "",
+        PI_NOOK_CHECKPOINT_URL: "",
+        PI_NOOK_CHECKPOINT_TOKEN: "",
       };
       handle = {
         child,
@@ -1455,11 +1564,15 @@ export class SwarmRuntime {
           if (handle.child.isRunning) {
             await handle.child.stop();
           }
-          if (agent.worktreePath && handle.worktreeRepoRoot) {
+          if (agent.worktreePath) {
             agent.changedFiles = await listChangedFiles(agent.worktreePath);
-            await removeWorktree(handle.worktreeRepoRoot, agent.worktreePath);
-          } else if (agent.worktreePath) {
-            await removeWorktree(undefined, agent.worktreePath);
+            agent.worktreeAvailable = existsSync(agent.worktreePath);
+            if (agent.changedFiles.length === 0) {
+              await removeWorktree(handle.worktreeRepoRoot || agent.worktreeRepoRoot, agent.worktreePath);
+              agent.worktreePath = undefined;
+              agent.worktreeRepoRoot = undefined;
+              agent.worktreeAvailable = false;
+            }
           }
           if (handle.promptDir) {
             try {
@@ -1468,7 +1581,13 @@ export class SwarmRuntime {
           }
         } else if (agent.worktreePath) {
           agent.changedFiles = await listChangedFiles(agent.worktreePath);
-          await removeWorktree(undefined, agent.worktreePath);
+          agent.worktreeAvailable = existsSync(agent.worktreePath);
+          if (agent.changedFiles.length === 0) {
+            await removeWorktree(agent.worktreeRepoRoot, agent.worktreePath);
+            agent.worktreePath = undefined;
+            agent.worktreeRepoRoot = undefined;
+            agent.worktreeAvailable = false;
+          }
         }
       } catch {
         // best-effort cleanup
@@ -1606,6 +1725,7 @@ export class SwarmRuntime {
     group._finished = true;
     group._finishing = false;
     this.recomputeTotals(group);
+    this.persistHistory();
     const snapshot = serializeGroup(group, true);
     const text = buildSummaryText(snapshot);
     this.writeStream(group, { type: "result", group: snapshot, text });
@@ -1620,6 +1740,85 @@ export class SwarmRuntime {
     this.log(
       `group ${group.id} finished: ${group.status} (${group.agents.length} tasks, ${group.tokens.total} tokens, $${group.cost.toFixed(4)})`,
     );
+  }
+
+  // -------------------------------------------------------------------------
+  // Completed-group history (survives app restarts, last MAX_GROUPS)
+  // -------------------------------------------------------------------------
+
+  private historyPath(): string {
+    return path.join(this.options.getAgentDir(), "swarm-history.json");
+  }
+
+  private loadHistory(): void {
+    if (this.historyLoaded) return;
+    this.historyLoaded = true;
+    const file = this.historyPath();
+    if (!existsSync(file)) return;
+    try {
+      const parsed = JSON.parse(readFileSync(file, "utf8"));
+      const saved = Array.isArray(parsed?.groups) ? parsed.groups : [];
+      for (const raw of saved) {
+        if (!raw || typeof raw.id !== "string" || this.groups.has(raw.id)) continue;
+        const agents: InternalAgent[] = (Array.isArray(raw.agents) ? raw.agents : []).map((item: any) => ({
+          ...item,
+          groupId: raw.id,
+          tools: Array.isArray(item.tools) ? item.tools : [],
+          dependsOn: Array.isArray(item.dependsOn) ? item.dependsOn : [],
+          changedFiles: Array.isArray(item.changedFiles) ? item.changedFiles : [],
+          appliedFiles: Array.isArray(item.appliedFiles) ? item.appliedFiles : undefined,
+          tokens: {
+            input: Number(item.tokens?.input) || 0,
+            output: Number(item.tokens?.output) || 0,
+            cacheRead: Number(item.tokens?.cacheRead) || 0,
+            cacheWrite: Number(item.tokens?.cacheWrite) || 0,
+            total: Number(item.tokens?.total) || 0,
+          },
+          worktreeAvailable: Boolean(item.worktreePath && existsSync(item.worktreePath)),
+          _finished: true,
+          _finishing: false,
+        }));
+        const group: InternalGroup = {
+          ...raw,
+          agents,
+          tokens: {
+            input: Number(raw.tokens?.input) || 0,
+            output: Number(raw.tokens?.output) || 0,
+            cacheRead: Number(raw.tokens?.cacheRead) || 0,
+            cacheWrite: Number(raw.tokens?.cacheWrite) || 0,
+            total: Number(raw.tokens?.total) || 0,
+          },
+          _finished: true,
+          _finishing: false,
+          _activeCount: 0,
+        };
+        this.groups.set(group.id, group);
+      }
+    } catch (error) {
+      this.log(`failed to load swarm history: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private persistHistory(): void {
+    try {
+      const finished = [...this.groups.values()].filter((group) => group._finished).sort((a, b) => b.createdAt - a.createdAt);
+      const keep = new Set(finished.slice(0, MAX_GROUPS).map((group) => group.id));
+      for (const group of finished) {
+        if (keep.has(group.id)) continue;
+        this.groups.delete(group.id);
+        for (const agent of group.agents) {
+          if (agent.worktreePath) void removeWorktree(agent.worktreeRepoRoot, agent.worktreePath);
+        }
+      }
+      const groups = finished.filter((group) => keep.has(group.id)).map((group) => serializeGroup(group, false));
+      const file = this.historyPath();
+      mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify({ version: 1, savedAt: Date.now(), groups }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      renameSync(tmp, file);
+    } catch (error) {
+      this.log(`failed to persist swarm history: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   // -------------------------------------------------------------------------

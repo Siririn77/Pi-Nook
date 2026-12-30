@@ -113,7 +113,7 @@ function parseDiffRows(diff: string): DiffRow[] {
   return rows;
 }
 
-function DiffViewer({ diff, binary, truncated }: { diff: string; binary?: boolean; truncated?: boolean }) {
+export function DiffViewer({ diff, binary, truncated }: { diff: string; binary?: boolean; truncated?: boolean }) {
   const rows = useMemo(() => parseDiffRows(diff), [diff]);
   if (binary) {
     return (

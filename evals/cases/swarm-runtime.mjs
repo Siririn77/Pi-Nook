@@ -13,7 +13,7 @@ const agentDir = path.join(tmp, "agent");
 const workspace = path.join(tmp, "workspace");
 const bundleDir = path.join(tmp, "bundles");
 await build({
-  entryPoints: [path.join(root, "electron/swarm.ts"), path.join(root, "electron/pi-runtime.ts")],
+  entryPoints: [path.join(root, "electron/swarm.ts"), path.join(root, "electron/pi-runtime.ts"), path.join(root, "electron/checkpoints.ts")],
   outdir: bundleDir,
   bundle: true,
   format: "esm",
@@ -22,6 +22,7 @@ await build({
 });
 const { SwarmRuntime } = await import(pathToFileURL(path.join(bundleDir, "swarm.js")).href);
 const { resolvePiRuntime } = await import(pathToFileURL(path.join(bundleDir, "pi-runtime.js")).href);
+const { CheckpointService } = await import(pathToFileURL(path.join(bundleDir, "checkpoints.js")).href);
 mkdirSync(path.join(agentDir, "memory"), { recursive: true });
 mkdirSync(workspace, { recursive: true });
 writeFileSync(path.join(workspace, "README.md"), "# swarm test\n");
@@ -139,6 +140,7 @@ const runtime = new SwarmRuntime({
   resolveRuntime: (cwd, dir) => resolvePiRuntime({ projectRoot: root, packaged: false, resourcesPath: "", prefs: {}, agentDir: dir, cwd }),
   onState: () => { stateEvents += 1; },
   onRecord: () => { recordEvents += 1; },
+  checkpoints: new CheckpointService({ checkpointsDir: path.join(tmp, "checkpoints") }),
   log: (m) => console.log("[runtime]", m),
 });
 await runtime.start();
@@ -246,13 +248,26 @@ try {
   assert(agentB && agentB.role === "coder" && agentB.isolation === "worktree", "coder worktree");
   assert(agentS && agentS.role === "tester" && agentS.isolation === "worktree" && !agentS.tools.includes("edit"), "tester worktree without edit");
   assert(results.dag.reqA && !results.dag.reqA.includes("subagent") && !results.dag.reqA.includes("swarm"), "nested spawn disabled");
-  assert(results.dag.worktrees.every((w) => w.gone === true), "worktrees cleaned up");
+  assert(results.dag.worktrees.every((w) => w.gone === true), "unchanged worktrees cleaned up");
   assert(results.worktree.status === "completed" && results.worktree.agentStatus === "completed", "worktree run completed");
-  assert(results.worktree.worktreeGone === true && results.worktree.originalHasMarker === false, "worktree isolated and cleaned");
+  assert(results.worktree.worktreeGone === false && results.worktree.originalHasMarker === false, "changed worktree retained for review, main workspace untouched");
   assert(results.worktree.effectiveCwdIsWorktree === true && results.worktree.changedFiles.includes("marker.txt"), "worktree changed files detected");
   assert(results.budget.status === "failed" && results.budget.agentStatus === "cancelled", "budget exceeded stops agent");
   assert(results.cancel.cancelOk === true && results.cancel.status === "cancelled", "cancel group");
   assert(results.timeout.status === "failed" && results.timeout.agentStatus === "aborted", "timeout stops agent");
+  // 7) review / apply / discard retained worktree
+  const wrAgent = wr.agents[0];
+  const agentDiff = await runtime.getAgentDiff(wr.id, wrAgent.id);
+  assert(agentDiff.ok && agentDiff.diff.includes("marker.txt") && agentDiff.files.includes("marker.txt"), "getAgentDiff shows worktree diff");
+  const conflictApply = await runtime.applyAgent(wr.id, wrAgent.id);
+  assert(conflictApply.ok === true && conflictApply.safetyCheckpointId, "apply succeeds on clean main workspace");
+  assert(readFileSync(path.join(workspace, "marker.txt"), "utf8").trim() === "worktree", "applied marker content in main workspace");
+  assert(existsSync(wrAgent.worktreePath), "worktree retained after apply until discard");
+  const discardRes = await runtime.discardAgent(wr.id, wrAgent.id);
+  assert(discardRes.ok && !existsSync(wrAgent.worktreePath), "discard removes retained worktree");
+  const wrAfter = runtime.getGroup(wr.id).agents[0];
+  assert(wrAfter.discarded === true && wrAfter.applied === true && wrAfter.worktreeAvailable === false, "group state reflects apply/discard");
+  assert(existsSync(path.join(agentDir, "swarm-history.json")), "swarm history persisted");
   assert(results.events.stateEvents > 0, "state events emitted");
   assert(results.groups.length >= 6, "runtime keeps group snapshots");
   console.log("SWARM_RUNTIME_OK");
