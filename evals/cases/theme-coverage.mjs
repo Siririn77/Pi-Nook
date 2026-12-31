@@ -1,0 +1,315 @@
+/**
+ * theme-coverage — full-app theme coverage contract: the theme → CSS variable
+ * mapping covers every surface/border/input/overlay/shadow variable, the
+ * coverage layer uses theme variables only (no hardcoded Nocturne navy literals),
+ * referenced variables have no undefined holes, and built-in / custom themes
+ * produce distinct key surface values.
+ */
+import { build } from "../../node_modules/esbuild/lib/main.js";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const assert = (cond, msg) => {
+  if (!cond) throw new Error("ASSERT: " + msg);
+};
+let checks = 0;
+const ok = (cond, msg) => {
+  assert(cond, msg);
+  checks += 1;
+};
+
+const tmp = mkdtempSync(path.join(os.tmpdir(), "theme-coverage-unit-"));
+try {
+  await build({
+    entryPoints: ["src/lib/theme-spec.ts"],
+    bundle: true,
+    format: "esm",
+    outfile: path.join(tmp, "theme-spec.mjs"),
+    platform: "node",
+  });
+  await build({
+    entryPoints: ["src/lib/theme-css.ts"],
+    bundle: true,
+    format: "esm",
+    outfile: path.join(tmp, "theme-css.mjs"),
+    platform: "node",
+  });
+  const spec = await import(pathToFileURL(path.join(tmp, "theme-spec.mjs")).href);
+  const themeCss = await import(pathToFileURL(path.join(tmp, "theme-css.mjs")).href);
+
+  const tokensCss = readFileSync("src/styles/tokens.css", "utf8");
+  const coverageCss = readFileSync("src/styles/theme-coverage.css", "utf8");
+  const appCss = readFileSync("src/styles/app.css", "utf8");
+  const settingsCss = readFileSync("src/styles/settings.css", "utf8");
+  const baseCss = readFileSync("src/styles/base.css", "utf8");
+  const mainTsx = readFileSync("src/main.tsx", "utf8");
+
+  // 1. Import order: coverage layer loads last, after signature.css and rtl.css.
+  const idxSignature = mainTsx.indexOf('import "./styles/signature.css";');
+  const idxRtl = mainTsx.indexOf('import "./styles/rtl.css";');
+  const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
+  ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
+  ok(idxCoverage > idxSignature && idxCoverage > idxRtl, "theme-coverage.css is imported after signature.css and rtl.css");
+
+  // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
+  const vars = themeCss.themeToCssVars(spec.NOCTURNE_TOKEN_DEFAULTS);
+  const required = [
+    "--stage",
+    "--stage-rgb",
+    "--panel",
+    "--panel-soft",
+    "--panel-raised",
+    "--panel-soft-rgb",
+    "--panel-raised-rgb",
+    "--selected",
+    "--selected-rgb",
+    "--selected-bg",
+    "--hover",
+    "--hover-rgb",
+    "--user-bubble",
+    "--surface",
+    "--surface-hover",
+    "--surface-active",
+    "--bg",
+    "--bg-elevated",
+    "--overlay",
+    "--border",
+    "--border-strong",
+    "--border-rgb",
+    "--border-strong-rgb",
+    "--accent-border",
+    "--hairline",
+    "--hairline-soft",
+    "--hairline-strong",
+    "--soft-tint",
+    "--accent-tint",
+    "--error-tint",
+    "--teal-tint",
+    "--input-bg",
+    "--code-bg",
+    "--code-text",
+    "--text",
+    "--text-dim",
+    "--text-faint",
+    "--muted",
+    "--muted-rgb",
+    "--dim",
+    "--faint",
+    "--accent",
+    "--accent-alt",
+    "--accent-soft",
+    "--accent-strong",
+    "--cobalt",
+    "--lavender",
+    "--teal",
+    "--rose",
+    "--amber",
+    "--success",
+    "--error",
+    "--warning",
+    "--on-accent",
+    "--accent-rgb",
+    "--accent-alt-rgb",
+    "--cobalt-rgb",
+    "--lavender-rgb",
+    "--teal-rgb",
+    "--rose-rgb",
+    "--amber-rgb",
+    "--selection",
+    "--focus-ring",
+    "--stage-deep",
+    "--stage-deep-rgb",
+    "--modal-bg",
+    "--toast-bg",
+    "--deep-input-bg",
+    "--deep-input-bg-rgb",
+    "--shadow",
+    "--shadow-soft",
+    "--glass",
+    "--glass-strong",
+    "--glass-soft",
+    "--highlight-top",
+    "--glow-cobalt",
+    "--glow-lavender",
+    "--primary-gradient",
+    "--accent-gradient",
+    "--radius-sm",
+    "--radius",
+    "--radius-lg",
+    "--radius-xl",
+    "--nook-primary",
+    "--nook-secondary",
+    "--nook-accent",
+    "--nook-eye",
+    "--nook-primary-rgb",
+    "--nook-secondary-rgb",
+    "--nook-accent-rgb",
+  ];
+  for (const name of required) {
+    ok(typeof vars[name] === "string" && vars[name].trim().length > 0, `themeToCssVars maps ${name}`);
+    ok(!/undefined|NaN/.test(vars[name]), `themeToCssVars ${name} has a concrete value: ${vars[name]}`);
+  }
+  ok(/0 24px 64px/.test(vars["--shadow"]) && /0 8px 28px/.test(vars["--shadow-soft"]), "shadow tokens are mapped");
+  ok(vars["--border"] === spec.NOCTURNE_TOKEN_DEFAULTS.border, "Nocturne border maps to the border token");
+  ok(vars["--border-strong"] === spec.NOCTURNE_TOKEN_DEFAULTS.borderStrong, "Nocturne border-strong maps to borderStrong");
+  ok(vars["--overlay"] === spec.NOCTURNE_TOKEN_DEFAULTS.overlay, "overlay maps to the overlay token");
+  ok(vars["--input-bg"] === spec.NOCTURNE_TOKEN_DEFAULTS.inputBg, "input-bg maps to inputBg");
+
+  // 3. No undefined variable holes in the coverage layer.
+  const tokenDefs = new Set([...tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const mappedDefs = new Set(Object.keys(vars));
+  const referenced = [...new Set([...coverageCss.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]))];
+  ok(referenced.length >= 20, `coverage layer references theme variables (${referenced.length})`);
+  for (const name of referenced) {
+    ok(tokenDefs.has(name) || mappedDefs.has(name), `coverage var(${name}) is defined in tokens.css or theme mapping`);
+  }
+  for (const name of ["--stage", "--panel", "--surface", "--panel-soft", "--panel-raised", "--accent", "--text", "--shadow"]) {
+    ok(referenced.includes(name), `coverage layer uses ${name}`);
+  }
+
+  // 4. Coverage layer contains no hardcoded Nocturne navy literals — variables only.
+  const colorLiteralRe = /#[0-9a-fA-F]{3,8}\b|rgba?\(\s*[0-9][^)]*\)/g;
+  const paletteLiterals = (css) =>
+    [...css.matchAll(colorLiteralRe)]
+      .map((m) => m[0])
+      .filter((literal) => !/^rgba?\(\s*(?:0\s*,\s*0\s*,\s*0|255\s*,\s*255\s*,\s*255)\b/i.test(literal))
+      .filter((literal) => !/^#(?:ffffff|fff|000000|000)\b/i.test(literal));
+  ok(paletteLiterals(coverageCss).length === 0, "theme-coverage.css has no hex/rgb color literals");
+  ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*[0-9]/.test(coverageCss), "theme-coverage.css has no numeric color syntax at all");
+  ok(!/\b(?:navy|midnightblue|darkblue)\b/i.test(coverageCss), "theme-coverage.css uses no named navy colors");
+  ok(/color-mix\(in srgb, var\(--/.test(coverageCss), "theme-coverage.css derives tints with color-mix() over theme vars");
+  const navySnippets = [
+    "rgba(143, 180, 255",
+    "rgba(16, 31, 61",
+    "rgba(8, 21, 46",
+    "rgba(6, 18, 38",
+    "rgba(3, 10, 24",
+    "#08152e",
+    "#101f3d",
+    "#07132a",
+    "#0a1730",
+  ];
+  for (const snippet of navySnippets) {
+    ok(!coverageCss.toLowerCase().includes(snippet), `no hardcoded Nocturne literal ${snippet} in coverage layer`);
+  }
+  ok(!/#[0-9a-fA-F]{3,8}\b/.test(tokensCss) === false || tokensCss.includes("--stage: #08152e"), "tokens.css still owns the Nocturne defaults");
+  ok(tokensCss.includes("--shadow-soft:") && tokensCss.includes("--modal-bg:"), "tokens.css keeps Nocturne shadow/modal defaults");
+
+  // 5. Rewritten source stylesheets have no hardcoded numeric palette colors left (black/white overlays allowed).
+  for (const [label, css] of [
+    ["app.css", appCss],
+    ["settings.css", settingsCss],
+    ["base.css", baseCss],
+  ]) {
+    const hits = paletteLiterals(css);
+    ok(hits.length === 0, `${label} has no hardcoded palette color literals left (${hits.slice(0, 3).join(", ")})`);
+  }
+  for (const selector of [".titlebar", ".composer", ".todo-strip", ".modal-overlay", ".composer-chip"]) {
+    ok(coverageCss.includes(selector), `coverage layer covers ${selector}`);
+  }
+
+  // 6. Built-in Forest Terminal, Solar Flare and a custom theme produce distinct key surface values.
+  const builtinRecord = (id) => {
+    const builtin = spec.getBuiltinTheme(id);
+    ok(Boolean(builtin), `builtin ${id} exists`);
+    return {
+      id: builtin.id,
+      name: builtin.name,
+      description: builtin.description,
+      tokens: builtin.tokens,
+      spec: builtin.spec,
+      source: "builtin",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+  };
+  const forest = builtinRecord("forest-terminal");
+  const solar = builtinRecord("solar-flare");
+  const customSpec = spec.normalizeThemeSpec({
+    schema: 1,
+    seeds: {
+      background: "#071b12",
+      surface: "#123021",
+      accent: "#86f29a",
+      accentAlt: "#58d6c4",
+      nook: { primary: "#c9f7b4", secondary: "#86f29a", accent: "#58d6c4", eyes: "#08170f" },
+    },
+    style: { surfaceTone: "balanced", accentIntensity: "balanced", glow: "subtle", radius: "rounded", backdrop: "solid" },
+  });
+  ok(customSpec !== null, "custom green spec normalizes");
+  const derived = spec.deriveThemeTokens(customSpec, { name: "Custom Green", source: "custom" });
+  ok(derived !== null, "custom green spec derives tokens");
+  const fixed = spec.autoFixThemeContrast(derived);
+  const customTokens = { ...fixed.tokens, meta: { ...fixed.tokens.meta, name: "Custom Green", source: "custom" } };
+  const custom = {
+    id: "theme-custom-green",
+    name: "Custom Green",
+    tokens: customTokens,
+    spec: customSpec,
+    source: "custom",
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  const keyVars = ["--stage", "--panel", "--surface", "--overlay", "--input-bg", "--modal-bg", "--toast-bg", "--deep-input-bg"];
+  const varSets = [forest, solar, custom].map((record) => themeCss.themeToCssVars(record.tokens));
+  for (const key of keyVars) {
+    const values = varSets.map((set) => set[key]);
+    ok(values.every((value) => typeof value === "string" && value.trim().length > 0), `${key} is populated for all themes`);
+    ok(new Set(values).size === values.length, `${key} is distinct across Forest Terminal, Solar Flare and custom green: ${values.join(" | ")}`);
+  }
+  const nocturneVars = themeCss.themeToCssVars(spec.NOCTURNE_TOKEN_DEFAULTS);
+  for (const key of ["--stage", "--panel", "--surface", "--overlay", "--input-bg"]) {
+    const forestValue = varSets[0][key];
+    const nocturneValue = nocturneVars[key];
+    ok(forestValue !== nocturneValue, `${key} differs between Forest Terminal and Nocturne`);
+  }
+  ok(spec.THEME_BUILTINS.some((t) => t.id === "forest-terminal") && spec.THEME_BUILTINS.some((t) => t.id === "solar-flare"), "Forest Terminal and Solar Flare are shipped built-ins");
+
+  // 7. Applying Nocturne leaves tokens.css untouched; other themes write inline root vars.
+  const rootProps = new Map();
+  const root = {
+    dataset: {},
+    style: {
+      setProperty: (name, value) => rootProps.set(name, value),
+      removeProperty: (name) => rootProps.delete(name),
+    },
+  };
+  const app = { dataset: {} };
+  const events = [];
+  globalThis.document = {
+    documentElement: root,
+    querySelector: (selector) => (selector === ".app" ? app : null),
+  };
+  globalThis.window = {
+    dispatchEvent: (event) => events.push(event),
+  };
+  try {
+    themeCss.applyThemeToDocument(forest);
+    ok(rootProps.get("--stage") === forest.tokens.bg, "applying Forest Terminal sets --stage inline");
+    ok(rootProps.get("--panel") === forest.tokens.surface, "applying Forest Terminal sets --panel inline");
+    ok(rootProps.get("--shadow") === vars["--shadow"] || String(rootProps.get("--shadow")).includes("0 24px 64px"), "applying a theme sets --shadow inline");
+    ok(root.dataset.themeId === "forest-terminal" && app.dataset.themeId === "forest-terminal", "applying Forest Terminal marks root and .app");
+    const countBefore = rootProps.size;
+    themeCss.applyThemeToDocument({
+      id: "nocturne",
+      name: "Nocturne",
+      tokens: spec.NOCTURNE_TOKEN_DEFAULTS,
+      spec: spec.NOCTURNE_THEME_SPEC,
+      source: "builtin",
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    ok(rootProps.size === 0, `applying Nocturne clears inline overrides (had ${countBefore})`);
+    ok(root.dataset.themeId === "nocturne", "Nocturne marks root theme id");
+  } finally {
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+
+  console.log("THEME_COVERAGE_OK " + JSON.stringify({ checks, referencedVars: referenced.length, mappedVars: Object.keys(vars).length, rules: (coverageCss.match(/\{/g) || []).length }));
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}

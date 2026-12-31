@@ -67,6 +67,7 @@
   --danger: var(--rose);
   --info: var(--cobalt);
   --selection: var(--selected);
+  --selected-bg: var(--selected);
   --focus-ring: var(--accent);
   --code-bg: var(--panel-soft);
   --code-text: var(--text);

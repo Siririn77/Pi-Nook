@@ -21,6 +21,7 @@ export const cases = [
   { name: "nook-theme", file: "cases/nook-theme.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "theme-spec", file: "cases/theme-spec.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "theme-tool", file: "cases/theme-tool.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "theme-coverage", file: "cases/theme-coverage.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "themes-backend", file: "cases/themes-backend.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "locales-backend", file: "cases/locales-backend.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "i18n", file: "cases/i18n.mjs", suite: "unit", timeoutMs: 120_000 },

@@ -1,0 +1,1281 @@
+/* Theme coverage layer.
+ * Rewrites the remaining hardcoded Nocturne literals in signature.css into theme
+ * variables / color-mix() so every built-in and custom theme recolors the whole
+ * chrome. Imported last in main.tsx; uses variables only (Nocturne defaults live
+ * in tokens.css so the default palette stays pixel-stable).
+ */
+.main-pane {
+  background: radial-gradient(980px 520px at 50% -16%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 64%),
+    radial-gradient(720px 460px at 92% 6%, color-mix(in srgb, var(--accent-alt) 9%, transparent), transparent 68%),
+    radial-gradient(760px 520px at 8% 96%, color-mix(in srgb, var(--success) 5.5%, transparent), transparent 68%),
+    linear-gradient(180deg, color-mix(in srgb, var(--stage) 89%, var(--panel-raised)) 0%, var(--stage) 42%, color-mix(in srgb, var(--stage) 54%, var(--stage-deep)) 100%);
+}
+.main-pane::before {
+  background-image: radial-gradient(circle at 14% 22%, color-mix(in srgb, var(--text) 55%, transparent) 0 0.7px, transparent 1.2px),
+    radial-gradient(circle at 78% 12%, color-mix(in srgb, var(--accent) 55%, transparent) 0 0.6px, transparent 1.1px),
+    radial-gradient(circle at 42% 68%, color-mix(in srgb, var(--text) 38%, transparent) 0 0.6px, transparent 1.1px),
+    radial-gradient(circle at 88% 74%, color-mix(in srgb, var(--accent-alt) 38%, transparent) 0 0.6px, transparent 1.1px);
+}
+.main-pane::after {
+  background: radial-gradient(560px 280px at 50% 108%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 72%),
+    radial-gradient(520px 250px at 78% -6%, color-mix(in srgb, var(--accent-alt) 7%, transparent), transparent 70%),
+    radial-gradient(120% 120% at 50% 40%, transparent 58%, color-mix(in srgb, var(--stage-deep) 42%, transparent) 100%);
+}
+.titlebar {
+  background: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--stage) 24%, var(--panel-raised)) 94%, transparent), color-mix(in srgb, color-mix(in srgb, var(--stage) 35%, var(--stage-deep)) 92%, transparent));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent),
+    0 12px 34px color-mix(in srgb, black 18%, transparent);
+}
+.titlebar::after {
+  background: linear-gradient(90deg, transparent 4%, color-mix(in srgb, var(--accent) 40%, transparent) 28%, color-mix(in srgb, var(--accent-alt) 34%, transparent) 62%, transparent 96%);
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.sidebar-list::-webkit-scrollbar-thumb, .chat-scroll::-webkit-scrollbar-thumb, .git-files-pane::-webkit-scrollbar-thumb, .git-preview-body::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.topbar {
+  border-bottom-color: color-mix(in srgb, var(--accent) 11%, transparent);
+  background: transparent;
+  border-bottom: 1px solid var(--hairline-soft);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.composer-wrap {
+  background: linear-gradient(to top, var(--stage) 70%, transparent);
+}
+.chat-area::after {
+  background: linear-gradient(to top, color-mix(in srgb, var(--stage) 72%, transparent), transparent);
+}
+.titlebar-status {
+  border-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--panel-soft) 56%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 3.5%, transparent);
+}
+.titlebar-status.is-busy {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent-alt) 8%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent), 0 0 18px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.titlebar-elapsed {
+  border-left: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--muted);
+}
+.topbar-mode {
+  color: var(--accent-strong);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  border: 1px solid var(--hairline-soft);
+  background: transparent;
+}
+.topbar-git-count {
+  border: 0;
+  background: var(--soft-tint);
+  color: var(--accent-strong);
+}
+.topbar .context-ring circle:last-of-type {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 35%, transparent));
+}
+.user-bubble {
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  border: 1px solid var(--hairline-soft);
+  background: var(--panel);
+  box-shadow: none;
+}
+.assistant-model {
+  color: var(--dim);
+  border-left-color: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.assistant-thinking {
+  color: var(--accent-strong);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent-alt) 9%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.thinking-block::before {
+  background: linear-gradient(180deg, var(--lavender), color-mix(in srgb, var(--accent) 35%, transparent));
+}
+.thinking-live::before {
+  background: var(--lavender);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--accent-alt) 70%, transparent);
+}
+.tool-card:hover {
+  box-shadow: none;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 4.5%, transparent);
+}
+.tool-card.is-error {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
+}
+.todo-inline-status {
+  border-left: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+}
+kbd, .keycap {
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--panel-raised) 80%, transparent), color-mix(in srgb, color-mix(in srgb, var(--stage) 79%, var(--surface)) 72%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent), 0 1px 0 color-mix(in srgb, var(--stage-deep) 40%, transparent);
+  color: var(--muted);
+}
+.markdown h2::after {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 50%, transparent), color-mix(in srgb, var(--accent-alt) 20%, transparent) 46%, transparent 94%);
+}
+.inline-code {
+  border: 0;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: none;
+  color: var(--accent-strong);
+}
+.code-block {
+  border-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  border: 1px solid var(--hairline-soft);
+  background: var(--stage-deep);
+  box-shadow: none;
+}
+.empty-mark {
+  background: radial-gradient(circle at 50% 26%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 62%),
+    linear-gradient(160deg, color-mix(in srgb, color-mix(in srgb, var(--panel-raised) 97%, var(--accent)) 92%, transparent), color-mix(in srgb, color-mix(in srgb, var(--surface) 33%, var(--deep-input-bg)) 82%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent),
+    0 22px 60px color-mix(in srgb, black 42%, transparent),
+    0 0 70px color-mix(in srgb, var(--accent) 14%, transparent),
+    0 0 100px color-mix(in srgb, var(--accent-alt) 7%, transparent);
+}
+.empty-mark .logo-mark {
+  filter: drop-shadow(0 10px 24px color-mix(in srgb, var(--accent) 28%, transparent));
+}
+.empty-ring {
+  border: 1px solid color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.empty-ring-outer {
+  border-color: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.empty-ring-inner {
+  border-color: color-mix(in srgb, var(--accent-alt) 14%, transparent);
+  border-left-color: transparent;
+  border-bottom-color: transparent;
+}
+.empty-workspace {
+  border-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+.suggestion-card {
+  border-color: color-mix(in srgb, var(--accent) 13%, transparent);
+  background: linear-gradient(155deg, color-mix(in srgb, color-mix(in srgb, var(--surface) 29%, var(--panel-raised)) 70%, transparent), color-mix(in srgb, color-mix(in srgb, var(--surface) 33%, var(--deep-input-bg)) 50%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 3.5%, transparent), 0 8px 24px color-mix(in srgb, black 15%, transparent);
+}
+.suggestion-card::before {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, transparent), transparent 46%);
+}
+.suggestion-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: linear-gradient(155deg, color-mix(in srgb, color-mix(in srgb, var(--panel-raised) 96%, var(--accent)) 86%, transparent), color-mix(in srgb, var(--panel-soft) 62%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent),
+    0 16px 38px color-mix(in srgb, black 30%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 6%, transparent),
+    0 0 32px color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.suggestion-icon {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent);
+}
+.composer-wrap::before {
+  background: radial-gradient(ellipse at 50% 60%, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent-alt) 6%, transparent) 44%, transparent 72%);
+  filter: none;
+}
+.composer {
+  backdrop-filter: none;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, color-mix(in srgb, var(--panel-soft) 75%, var(--surface)) 88%, transparent);
+  box-shadow: 0 8px 26px color-mix(in srgb, black 18%, transparent);
+}
+.composer.is-focused {
+  border-color: var(--hairline-strong);
+  background: color-mix(in srgb, color-mix(in srgb, var(--panel-raised) 66%, var(--deep-input-bg)) 94%, transparent);
+  box-shadow: 0 8px 26px color-mix(in srgb, black 22%, transparent);
+}
+.composer.is-drag {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, color-mix(in srgb, var(--panel-raised) 66%, var(--deep-input-bg)) 96%, transparent);
+}
+.composer.is-compacting {
+  border-color: var(--accent-strong);
+  background: color-mix(in srgb, color-mix(in srgb, var(--panel-raised) 66%, var(--deep-input-bg)) 96%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.composer-chip:hover:not(:disabled) {
+  box-shadow: none;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 7.5%, transparent);
+  color: var(--text);
+}
+.composer-chip.is-ghost:hover:not(:disabled) {
+  color: var(--text);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 7.5%, transparent);
+}
+.composer-chip-git .composer-chip-count {
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: var(--accent-tint);
+  color: var(--accent-strong);
+}
+.composer-chip.is-active {
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  box-shadow: none;
+  color: var(--accent-strong);
+}
+.composer-chip-compact {
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: linear-gradient(160deg, color-mix(in srgb, color-mix(in srgb, var(--stage) 8%, var(--panel-raised)) 68%, transparent), color-mix(in srgb, color-mix(in srgb, var(--stage) 79%, var(--surface)) 45%, transparent));
+  color: var(--dim);
+}
+.chip-select-icon {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--cobalt);
+}
+.composer-plan-badge.is-ask {
+  border-color: color-mix(in srgb, var(--accent-alt) 24%, transparent);
+  background: color-mix(in srgb, var(--accent-alt) 10%, transparent);
+  color: var(--lavender);
+}
+.composer-toolbar {
+  border-top: 1px solid color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.composer-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 7.5%, transparent);
+  color: var(--text);
+}
+.composer-plan-badge {
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent-strong);
+}
+.composer-mode-toggle:hover {
+  background: color-mix(in srgb, var(--accent) 7.5%, transparent);
+  color: var(--text);
+}
+.composer-stop-btn {
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
+  color: var(--muted);
+}
+.composer-stop-btn:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text);
+}
+.composer-send-btn:disabled {
+  border: 1px solid color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--dim);
+  box-shadow: none;
+  filter: none;
+}
+.queue-chip {
+  border-color: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in srgb, var(--surface) 52%, transparent);
+  color: var(--muted);
+}
+.slash-popover {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--panel-raised) 85%, var(--stage-deep)) 98%, transparent), color-mix(in srgb, var(--panel-soft) 98%, transparent));
+  box-shadow: var(--shadow);
+}
+.btn-new-chat {
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent), 0 6px 18px color-mix(in srgb, black 16%, transparent);
+  border: 1px solid var(--hairline-soft);
+  background: var(--soft-tint);
+  color: var(--text);
+}
+.btn-new-chat:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: var(--hairline);
+}
+.btn-new-chat-kbd {
+  border-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: none;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+}
+.sidebar-search {
+  border-color: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--stage-deep) 22%, transparent);
+  border: 1px solid var(--hairline-soft);
+  background: transparent;
+}
+.sidebar-search:focus-within {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent), inset 0 1px 0 color-mix(in srgb, var(--stage-deep) 20%, transparent);
+  border-color: var(--hairline-strong);
+  background: color-mix(in srgb, var(--stage) 45%, transparent);
+}
+.workspace-card {
+  border-color: color-mix(in srgb, var(--accent) 15%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  border: 0;
+  background: transparent;
+}
+.workspace-card-icon {
+  border: 1px solid color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  background: transparent;
+  color: var(--faint);
+}
+.session-item-wrap:hover {
+  border-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: color-mix(in srgb, var(--accent) 5.5%, transparent);
+}
+.session-item-wrap.is-active {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: none;
+}
+.session-item-wrap.is-working:not(.is-active) {
+  background: linear-gradient(95deg, color-mix(in srgb, var(--accent) 15%, transparent), color-mix(in srgb, var(--accent) 4%, transparent) 82%);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 72%, transparent),
+    0 0 22px color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.session-item-wrap.is-active.is-working {
+  box-shadow: inset 2px 0 0 var(--cobalt),
+    0 0 22px color-mix(in srgb, var(--accent) 14%, transparent),
+    0 6px 18px color-mix(in srgb, black 16%, transparent);
+}
+.session-working-tag {
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent-strong);
+}
+.sidebar-bottom {
+  background: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--deep-input-bg) 60%, var(--stage-deep)) 22%, transparent), color-mix(in srgb, var(--stage-deep) 42%, transparent));
+  border-top-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-top: 1px solid var(--hairline-soft);
+}
+.sidebar-bottom-btn:hover {
+  background: color-mix(in srgb, var(--hover) 72%, transparent);
+  color: var(--text);
+}
+.topbar-quiet.topbar-swarm:hover {
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.topbar-swarm-count {
+  border: 0;
+  background: var(--soft-tint);
+  color: var(--accent-strong);
+}
+.swarm-hero-icon {
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent-alt) 10%, transparent));
+  color: var(--accent-strong);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent);
+}
+.swarm-mode-btn.is-on .swarm-mode-state {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent-strong);
+}
+.swarm-danger-btn {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--danger) 22%, transparent);
+}
+.swarm-danger-btn:hover:not(:disabled) {
+  background: var(--error-tint);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--error);
+}
+.swarm-group.status-running {
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: none;
+}
+.swarm-group.status-failed {
+  border-color: color-mix(in srgb, var(--danger) 26%, transparent);
+}
+.swarm-group.status-completed .swarm-group-glyph {
+  color: var(--teal);
+  background: var(--teal-tint);
+  border-color: color-mix(in srgb, var(--success) 22%, transparent);
+}
+.swarm-group.status-failed .swarm-group-glyph, .swarm-group.status-cancelled .swarm-group-glyph, .swarm-group.status-aborted .swarm-group-glyph {
+  color: var(--error);
+  background: var(--error-tint);
+  border-color: color-mix(in srgb, var(--danger) 22%, transparent);
+}
+.swarm-group.status-completed .swarm-progress-track span {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--success) 85%, transparent), color-mix(in srgb, var(--accent) 70%, transparent));
+}
+.swarm-group.status-failed .swarm-progress-track span {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--danger) 85%, transparent), color-mix(in srgb, var(--accent-alt) 60%, transparent));
+}
+.swarm-group-error {
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+  background: var(--error-tint);
+  color: var(--error);
+}
+.swarm-agent:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 4.5%, transparent);
+}
+.swarm-agent.is-open {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--stage) 36%, transparent);
+}
+.swarm-agent.status-running, .swarm-agent.status-failed {
+  border-color: transparent;
+}
+.swarm-agent.status-cancelled .swarm-agent-glyph, .swarm-agent.status-skipped .swarm-agent-glyph {
+  color: var(--amber);
+  background: transparent;
+}
+.swarm-iso-chip.iso-readonly, .swarm-iso-chip.iso-worktree, .swarm-iso-chip.iso-shared {
+  border-color: var(--hairline-soft);
+  background: transparent;
+  color: var(--faint);
+}
+.swarm-steer-input {
+  border: 1px solid var(--hairline-strong);
+  background: color-mix(in srgb, var(--stage) 65%, transparent);
+  color: var(--text);
+}
+.swarm-steer-input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.swarm-file-chip {
+  border: 1px solid var(--hairline-soft);
+  background: color-mix(in srgb, var(--stage) 50%, transparent);
+  color: var(--muted);
+}
+.swarm-file-chip.is-link:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent-strong);
+  background: var(--soft-tint);
+}
+.swarm-agent-error {
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+  background: var(--error-tint);
+  color: var(--error);
+}
+.swarm-empty-icon {
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  background: radial-gradient(40px 40px at 50% 30%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 72%),
+    color-mix(in srgb, var(--panel-soft) 68%, transparent);
+  color: var(--accent-strong);
+  box-shadow: var(--highlight-top), 0 0 34px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.swarm-tool-group {
+  border: 1px solid var(--hairline-soft);
+  background: color-mix(in srgb, var(--stage) 50%, transparent);
+  color: var(--dim);
+}
+.swarm-tool-agent.status-running {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.swarm-tool-agent.status-failed {
+  border-color: color-mix(in srgb, var(--danger) 20%, transparent);
+}
+.terminal-panel {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--stage-deep) 98%, transparent), var(--stage-deep));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+    0 -18px 48px color-mix(in srgb, black 22%, transparent);
+}
+.terminal-header {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 82%, transparent), color-mix(in srgb, var(--stage) 90%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.terminal-tab.is-active {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+}
+.attachment-chip-file {
+  background: color-mix(in srgb, var(--panel-soft) 62%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--muted);
+}
+.mention-popover {
+  border: 1px solid var(--hairline-strong);
+  background: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--panel-raised) 85%, var(--stage-deep)) 99%, transparent), color-mix(in srgb, var(--panel-soft) 99%, transparent));
+  box-shadow: var(--shadow);
+}
+.mention-item:hover, .mention-item.is-active {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+}
+.compaction-warning {
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+  color: var(--amber);
+}
+.compaction-error {
+  border: 1px solid color-mix(in srgb, var(--danger) 34%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--rose);
+}
+.compaction-bar {
+  border: 1px solid var(--hairline);
+  background: var(--deep-input-bg);
+}
+.compaction-bar-limit-zone {
+  border-left: 1px solid var(--accent-strong);
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 24%, transparent) 0 4px,
+    color-mix(in srgb, var(--accent) 5%, transparent) 4px 8px
+  );
+}
+.compaction-range::-webkit-slider-thumb {
+  background: var(--text);
+  border: 1px solid color-mix(in srgb, var(--stage) 85%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.context-panel .progress-fill.is-high {
+  background: var(--amber);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--warning) 24%, transparent);
+}
+.attachment-chip {
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: var(--stage);
+}
+.attachment-chip-file .attachment-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+}
+.attachment-chip:not(.attachment-chip-file) .attachment-remove {
+  background: color-mix(in srgb, var(--stage-deep) 82%, transparent);
+  color: var(--text);
+}
+.composer-chip.composer-chip-compact.is-compacting, .composer-chip.composer-chip-compact.is-compacting:disabled {
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent-strong);
+  box-shadow: none;
+}
+.composer-context-menu {
+  border: 1px solid var(--hairline-strong);
+  background: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--panel-raised) 85%, var(--stage-deep)) 99%, transparent), color-mix(in srgb, var(--panel-soft) 99%, transparent));
+  box-shadow: var(--shadow);
+}
+.context-menu-item:hover, .context-menu-item:focus-visible {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+}
+.mention-item.is-image .mention-item-kind {
+  border-color: color-mix(in srgb, var(--accent-alt) 26%, transparent);
+  background: color-mix(in srgb, var(--accent-alt) 8%, transparent);
+  color: var(--lavender);
+}
+.mention-choose-image {
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: var(--muted);
+}
+.mention-choose-image:hover, .mention-choose-image:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  outline: none;
+}
+.user-mention-link {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent-strong);
+}
+.user-mention-link.is-image {
+  background: color-mix(in srgb, var(--accent-alt) 11%, transparent);
+  color: var(--lavender);
+}
+.compaction-pending-note {
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--muted);
+}
+.todo-strip {
+  border: 1px solid var(--hairline-soft);
+  background: color-mix(in srgb, var(--stage) 35%, transparent);
+  box-shadow: none;
+}
+.todo-strip::before {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 34%, transparent), color-mix(in srgb, var(--accent-alt) 24%, transparent), transparent);
+}
+.todo-strip-count {
+  border-left: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  border-left-color: var(--hairline-soft);
+  color: var(--faint);
+}
+.todo-strip-open:hover, .todo-strip-open:focus-visible {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  outline: none;
+}
+.todo-strip-task:hover, .todo-strip-task:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 13%, transparent);
+  background: color-mix(in srgb, var(--accent) 6.5%, transparent);
+  outline: none;
+}
+.todo-strip-item.status-in_progress .todo-strip-task {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.memory-search-row:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.memory-fact-item.is-active {
+  background: var(--soft-tint);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.memory-snippet-mark {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent-strong);
+}
+.memory-input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.composer-edit-banner {
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent-strong);
+}
+.recall-search-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--cobalt);
+}
+.recall-reindex-btn:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.recall-result:hover, .recall-fact:hover, .recall-result.is-selected, .recall-fact.is-selected {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.recall-result.is-selected, .recall-fact.is-selected {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.recall-role {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--cobalt);
+}
+.recall-role-user {
+  color: var(--lavender);
+  background: color-mix(in srgb, var(--accent-alt) 12%, transparent);
+}
+.recall-role-toolCall, .recall-role-toolResult, .recall-role-bashExecution {
+  color: var(--teal);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.recall-role-summary {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.recall-role-fact {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.recall-snippet-mark {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--text);
+}
+.message-row.is-recall-highlight {
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.topbar .icon-btn.is-active {
+  color: var(--accent-strong);
+  border-color: var(--accent-border, color-mix(in srgb, var(--accent) 35%, transparent));
+  background: var(--accent-tint, color-mix(in srgb, var(--accent) 12%, transparent));
+}
+.browser-panel {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 3.5%, transparent), transparent 120px),
+    linear-gradient(180deg, color-mix(in srgb, var(--stage) 97%, var(--muted)), var(--stage));
+  border-left: 1px solid var(--hairline);
+  box-shadow: -18px 0 42px color-mix(in srgb, var(--stage-deep) 32%, transparent);
+}
+.browser-tabs-row {
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 55%, transparent);
+}
+.browser-tab.is-active {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+.browser-tab-spinner {
+  border: 1.5px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+}
+.browser-toolbar {
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 42%, transparent);
+}
+.browser-nav-btn.is-active {
+  color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.browser-omnibox {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 66%, transparent);
+}
+.browser-omnibox:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--stage) 86%, transparent);
+}
+.browser-omnibox.is-search {
+  border-color: color-mix(in srgb, var(--accent-alt) 40%, transparent);
+}
+.browser-omnibox-hint {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--dim);
+}
+.browser-find-bar {
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 55%, transparent);
+  color: var(--dim);
+}
+.browser-error-banner {
+  border-bottom: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+  background: var(--error-tint);
+  color: var(--rose);
+}
+.browser-empty-mark {
+  border: 1px solid var(--hairline);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--surface) 55%, transparent));
+  color: var(--accent);
+}
+.browser-provider-chip {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: var(--dim);
+}
+.browser-search-screen {
+  background: radial-gradient(520px 220px at 50% -60px, color-mix(in srgb, var(--accent-alt) 9%, transparent), transparent 70%),
+    var(--stage);
+}
+.browser-search-provider {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  color: var(--dim);
+}
+.browser-result-card {
+  border: 1px solid var(--hairline);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 72%, transparent), color-mix(in srgb, color-mix(in srgb, var(--surface) 54%, var(--stage-deep)) 72%, transparent));
+}
+.browser-result-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--panel-raised) 80%, transparent), color-mix(in srgb, color-mix(in srgb, var(--surface) 70%, var(--deep-input-bg)) 80%, transparent));
+}
+.browser-result-favicon {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--accent);
+}
+.browser-result-btn {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 45%, transparent);
+  color: var(--muted);
+}
+.browser-result-btn.is-primary {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-strong);
+}
+.browser-search-attempt.is-ok {
+  color: var(--teal);
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
+}
+.browser-provider-row {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 35%, transparent);
+}
+.rewind-timeline {
+  border-right: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+.rewind-count {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--muted);
+}
+.rewind-item:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: var(--text);
+}
+.rewind-item.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: var(--accent-tint);
+  color: var(--text);
+}
+.rewind-item-icon {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 60%, transparent);
+  color: var(--cobalt);
+}
+.rewind-detail-icon {
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: var(--accent-tint);
+  color: var(--cobalt);
+}
+.rewind-delete-btn:hover:not(:disabled) {
+  color: var(--rose);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.rewind-confirm {
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+}
+.rewind-file-chip {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--muted);
+}
+.rewind-diff-scroll {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 62%, transparent);
+}
+.swarm-worktree-badge.is-applied {
+  border-color: color-mix(in srgb, var(--success) 40%, transparent);
+  background: color-mix(in srgb, var(--success) 9%, transparent);
+  color: var(--teal);
+}
+.swarm-review {
+  border: 1px solid var(--hairline-strong);
+  background: color-mix(in srgb, var(--stage) 55%, transparent);
+}
+.swarm-review-file {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--muted);
+}
+.swarm-review-diff {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 65%, transparent);
+}
+.mcp-summary-chip, .diagnostics-count-chip {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  color: var(--muted);
+}
+.mcp-summary-chip.is-connected {
+  color: var(--teal);
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+}
+.mcp-summary-chip.is-error, .diagnostics-count-chip.is-error {
+  color: var(--rose);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+}
+.mcp-summary-chip.is-warn, .diagnostics-count-chip.is-warning {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--warning) 38%, transparent);
+}
+.mcp-trust-banner {
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  color: var(--amber);
+}
+.mcp-trusted-row {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+.mcp-errors {
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  color: var(--rose);
+}
+.panel-empty {
+  border: 1px dashed var(--hairline);
+  background: color-mix(in srgb, var(--surface) 35%, transparent);
+  color: var(--muted);
+}
+.mcp-server-card, .lsp-server-card, .lsp-file-card, .skill-card {
+  border: 1px solid var(--hairline);
+  background: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--surface) 47%, var(--panel-raised)) 72%, transparent), color-mix(in srgb, color-mix(in srgb, var(--surface) 54%, var(--stage-deep)) 72%, transparent));
+}
+.mcp-server-card.is-error {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.mcp-server-card.is-needs-trust {
+  border-color: color-mix(in srgb, var(--warning) 32%, transparent);
+}
+.mcp-status-dot.is-connected {
+  background: var(--teal);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 16%, transparent);
+}
+.mcp-status-dot.is-error {
+  background: var(--rose);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent);
+}
+.mcp-badge {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 55%, transparent);
+  color: var(--muted);
+}
+.mcp-badge.is-project {
+  color: var(--lavender);
+  border-color: color-mix(in srgb, var(--accent-alt) 32%, transparent);
+}
+.mcp-badge.is-user {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.mcp-badge.is-error {
+  color: var(--rose);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.mcp-badge.is-warn {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+.mcp-command {
+  background: color-mix(in srgb, var(--stage) 65%, transparent);
+  border: 1px solid var(--hairline);
+  color: var(--accent-strong);
+}
+.mcp-meta-chip, .mcp-tool-chip {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 55%, transparent);
+  color: var(--muted);
+}
+.mcp-tool-chip {
+  color: var(--accent-strong);
+}
+.mcp-log {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 45%, transparent);
+  color: var(--muted);
+}
+.lsp-server-card.is-missing {
+  border-color: color-mix(in srgb, var(--warning) 25%, transparent);
+}
+.lsp-count.is-error {
+  color: var(--rose);
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+}
+.lsp-count.is-warning {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--warning) 32%, transparent);
+}
+.topbar-diagnostics-count {
+  background: var(--soft-tint);
+  border: 0;
+}
+.topbar-diagnostics.is-error {
+  color: var(--rose);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+.topbar-diagnostics.is-error .topbar-diagnostics-count {
+  color: var(--rose);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.skills-source-chip {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+  color: var(--muted);
+}
+.skills-source-chip.is-populated {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent);
+}
+.skill-card.is-invalid {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.skill-preview-content {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 65%, transparent);
+  color: var(--muted);
+}
+.swarm-agent.is-awaiting-decision {
+  border-color: color-mix(in srgb, var(--warning) 34%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 5.5%, transparent), color-mix(in srgb, var(--warning) 1.5%, transparent));
+}
+.swarm-decision-chip, .swarm-partial-chip {
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--amber);
+}
+.swarm-partial-chip {
+  border-color: color-mix(in srgb, var(--accent-alt) 28%, transparent);
+  background: color-mix(in srgb, var(--accent-alt) 10%, transparent);
+  color: var(--lavender);
+}
+.swarm-decision-bar {
+  border: 1px solid color-mix(in srgb, var(--warning) 24%, transparent);
+  background: color-mix(in srgb, var(--stage) 52%, transparent);
+}
+.session-strip-plan:hover, .session-strip-plan:focus-visible {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  outline: none;
+}
+.session-strip-sep {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.session-strip-current {
+  border-left: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--muted);
+}
+.session-strip-attention {
+  border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: transparent;
+  background: transparent;
+  color: var(--faint);
+}
+.session-strip-attention.is-decision {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--warning) 20%, transparent);
+  background: color-mix(in srgb, var(--warning) 6%, transparent);
+}
+.session-strip-attention.is-decision:hover, .session-strip-attention.is-decision:focus-visible {
+  border-color: color-mix(in srgb, var(--warning) 42%, transparent);
+  background: color-mix(in srgb, var(--warning) 13%, transparent);
+  color: var(--amber);
+}
+.flight-filters {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 50%, transparent);
+}
+.flight-filter:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.flight-filter.is-active {
+  color: var(--text);
+  background: var(--accent-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.flight-timeline {
+  border-right: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+.flight-count {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--muted);
+}
+.flight-event:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: var(--text);
+}
+.flight-event.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: var(--accent-tint);
+  color: var(--text);
+}
+.flight-event-icon {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 60%, transparent);
+  color: var(--cobalt);
+}
+.flight-badge.is-checkpoint {
+  color: var(--lavender);
+  border-color: color-mix(in srgb, color-mix(in srgb, var(--accent-alt) 63%, var(--accent-strong)) 30%, transparent);
+}
+.flight-detail-icon {
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: var(--accent-tint);
+  color: var(--cobalt);
+}
+.flight-detail-summary {
+  color: var(--muted);
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 45%, transparent);
+}
+.flight-detail-pre {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 62%, transparent);
+  color: var(--text);
+}
+.flight-checkpoint-card {
+  border: 1px solid color-mix(in srgb, color-mix(in srgb, var(--accent-alt) 63%, var(--accent-strong)) 28%, transparent);
+  background: color-mix(in srgb, color-mix(in srgb, var(--accent-alt) 63%, var(--accent-strong)) 6%, transparent);
+}
+.flight-checkpoint-file {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 55%, transparent);
+  color: var(--muted);
+}
+.flight-todo-item {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 45%, transparent);
+}
+.recall-filter-toggle:hover:not(:disabled) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.recall-filter-toggle.is-active {
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: var(--accent-tint);
+  color: var(--text);
+}
+.recall-export-item:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--text);
+}
+.recall-flag.is-checkpoint {
+  color: var(--lavender);
+  border-color: color-mix(in srgb, color-mix(in srgb, var(--accent-alt) 63%, var(--accent-strong)) 30%, transparent);
+}
+.recall-load-more {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--stage) 50%, transparent);
+  color: var(--muted);
+}
+.recall-load-more:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text);
+}
+.rewind-compare-bar {
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: var(--accent-tint);
+  color: var(--muted);
+}
+.rewind-compare-pill {
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--cobalt);
+}
+.rewind-item.is-compare-b {
+  border-color: color-mix(in srgb, color-mix(in srgb, var(--accent-alt) 63%, var(--accent-strong)) 36%, transparent);
+  background: color-mix(in srgb, color-mix(in srgb, var(--accent-alt) 63%, var(--accent-strong)) 8%, transparent);
+}
+.rewind-file-control-btn:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.rewind-file-check {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--muted);
+}
+.rewind-file-check:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text);
+}
+.rewind-file-check.is-checked {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--accent-tint);
+  color: var(--text);
+}
+.swarm-attention-bar {
+  border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 22%, transparent);
+  background: color-mix(in srgb, var(--warning) 5%, transparent);
+}
+.swarm-attention-count {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--amber);
+}
+.nook-office {
+  border: 1px solid var(--hairline-strong);
+  background: var(--stage-deep);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent), 0 18px 40px color-mix(in srgb, var(--stage-deep) 35%, transparent);
+}
+.swarm-board-stat.is-running {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.swarm-board-stat.is-awaiting {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+}
+.swarm-board-stat.is-done {
+  color: var(--teal);
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
+}
+.swarm-board-stat.is-failed {
+  color: var(--rose);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.swarm-board-canvas-scroll {
+  border: 1px solid var(--hairline-soft);
+  background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--accent) 10%, transparent) 1px, transparent 0) 0 0 / 22px 22px,
+    var(--stage-deep);
+}
+.swarm-board-edge-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.swarm-board-arrowhead {
+  fill: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.swarm-board-node {
+  border: 1px solid var(--hairline);
+  background: linear-gradient(180deg, var(--panel), var(--panel-soft));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--stage-deep) 28%, transparent);
+  color: var(--text);
+}
+.swarm-board-node:hover {
+  border-color: var(--hairline-strong);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--stage-deep) 40%, transparent);
+}
+.swarm-board-node.status-running {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.swarm-board-node.is-awaiting {
+  border-color: color-mix(in srgb, var(--warning) 60%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 8%, transparent), var(--panel-soft));
+}
+.swarm-board-node.status-completed, .swarm-board-node.status-recalled {
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
+}
+.swarm-board-node.status-failed, .swarm-board-node.status-aborted {
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+.deck-kind-query {
+  border-color: var(--hairline-soft);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.workbench-tab.is-active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: var(--hairline);
+}
+.workbench-file-search-wrap:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.workbench-file-row.is-active {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: var(--hairline);
+}
+.workbench-error {
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  background: color-mix(in srgb, var(--warning) 6%, transparent);
+  color: var(--amber);
+}
+.workbench-history-row.is-target {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.markdown a {
+  color: var(--accent-strong);
+  text-decoration-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.composer-chip-lock {
+  background: color-mix(in srgb, var(--accent-alt) 10%, transparent);
+  color: var(--lavender);
+}
+.composer-chip-context:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.composer-context-meter {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.modal-overlay {
+  background: color-mix(in srgb, var(--stage-deep) 60%, transparent);
+  backdrop-filter: blur(3px);
+}
+.swarm-group-side .swarm-danger-btn:hover, .swarm-hero-actions .swarm-danger-btn:hover {
+  border-color: color-mix(in srgb, var(--danger) 25%, transparent);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  color: var(--rose);
+}
+@media (max-width: 1180px) {
+  .browser-panel {
+    box-shadow: -24px 0 60px color-mix(in srgb, var(--stage-deep) 55%, transparent);
+  }
+}
