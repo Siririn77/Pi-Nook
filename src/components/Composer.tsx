@@ -15,6 +15,8 @@ import {
   IconPhoto,
   IconPhotoPlus,
   IconPlayerStop,
+  IconRefresh,
+  IconRotateClockwise,
   IconShieldCheck,
   IconShieldOff,
   IconShieldQuestion,
@@ -193,6 +195,8 @@ export function Composer() {
   const setQueueMode = useApp((s) => s.setQueueMode);
   const sendPrompt = useApp((s) => s.sendPrompt);
   const stopAgent = useApp((s) => s.stopAgent);
+  const compactSession = useApp((s) => s.compactSession);
+  const reloadApp = useApp((s) => s.reloadApp);
   const commands = useApp((s) => s.commands);
   const composerPatch = useApp((s) => s.composerPatch);
   const pendingEdit = useApp((s) => s.pendingEdit);
@@ -1100,6 +1104,30 @@ export function Composer() {
               <ContextMeterBar compacting={compacting} />
             </button>
             <div className="composer-chip-group composer-tools-right">
+              <button
+                type="button"
+                className={`composer-chip composer-chip-icon-only composer-chip-compact ${compacting ? "is-compacting" : ""}`.trim()}
+                onClick={() => void compactSession()}
+                title={
+                  compacting
+                    ? "Compacting context — new messages go to the queue"
+                    : "Compact context — summarize older messages to free context"
+                }
+                aria-label={compacting ? "Compacting context" : "Compact context"}
+                aria-busy={compacting || undefined}
+                disabled={disabled || compacting}
+              >
+                {compacting ? <Spinner size={14} /> : <IconRotateClockwise size={15} />}
+              </button>
+              <button
+                type="button"
+                className="composer-chip composer-chip-icon-only composer-chip-reload"
+                onClick={() => void reloadApp()}
+                title="Reload app"
+                aria-label="Reload app"
+              >
+                <IconRefresh size={15} />
+              </button>
               <MoreMenu
                 placement="up"
                 buttonClassName="composer-chip composer-chip-icon composer-chip-icon-only"

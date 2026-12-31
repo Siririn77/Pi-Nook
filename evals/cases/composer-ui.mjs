@@ -189,10 +189,20 @@ async function layoutAt(width, height) {
         context: Boolean(q('.composer-chip-context')),
         model: Boolean(q('.composer-chip-model')),
         thinking: Boolean(q('.composer-chip-thinking')),
+        compact: Boolean(q('.composer-chip-compact')),
+        reload: Boolean(q('.composer-chip-reload')),
         more: Boolean(q('.composer-chip-icon')),
         send: Boolean(q('.composer-send-btn')),
       },
       standaloneCompact: Boolean(q('.composer-chip-compact')),
+      compactAction: (() => {
+        const el = q('.composer-chip-compact');
+        return el ? { ariaLabel: el.getAttribute('aria-label'), title: el.getAttribute('title'), disabled: Boolean(el.disabled), height: el.getBoundingClientRect().height, width: el.getBoundingClientRect().width } : null;
+      })(),
+      reloadAction: (() => {
+        const el = q('.composer-chip-reload');
+        return el ? { ariaLabel: el.getAttribute('aria-label'), title: el.getAttribute('title'), disabled: Boolean(el.disabled), height: el.getBoundingClientRect().height, width: el.getBoundingClientRect().width } : null;
+      })(),
       meter: (() => {
         const el = q('.composer-context-meter');
         const fill = q('.composer-context-meter-fill');
@@ -222,6 +232,8 @@ async function layoutAt(width, height) {
           attach: Boolean(q('.composer-row-session .composer-attach-btn')),
           workspace: Boolean(q('.composer-row-session .composer-chip-workspace')),
           context: Boolean(q('.composer-row-session .composer-chip-context')),
+          compact: Boolean(q('.composer-row-session .composer-chip-compact')),
+          reload: Boolean(q('.composer-row-session .composer-chip-reload')),
           more: Boolean(q('.composer-row-session .composer-chip-icon')),
           send: Boolean(q('.composer-row-session .composer-send-btn')),
         },
@@ -254,7 +266,7 @@ try {
   ok(l1440.rowGap !== null && l1440.rowGap >= 0, "1440: run row sits above session row");
   ok(l1440.composer.h <= 170, "1440: composer stays compact (" + l1440.composer.h + "px)");
   ok(Object.values(l1440.placement.top).every(Boolean), "1440: top row has Mode, Agent, Permissions, Model, Reasoning, View plan");
-  ok(Object.values(l1440.placement.bottom).every(Boolean), "1440: bottom row has attach, Session, Context rail, More, Send");
+  ok(Object.values(l1440.placement.bottom).every(Boolean), "1440: bottom row has attach, Session, Context rail, Compact, Reload, More, Send");
   ok(Boolean(l1440.meter) && l1440.meter.width >= 120 && l1440.meter.height >= 2, "1440: context meter fills the session row (" + l1440.meter?.width + "px)");
   ok(Boolean(l1440.meter) && l1440.meter.styleWidth.endsWith("%") && l1440.meter.fillWidth <= l1440.meter.width && l1440.meter.background !== "rgba(0, 0, 0, 0)", "1440: context meter reflects usage percent and tone");
   ok(Boolean(l1440.meter) && l1440.meter.fillWidth >= l1440.meter.width * 0.25 && l1440.meter.fillWidth <= l1440.meter.width * 0.45, "1440: context meter fill matches ~33% usage");
@@ -262,7 +274,8 @@ try {
   ok(!l1440.hint, "hint row removed");
   ok(l1440.placeholder === "Ask anything…", "short placeholder");
   ok(Object.values(l1440.actions).every(Boolean), "all composer actions present");
-  ok(!l1440.standaloneCompact, "standalone compact button removed from the toolbar");
+  ok(l1440.standaloneCompact && Boolean(l1440.compactAction) && l1440.compactAction.ariaLabel === "Compact context" && !l1440.compactAction.disabled && l1440.compactAction.width === 28 && l1440.compactAction.height === 28, "composer session row exposes inline Compact context action: " + JSON.stringify(l1440.compactAction));
+  ok(Boolean(l1440.reloadAction) && l1440.reloadAction.ariaLabel === "Reload app" && l1440.reloadAction.title === "Reload app" && !l1440.reloadAction.disabled && l1440.reloadAction.width === 28 && l1440.reloadAction.height === 28, "composer session row exposes inline Reload app action: " + JSON.stringify(l1440.reloadAction));
   ok(l1440.sendDisabled === true, "send disabled when empty");
   ok(l1440.permissionsLabel === "Smart ask", "permissions chip shows default Smart ask");
   await evaluate(`document.querySelector('.composer-input').focus()`);
@@ -482,15 +495,55 @@ try {
     await waitFor(() => evaluate(`!document.querySelector('.modal-title')`), 3000);
   }
 
-  // More menu still opens upward.
+  // More menu opens upward and exposes Compact context + Reload app while idle.
   await evaluate(`document.querySelector('.composer-chip-icon').click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`), 3000);
   await sleep(150);
-  const more = await evaluate(`(() => { const m = document.querySelector('.more-menu-wrap .dropdown-menu').getBoundingClientRect(); const t = document.querySelector('.composer-chip-icon').getBoundingClientRect(); return { bottom: m.bottom, top: m.top, triggerTop: t.top, triggerBottom: t.bottom, items: document.querySelectorAll('.more-menu-wrap .menu-item').length, compactItem: Boolean(document.querySelector('.more-menu-wrap .menu-item[aria-label="Compact context"]')) }; })()`);
+  const more = await evaluate(`(() => {
+    const m = document.querySelector('.more-menu-wrap .dropdown-menu').getBoundingClientRect();
+    const t = document.querySelector('.composer-chip-icon').getBoundingClientRect();
+    const sectionOf = (el) => {
+      let node = el.previousElementSibling;
+      while (node) {
+        if (node.classList.contains('menu-section-label')) return node.textContent.trim();
+        node = node.previousElementSibling;
+      }
+      return '';
+    };
+    const menuItems = [...document.querySelectorAll('.more-menu-wrap .menu-item')].map((el) => ({
+      label: el.textContent.replace(/\\s+/g, ' ').trim(),
+      ariaLabel: el.getAttribute('aria-label') || '',
+      role: el.getAttribute('role') || '',
+      disabled: Boolean(el.disabled),
+      busy: el.getAttribute('aria-busy'),
+      section: sectionOf(el),
+    }));
+    const compact = menuItems.find((item) => item.ariaLabel === 'Compact context') || null;
+    const reload = menuItems.find((item) => item.label === 'Reload app') || null;
+    return {
+      bottom: m.bottom,
+      top: m.top,
+      triggerTop: t.top,
+      triggerBottom: t.bottom,
+      items: menuItems.length,
+      compact,
+      reload,
+      compactItem: Boolean(compact),
+      labels: menuItems.map((item) => item.label),
+    };
+  })()`);
   console.log("MORE_MENU", JSON.stringify(more));
   ok(more.top < more.triggerTop && more.items > 8 && more.compactItem, "composer More menu opens upward and contains Compact context");
-  await evaluate(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+  ok(Boolean(more.compact) && !more.compact.disabled && !more.compact.busy && more.compact.role === "menuitem" && more.compact.section === "Session", "More menu exposes enabled Compact context when idle");
+  ok(Boolean(more.reload) && !more.reload.disabled && more.reload.role === "menuitem" && more.reload.section === "App", "More menu exposes Reload app when idle");
+  await shot("/tmp/pinook-composer-more-menu.png");
+  const relaunchWired = await evaluate(`(async () => ({ api: typeof window.piDesktop?.app?.relaunch, result: await window.piDesktop.app.relaunch() }))()`);
+  ok(relaunchWired.api === "function" && relaunchWired.result === true, "app:relaunch IPC is wired and no-ops safely in headless eval");
+  await evaluate(`[...document.querySelectorAll('.more-menu-wrap .menu-item')].find((el) => el.textContent.replace(/\\s+/g, ' ').trim() === 'Reload app')?.click()`);
   await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
+  await sleep(150);
+  const afterReloadClick = await evaluate(`({ alive: Boolean(document.querySelector('.composer')), errorToast: [...document.querySelectorAll('.toast')].some((el) => (el.textContent || '').includes('Reload failed')) })`);
+  ok(afterReloadClick.alive && !afterReloadClick.errorToast, "Reload app menu item closes menu without relaunching eval app");
 
   const l1280 = await layoutAt(1280, 800);
   console.log("LAYOUT_1280", JSON.stringify(l1280));

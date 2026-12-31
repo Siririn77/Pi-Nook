@@ -1246,8 +1246,11 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("app:relaunch", () => {
+    if (HEADLESS_EVAL) return true;
     setTimeout(() => {
-      app.relaunch();
+      const appImage = process.env.APPIMAGE;
+      if (appImage && existsSync(appImage)) app.relaunch({ execPath: appImage });
+      else app.relaunch();
       app.quit();
     }, 40);
     return true;

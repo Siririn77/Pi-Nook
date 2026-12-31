@@ -1839,7 +1839,11 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   reloadApp: async () => {
-    if (get().busy && !window.confirm("Reload Pi Nook? Active runs will stop.")) return;
+    const state = get();
+    if (state.busy || state.compacting) {
+      const detail = state.busy ? "Active runs will stop." : "Compaction is still running.";
+      if (!window.confirm(`Reload Pi Nook? ${detail}`)) return;
+    }
     try {
       await window.piDesktop.app.relaunch();
     } catch (error) {

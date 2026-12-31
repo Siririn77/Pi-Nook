@@ -13150,10 +13150,13 @@ html[data-reduced-motion="true"] .office-scene * {
   opacity: 1;
 }
 
-.composer-chip-icon.composer-chip-icon-only {
+.composer-chip-icon.composer-chip-icon-only,
+.composer-chip-icon-only.composer-chip-compact,
+.composer-chip-icon-only.composer-chip-reload {
   width: 28px;
   height: 28px;
   padding: 0;
+  justify-content: center;
 }
 
 .composer-chip-context {
@@ -13254,6 +13257,20 @@ html[data-reduced-motion="true"] .office-scene * {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
+}
+
+.composer-chip.composer-chip-compact.is-compacting,
+.composer-chip.composer-chip-compact.is-compacting:disabled {
+  border-color: rgba(143, 180, 255, 0.18);
+  background: rgba(143, 180, 255, 0.08);
+  color: var(--accent-strong);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.composer-chip.composer-chip-compact.is-compacting svg {
+  color: var(--accent-strong);
+  opacity: 1;
 }
 
 .composer-icon-btn {

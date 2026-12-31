@@ -198,9 +198,28 @@ try {
   await waitFor(() => evaluate(`(() => { const st = document.querySelector('.titlebar-status')?.textContent || ''; return st.includes('Ready') && (document.querySelector('.composer-chip-model')?.textContent || '').includes('mock-model'); })()`), 30000);
   await sleep(1300);
 
-  // Start manual compaction; mock holds the summary request so we can edit agent settings mid-flight.
+  // More menu exposes both Compact context and Reload app while idle.
   await evaluate(`document.querySelector('.composer-chip-icon').click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`), 3000);
+  const idleMore = await evaluate(`(() => {
+    const menu = document.querySelector('.more-menu-wrap .dropdown-menu');
+    const compact = menu?.querySelector('.menu-item[aria-label="Compact context"]');
+    const reload = [...(menu?.querySelectorAll('.menu-item') || [])].find((el) => el.textContent.replace(/\\s+/g, ' ').trim() === 'Reload app');
+    return {
+      compact: Boolean(compact),
+      compactDisabled: Boolean(compact?.disabled),
+      compactBusy: compact?.getAttribute('aria-busy'),
+      compactLabel: compact?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+      reload: Boolean(reload),
+      reloadRole: reload?.getAttribute('role'),
+      reloadDisabled: Boolean(reload?.disabled),
+    };
+  })()`);
+  console.log("IDLE_MORE_MENU", JSON.stringify(idleMore));
+  ok(idleMore.compact && !idleMore.compactDisabled && !idleMore.compactBusy && idleMore.compactLabel === "Compact context", "More menu exposes enabled Compact context when idle");
+  ok(idleMore.reload && idleMore.reloadRole === "menuitem" && !idleMore.reloadDisabled, "More menu exposes Reload app when idle");
+
+  // Start manual compaction; mock holds the summary request so we can edit agent settings mid-flight.
   await evaluate(`document.querySelector('.more-menu-wrap .menu-item[aria-label="Compact context"]')?.click()`);
   await waitFor(() => evaluate(`document.querySelector('.composer')?.classList.contains('is-compacting')`), 5000);
   await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
@@ -219,6 +238,12 @@ try {
     contextBusy: document.querySelector('.composer-chip-context')?.getAttribute('aria-busy'),
     contextRingSpinner: Boolean(document.querySelector('.composer-chip-context .context-ring .spinner')),
     contextAria: document.querySelector('.composer-chip-context')?.getAttribute('aria-label'),
+    compactActionDisabled: document.querySelector('.composer-chip-compact')?.disabled,
+    compactActionBusy: document.querySelector('.composer-chip-compact')?.getAttribute('aria-busy'),
+    compactActionSpinner: Boolean(document.querySelector('.composer-chip-compact .spinner')),
+    compactActionAria: document.querySelector('.composer-chip-compact')?.getAttribute('aria-label'),
+    reloadAction: Boolean(document.querySelector('.composer-chip-reload')),
+    reloadActionDisabled: document.querySelector('.composer-chip-reload')?.disabled,
     modeTitle: document.querySelector('.composer-chip-mode')?.getAttribute('title') || '',
     modelTitle: document.querySelector('.composer-chip-model')?.getAttribute('title') || '',
     thinkingTitle: document.querySelector('.composer-chip-thinking')?.getAttribute('title') || '',
@@ -226,11 +251,51 @@ try {
   console.log("CONTROLS_DURING", JSON.stringify(controls));
   ok(!controls.modeDisabled && !controls.agentDisabled && !controls.modelDisabled && !controls.thinkingDisabled, "agent settings remain enabled during compaction");
   ok(controls.contextCompacting && controls.contextBusy === "true" && controls.contextRingSpinner && controls.contextAria === "Compacting context", "context ring shows quiet compacting indicator");
+  ok(controls.compactActionDisabled && controls.compactActionBusy === "true" && controls.compactActionSpinner && controls.compactActionAria === "Compacting context", "inline Compact context action shows busy spinner while compacting");
+  ok(controls.reloadAction && !controls.reloadActionDisabled, "inline Reload app action stays available during compaction");
   await evaluate(`document.querySelector('.composer-chip-icon').click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`), 3000);
-  const compactItem = await evaluate(`(() => { const item = document.querySelector('.more-menu-wrap .menu-item[aria-label="Compacting context"], .more-menu-wrap .menu-item[aria-label="Compact context"]'); return { disabled: Boolean(item?.disabled), busy: item?.getAttribute('aria-busy'), label: item?.textContent?.trim() || '' }; })()`);
+  const compactItem = await evaluate(`(() => {
+    const menu = document.querySelector('.more-menu-wrap .dropdown-menu');
+    const item = menu?.querySelector('.menu-item[aria-label="Compacting context"], .menu-item[aria-label="Compact context"]');
+    const reload = [...(menu?.querySelectorAll('.menu-item') || [])].find((el) => el.textContent.replace(/\\s+/g, ' ').trim() === 'Reload app');
+    return {
+      disabled: Boolean(item?.disabled),
+      busy: item?.getAttribute('aria-busy'),
+      label: item?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+      reload: Boolean(reload),
+      reloadRole: reload?.getAttribute('role'),
+      reloadDisabled: Boolean(reload?.disabled),
+    };
+  })()`);
   console.log("COMPACT_ITEM", JSON.stringify(compactItem));
   ok(compactItem.disabled && compactItem.busy === "true" && compactItem.label.includes("Compacting context"), "More menu compact action stays busy/disabled");
+  ok(compactItem.reload && compactItem.reloadRole === "menuitem" && !compactItem.reloadDisabled, "More menu keeps Reload app available during compaction");
+  // Clicking Reload app during compaction asks confirmation (mocked to cancel) and must not relaunch the eval app.
+  await evaluate(`(() => { window.__reloadConfirmCount = 0; window.__origConfirm = window.confirm; window.confirm = () => { window.__reloadConfirmCount += 1; return false; }; })()`);
+  await evaluate(`[...document.querySelectorAll('.more-menu-wrap .menu-item')].find((el) => el.textContent.replace(/\\s+/g, ' ').trim() === 'Reload app')?.click()`);
+  await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
+  await sleep(150);
+  const reloadDuringCompaction = await evaluate(`(() => {
+    const result = { confirms: window.__reloadConfirmCount, alive: Boolean(document.querySelector('.composer')), compacting: document.querySelector('.composer')?.classList.contains('is-compacting') };
+    window.confirm = window.__origConfirm;
+    delete window.__origConfirm;
+    return result;
+  })()`);
+  console.log("RELOAD_CONFIRM", JSON.stringify(reloadDuringCompaction));
+  ok(reloadDuringCompaction.confirms === 1 && reloadDuringCompaction.alive && reloadDuringCompaction.compacting, "Reload app confirms during compaction and does not relaunch eval app");
+  // Inline Reload app action uses the same store confirmation path.
+  await evaluate(`(() => { window.__reloadConfirmCount = 0; window.__origConfirm = window.confirm; window.confirm = () => { window.__reloadConfirmCount += 1; return false; }; })()`);
+  await evaluate(`document.querySelector('.composer-chip-reload')?.click()`);
+  await sleep(150);
+  const inlineReloadDuringCompaction = await evaluate(`(() => {
+    const result = { confirms: window.__reloadConfirmCount, alive: Boolean(document.querySelector('.composer')), compacting: document.querySelector('.composer')?.classList.contains('is-compacting') };
+    window.confirm = window.__origConfirm;
+    delete window.__origConfirm;
+    return result;
+  })()`);
+  console.log("INLINE_RELOAD_CONFIRM", JSON.stringify(inlineReloadDuringCompaction));
+  ok(inlineReloadDuringCompaction.confirms === 1 && inlineReloadDuringCompaction.alive && inlineReloadDuringCompaction.compacting, "inline Reload app confirms during compaction and does not relaunch eval app");
   await key("Escape", "Escape", 27);
   await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
   ok(controls.modeTitle.includes("applies after compaction") && controls.modelTitle.includes("applies after compaction") && controls.thinkingTitle.includes("applies after compaction"), "controls explain deferred application");
