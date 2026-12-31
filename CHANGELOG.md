@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.18
+- RPC smoke selects the highest available thinking level instead of hardcoding `max` (mock model exposes up to `high`).
+
+## 0.3.17
+- Clean RPC smoke mock model declares reasoning/cost/input so thinking-level assertions pass in an empty CI profile.
+
 ## 0.3.16
 - `rpc-smoke` clean mode now creates an isolated temp agent dir with a mock provider model, so CI works without credentials.
 

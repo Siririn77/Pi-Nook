@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8FB4FF?style=flat-square" alt="MIT License" /></a>
   <a href="https://pi.dev"><img src="https://img.shields.io/badge/built%20on-Pi-C4A7FF?style=flat-square" alt="Built on Pi" /></a>
-  <img src="https://img.shields.io/badge/version-0.3.16-6FD3D0?style=flat-square" alt="Version 0.3.16" />
+  <img src="https://img.shields.io/badge/version-0.3.18-6FD3D0?style=flat-square" alt="Version 0.3.18" />
   <img src="https://img.shields.io/badge/Electron-45-8FB4FF?style=flat-square" alt="Electron 45" />
   <img src="https://img.shields.io/badge/React-19-C4A7FF?style=flat-square" alt="React 19" />
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-FF96A9?style=flat-square" alt="Linux, Windows, macOS" />

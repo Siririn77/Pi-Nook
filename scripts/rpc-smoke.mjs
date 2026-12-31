@@ -33,7 +33,7 @@ if (cleanSmoke) {
   writeFileSync(path.join(smokeAgentDir, "settings.json"), JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model", defaultThinkingLevel: "off", packages: [] }));
   writeFileSync(
     path.join(smokeAgentDir, "models.json"),
-    JSON.stringify({ providers: { mock: { baseUrl: "http://127.0.0.1:9/v1", apiKey: "mock-key", api: "openai-completions", models: [{ id: "mock-model", name: "Mock Model", contextWindow: 128000, maxTokens: 8192 }] } } }),
+    JSON.stringify({ providers: { mock: { baseUrl: "http://127.0.0.1:9/v1", apiKey: "mock-key", api: "openai-completions", models: [{ id: "mock-model", name: "Mock Model", input: ["text", "image"], reasoning: true, contextWindow: 128000, maxTokens: 8192, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } }),
   );
   writeFileSync(path.join(smokeAgentDir, "auth.json"), "{}", { mode: 0o600 });
 }
@@ -123,9 +123,10 @@ async function main() {
   const messages = await command({ type: "get_messages" });
   assert(Array.isArray(messages.messages), "get_messages returns array");
 
-  await command({ type: "set_thinking_level", level: "max" });
+  const targetLevel = levels.levels.includes("max") ? "max" : levels.levels[levels.levels.length - 1];
+  await command({ type: "set_thinking_level", level: targetLevel });
   const afterThinking = await command({ type: "get_state" });
-  assert(afterThinking.thinkingLevel === "max", "thinking level max accepted");
+  assert(afterThinking.thinkingLevel === targetLevel, `thinking level ${targetLevel} accepted`);
 
   const on = await command({ type: "prompt", message: "/plan on" });
   assert(on.disposition === "handled", `plan on handled (${on.disposition})`);
