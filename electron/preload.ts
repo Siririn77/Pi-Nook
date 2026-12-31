@@ -396,6 +396,18 @@ const api = {
     listAudit: (query?: { limit?: number; before?: string | null; action?: string | null }) =>
       ipcRenderer.invoke("remote:audit:list", query || {}),
     vaultStatus: () => ipcRenderer.invoke("remote:vault:status"),
+    adapters: {
+      list: () => ipcRenderer.invoke("remote:adapters:list"),
+      updateConfig: (platform: string, config: Record<string, unknown>) =>
+        ipcRenderer.invoke("remote:adapters:config", { platform, config }),
+      setSecret: (platform: string, key: string, value: string) =>
+        ipcRenderer.invoke("remote:adapters:set-secret", { platform, key, value }),
+      clearSecret: (platform: string, key: string) =>
+        ipcRenderer.invoke("remote:adapters:clear-secret", { platform, key }),
+      start: (platform: string) => ipcRenderer.invoke("remote:adapters:start", { platform }),
+      stop: (platform: string) => ipcRenderer.invoke("remote:adapters:stop", { platform }),
+      test: (platform: string) => ipcRenderer.invoke("remote:adapters:test", { platform }),
+    },
     onChanged: (callback: (payload: any) => void) => {
       const listener = (_event: unknown, payload: any) => callback(payload);
       ipcRenderer.on("remote:changed", listener);

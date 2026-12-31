@@ -41,6 +41,7 @@ import type {
   PluginTemplateListResult,
 } from "./lib/plugin-spec";
 import type {
+  RemoteAdapterStatus,
   RemoteAuditQuery,
   RemoteAuditQueryResult,
   RemoteConfigPatch,
@@ -51,6 +52,7 @@ import type {
   RemoteVaultStatus,
 } from "./lib/remote-spec";
 export type {
+  RemoteAdapterStatus,
   RemoteAuditQuery,
   RemoteAuditQueryResult,
   RemoteAuditStats,
@@ -1782,6 +1784,30 @@ export interface RemoteDeviceRevokeResult {
 
 export type RemoteAuditListResult = RemoteAuditQueryResult;
 
+export interface RemoteAdapterListResult {
+  adapters: RemoteAdapterStatus[];
+}
+
+export interface RemoteAdapterMutationResult {
+  ok: boolean;
+  adapter?: RemoteAdapterStatus;
+  status?: RemoteManagerStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface RemoteAdapterConfigUpdateResult extends RemoteAdapterMutationResult {
+  config?: RemotePublicConfig;
+}
+
+export interface RemoteAdapterSecretClearResult extends RemoteAdapterMutationResult {
+  cleared?: boolean;
+}
+
+export interface RemoteAdapterActionResult extends RemoteAdapterMutationResult {
+  detail?: string;
+}
+
 declare global {
   interface Window {
     piDesktop: {
@@ -2046,6 +2072,15 @@ declare global {
         revokeDevice: (deviceId: string) => Promise<RemoteDeviceRevokeResult>;
         listAudit: (query?: RemoteAuditQuery) => Promise<RemoteAuditQueryResult>;
         vaultStatus: () => Promise<RemoteVaultStatus>;
+        adapters?: {
+          list: () => Promise<RemoteAdapterListResult>;
+          updateConfig: (platform: RemotePlatform, config: Record<string, unknown>) => Promise<RemoteAdapterConfigUpdateResult>;
+          setSecret: (platform: RemotePlatform, key: string, value: string) => Promise<RemoteAdapterMutationResult>;
+          clearSecret: (platform: RemotePlatform, key: string) => Promise<RemoteAdapterSecretClearResult>;
+          start: (platform: RemotePlatform) => Promise<RemoteAdapterActionResult>;
+          stop: (platform: RemotePlatform) => Promise<RemoteAdapterActionResult>;
+          test: (platform: RemotePlatform) => Promise<RemoteAdapterActionResult>;
+        };
         onChanged: (callback: (payload: { changedAt?: number } | undefined) => void) => () => void;
       };
       window: {

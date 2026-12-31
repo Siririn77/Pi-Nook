@@ -108,7 +108,11 @@ import { getPermissionBridge, setPermissionBridge, startPermissionBridge } from 
 import { RemoteManager } from "./remote-manager.ts";
 import { createSafeStorageSecretBox } from "./remote-vault.ts";
 import { createRemoteHostBridge } from "./remote-host.ts";
-import { RemoteError } from "../src/lib/remote-spec.ts";
+import { TelegramAdapter } from "./remote-telegram.ts";
+import { MatrixAdapter } from "./remote-matrix.ts";
+import { MattermostAdapter } from "./remote-mattermost.ts";
+import { WeComAdapter } from "./remote-wecom.ts";
+import { RemoteError, redactSecretString } from "../src/lib/remote-spec.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -259,7 +263,7 @@ function findPermissionRequest(requestId: string) {
 }
 
 function createRemoteManager(): RemoteManager {
-  return new RemoteManager({
+  const manager = new RemoteManager({
     baseAgentDir: getBaseAgentDir(),
     vaultBox: createSafeStorageSecretBox(safeStorage),
     host: createRemoteHostBridge({
@@ -297,6 +301,11 @@ function createRemoteManager(): RemoteManager {
     log: (message) => process.stderr.write(`[remote] ${message}\n`),
     onChanged: () => broadcastToWindows("remote:changed", { changedAt: Date.now() }),
   });
+  manager.registerAdapter(new TelegramAdapter());
+  manager.registerAdapter(new MatrixAdapter());
+  manager.registerAdapter(new MattermostAdapter());
+  manager.registerAdapter(new WeComAdapter());
+  return manager;
 }
 
 function getAgentDir(): string {
@@ -1927,7 +1936,7 @@ function registerIpc(): void {
   const remoteErrorResponse = (error: unknown) => ({
     ok: false,
     errorCode: error instanceof RemoteError ? error.code : "COMMAND_INVALID",
-    error: error instanceof Error ? error.message : String(error),
+    error: redactSecretString(error instanceof Error ? error.message : String(error)),
   });
   ipcMain.handle("remote:status", () => (remoteManager ? remoteManager.getStatus() : null));
   ipcMain.handle("remote:config:get", () => (remoteManager ? remoteManager.getConfig() : null));
@@ -1967,6 +1976,58 @@ function registerIpc(): void {
       ? remoteManager.getVaultStatus()
       : { available: false, backend: "electron-safeStorage", entries: 0, path: "" },
   );
+  ipcMain.handle("remote:adapters:list", () => ({ adapters: remoteManager ? remoteManager.listAdapters() : [] }));
+  ipcMain.handle("remote:adapters:config", (_event, payload: { platform?: string; config?: unknown } = {}) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    try {
+      return remoteManager.updateAdapterConfig(payload?.platform as any, payload?.config ?? {});
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
+  ipcMain.handle("remote:adapters:set-secret", (_event, payload: { platform?: string; key?: string; value?: string } = {}) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    try {
+      return remoteManager.setAdapterSecret(payload?.platform as any, payload?.key, payload?.value);
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
+  ipcMain.handle("remote:adapters:clear-secret", (_event, payload: { platform?: string; key?: string } = {}) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    try {
+      return remoteManager.clearAdapterSecret(payload?.platform as any, payload?.key);
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
+  ipcMain.handle("remote:adapters:start", async (_event, payload: { platform?: string } | string = {}) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    const platform = typeof payload === "string" ? payload : payload?.platform;
+    try {
+      return await remoteManager.startAdapter(platform as any);
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
+  ipcMain.handle("remote:adapters:stop", async (_event, payload: { platform?: string } | string = {}) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    const platform = typeof payload === "string" ? payload : payload?.platform;
+    try {
+      return await remoteManager.stopAdapter(platform as any);
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
+  ipcMain.handle("remote:adapters:test", async (_event, payload: { platform?: string } | string = {}) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    const platform = typeof payload === "string" ? payload : payload?.platform;
+    try {
+      return await remoteManager.testAdapter(platform as any);
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
 
   ipcMain.handle("window:minimize", () => {
     (BrowserWindow.getFocusedWindow() || mainWindow)?.minimize();

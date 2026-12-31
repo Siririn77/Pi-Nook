@@ -41,6 +41,7 @@ import type {
   PluginSetEnabledResult,
   PluginTemplate,
   PluginTemplateListResult,
+  RemoteAdapterStatus,
   RemoteAuditQuery,
   RemoteAuditQueryResult,
   RemoteConfigPatch,
@@ -415,6 +416,7 @@ export interface AppState {
   remoteConfig: RemotePublicConfig | null;
   remoteVault: RemoteVaultStatus | null;
   remoteAudit: RemoteAuditQueryResult | null;
+  remoteAdapters: RemoteAdapterStatus[];
   remoteError: string | null;
   settings: AppSettings;
   uiPrefs: UiPrefs;
@@ -589,6 +591,13 @@ export interface AppState {
   createRemotePairingCode: (platform: RemotePlatform, ttlMs?: number) => Promise<RemotePairingCreateResult | null>;
   revokeRemoteDevice: (deviceId: string) => Promise<boolean>;
   loadRemoteAudit: (query?: RemoteAuditQuery) => Promise<RemoteAuditQueryResult | null>;
+  refreshRemoteAdapters: (silent?: boolean) => Promise<RemoteAdapterStatus[] | null>;
+  updateRemoteAdapterConfig: (platform: RemotePlatform, config: Record<string, unknown>) => Promise<boolean>;
+  setRemoteAdapterSecret: (platform: RemotePlatform, key: string, value: string) => Promise<boolean>;
+  clearRemoteAdapterSecret: (platform: RemotePlatform, key: string) => Promise<boolean>;
+  startRemoteAdapter: (platform: RemotePlatform) => Promise<boolean>;
+  stopRemoteAdapter: (platform: RemotePlatform) => Promise<boolean>;
+  testRemoteAdapter: (platform: RemotePlatform) => Promise<boolean>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -742,6 +751,7 @@ export const useApp = create<AppState>((set, get) => ({
   remoteConfig: null,
   remoteVault: null,
   remoteAudit: null,
+  remoteAdapters: [],
   remoteError: null,
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
@@ -918,6 +928,7 @@ export const useApp = create<AppState>((set, get) => ({
               remoteStatus: remoteHydration.status || null,
               remoteConfig: remoteHydration.config || null,
               remoteVault: remoteHydration.status?.vault || null,
+              remoteAdapters: Array.isArray(remoteHydration.status?.adapters) ? remoteHydration.status.adapters : [],
             }
           : {}),
       });
@@ -2908,6 +2919,7 @@ export const useApp = create<AppState>((set, get) => ({
         remoteStatus: status || null,
         remoteConfig: config || null,
         remoteVault: status?.vault || get().remoteVault,
+        remoteAdapters: Array.isArray(status?.adapters) ? status.adapters : get().remoteAdapters,
         remoteError: null,
       });
       return status || null;
@@ -3030,6 +3042,209 @@ export const useApp = create<AppState>((set, get) => ({
       set({ remoteError: message });
       get().pushToast(`Failed to load Remote Access audit: ${message}`, "error");
       return null;
+    }
+  },
+
+  refreshRemoteAdapters: async (silent = false) => {
+    const api = window.piDesktop?.remote?.adapters;
+    if (!api?.list) return null;
+    try {
+      const result = await api.list();
+      const adapters = Array.isArray(result?.adapters) ? result.adapters : [];
+      set({ remoteAdapters: adapters, remoteError: null });
+      return adapters;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      if (!silent) get().pushToast(`Failed to load Remote adapters: ${message}`, "error");
+      return null;
+    }
+  },
+
+  updateRemoteAdapterConfig: async (platform, config) => {
+    const api = window.piDesktop?.remote?.adapters;
+    if (!api?.updateConfig) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.updateConfig(platform, config);
+      if (!result?.ok) {
+        const message = result?.error || result?.errorCode || "Adapter settings were rejected";
+        set({ remoteError: message });
+        get().pushToast(`Adapter settings failed: ${message}`, "error");
+        return false;
+      }
+      set({
+        remoteConfig: result.config || get().remoteConfig,
+        remoteStatus: result.status || get().remoteStatus,
+        remoteVault: result.status?.vault || get().remoteVault,
+        remoteAdapters: Array.isArray(result.status?.adapters) ? result.status!.adapters : get().remoteAdapters,
+        remoteError: null,
+      });
+      get().pushToast("Adapter settings saved", "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Adapter settings failed: ${message}`, "error");
+      return false;
+    }
+  },
+
+  setRemoteAdapterSecret: async (platform, key, value) => {
+    const api = window.piDesktop?.remote?.adapters;
+    if (!api?.setSecret) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.setSecret(platform, key, value);
+      if (!result?.ok) {
+        const message = result?.error || result?.errorCode || "Secret could not be stored";
+        set({ remoteError: message });
+        get().pushToast(`Secret failed: ${message}`, "error");
+        return false;
+      }
+      set({
+        remoteStatus: result.status || get().remoteStatus,
+        remoteVault: result.status?.vault || get().remoteVault,
+        remoteAdapters: Array.isArray(result.status?.adapters) ? result.status!.adapters : get().remoteAdapters,
+        remoteError: null,
+      });
+      get().pushToast(`Secret stored for ${platform}`, "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Secret failed: ${message}`, "error");
+      return false;
+    }
+  },
+
+  clearRemoteAdapterSecret: async (platform, key) => {
+    const api = window.piDesktop?.remote?.adapters;
+    if (!api?.clearSecret) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.clearSecret(platform, key);
+      if (!result?.ok) {
+        const message = result?.error || result?.errorCode || "Secret could not be cleared";
+        set({ remoteError: message });
+        get().pushToast(`Clear secret failed: ${message}`, "error");
+        return false;
+      }
+      set({
+        remoteStatus: result.status || get().remoteStatus,
+        remoteVault: result.status?.vault || get().remoteVault,
+        remoteAdapters: Array.isArray(result.status?.adapters) ? result.status!.adapters : get().remoteAdapters,
+        remoteError: null,
+      });
+      get().pushToast(result.cleared ? `Secret cleared for ${platform}` : "No stored secret to clear", "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Clear secret failed: ${message}`, "error");
+      return false;
+    }
+  },
+
+  startRemoteAdapter: async (platform) => {
+    const api = window.piDesktop?.remote?.adapters;
+    if (!api?.start) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.start(platform);
+      if (result?.adapter || result?.status) {
+        set({
+          remoteStatus: result.status || get().remoteStatus,
+          remoteVault: result.status?.vault || get().remoteVault,
+          remoteAdapters: Array.isArray(result.status?.adapters) ? result.status!.adapters : get().remoteAdapters,
+        });
+      }
+      if (!result?.ok) {
+        const message = result?.error || result?.errorCode || "Adapter could not start";
+        set({ remoteError: message });
+        get().pushToast(`Adapter start failed: ${message}`, "error");
+        return false;
+      }
+      set({ remoteError: null });
+      get().pushToast("Remote adapter started", "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Adapter start failed: ${message}`, "error");
+      return false;
+    }
+  },
+
+  stopRemoteAdapter: async (platform) => {
+    const api = window.piDesktop?.remote?.adapters;
+    if (!api?.stop) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.stop(platform);
+      if (result?.adapter || result?.status) {
+        set({
+          remoteStatus: result.status || get().remoteStatus,
+          remoteVault: result.status?.vault || get().remoteVault,
+          remoteAdapters: Array.isArray(result.status?.adapters) ? result.status!.adapters : get().remoteAdapters,
+        });
+      }
+      if (!result?.ok) {
+        const message = result?.error || result?.errorCode || "Adapter could not stop";
+        set({ remoteError: message });
+        get().pushToast(`Adapter stop failed: ${message}`, "error");
+        return false;
+      }
+      set({ remoteError: null });
+      get().pushToast("Remote adapter stopped", "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Adapter stop failed: ${message}`, "error");
+      return false;
+    }
+  },
+
+  testRemoteAdapter: async (platform) => {
+    const api = window.piDesktop?.remote?.adapters;
+    if (!api?.test) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.test(platform);
+      if (result?.adapter || result?.status) {
+        set({
+          remoteStatus: result.status || get().remoteStatus,
+          remoteVault: result.status?.vault || get().remoteVault,
+          remoteAdapters: Array.isArray(result.status?.adapters) ? result.status!.adapters : get().remoteAdapters,
+        });
+      }
+      if (!result?.ok) {
+        const message = result?.error || result?.errorCode || "Adapter test failed";
+        set({ remoteError: message });
+        get().pushToast(`Adapter test failed: ${message}`, "error");
+        return false;
+      }
+      set({ remoteError: null });
+      get().pushToast(result?.detail || "Remote adapter test passed", "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Adapter test failed: ${message}`, "error");
+      return false;
     }
   },
 

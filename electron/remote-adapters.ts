@@ -1,9 +1,10 @@
 /**
- * Adapter registry for Remote Access (step 12 plugs Telegram / Matrix /
- * Mattermost / WeCom adapters in here). Step 11 ships the lifecycle and
- * metadata only — no network adapters are registered by default.
+ * Adapter registry for Remote Access: lifecycle + safe status for the
+ * platform adapters (Telegram / Matrix / Mattermost / WeCom).
  *
- * Pure Node (no Electron imports).
+ * Pure Node (no Electron imports). The registry only calls start()/stop() and
+ * reads adapter-reported status; all auth/workspace/approval decisions remain
+ * inside RemoteManager.dispatch().
  */
 import {
   REMOTE_PLATFORM_IDS,
@@ -11,25 +12,58 @@ import {
   RemoteError,
   isRemotePlatform,
   redactSecretString,
+  remoteErrorCode,
   type RemoteAdapter,
   type RemoteAdapterConfig,
   type RemoteAdapterContext,
+  type RemoteAdapterRuntimeState,
   type RemoteAdapterStatus,
+  type RemoteAdapterStatusDetail,
   type RemotePlatform,
 } from "../src/lib/remote-spec.ts";
 
-export type RemoteAdapterState = "stopped" | "running" | "error";
+export type RemoteAdapterState = RemoteAdapterRuntimeState;
+
+export interface RemoteAdapterStatusExtras {
+  secrets?: Record<string, boolean>;
+}
 
 interface RuntimeEntry {
   adapter: RemoteAdapter;
   state: RemoteAdapterState;
   error?: string;
+  errorCode?: string;
+  lastError?: string;
+  lastEventAt?: number;
 }
+
+const ADAPTER_REPORTED_STATES = new Set<RemoteAdapterState>([
+  "stopped",
+  "starting",
+  "running",
+  "connected",
+  "error",
+  "missing_dependency",
+  "unconfigured",
+]);
 
 function safeErrorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const redacted = redactSecretString(text);
   return redacted.length > 200 ? `${redacted.slice(0, 200)}…` : redacted;
+}
+
+function normalizeReportedState(value: unknown): RemoteAdapterState | null {
+  return typeof value === "string" && ADAPTER_REPORTED_STATES.has(value as RemoteAdapterState)
+    ? (value as RemoteAdapterState)
+    : null;
+}
+
+function errorStateFor(error: unknown): RemoteAdapterState {
+  const code = remoteErrorCode(error);
+  if (code === "MISSING_DEPENDENCY") return "missing_dependency";
+  if (code === "ADAPTER_UNCONFIGURED" || code === "ADAPTER_SECRET_MISSING") return "unconfigured";
+  return "error";
 }
 
 export class RemoteAdapterRegistry {
@@ -70,21 +104,58 @@ export class RemoteAdapterRegistry {
     return [...this.entries.values()].map((entry) => entry.adapter);
   }
 
-  stateOf(id: RemotePlatform): RemoteAdapterState | "unregistered" {
+  stateOf(id: RemotePlatform): RemoteAdapterState {
     const entry = this.entries.get(id);
     return entry ? entry.state : "unregistered";
+  }
+
+  errorCodeOf(id: RemotePlatform): string | undefined {
+    return this.entries.get(id)?.errorCode;
+  }
+
+  private readReported(adapter: RemoteAdapter): {
+    state?: RemoteAdapterState;
+    detail?: string;
+    lastError?: string;
+    lastEventAt?: number;
+  } {
+    let raw: RemoteAdapterStatusDetail | string | null | undefined;
+    try {
+      raw = adapter.status?.();
+    } catch {
+      return {};
+    }
+    if (raw === null || raw === undefined) return {};
+    if (typeof raw === "string") return { detail: raw };
+    if (typeof raw !== "object") return {};
+    const out: { state?: RemoteAdapterState; detail?: string; lastError?: string; lastEventAt?: number } = {};
+    const state = normalizeReportedState(raw.state);
+    if (state) out.state = state;
+    if (typeof raw.detail === "string" && raw.detail) out.detail = raw.detail;
+    if (typeof raw.lastError === "string" && raw.lastError) out.lastError = raw.lastError;
+    if (typeof raw.lastEventAt === "number" && Number.isFinite(raw.lastEventAt)) out.lastEventAt = raw.lastEventAt;
+    return out;
   }
 
   async startAdapter(adapter: RemoteAdapter, ctx: RemoteAdapterContext): Promise<void> {
     const entry = this.entries.get(adapter.id);
     if (!entry || entry.adapter !== adapter) return;
+    entry.state = "starting";
+    entry.error = undefined;
+    entry.errorCode = undefined;
+    entry.lastError = undefined;
     try {
       await adapter.start(ctx);
-      entry.state = "running";
-      delete entry.error;
+      const reported = this.readReported(adapter);
+      entry.state = reported.state || "running";
+      if (reported.lastError) entry.lastError = reported.lastError;
+      if (reported.lastEventAt !== undefined) entry.lastEventAt = reported.lastEventAt;
     } catch (error) {
-      entry.state = "error";
+      entry.state = errorStateFor(error);
       entry.error = safeErrorText(error);
+      entry.lastError = entry.error;
+      const code = remoteErrorCode(error);
+      if (code) entry.errorCode = code;
     }
   }
 
@@ -93,17 +164,23 @@ export class RemoteAdapterRegistry {
     if (!entry || entry.adapter !== adapter) return;
     try {
       await adapter.stop();
-      if (entry.state !== "error") entry.state = "stopped";
+      entry.state = "stopped";
       delete entry.error;
+      delete entry.errorCode;
+      delete entry.lastError;
+      delete entry.lastEventAt;
     } catch (error) {
       entry.state = "error";
       entry.error = safeErrorText(error);
+      entry.lastError = entry.error;
+      const code = remoteErrorCode(error);
+      if (code) entry.errorCode = code;
     }
   }
 
   async startAll(contextFor: (adapter: RemoteAdapter) => RemoteAdapterContext): Promise<void> {
     for (const entry of this.entries.values()) {
-      if (entry.state === "running") continue;
+      if (entry.state === "running" || entry.state === "connected") continue;
       await this.startAdapter(entry.adapter, contextFor(entry.adapter));
     }
   }
@@ -114,36 +191,50 @@ export class RemoteAdapterRegistry {
     }
   }
 
-  describe(id: RemotePlatform, config: RemoteAdapterConfig): RemoteAdapterStatus {
+  describe(id: RemotePlatform, config: RemoteAdapterConfig, extras?: RemoteAdapterStatusExtras): RemoteAdapterStatus {
     const entry = this.entries.get(id);
+    const reported = entry ? this.readReported(entry.adapter) : {};
+    const caughtTerminal = Boolean(
+      entry && (entry.state === "error" || entry.state === "missing_dependency" || entry.state === "unconfigured"),
+    );
+    const state: RemoteAdapterState = caughtTerminal ? entry!.state : reported.state || (entry ? entry.state : "unregistered");
+    const baseConfig: RemoteAdapterConfig = {
+      enabled: Boolean(config.enabled),
+      allowedUserIds: [...config.allowedUserIds],
+      allowedChatIds: [...config.allowedChatIds],
+    };
+    if (config.options && Object.keys(config.options).length > 0) baseConfig.options = { ...config.options };
     const status: RemoteAdapterStatus = {
       id,
       label: entry?.adapter.label || REMOTE_PLATFORM_LABELS[id],
       registered: Boolean(entry),
-      state: entry ? entry.state : "unregistered",
-      config: {
-        enabled: config.enabled,
-        allowedUserIds: [...config.allowedUserIds],
-        allowedChatIds: [...config.allowedChatIds],
-      },
+      enabled: Boolean(config.enabled),
+      state,
+      config: baseConfig,
     };
-    if (entry?.error) status.error = entry.error;
-    if (entry) {
-      try {
-        const detail = entry.adapter.status?.();
-        const text = typeof detail === "string" ? detail : detail && typeof detail.detail === "string" ? detail.detail : "";
-        if (text) {
-          const redacted = redactSecretString(text);
-          status.detail = redacted.length > 200 ? `${redacted.slice(0, 200)}…` : redacted;
-        }
-      } catch {
-        // Adapter status must never break manager status.
-      }
+    const error = entry?.error || reported.lastError;
+    if (error) status.error = error;
+    if (entry?.errorCode) status.errorCode = entry.errorCode;
+    const lastError = reported.lastError || entry?.lastError || entry?.error;
+    if (lastError) status.lastError = lastError;
+    const lastEventAt = reported.lastEventAt ?? entry?.lastEventAt;
+    if (lastEventAt !== undefined) status.lastEventAt = lastEventAt;
+    if (reported.detail) {
+      const redacted = redactSecretString(reported.detail);
+      status.detail = redacted.length > 200 ? `${redacted.slice(0, 200)}…` : redacted;
+    }
+    if (extras?.secrets) {
+      status.secrets = { ...extras.secrets };
     }
     return status;
   }
 
-  describeAll(adaptersConfig: Record<RemotePlatform, RemoteAdapterConfig>): RemoteAdapterStatus[] {
-    return REMOTE_PLATFORM_IDS.map((platform) => this.describe(platform, adaptersConfig[platform]));
+  describeAll(
+    adaptersConfig: Record<RemotePlatform, RemoteAdapterConfig>,
+    extrasFor?: (id: RemotePlatform) => RemoteAdapterStatusExtras | undefined,
+  ): RemoteAdapterStatus[] {
+    return REMOTE_PLATFORM_IDS.map((platform) =>
+      this.describe(platform, adaptersConfig[platform], extrasFor ? extrasFor(platform) : undefined),
+    );
   }
 }

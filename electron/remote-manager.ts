@@ -9,9 +9,14 @@
  */
 import crypto from "node:crypto";
 import {
+  REMOTE_ADAPTER_OPTION_KEYS,
+  REMOTE_ADAPTER_SECRET_KEYS,
+  REMOTE_ADAPTER_SECRET_MAX_LENGTH,
   REMOTE_HELP_COMMANDS,
   REMOTE_PAIRING_HINT,
   RemoteError,
+  adapterSecretName,
+  isAllowedAdapterSecretKey,
   isAllowedIdentity,
   isRemotePlatform,
   isValidDeviceId,
@@ -23,8 +28,12 @@ import {
   remoteErrorCode,
   remoteErrorMessage,
   secretNameForDevice,
+  validateAdapterOptions,
   type RemoteAdapter,
+  type RemoteAdapterConfig,
   type RemoteAdapterContext,
+  type RemoteAdapterStatus,
+  type RemoteAdapterTestResult,
   type RemoteCommand,
   type RemoteConfigPatch,
   type RemoteDevicePublic,
@@ -90,6 +99,33 @@ export interface RemoteConfigUpdateResponse {
   status: RemoteManagerStatus;
 }
 
+export interface RemoteAdapterMutationResult {
+  ok: true;
+  adapter: RemoteAdapterStatus;
+  status: RemoteManagerStatus;
+}
+
+export interface RemoteAdapterConfigUpdateResponse extends RemoteAdapterMutationResult {
+  config: RemotePublicConfig;
+}
+
+export interface RemoteAdapterSecretClearResult extends RemoteAdapterMutationResult {
+  cleared: boolean;
+}
+
+export interface RemoteAdapterActionResult {
+  ok: boolean;
+  adapter?: RemoteAdapterStatus;
+  status: RemoteManagerStatus;
+  errorCode?: RemoteErrorCode;
+  error?: string;
+  detail?: string;
+}
+
+function isPlainObject(value: unknown): value is Record<string, any> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function safeHostError(error: unknown): { code: RemoteErrorCode; message: string } {
   if (error instanceof RemoteError) return { code: error.code, message: error.message };
   const raw = error instanceof Error ? error.message : String(error);
@@ -132,7 +168,6 @@ export class RemoteManager {
   private readonly rateMaxRequests: number;
   private readonly rateLog = new Map<string, number[]>();
   private started = false;
-
   constructor(options: RemoteManagerOptions) {
     this.baseAgentDir = options.baseAgentDir;
     this.now = options.now || (() => Date.now());
@@ -234,7 +269,7 @@ export class RemoteManager {
       enabled: Boolean(config.enabled),
       remoteApprovals: Boolean(config.remoteApprovals),
       workspaceRoots: [...config.workspaceRoots],
-      adapters: this.registry.describeAll(config.adapters),
+      adapters: this.registry.describeAll(config.adapters, (id) => ({ secrets: this.adapterSecretPresence(id) })),
       devices: config.devices.map(publicDevice),
       vault: vaultStatus,
       audit,
@@ -346,13 +381,323 @@ export class RemoteManager {
 
   /* ------------------------------- adapters ----------------------------- */
 
+  private adapterSecretPresence(platform: RemotePlatform): Record<string, boolean> {
+    let names = new Set<string>();
+    try {
+      const listed = this.vault.listSecretNames();
+      if (Array.isArray(listed)) names = new Set(listed);
+    } catch {
+      names = new Set();
+    }
+    const out: Record<string, boolean> = {};
+    for (const key of REMOTE_ADAPTER_SECRET_KEYS[platform] || []) {
+      out[key] = names.has(adapterSecretName(platform, key));
+    }
+    return out;
+  }
+
+  private getAdapterConfigFor(platform: RemotePlatform): RemoteAdapterConfig {
+    const config = loadRemoteConfig(this.baseAgentDir).adapters[platform];
+    if (!config) return { enabled: false, allowedUserIds: [], allowedChatIds: [] };
+    const out: RemoteAdapterConfig = {
+      enabled: Boolean(config.enabled),
+      allowedUserIds: [...config.allowedUserIds],
+      allowedChatIds: [...config.allowedChatIds],
+    };
+    if (config.options && Object.keys(config.options).length > 0) out.options = { ...config.options };
+    return out;
+  }
+
+  private resolveAdapterDeviceTokenFor(platform: RemotePlatform, remoteUserId: string, chatId: string): string | null {
+    try {
+      const userId = normalizeRemoteId(remoteUserId);
+      const chat = normalizeRemoteId(chatId);
+      if (!userId || !chat) return null;
+      const device = this.pairing.findDeviceByIdentity(platform, userId, chat);
+      if (!device || device.revokedAt !== undefined) return null;
+      return this.vault.getSecret(secretNameForDevice(device.id));
+    } catch {
+      return null;
+    }
+  }
+
   private adapterContext(adapter: RemoteAdapter): RemoteAdapterContext {
     return {
       platform: adapter.id,
       dispatch: (inbound) => this.dispatch(inbound),
       getStatus: () => this.getStatus(),
       log: (message) => this.logSafe(message),
+      getAdapterConfig: () => this.getAdapterConfigFor(adapter.id),
+      getSecret: (key) => this.getAdapterSecret(adapter.id, key),
+      getDeviceToken: (remoteUserId, chatId) => this.resolveAdapterDeviceTokenFor(adapter.id, remoteUserId, chatId),
+      notifyChanged: () => this.notify(),
     };
+  }
+
+  /** Main-process only: adapters read their write-only secrets through the vault. */
+  getAdapterSecret(platform: RemotePlatform, key: string): string | null {
+    if (!isRemotePlatform(platform) || !isAllowedAdapterSecretKey(platform, key)) return null;
+    try {
+      return this.vault.getSecret(adapterSecretName(platform, key));
+    } catch {
+      return null;
+    }
+  }
+
+  listAdapters(): RemoteAdapterStatus[] {
+    return this.getStatus().adapters;
+  }
+
+  private adapterStatusOf(platform: RemotePlatform): RemoteAdapterStatus {
+    return this.getStatus().adapters.find((adapter) => adapter.id === platform) as RemoteAdapterStatus;
+  }
+
+  /**
+   * Strictly update non-secret adapter config (allowlists + platform options).
+   * Secret fields are rejected here; use setAdapterSecret (write-only).
+   */
+  updateAdapterConfig(platform: RemotePlatform, input: unknown): RemoteAdapterConfigUpdateResponse {
+    if (!isRemotePlatform(platform)) {
+      this.audit({ action: "adapter.config.update", ok: false, errorCode: "INVALID_PLATFORM" });
+      throw new RemoteError("INVALID_PLATFORM", "Unknown remote platform");
+    }
+    const keys = isPlainObject(input) ? Object.keys(input).slice(0, 16) : [];
+    let auditedFailure = false;
+    const fail = (code: RemoteErrorCode, message: string, meta?: Record<string, unknown>): never => {
+      if (!auditedFailure) {
+        auditedFailure = true;
+        this.audit({ action: "adapter.config.update", ok: false, platform, errorCode: code, ...(meta ? { meta } : {}) });
+      }
+      throw new RemoteError(code, message);
+    };
+    try {
+      if (!isPlainObject(input)) fail("INVALID_CONFIG", "Adapter config must be an object", { fields: keys });
+      const config: Record<string, any> = input as Record<string, any>;
+      const optionKeys = new Set<string>(REMOTE_ADAPTER_OPTION_KEYS[platform] || []);
+      const optionInput: Record<string, unknown> = {};
+      let sawOptionsField = false;
+      for (const key of Object.keys(config)) {
+        if (key === "enabled" || key === "allowedUserIds" || key === "allowedChatIds") continue;
+        if (key === "options") {
+          if (!isPlainObject(config.options)) fail("INVALID_CONFIG", "Adapter options must be an object", { fields: keys });
+          sawOptionsField = true;
+          for (const [optionKey, optionValue] of Object.entries(config.options)) {
+            if (Object.prototype.hasOwnProperty.call(optionInput, optionKey)) {
+              fail("INVALID_CONFIG", `Duplicate adapter option "${optionKey.slice(0, 60)}"`, { fields: keys });
+            }
+            optionInput[optionKey] = optionValue;
+          }
+          continue;
+        }
+        if (optionKeys.has(key) || platform === "wecom") {
+          if (Object.prototype.hasOwnProperty.call(optionInput, key)) {
+            fail("INVALID_CONFIG", `Duplicate adapter option "${key.slice(0, 60)}"`, { fields: keys });
+          }
+          optionInput[key] = config[key];
+          continue;
+        }
+        fail("INVALID_CONFIG", `Unsupported adapter field "${key.slice(0, 60)}"; secrets are write-only via setAdapterSecret`, { fields: keys });
+      }
+      const current = loadRemoteConfig(this.baseAgentDir);
+      const currentOptions = current.adapters[platform].options || {};
+      const touchedOptions = sawOptionsField || Object.keys(optionInput).length > 0;
+      let mergedOptions: Record<string, unknown> | undefined;
+      if (touchedOptions) {
+        const mergedInput = { ...currentOptions, ...optionInput };
+        const validation = validateAdapterOptions(platform, mergedInput);
+        if (!validation.ok) {
+          fail(validation.errorCode || "INVALID_CONFIG", validation.error || "Invalid adapter options", { fields: keys });
+        }
+        mergedOptions = validation.options;
+      }
+      const adapterPatch: Record<string, unknown> = {};
+      if ("enabled" in config) adapterPatch.enabled = config.enabled;
+      if ("allowedUserIds" in config) adapterPatch.allowedUserIds = config.allowedUserIds;
+      if ("allowedChatIds" in config) adapterPatch.allowedChatIds = config.allowedChatIds;
+      if (touchedOptions) adapterPatch.options = mergedOptions || {};
+      let result: RemoteConfigUpdateResponse;
+      try {
+        result = this.updateConfig({ adapters: { [platform]: adapterPatch } });
+      } catch (error) {
+        auditedFailure = true; // updateConfig already audited config.update failure
+        this.audit({
+          action: "adapter.config.update",
+          ok: false,
+          platform,
+          errorCode: remoteErrorCode(error) || "INVALID_CONFIG",
+          meta: { fields: keys },
+        });
+        throw error;
+      }
+      this.audit({
+        action: "adapter.config.update",
+        ok: true,
+        platform,
+        meta: { fields: keys, optionKeys: Object.keys(mergedOptions || {}).slice(0, 16) },
+      });
+      this.notify();
+      const status = this.getStatus();
+      const adapter = status.adapters.find((item) => item.id === platform) as RemoteAdapterStatus;
+      return { ok: true, config: result.config, adapter, status };
+    } catch (error) {
+      if (error instanceof RemoteError) throw error;
+      throw new RemoteError("INVALID_CONFIG", remoteErrorMessage(error));
+    }
+  }
+
+  /** Write-only secret storage: values are never returned, logged or audited. */
+  setAdapterSecret(platform: RemotePlatform, key: unknown, value: unknown): RemoteAdapterMutationResult {
+    if (!isRemotePlatform(platform)) {
+      this.audit({ action: "adapter.secret.set", ok: false, errorCode: "INVALID_PLATFORM" });
+      throw new RemoteError("INVALID_PLATFORM", "Unknown remote platform");
+    }
+    if (!isAllowedAdapterSecretKey(platform, key)) {
+      this.audit({ action: "adapter.secret.set", ok: false, platform, errorCode: "ADAPTER_CONFIG_INVALID" });
+      throw new RemoteError("ADAPTER_CONFIG_INVALID", `Unknown secret key for "${platform}"`);
+    }
+    if (
+      typeof value !== "string" ||
+      value.length === 0 ||
+      value.length > REMOTE_ADAPTER_SECRET_MAX_LENGTH ||
+      /[\u0000-\u001f\u007f]/.test(value)
+    ) {
+      this.audit({ action: "adapter.secret.set", ok: false, platform, errorCode: "ADAPTER_CONFIG_INVALID", meta: { key } });
+      throw new RemoteError("ADAPTER_CONFIG_INVALID", "Adapter secret value must be a non-empty string without control characters");
+    }
+    try {
+      this.vault.setSecret(adapterSecretName(platform, key), value);
+      this.audit({ action: "adapter.secret.set", ok: true, platform, meta: { key } });
+      this.notify();
+      const status = this.getStatus();
+      return { ok: true, adapter: status.adapters.find((item) => item.id === platform) as RemoteAdapterStatus, status };
+    } catch (error) {
+      const code = remoteErrorCode(error) || "VAULT_ERROR";
+      this.audit({ action: "adapter.secret.set", ok: false, platform, errorCode: code, meta: { key } });
+      throw error instanceof RemoteError ? error : new RemoteError("VAULT_ERROR", "Failed to store adapter secret");
+    }
+  }
+
+  clearAdapterSecret(platform: RemotePlatform, key: unknown): RemoteAdapterSecretClearResult {
+    if (!isRemotePlatform(platform)) {
+      this.audit({ action: "adapter.secret.clear", ok: false, errorCode: "INVALID_PLATFORM" });
+      throw new RemoteError("INVALID_PLATFORM", "Unknown remote platform");
+    }
+    if (!isAllowedAdapterSecretKey(platform, key)) {
+      this.audit({ action: "adapter.secret.clear", ok: false, platform, errorCode: "ADAPTER_CONFIG_INVALID" });
+      throw new RemoteError("ADAPTER_CONFIG_INVALID", `Unknown secret key for "${platform}"`);
+    }
+    let cleared = false;
+    try {
+      cleared = this.vault.deleteSecret(adapterSecretName(platform, key));
+    } catch {
+      cleared = false;
+    }
+    this.audit({ action: "adapter.secret.clear", ok: true, platform, meta: { key, cleared } });
+    this.notify();
+    const status = this.getStatus();
+    return { ok: true, cleared, adapter: status.adapters.find((item) => item.id === platform) as RemoteAdapterStatus, status };
+  }
+
+  async startAdapter(platform: RemotePlatform): Promise<RemoteAdapterActionResult> {
+    if (!isRemotePlatform(platform)) throw new RemoteError("INVALID_PLATFORM", "Unknown remote platform");
+    const adapter = this.registry.get(platform);
+    if (!adapter) {
+      this.audit({ action: "adapter.start", ok: false, platform, errorCode: "ADAPTER_NOT_REGISTERED" });
+      throw new RemoteError("ADAPTER_NOT_REGISTERED", `Remote adapter "${platform}" is not registered`);
+    }
+    const config = loadRemoteConfig(this.baseAgentDir);
+    if (!config.adapters[platform].enabled) {
+      this.audit({ action: "adapter.start", ok: false, platform, errorCode: "ADAPTER_DISABLED" });
+      throw new RemoteError("ADAPTER_DISABLED", `Remote platform "${platform}" is disabled`);
+    }
+    await this.registry.startAdapter(adapter, this.adapterContext(adapter));
+    const status = this.getStatus();
+    const adapterStatus = status.adapters.find((item) => item.id === platform) as RemoteAdapterStatus;
+    const ok = adapterStatus.state === "running" || adapterStatus.state === "connected" || adapterStatus.state === "starting";
+    let errorCode: RemoteErrorCode | undefined;
+    if (!ok) {
+      if (adapterStatus.errorCode) errorCode = adapterStatus.errorCode as RemoteErrorCode;
+      else if (adapterStatus.state === "unconfigured") errorCode = "ADAPTER_UNCONFIGURED";
+      else if (adapterStatus.state === "missing_dependency") errorCode = "MISSING_DEPENDENCY";
+      else errorCode = "ADAPTER_ERROR";
+    }
+    this.audit({ action: "adapter.start", ok, platform, ...(errorCode ? { errorCode } : {}) });
+    this.notify();
+    const out: RemoteAdapterActionResult = { ok, adapter: adapterStatus, status };
+    if (!ok) {
+      out.errorCode = errorCode;
+      out.error = adapterStatus.lastError || adapterStatus.error || "Adapter failed to start";
+    }
+    return out;
+  }
+
+  async stopAdapter(platform: RemotePlatform): Promise<RemoteAdapterActionResult> {
+    if (!isRemotePlatform(platform)) throw new RemoteError("INVALID_PLATFORM", "Unknown remote platform");
+    const adapter = this.registry.get(platform);
+    if (!adapter) {
+      this.audit({ action: "adapter.stop", ok: false, platform, errorCode: "ADAPTER_NOT_REGISTERED" });
+      throw new RemoteError("ADAPTER_NOT_REGISTERED", `Remote adapter "${platform}" is not registered`);
+    }
+    await this.registry.stopAdapter(adapter);
+    const status = this.getStatus();
+    const adapterStatus = status.adapters.find((item) => item.id === platform) as RemoteAdapterStatus;
+    const ok = adapterStatus.state === "stopped";
+    const errorCode = ok ? undefined : (adapterStatus.errorCode as RemoteErrorCode | undefined) || "ADAPTER_ERROR";
+    this.audit({ action: "adapter.stop", ok, platform, ...(errorCode ? { errorCode } : {}) });
+    this.notify();
+    const out: RemoteAdapterActionResult = { ok, adapter: adapterStatus, status };
+    if (!ok) {
+      out.errorCode = errorCode;
+      out.error = adapterStatus.lastError || adapterStatus.error || "Adapter failed to stop";
+    }
+    return out;
+  }
+
+  async restartAdapter(platform: RemotePlatform): Promise<RemoteAdapterActionResult> {
+    if (!isRemotePlatform(platform)) throw new RemoteError("INVALID_PLATFORM", "Unknown remote platform");
+    await this.stopAdapter(platform);
+    return this.startAdapter(platform);
+  }
+
+  async testAdapter(platform: RemotePlatform): Promise<RemoteAdapterActionResult> {
+    if (!isRemotePlatform(platform)) throw new RemoteError("INVALID_PLATFORM", "Unknown remote platform");
+    const adapter = this.registry.get(platform);
+    if (!adapter) {
+      this.audit({ action: "adapter.test", ok: false, platform, errorCode: "ADAPTER_NOT_REGISTERED" });
+      throw new RemoteError("ADAPTER_NOT_REGISTERED", `Remote adapter "${platform}" is not registered`);
+    }
+    const statusBefore = this.getStatus();
+    const adapterBefore = statusBefore.adapters.find((item) => item.id === platform) as RemoteAdapterStatus;
+    if (!adapterBefore.enabled) {
+      this.audit({ action: "adapter.test", ok: false, platform, errorCode: "ADAPTER_DISABLED" });
+      return { ok: false, adapter: adapterBefore, status: statusBefore, errorCode: "ADAPTER_DISABLED", error: "Adapter is disabled" };
+    }
+    let result: RemoteAdapterTestResult;
+    try {
+      if (typeof adapter.test === "function") {
+        result = await adapter.test(this.adapterContext(adapter));
+      } else {
+        result = { ok: true, detail: adapterBefore.detail || "Adapter registered" };
+      }
+    } catch (error) {
+      result = {
+        ok: false,
+        errorCode: remoteErrorCode(error) || "ADAPTER_ERROR",
+        error: redactSecretString(remoteErrorMessage(error)).slice(0, 300),
+      };
+    }
+    const errorCode = result.ok ? undefined : ((result.errorCode as RemoteErrorCode | undefined) || "ADAPTER_ERROR");
+    this.audit({ action: "adapter.test", ok: Boolean(result.ok), platform, ...(errorCode ? { errorCode } : {}) });
+    this.notify();
+    const status = this.getStatus();
+    const adapterStatus = status.adapters.find((item) => item.id === platform) as RemoteAdapterStatus;
+    const out: RemoteAdapterActionResult = { ok: Boolean(result.ok), adapter: adapterStatus, status };
+    if (result.detail) out.detail = redactSecretString(result.detail).slice(0, 300);
+    if (!result.ok) {
+      out.errorCode = errorCode;
+      out.error = redactSecretString(result.error || "Adapter test failed").slice(0, 300);
+    }
+    return out;
   }
 
   registerAdapter(adapter: RemoteAdapter): void {
@@ -736,4 +1081,3 @@ export class RemoteManager {
     return computeAuditStats(this.baseAgentDir, { maxFileBytes: this.auditMaxBytes });
   }
 }
-

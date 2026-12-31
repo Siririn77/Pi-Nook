@@ -314,7 +314,7 @@ export function canonicalizeRemoteConfig(input: unknown): RemoteConfigV1 {
     { adapters: patchAdapters },
     normalizeExistingWorkspaceRoot,
   );
-  if (!patched.ok) throw new RemoteError("INVALID_CONFIG", patched.error!);
+  if (!patched.ok) throw new RemoteError(patched.errorCode || "INVALID_CONFIG", patched.error!);
   const config: RemoteConfigV1 = {
     version: 1,
     enabled: patched.config!.enabled,
@@ -342,7 +342,7 @@ export interface RemoteConfigUpdateResult {
 export function updateRemoteConfig(baseAgentDir: string, patch: RemoteConfigPatch | unknown): RemoteConfigUpdateResult {
   const current = loadRemoteConfig(baseAgentDir);
   const result = applyRemoteConfigPatch(publicRemoteConfig(current), patch, normalizeExistingWorkspaceRoot);
-  if (!result.ok) throw new RemoteError("INVALID_CONFIG", result.error!);
+  if (!result.ok) throw new RemoteError(result.errorCode || "INVALID_CONFIG", result.error!);
   const record: RemoteConfigV1 = {
     ...current,
     ...result.config!,
