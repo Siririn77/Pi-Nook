@@ -87,6 +87,9 @@
   --glass: rgba(16, 31, 61, 0.72);
   --glass-strong: rgba(18, 36, 68, 0.9);
   --glass-soft: rgba(12, 27, 53, 0.5);
+  --modal-bg: linear-gradient(180deg, #172c4f 0%, #101f3d 100%);
+  --toast-bg: linear-gradient(160deg, #172c4f, #101f3d);
+  --deep-input-bg: #061226;
   --hairline-soft: rgba(143, 180, 255, 0.09);
   --highlight-top: inset 0 1px 0 rgba(234, 242, 255, 0.06);
   --glow-cobalt: 0 0 34px rgba(143, 180, 255, 0.16);

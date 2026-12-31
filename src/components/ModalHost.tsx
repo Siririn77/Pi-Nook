@@ -55,6 +55,7 @@ import { WorkbenchModal } from "./Workbench";
 import { ProviderHub } from "./ProviderHub";
 import { DoctorModal } from "./DoctorModal";
 import { SettingsModal } from "./SettingsModal";
+import { ThemeStudio } from "./ThemeStudio";
 
 function ModelPicker() {
   const models = useApp((s) => s.availableModels);
@@ -506,6 +507,8 @@ export function ModalHost() {
       return <ForkPicker />;
     case "settings":
       return <SettingsModal />;
+    case "themeStudio":
+      return <ThemeStudio />;
     case "shortcuts":
       return <ShortcutsModal />;
     case "about":

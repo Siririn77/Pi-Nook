@@ -99,6 +99,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { id: "import-sessions", label: "Import sessions from Pi", keywords: ["import", "migrate", "sessions", "pi"], group: "Workspace" },
   { id: "reload", label: "Reload Pi Nook", keywords: ["reload", "restart", "refresh"], shortcut: "F5", group: "App" },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: ["keyboard", "shortcuts", "keys", "help"], group: "App" },
+  { id: "theme-studio", label: "Theme Studio", keywords: ["theme", "themes", "appearance", "palette", "colors", "studio", "customize"], group: "App" },
   { id: "settings", label: "Settings", keywords: ["settings", "preferences", "config"], shortcut: "Ctrl+,", group: "App" },
   { id: "about", label: "About Pi Nook", keywords: ["about", "version", "credit"], group: "App" },
 ];

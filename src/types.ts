@@ -197,6 +197,7 @@ export interface PermissionsApi {
 
 export interface ModalPayloadMap {
   settings: Loose<{ category?: SettingsCategory }>;
+  themeStudio: Loose<{ themeId?: string }>;
   shortcuts: Loose<Record<string, any>>;
   about: Loose<Record<string, any>>;
   model: Loose<Record<string, any>>;

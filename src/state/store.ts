@@ -68,7 +68,7 @@ import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/atta
 import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
 import { DEFAULT_UI_PREFS, normalizeUiPrefs, type UiPrefs, type UiPrefsPatch } from "../lib/settings-registry";
 
-export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
+export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
 export type ModalState = {
   [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
 }[ModalKind];

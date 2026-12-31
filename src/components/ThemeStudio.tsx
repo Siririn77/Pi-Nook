@@ -1,0 +1,815 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  IconCheck,
+  IconCopy,
+  IconDownload,
+  IconPalette,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+  IconUpload,
+  IconWand,
+} from "@tabler/icons-react";
+import { useApp } from "../state/store";
+import { ModalShell } from "./ModalShell";
+import {
+  NOCTURNE_THEME_SPEC,
+  auditThemeContrast,
+  autoFixThemeContrast,
+  deriveThemeTokens,
+  normalizeThemeSpec,
+  type ThemeRecord,
+  type ThemeSaveInput,
+  type ThemeSpec,
+  type ThemeTokens,
+} from "../lib/theme-spec";
+import { applyThemeToDocument } from "../lib/theme-css";
+
+interface Draft {
+  themeId?: string;
+  source: "custom" | "nook";
+  name: string;
+  description: string;
+  spec: ThemeSpec;
+}
+
+function cloneSpec(spec: ThemeSpec): ThemeSpec {
+  return JSON.parse(JSON.stringify(spec)) as ThemeSpec;
+}
+
+function specFromTheme(theme: ThemeRecord | null | undefined): ThemeSpec {
+  if (theme?.spec) {
+    const normalized = normalizeThemeSpec(theme.spec);
+    if (normalized) return cloneSpec(normalized);
+  }
+  const tokens = theme?.tokens;
+  if (!tokens) return cloneSpec(NOCTURNE_THEME_SPEC);
+  return {
+    schema: 1,
+    seeds: {
+      background: tokens.bg,
+      surface: tokens.surface,
+      accent: tokens.accent,
+      accentAlt: tokens.accentAlt,
+      nook: { ...tokens.nook },
+    },
+    style: { ...NOCTURNE_THEME_SPEC.style },
+  };
+}
+
+function draftFromTheme(theme: ThemeRecord, asCopy: boolean): Draft {
+  const editable = theme.source !== "builtin" && !asCopy;
+  return {
+    ...(editable ? { themeId: theme.id } : {}),
+    source: theme.source === "nook" ? "nook" : "custom",
+    name: editable ? theme.name : `${theme.name} Copy`,
+    description: theme.description || "",
+    spec: specFromTheme(theme),
+  };
+}
+
+function newDraft(): Draft {
+  return {
+    source: "custom",
+    name: "My Theme",
+    description: "",
+    spec: {
+      ...cloneSpec(NOCTURNE_THEME_SPEC),
+      seeds: {
+        ...NOCTURNE_THEME_SPEC.seeds,
+        nook: { ...NOCTURNE_THEME_SPEC.seeds.nook },
+        background: "#0b1930",
+        surface: "#142a4f",
+        accent: "#8fb4ff",
+        accentAlt: "#c4a7ff",
+      },
+      style: { ...NOCTURNE_THEME_SPEC.style },
+    },
+  };
+}
+
+function safeColor(value: string, fallback = "#08152e"): string {
+  return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : fallback;
+}
+
+function colorInputValue(value: string): string {
+  return safeColor(value);
+}
+
+function ColorField({
+  label,
+  value,
+  onChange,
+  hint,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  hint?: string;
+}) {
+  return (
+    <label className="theme-studio-color-field">
+      <span className="theme-studio-field-label">
+        {label}
+        {hint ? <em>{hint}</em> : null}
+      </span>
+      <span className="theme-studio-color-input">
+        <input
+          type="color"
+          value={colorInputValue(value)}
+          aria-label={`${label} color`}
+          onChange={(event) => onChange(event.target.value.toLowerCase())}
+        />
+        <input
+          type="text"
+          className="theme-studio-hex-input"
+          value={value}
+          aria-label={`${label} hex`}
+          spellCheck={false}
+          maxLength={7}
+          onChange={(event) => onChange(event.target.value.trim())}
+        />
+      </span>
+    </label>
+  );
+}
+
+function StyleSegmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly T[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="theme-studio-style-row">
+      <span className="theme-studio-field-label">{label}</span>
+      <div className="segmented theme-studio-seg" role="group" aria-label={label}>
+        {options.map((option) => (
+          <button
+            key={option}
+            type="button"
+            className={value === option ? "is-active" : ""}
+            aria-pressed={value === option}
+            onClick={() => onChange(option)}
+          >
+            {option}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Swatch({ theme, size = "md" }: { theme: ThemeRecord; size?: "sm" | "md" | "lg" }) {
+  return (
+    <span
+      className={`theme-studio-swatch theme-studio-swatch-${size}`}
+      style={{ background: theme.tokens.bg, borderColor: theme.tokens.border }}
+      aria-hidden="true"
+    >
+      <span style={{ background: theme.tokens.surface }} />
+      <span style={{ background: theme.tokens.accent }} />
+      <span style={{ background: theme.tokens.accentAlt }} />
+    </span>
+  );
+}
+
+export function ThemeStudio() {
+  const themes = useApp((s) => s.themes);
+  const activeThemeId = useApp((s) => s.activeThemeId);
+  const setActiveTheme = useApp((s) => s.setActiveTheme);
+  const saveTheme = useApp((s) => s.saveTheme);
+  const deleteTheme = useApp((s) => s.deleteTheme);
+  const refreshThemes = useApp((s) => s.refreshThemes);
+  const pushToast = useApp((s) => s.pushToast);
+  const setModal = useApp((s) => s.setModal);
+
+  const activeTheme = useMemo(
+    () => themes.find((theme) => theme.id === activeThemeId) || themes.find((theme) => theme.id === "nocturne") || null,
+    [themes, activeThemeId],
+  );
+  const initialTheme = activeTheme || themes[0] || null;
+  const [selectedId, setSelectedId] = useState<string>(initialTheme ? initialTheme.id : "__new__");
+  const [draft, setDraft] = useState<Draft>(() => (initialTheme ? draftFromTheme(initialTheme, initialTheme.source === "builtin") : newDraft()));
+  const [fixedTokens, setFixedTokens] = useState<ThemeTokens | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeThemeRef = useRef<ThemeRecord | null>(activeTheme);
+  activeThemeRef.current = activeTheme;
+
+  useEffect(() => {
+    if (themes.length === 0) void refreshThemes();
+  }, [themes.length, refreshThemes]);
+
+  const normalizedSpec = useMemo(() => (draft ? normalizeThemeSpec(draft.spec) : null), [draft]);
+  const derived = useMemo(() => {
+    if (!normalizedSpec || !draft) return null;
+    return deriveThemeTokens(normalizedSpec, {
+      name: draft.name.trim() || "Untitled theme",
+      description: draft.description.trim() || undefined,
+      source: draft.source,
+    });
+  }, [normalizedSpec, draft]);
+  const effectiveTokens = fixedTokens || derived;
+  const audit = useMemo(() => (effectiveTokens ? auditThemeContrast(effectiveTokens) : null), [effectiveTokens]);
+  const previewTheme = useMemo<ThemeRecord | null>(() => {
+    if (!draft || !normalizedSpec || !effectiveTokens) return null;
+    const now = Date.now();
+    return {
+      id: draft.themeId || "theme-studio-preview",
+      name: draft.name.trim() || "Untitled theme",
+      description: draft.description.trim() || undefined,
+      tokens: effectiveTokens,
+      spec: normalizedSpec,
+      source: draft.source,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }, [draft, normalizedSpec, effectiveTokens]);
+
+  useEffect(() => {
+    if (previewTheme) applyThemeToDocument(previewTheme, { preview: true });
+  }, [previewTheme]);
+
+  useEffect(() => {
+    return () => {
+      const state = useApp.getState();
+      const current = state.themes.find((theme) => theme.id === state.activeThemeId) || null;
+      applyThemeToDocument(current);
+    };
+  }, []);
+
+  const selectedTheme = useMemo(() => themes.find((theme) => theme.id === selectedId) || null, [themes, selectedId]);
+  const customCount = useMemo(() => themes.filter((theme) => theme.source !== "builtin").length, [themes]);
+
+  const patchDraft = (patch: Partial<Draft>) => {
+    setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+    setFixedTokens(null);
+    setSaveError("");
+  };
+
+  const patchSeed = (key: "background" | "surface" | "accent" | "accentAlt", value: string) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return { ...prev, spec: { ...prev.spec, seeds: { ...prev.spec.seeds, [key]: value } } };
+    });
+    setFixedTokens(null);
+    setSaveError("");
+  };
+
+  const patchNook = (key: keyof ThemeSpec["seeds"]["nook"], value: string) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        spec: { ...prev.spec, seeds: { ...prev.spec.seeds, nook: { ...prev.spec.seeds.nook, [key]: value } } },
+      };
+    });
+    setFixedTokens(null);
+    setSaveError("");
+  };
+
+  const patchStyle = (key: keyof ThemeSpec["style"], value: string) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return { ...prev, spec: { ...prev.spec, style: { ...prev.spec.style, [key]: value } } };
+    });
+    setFixedTokens(null);
+    setSaveError("");
+  };
+
+  const selectTheme = (theme: ThemeRecord) => {
+    setSelectedId(theme.id);
+    setDraft(draftFromTheme(theme, theme.source === "builtin"));
+    setFixedTokens(null);
+    setSaveError("");
+  };
+
+  const beginNewTheme = () => {
+    setSelectedId("__new__");
+    setDraft(newDraft());
+    setFixedTokens(null);
+    setSaveError("");
+  };
+
+  const duplicateDraft = () => {
+    if (!draft) return;
+    setSelectedId("__new__");
+    setDraft({
+      ...draft,
+      themeId: undefined,
+      name: `${draft.name.trim() || "Untitled"} Copy`.slice(0, 80),
+      source: "custom",
+    });
+    setFixedTokens(null);
+    setSaveError("");
+  };
+
+  const resetDraft = () => {
+    if (selectedId === "__new__") {
+      beginNewTheme();
+      return;
+    }
+    if (selectedTheme) selectTheme(selectedTheme);
+  };
+
+  const handleAutoFix = () => {
+    if (!effectiveTokens) return;
+    const fixed = autoFixThemeContrast(effectiveTokens);
+    setFixedTokens(fixed.tokens);
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        spec: {
+          ...prev.spec,
+          seeds: {
+            ...prev.spec.seeds,
+            background: fixed.tokens.bg,
+            surface: fixed.tokens.surface,
+            accent: fixed.tokens.accent,
+            accentAlt: fixed.tokens.accentAlt,
+            nook: { ...fixed.tokens.nook },
+          },
+        },
+      };
+    });
+    setSaveError("");
+  };
+
+  const handleSave = async () => {
+    if (!draft || !normalizedSpec || !effectiveTokens || !audit?.pass) return;
+    const name = draft.name.trim();
+    if (!name) {
+      setSaveError("Theme name is required");
+      return;
+    }
+    setSaving(true);
+    setSaveError("");
+    const payload: ThemeSaveInput = {
+      name,
+      description: draft.description.trim() || undefined,
+      spec: normalizedSpec,
+      tokens: effectiveTokens,
+      source: draft.source,
+    };
+    if (draft.themeId) payload.id = draft.themeId;
+    const result = await saveTheme(payload);
+    setSaving(false);
+    if (!result) {
+      setSaveError("Could not save theme — check the contrast audit and fields.");
+      return;
+    }
+    setSelectedId(result.theme.id);
+    setDraft({
+      themeId: result.theme.id,
+      source: result.theme.source === "nook" ? "nook" : "custom",
+      name: result.theme.name,
+      description: result.theme.description || "",
+      spec: specFromTheme(result.theme),
+    });
+    setFixedTokens(null);
+    pushToast(`Theme "${result.theme.name}" saved`, "info");
+  };
+
+  const handleApply = async (theme: ThemeRecord) => {
+    const ok = await setActiveTheme(theme.id);
+    if (ok) pushToast(`Applied "${theme.name}"`, "info");
+  };
+
+  const handleDelete = async (theme: ThemeRecord) => {
+    if (theme.source === "builtin") return;
+    if (!window.confirm(`Delete theme "${theme.name}"?`)) return;
+    const result = await deleteTheme(theme.id);
+    if (!result?.deleted) return;
+    pushToast(`Deleted "${theme.name}"`, "info");
+    const next = result.themes.find((item) => item.id === result.activeThemeId) || result.themes[0] || null;
+    if (selectedId === theme.id && next) selectTheme(next);
+  };
+
+  const handleExport = async () => {
+    try {
+      const api = window.piDesktop.themes;
+      const result = selectedTheme
+        ? await api.export({ ids: [selectedTheme.id] })
+        : await api.export();
+      if (!result?.json) return;
+      const blob = new Blob([result.json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = selectedTheme ? `${selectedTheme.id}.json` : "pi-nook-themes.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      pushToast(`Exported ${result.count} theme${result.count === 1 ? "" : "s"}`, "info");
+    } catch (error) {
+      pushToast(`Export failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    }
+  };
+
+  const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const result = await window.piDesktop.themes.import({ json: text, overwrite: false });
+      await refreshThemes();
+      if (result.imported.length > 0) {
+        const first = result.imported[0];
+        setSelectedId(first.id);
+        setDraft(draftFromTheme(first, false));
+        setFixedTokens(null);
+      }
+      const skipped = result.skipped.length > 0 ? ` · ${result.skipped.length} skipped` : "";
+      pushToast(`Imported ${result.imported.length} theme${result.imported.length === 1 ? "" : "s"}${skipped}`, result.imported.length > 0 ? "info" : "warning");
+    } catch (error) {
+      pushToast(`Import failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const nameValid = Boolean(draft?.name.trim());
+  const specValid = Boolean(normalizedSpec);
+  const contrastPass = Boolean(audit?.pass);
+  const saveDisabled = saving || !draft || !nameValid || !specValid || !contrastPass || !effectiveTokens;
+  const isExisting = Boolean(draft?.themeId);
+
+  return (
+    <ModalShell
+      title="Theme Studio"
+      subtitle="Design tokens, live preview, contrast audit — data-only themes"
+      size="xlarge"
+      onClose={() => setModal(null)}
+    >
+      <div className="theme-studio" data-testid="theme-studio">
+        <aside className="theme-studio-library" aria-label="Theme library">
+          <div className="theme-studio-library-head">
+            <div>
+              <div className="theme-studio-library-title">Themes</div>
+              <div className="theme-studio-library-meta">
+                {themes.length} total · {customCount}/48 custom
+              </div>
+            </div>
+            <button type="button" className="btn btn-primary btn-small theme-studio-new" onClick={beginNewTheme}>
+              <IconPlus size={14} /> New
+            </button>
+          </div>
+          <div className="theme-studio-library-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+            >
+              <IconUpload size={13} /> {importing ? "Importing…" : "Import"}
+            </button>
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleExport()}>
+              <IconDownload size={13} /> Export
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="theme-studio-file-input"
+              aria-label="Import theme bundle"
+              onChange={(event) => void handleImportFile(event)}
+            />
+          </div>
+          <div className="theme-studio-list" role="list">
+            {themes.map((theme) => {
+              const active = theme.id === activeThemeId;
+              const selected = theme.id === selectedId;
+              const editable = theme.source !== "builtin";
+              return (
+                <div
+                  key={theme.id}
+                  role="listitem"
+                  className={`theme-studio-card ${selected ? "is-selected" : ""} ${active ? "is-active" : ""}`}
+                  data-theme-id={theme.id}
+                >
+                  <button
+                    type="button"
+                    className="theme-studio-card-main"
+                    onClick={() => selectTheme(theme)}
+                    aria-pressed={selected}
+                    title={theme.description || theme.name}
+                  >
+                    <Swatch theme={theme} size="md" />
+                    <span className="theme-studio-card-text">
+                      <span className="theme-studio-card-name">{theme.name}</span>
+                      <span className="theme-studio-card-meta">
+                        {theme.source === "builtin" ? "Built-in" : theme.source === "nook" ? "Nook authored" : "Custom"}
+                      </span>
+                    </span>
+                    {active ? (
+                      <span className="badge badge-accent theme-studio-active-badge">
+                        <IconCheck size={11} /> Active
+                      </span>
+                    ) : null}
+                  </button>
+                  <div className="theme-studio-card-actions">
+                    {!active && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small theme-studio-use"
+                        onClick={() => void handleApply(theme)}
+                      >
+                        Use
+                      </button>
+                    )}
+                    {editable && (
+                      <button
+                        type="button"
+                        className="icon-btn theme-studio-delete"
+                        aria-label={`Delete theme ${theme.name}`}
+                        title="Delete theme"
+                        onClick={() => void handleDelete(theme)}
+                      >
+                        <IconTrash size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        <section className="theme-studio-editor" aria-label="Theme editor">
+          <div className="theme-studio-editor-head">
+            <div className="theme-studio-editor-title">
+              <IconPalette size={16} />
+              <span>{isExisting ? `Edit ${draft?.name || "theme"}` : selectedTheme?.source === "builtin" ? `Customize ${selectedTheme.name}` : "New theme"}</span>
+            </div>
+            <div className="theme-studio-editor-head-actions">
+              {selectedTheme && selectedTheme.source !== "builtin" && selectedTheme.id !== activeThemeId && (
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleApply(selectedTheme)}>
+                  Apply saved
+                </button>
+              )}
+              <button type="button" className="btn btn-ghost btn-small" onClick={duplicateDraft} disabled={!draft}>
+                <IconCopy size={13} /> Duplicate
+              </button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={resetDraft}>
+                <IconRefresh size={13} /> Reset
+              </button>
+            </div>
+          </div>
+
+          <div className="theme-studio-scroll">
+            <div className="theme-studio-preview-card" style={{ background: effectiveTokens?.bg || "#08152e", borderColor: effectiveTokens?.border || "#223a63" }}>
+              <div className="theme-studio-preview-top">
+                <div>
+                  <div className="theme-studio-preview-eyebrow" style={{ color: effectiveTokens?.textDim || "#91aadc" }}>
+                    Live preview
+                  </div>
+                  <div className="theme-studio-preview-title" style={{ color: effectiveTokens?.text || "#eaf2ff" }}>
+                    {draft?.name.trim() || "Untitled theme"}
+                  </div>
+                </div>
+                <div className="theme-studio-preview-swatches" aria-hidden="true">
+                  {effectiveTokens
+                    ? [effectiveTokens.bg, effectiveTokens.surface, effectiveTokens.surfaceActive, effectiveTokens.accent, effectiveTokens.accentAlt].map((color) => (
+                        <span key={color} style={{ background: color, borderColor: effectiveTokens.border }} />
+                      ))
+                    : null}
+                </div>
+              </div>
+              <div
+                className="theme-studio-preview-panel"
+                style={{
+                  background: effectiveTokens?.surface || "#101f3d",
+                  borderColor: effectiveTokens?.border || "#223a63",
+                  color: effectiveTokens?.text || "#eaf2ff",
+                }}
+              >
+                <div className="theme-studio-preview-panel-head" style={{ color: effectiveTokens?.textDim || "#91aadc" }}>
+                  Surface sample
+                </div>
+                <div style={{ color: effectiveTokens?.text || "#eaf2ff" }}>Readable primary text on the panel.</div>
+                <div style={{ color: effectiveTokens?.textDim || "#91aadc" }}>Secondary text stays above 4.5:1.</div>
+                <div style={{ color: effectiveTokens?.textFaint || "#7b95c7" }}>Faint labels, captions and metadata.</div>
+                <div className="theme-studio-preview-buttons">
+                  <span
+                    className="theme-studio-preview-btn"
+                    style={{ background: effectiveTokens?.accent || "#8fb4ff", color: effectiveTokens?.accentContrast || "#08152e" }}
+                  >
+                    Primary
+                  </span>
+                  <span
+                    className="theme-studio-preview-btn is-ghost"
+                    style={{ color: effectiveTokens?.accent || "#8fb4ff", borderColor: effectiveTokens?.borderStrong || "#334f7c" }}
+                  >
+                    Secondary
+                  </span>
+                  <span
+                    className="theme-studio-preview-btn is-alt"
+                    style={{ background: effectiveTokens?.accentAlt || "#c4a7ff", color: effectiveTokens?.accentContrast || "#08152e" }}
+                  >
+                    Accent
+                  </span>
+                  <span style={{ color: effectiveTokens?.danger || "#ff96a9" }}>Danger</span>
+                  <span style={{ color: effectiveTokens?.warning || "#e8c98a" }}>Warning</span>
+                  <span style={{ color: effectiveTokens?.success || "#6fd3d0" }}>Success</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="theme-studio-grid">
+              <div className="theme-studio-block">
+                <div className="theme-studio-block-title">Identity</div>
+                <label className="theme-studio-field">
+                  <span className="theme-studio-field-label">Name</span>
+                  <input
+                    className="text-input theme-studio-name"
+                    value={draft?.name || ""}
+                    maxLength={80}
+                    placeholder="Theme name"
+                    aria-label="Theme name"
+                    onChange={(event) => patchDraft({ name: event.target.value })}
+                  />
+                </label>
+                <label className="theme-studio-field">
+                  <span className="theme-studio-field-label">Description <em>optional</em></span>
+                  <textarea
+                    className="text-input theme-studio-description"
+                    value={draft?.description || ""}
+                    maxLength={400}
+                    rows={2}
+                    placeholder="Short description"
+                    aria-label="Theme description"
+                    onChange={(event) => patchDraft({ description: event.target.value })}
+                  />
+                </label>
+              </div>
+
+              <div className="theme-studio-block">
+                <div className="theme-studio-block-title">Seeds</div>
+                <div className="theme-studio-colors">
+                  <ColorField
+                    label="Background"
+                    value={draft?.spec.seeds.background || ""}
+                    onChange={(value) => patchSeed("background", value)}
+                  />
+                  <ColorField
+                    label="Surface"
+                    value={draft?.spec.seeds.surface || ""}
+                    onChange={(value) => patchSeed("surface", value)}
+                  />
+                  <ColorField
+                    label="Accent"
+                    value={draft?.spec.seeds.accent || ""}
+                    onChange={(value) => patchSeed("accent", value)}
+                  />
+                  <ColorField
+                    label="Accent alt"
+                    value={draft?.spec.seeds.accentAlt || ""}
+                    onChange={(value) => patchSeed("accentAlt", value)}
+                  />
+                </div>
+              </div>
+
+              <div className="theme-studio-block">
+                <div className="theme-studio-block-title">Style</div>
+                <StyleSegmented
+                  label="Surface tone"
+                  value={draft?.spec.style.surfaceTone || "balanced"}
+                  options={["deep", "balanced", "flat"] as const}
+                  onChange={(value) => patchStyle("surfaceTone", value)}
+                />
+                <StyleSegmented
+                  label="Accent intensity"
+                  value={draft?.spec.style.accentIntensity || "balanced"}
+                  options={["soft", "balanced", "vivid"] as const}
+                  onChange={(value) => patchStyle("accentIntensity", value)}
+                />
+                <StyleSegmented
+                  label="Glow"
+                  value={draft?.spec.style.glow || "subtle"}
+                  options={["off", "subtle", "strong"] as const}
+                  onChange={(value) => patchStyle("glow", value)}
+                />
+                <StyleSegmented
+                  label="Radius"
+                  value={draft?.spec.style.radius || "rounded"}
+                  options={["sharp", "rounded", "soft"] as const}
+                  onChange={(value) => patchStyle("radius", value)}
+                />
+                <StyleSegmented
+                  label="Backdrop"
+                  value={draft?.spec.style.backdrop || "glass"}
+                  options={["solid", "tinted", "glass"] as const}
+                  onChange={(value) => patchStyle("backdrop", value)}
+                />
+              </div>
+
+              <div className="theme-studio-block">
+                <div className="theme-studio-block-title">Nook palette</div>
+                <div className="theme-studio-colors">
+                  <ColorField
+                    label="Primary"
+                    value={draft?.spec.seeds.nook.primary || ""}
+                    onChange={(value) => patchNook("primary", value)}
+                  />
+                  <ColorField
+                    label="Secondary"
+                    value={draft?.spec.seeds.nook.secondary || ""}
+                    onChange={(value) => patchNook("secondary", value)}
+                  />
+                  <ColorField
+                    label="Accent"
+                    value={draft?.spec.seeds.nook.accent || ""}
+                    onChange={(value) => patchNook("accent", value)}
+                  />
+                  <ColorField
+                    label="Eyes"
+                    value={draft?.spec.seeds.nook.eyes || ""}
+                    onChange={(value) => patchNook("eyes", value)}
+                  />
+                </div>
+                <div className="theme-studio-hint">A profile's custom Nook colors still override this palette.</div>
+              </div>
+            </div>
+
+            <div className={`theme-studio-audit ${audit?.pass ? "is-pass" : "is-fail"}`}>
+              <div className="theme-studio-audit-head">
+                <div>
+                  <div className="theme-studio-audit-title">
+                    {audit?.pass
+                      ? `Contrast OK · ${audit.checks.length}/${audit.checks.length} checks pass`
+                      : audit
+                        ? `${audit.failures.length} contrast issue${audit.failures.length === 1 ? "" : "s"}`
+                        : "Contrast unavailable"}
+                  </div>
+                  <div className="theme-studio-audit-desc">
+                    {audit?.pass
+                      ? "All text, accent and semantic checks meet the theme contrast contract."
+                      : "Fix contrast or use Auto-fix before saving. Unreadable themes are blocked."}
+                  </div>
+                </div>
+                {audit && !audit.pass && effectiveTokens && (
+                  <button type="button" className="btn btn-primary btn-small theme-studio-autofix" onClick={handleAutoFix}>
+                    <IconWand size={13} /> Auto-fix
+                  </button>
+                )}
+              </div>
+              {audit && !audit.pass && (
+                <div className="theme-studio-audit-list">
+                  {audit.failures.slice(0, 6).map((failure) => (
+                    <div key={failure.id} className="theme-studio-audit-row">
+                      <code>{failure.id}</code>
+                      <span>
+                        {failure.ratio.toFixed(2)}:1 / {failure.required}:1
+                      </span>
+                    </div>
+                  ))}
+                  {audit.failures.length > 6 && (
+                    <div className="theme-studio-audit-more">+{audit.failures.length - 6} more</div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {!specValid && <div className="theme-studio-error" role="alert">Enter valid #rrggbb colors for every seed.</div>}
+            {!nameValid && <div className="theme-studio-error" role="alert">Theme name is required.</div>}
+            {saveError && <div className="theme-studio-error" role="alert">{saveError}</div>}
+          </div>
+
+          <div className="theme-studio-footer">
+            <div className="theme-studio-footer-note">
+              {isExisting
+                ? "Saving updates this custom theme."
+                : "Saving creates a new custom theme. Apply it from the library."}
+            </div>
+            <div className="theme-studio-footer-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setModal(null)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary theme-studio-save"
+                onClick={() => void handleSave()}
+                disabled={saveDisabled}
+                title={!contrastPass ? "Fix contrast issues before saving" : !nameValid ? "Enter a theme name" : undefined}
+              >
+                {saving ? "Saving…" : isExisting ? "Save changes" : "Save as new theme"}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </ModalShell>
+  );
+}

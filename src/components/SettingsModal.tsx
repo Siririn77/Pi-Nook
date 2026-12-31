@@ -19,6 +19,7 @@ import type { SettingsCategory } from "../types";
 import { ModalShell } from "./ModalShell";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { PermissionsSettings } from "./PermissionsSettings";
+import { AppearanceSettings } from "./AppearanceSettings";
 import { homeShorten } from "../lib/format";
 
 const CATEGORIES: Array<{ id: SettingsCategory; label: string; icon: React.ReactNode }> = [
@@ -172,51 +173,7 @@ export function SettingsModal() {
             aria-labelledby="settings-tab-general"
             hidden={category !== "general"}
           >
-            <section className="settings-section">
-              <div className="settings-section-title">Appearance</div>
-              <div className="settings-row">
-                <div>
-                  <div className="settings-label">Theme</div>
-                  <div className="settings-desc">One dark stage, cobalt accent — built for long sessions.</div>
-                </div>
-                <span className="badge badge-accent">Nocturne</span>
-              </div>
-              <div className="settings-row">
-                <div>
-                  <div className="settings-label">Font size</div>
-                  <div className="settings-desc">Scales chat typography across the app.</div>
-                </div>
-                <div className="segmented" role="group" aria-label="Font size">
-                  {(["small", "medium", "large"] as const).map((scale) => (
-                    <button
-                      key={scale}
-                      type="button"
-                      className={settings.fontScale === scale ? "is-active" : ""}
-                      aria-pressed={settings.fontScale === scale}
-                      data-font-scale={scale}
-                      onClick={() => updateSettings({ fontScale: scale })}
-                    >
-                      {scale}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="settings-row">
-                <div>
-                  <div className="settings-label">Reduced motion</div>
-                  <div className="settings-desc">Disable non-essential transitions and animations.</div>
-                </div>
-                <button
-                  type="button"
-                  className={`toggle ${settings.reducedMotion ? "is-on" : ""}`}
-                  onClick={() => updateSettings({ reducedMotion: !settings.reducedMotion })}
-                  aria-pressed={settings.reducedMotion}
-                  aria-label="Reduced motion"
-                >
-                  <span />
-                </button>
-              </div>
-            </section>
+            <AppearanceSettings />
 
             <section className="settings-section">
               <div className="settings-section-title">Notifications</div>

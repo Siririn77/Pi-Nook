@@ -78,6 +78,7 @@ export const cases = [
   { name: "settings-ui", file: "cases/settings-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "profiles-ui", file: "cases/profiles-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "nook-theme-ui", file: "cases/nook-theme-ui.mjs", suite: "ui", timeoutMs: 240_000 },
+  { name: "theme-studio-ui", file: "cases/theme-studio-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "permission-prompt-ui", file: "cases/permission-prompt-ui.mjs", suite: "ui", timeoutMs: 240_000 },
 ];
 

@@ -127,3 +127,4 @@ Key boundaries:
 ## References
 
 - `PROJECT-MAP.md` — deterministic repo map (`/init`); `ROADMAP.md` — plan/backlog; `evals/README.md` — eval suite/rules; `docs/nook-constitution.md` — Nook character; `docs/archive/AGENTS-v0.3.1.md` — legacy notes; `THIRD_PARTY_NOTICES.md` — licenses/notices.
+- Theme Studio UI (v0.4.0): `AppearanceSettings.tsx` renders the Appearance section inside Settings General (active theme badge, live theme chip strip, font size, reduced motion, Reset to Nocturne, Theme Studio button); `ThemeStudio.tsx` (modal kind `themeStudio`; command `theme-studio`) provides the theme library (built-ins/custom/nook, Use/Delete/New/Import/Export), live seed/style/Nook palette editor, inline preview card, WCAG audit with Auto-fix (blocking Save until pass), Save changes vs Save as new theme, and restores the active theme on close. Stable classes `.appearance-*`, `.settings-theme-*`, `.theme-studio-*` — do not rename.

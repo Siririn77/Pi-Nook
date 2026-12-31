@@ -502,12 +502,21 @@ function passesContrast(fg: string, backgrounds: string[], required: number): bo
 function ensureContrastOn(fg: string, backgrounds: string[], required: number): string {
   const normalized = assertHex(fg);
   if (passesContrast(normalized, backgrounds, required)) return normalized;
-  const avgBgLum = backgrounds.reduce((sum, bg) => sum + relativeLuminance(bg), 0) / Math.max(1, backgrounds.length);
-  const direction = avgBgLum < 0.5 ? 1 : -1;
   const source = hexToOklch(normalized);
-  const extremeL = direction > 0 ? 1 : 0;
-  const extreme = oklchToHex({ l: extremeL, c: source.c, h: source.h });
-  if (!passesContrast(extreme, backgrounds, required)) return extreme;
+  const whiteExtreme = oklchToHex({ l: 1, c: source.c, h: source.h });
+  const blackExtreme = oklchToHex({ l: 0, c: source.c, h: source.h });
+  const minRatio = (candidate: string) => {
+    let worst = Infinity;
+    for (const bg of backgrounds) worst = Math.min(worst, contrastRatio(candidate, bg));
+    return worst;
+  };
+  const extreme = minRatio(whiteExtreme) >= minRatio(blackExtreme) ? whiteExtreme : blackExtreme;
+  const extremeL = extreme === whiteExtreme ? 1 : 0;
+  if (!passesContrast(extreme, backgrounds, required)) {
+    // Impossible on mixed/mid backgrounds: return the highest-contrast extreme.
+    const bestExtreme = minRatio(whiteExtreme) >= minRatio(blackExtreme) ? whiteExtreme : blackExtreme;
+    return bestExtreme;
+  }
   let low = source.l;
   let high = extremeL;
   let best = extreme;

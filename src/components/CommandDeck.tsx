@@ -242,6 +242,7 @@ export function CommandDeck() {
       "import-sessions": () => void app.importPiSessions(),
       reload: () => void app.reloadApp(),
       shortcuts: () => app.setModal({ kind: "shortcuts" }),
+      "theme-studio": () => app.setModal({ kind: "themeStudio" }),
       settings: () => app.setModal({ kind: "settings" }),
       about: () => app.setModal({ kind: "about" }),
     };
