@@ -171,7 +171,7 @@
   position: absolute;
   inset: 12%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(143, 180, 255, 0.22), rgba(143, 180, 255, 0) 68%);
+  background: radial-gradient(circle, rgba(var(--nook-secondary-rgb), 0.22), rgba(var(--nook-secondary-rgb), 0) 68%);
   opacity: 0.18;
   transform: scale(0.9);
   transition:
@@ -230,7 +230,7 @@
 }
 
 .nook-body {
-  background: linear-gradient(135deg, #c4a7ff 0%, #8fb4ff 52%, #6fd3d0 100%);
+  background: linear-gradient(135deg, var(--nook-primary) 0%, var(--nook-secondary) 52%, var(--nook-accent) 100%);
   border: calc(var(--u) * 1.5) solid rgba(234, 242, 255, 0.16);
   box-shadow:
     0 calc(var(--u) * 8) calc(var(--u) * 18) rgba(4, 12, 28, 0.38),
@@ -257,7 +257,7 @@
 }
 
 .nook-eye {
-  background: var(--stage-deep);
+  background: var(--nook-eye);
   overflow: hidden;
   transform-origin: center;
 }
@@ -283,26 +283,26 @@
 }
 
 .nook-eye-arc {
-  border-bottom: calc(var(--u) * 4.5) solid var(--stage-deep);
+  border-bottom: calc(var(--u) * 4.5) solid var(--nook-eye);
   border-radius: 0 0 50% 50%;
 }
 
 .nook-eye-arc.is-happy {
   border-bottom: 0;
-  border-top: calc(var(--u) * 4.5) solid var(--stage-deep);
+  border-top: calc(var(--u) * 4.5) solid var(--nook-eye);
   border-radius: 50% 50% 0 0;
 }
 
 .nook-fill-lavender {
-  background: var(--lavender);
+  background: var(--nook-primary);
 }
 
 .nook-fill-cobalt {
-  background: var(--cobalt);
+  background: var(--nook-secondary);
 }
 
 .nook-fill-teal {
-  background: var(--teal);
+  background: var(--nook-accent);
 }
 
 .nook-fill-rose {
@@ -319,11 +319,11 @@
 }
 
 .nook-hand-lavender {
-  background: linear-gradient(135deg, #d8c5ff 0%, #c4a7ff 55%, #8fb4ff 100%);
+  background: linear-gradient(135deg, var(--nook-primary-soft) 0%, var(--nook-primary) 55%, var(--nook-secondary) 100%);
 }
 
 .nook-hand-teal {
-  background: linear-gradient(135deg, #a0e8e5 0%, #6fd3d0 55%, #8fb4ff 100%);
+  background: linear-gradient(135deg, var(--nook-accent-soft) 0%, var(--nook-accent) 55%, var(--nook-secondary) 100%);
 }
 
 .nook-hand-glint {
@@ -342,8 +342,8 @@
 }
 
 .nook-book-cover {
-  background: linear-gradient(155deg, #3a5e9c 0%, #1d3561 100%);
-  border: calc(var(--u) * 1) solid rgba(234, 242, 255, 0.18);
+  background: linear-gradient(155deg, var(--nook-secondary-deep) 0%, var(--nook-secondary-darker) 100%);
+  border: calc(var(--u) * 1) solid rgba(var(--nook-secondary-rgb), 0.18);
   box-shadow: 0 calc(var(--u) * 5) calc(var(--u) * 12) rgba(4, 12, 28, 0.4);
 }
 
@@ -355,7 +355,7 @@
 
 .nook-book-leaf {
   background: linear-gradient(150deg, #f8fbff 0%, #e3edff 100%);
-  border-left: calc(var(--u) * 1) solid rgba(143, 180, 255, 0.2);
+  border-left: calc(var(--u) * 1) solid rgba(var(--nook-secondary-rgb), 0.2);
   opacity: 0;
 }
 
@@ -384,7 +384,7 @@
 }
 
 .nook-bookmark {
-  background: linear-gradient(180deg, #8fe3df 0%, #56bdb9 100%);
+  background: linear-gradient(180deg, var(--nook-accent-soft) 0%, var(--nook-accent-deep) 100%);
   box-shadow: 0 calc(var(--u) * 2) calc(var(--u) * 4) rgba(4, 12, 28, 0.24);
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
 }
@@ -438,7 +438,7 @@
 
 .nook-device {
   background: linear-gradient(160deg, #1a3058 0%, #102246 100%);
-  border: calc(var(--u) * 1.5) solid rgba(143, 180, 255, 0.22);
+  border: calc(var(--u) * 1.5) solid rgba(var(--nook-secondary-rgb), 0.22);
   box-shadow: 0 calc(var(--u) * 6) calc(var(--u) * 14) rgba(4, 12, 28, 0.35);
 }
 
@@ -492,8 +492,8 @@
 }
 
 .nook-chevron {
-  border-right: calc(var(--u) * 1.8) solid var(--teal);
-  border-bottom: calc(var(--u) * 1.8) solid var(--teal);
+  border-right: calc(var(--u) * 1.8) solid var(--nook-accent);
+  border-bottom: calc(var(--u) * 1.8) solid var(--nook-accent);
   transform: rotate(-45deg);
 }
 
@@ -507,8 +507,8 @@
 }
 
 .nook-browser-block {
-  background: linear-gradient(135deg, rgba(143, 180, 255, 0.45), rgba(196, 167, 255, 0.35));
-  border: calc(var(--u) * 1.2) solid rgba(143, 180, 255, 0.18);
+  background: linear-gradient(135deg, rgba(var(--nook-secondary-rgb), 0.45), rgba(var(--nook-primary-rgb), 0.35));
+  border: calc(var(--u) * 1.2) solid rgba(var(--nook-secondary-rgb), 0.18);
 }
 
 .nook-browser-line-a,
@@ -519,11 +519,11 @@
 }
 
 .nook-browser-line-d {
-  background: rgba(143, 180, 255, 0.3);
+  background: rgba(var(--nook-secondary-rgb), 0.3);
 }
 
 .nook-swarm-ghost {
-  border: calc(var(--u) * 1.5) dashed rgba(143, 180, 255, 0.28);
+  border: calc(var(--u) * 1.5) dashed rgba(var(--nook-secondary-rgb), 0.28);
 }
 
 .nook-swarm-cell {
@@ -535,15 +535,15 @@
 }
 
 .nook-grad-lav {
-  background: linear-gradient(135deg, #d8c5ff 0%, #c4a7ff 55%, #8fb4ff 100%);
+  background: linear-gradient(135deg, var(--nook-primary-soft) 0%, var(--nook-primary) 55%, var(--nook-secondary) 100%);
 }
 
 .nook-grad-cob {
-  background: linear-gradient(135deg, #bcd3ff 0%, #8fb4ff 55%, #7aa5ff 100%);
+  background: linear-gradient(135deg, var(--nook-secondary-soft) 0%, var(--nook-secondary) 55%, var(--nook-secondary-strong) 100%);
 }
 
 .nook-grad-teal {
-  background: linear-gradient(135deg, #a0e8e5 0%, #6fd3d0 55%, #8fb4ff 100%);
+  background: linear-gradient(135deg, var(--nook-accent-soft) 0%, var(--nook-accent) 55%, var(--nook-secondary) 100%);
 }
 
 .nook-swarm-rim {
@@ -569,7 +569,7 @@
   width: 28%;
   height: 100%;
   border-radius: 999px;
-  background: var(--stage-deep);
+  background: var(--nook-eye);
 }
 
 .nook-swarm-eye::after {
@@ -588,7 +588,7 @@
   position: absolute;
   inset: calc(var(--u) * -3.5);
   border-radius: calc(var(--u) * 20);
-  border: calc(var(--u) * 1.5) solid rgba(143, 180, 255, 0.55);
+  border: calc(var(--u) * 1.5) solid rgba(var(--nook-secondary-rgb), 0.55);
 }
 
 .nook-orbit {

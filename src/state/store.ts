@@ -12,6 +12,8 @@ import type {
   MemoryFileInfo,
   MigrationResult,
   ModelInfo,
+  NookPreset,
+  NookTheme,
   PendingEdit,
   PermissionMode,
   PermissionRequest,
@@ -183,6 +185,11 @@ function stripAnsi(value: string): string {
   return value.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
+function ipcErrorText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "").trim() || message;
+}
+
 /**
  * Pi reports `tokens: null` after compaction until the next assistant response,
  * and a fresh session has no provider usage yet. Attach a clearly marked
@@ -279,6 +286,7 @@ export interface AppState {
   profiles: AgentProfileInfo[];
   activeProfileId: string;
   profileSwitching: boolean;
+  nookPresets: NookPreset[];
   appInfo: AppInfo | null;
   prefs: Prefs | null;
   settings: AppSettings;
@@ -349,6 +357,10 @@ export interface AppState {
   resetForProfile: () => void;
   loadProfiles: () => Promise<AgentProfileInfo[]>;
   applyProfilesPayload: (payload: { activeId: string; profiles: AgentProfileInfo[] }) => void;
+  setNookTheme: (id: string, theme: NookTheme | null) => Promise<boolean>;
+  loadNookPresets: () => Promise<NookPreset[]>;
+  saveNookPreset: (name: string, theme: NookTheme) => Promise<NookPreset | null>;
+  deleteNookPreset: (id: string) => Promise<boolean>;
   switchProfile: (id: string) => Promise<boolean>;
   deleteProfile: (id: string) => Promise<boolean>;
   refreshSessions: () => Promise<void>;
@@ -559,6 +571,7 @@ export const useApp = create<AppState>((set, get) => ({
   profiles: [],
   activeProfileId: "default",
   profileSwitching: false,
+  nookPresets: [],
   appInfo: null,
   prefs: null,
   settings: loadLocalSettings(),
@@ -744,6 +757,81 @@ export const useApp = create<AppState>((set, get) => ({
     const activeId = typeof payload.activeId === "string" && payload.activeId ? payload.activeId : "default";
     const profiles = normalizeProfiles(payload.profiles, activeId);
     set({ profiles, activeProfileId: activeId });
+  },
+
+  setNookTheme: async (id, theme) => {
+    const targetId = String(id || "").trim();
+    if (!targetId) return false;
+    const api = window.piDesktop?.profiles;
+    if (!api?.setNookTheme) {
+      get().pushToast("Nook customization is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.setNookTheme({ id: targetId, theme });
+      const activeId = typeof result?.activeId === "string" && result.activeId ? result.activeId : get().activeProfileId;
+      if (Array.isArray(result?.profiles)) get().applyProfilesPayload({ activeId, profiles: result.profiles });
+      else await get().loadProfiles();
+      const name = result?.profile?.name || get().profiles.find((profile) => profile.id === targetId)?.name || targetId;
+      get().pushToast(theme ? `Nook colors saved for ${name}` : `Nook colors reset for ${name}`, "info");
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Nook colors failed: ${message}`, "error");
+      return false;
+    }
+  },
+
+  loadNookPresets: async () => {
+    const api = window.piDesktop?.nook?.presets;
+    if (!api?.list) return get().nookPresets;
+    try {
+      const list = await api.list();
+      const presets = Array.isArray(list) ? list : [];
+      set({ nookPresets: presets });
+      return presets;
+    } catch {
+      return get().nookPresets;
+    }
+  },
+
+  saveNookPreset: async (name, theme) => {
+    const api = window.piDesktop?.nook?.presets;
+    if (!api?.save) {
+      get().pushToast("Custom presets are unavailable in this build", "error");
+      return null;
+    }
+    try {
+      const result = await api.save({ name, theme });
+      const presets = Array.isArray(result?.presets) ? result.presets : [];
+      set({ nookPresets: presets });
+      const preset = result?.preset || null;
+      get().pushToast(`Preset saved: ${preset?.name || String(name || "").trim()}`, "info");
+      return preset;
+    } catch (error) {
+      get().pushToast(`Preset save failed: ${ipcErrorText(error)}`, "error");
+      return null;
+    }
+  },
+
+  deleteNookPreset: async (id) => {
+    const api = window.piDesktop?.nook?.presets;
+    const targetId = String(id || "").trim();
+    if (!api?.remove) {
+      get().pushToast("Custom presets are unavailable in this build", "error");
+      return false;
+    }
+    if (!targetId) return false;
+    try {
+      const result = await api.remove(targetId);
+      const presets = Array.isArray(result?.presets) ? result.presets : [];
+      set({ nookPresets: presets });
+      get().pushToast("Preset deleted", "info");
+      return true;
+    } catch (error) {
+      get().pushToast(`Preset delete failed: ${ipcErrorText(error)}`, "error");
+      return false;
+    }
   },
 
   switchProfile: async (id) => {

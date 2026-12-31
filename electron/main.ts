@@ -49,15 +49,19 @@ import { buildChronicle } from "./chronicle.ts";
 import {
   checkpointsDirForProfile,
   createProfile,
+  deleteNookPreset,
   deleteProfile,
   exportProfileJson,
   getActiveProfileId,
   importProfile,
+  listNookPresets,
   listProfiles,
   prepareProfileRuntime,
   resolveActiveAgentDir,
   resolveProfile,
+  saveNookPreset,
   setActiveProfile,
+  setProfileNookTheme,
 } from "./profiles.ts";
 import { FlightRecorder } from "./flight-recorder.ts";
 import { McpService } from "./mcp.ts";
@@ -991,6 +995,27 @@ function registerIpc(): void {
   });
   ipcMain.handle("profiles:export", (_event, id: string) => exportProfileJson(getBaseAgentDir(), String(id || "")));
   ipcMain.handle("profiles:import", (_event, payload: unknown) => importProfile(getBaseAgentDir(), payload));
+  ipcMain.handle("profiles:set-nook-theme", (_event, payload: { id?: string; theme?: unknown } = {}) => {
+    const base = getBaseAgentDir();
+    const id = String(payload?.id || getActiveProfileId(base));
+    const theme = payload?.theme === null ? null : payload?.theme;
+    const profile = setProfileNookTheme(base, id, theme);
+    const listing = listProfiles(base);
+    broadcastToWindows("profiles:changed", { activeId: listing.activeId, profiles: listing.profiles });
+    vlog("profile_set_nook_theme", { id, custom: profile.nookCustom });
+    return { ok: true, profile, activeId: listing.activeId, profiles: listing.profiles };
+  });
+  ipcMain.handle("nook:presets:list", () => listNookPresets(getBaseAgentDir()));
+  ipcMain.handle("nook:presets:save", (_event, payload: { name?: unknown; theme?: unknown } = {}) => {
+    const result = saveNookPreset(getBaseAgentDir(), payload || {});
+    vlog("nook_preset_saved", { id: result.preset.id, name: result.preset.name, count: result.presets.length });
+    return result;
+  });
+  ipcMain.handle("nook:presets:remove", (_event, id: string) => {
+    const result = deleteNookPreset(getBaseAgentDir(), String(id || ""));
+    vlog("nook_preset_removed", { id: String(id || ""), count: result.presets.length });
+    return result;
+  });
 
   ipcMain.handle("providers:catalog", () => providerCatalog());
   ipcMain.handle("providers:list", () => listProviders({ agentDir: getAgentDir() }));

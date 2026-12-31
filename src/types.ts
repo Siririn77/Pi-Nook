@@ -174,6 +174,29 @@ export interface ModalPayloadMap {
   doctor: Loose<Record<string, any>>;
 }
 
+export interface NookTheme {
+  primary: string;
+  secondary: string;
+  accent: string;
+  eyes: string;
+}
+
+export interface NookPreset {
+  id: string;
+  name: string;
+  theme: NookTheme;
+  createdAt: string;
+}
+
+export interface NookPresetsSaveResult {
+  preset: NookPreset;
+  presets: NookPreset[];
+}
+
+export interface NookPresetsRemoveResult {
+  presets: NookPreset[];
+}
+
 export interface AgentProfileInfo {
   id: string;
   name: string;
@@ -185,6 +208,8 @@ export interface AgentProfileInfo {
   docs: { soul: boolean; user: boolean; agents: boolean };
   hasMemory: boolean;
   sessionCount?: number;
+  nook?: NookTheme;
+  nookCustom?: boolean;
 }
 
 export interface AgentProfileListResult {
@@ -1604,7 +1629,15 @@ declare global {
         remove: (id: string) => Promise<{ ok: boolean; activeId: string; profiles?: AgentProfileInfo[] }>;
         exportJson: (id: string) => Promise<string>;
         importJson: (payload: string) => Promise<AgentProfileInfo>;
+        setNookTheme: (payload: { id?: string; theme?: NookTheme | null }) => Promise<{ ok: boolean; profile: AgentProfileInfo; activeId: string; profiles: AgentProfileInfo[] }>;
         onChanged: (callback: (payload: AgentProfileListResult) => void) => () => void;
+      };
+      nook: {
+        presets: {
+          list: () => Promise<NookPreset[]>;
+          save: (payload: { name?: string; theme?: NookTheme | null }) => Promise<NookPresetsSaveResult>;
+          remove: (id: string) => Promise<NookPresetsRemoveResult>;
+        };
       };
       providers: {
         catalog: () => Promise<LlmProviderPresetInfo[]>;

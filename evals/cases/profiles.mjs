@@ -136,12 +136,46 @@ try {
   try { mod.setActiveProfile(base, "missing-profile"); } catch { threw = true; }
   assert(threw, "unknown active profile rejected");
 
+  // Nook theme: default profile has no custom palette; set/normalize writes 0600 profile.json.
+  list = mod.listProfiles(base);
+  const defaultProfile = list.profiles.find((p) => p.id === "default");
+  assert(defaultProfile.nookCustom === false && !("nook" in defaultProfile), "default profile exposes nookCustom:false and no nook");
+  const nookInput = { primary: "#ABCDEF", secondary: "#FF9D76", accent: "#ff7f9e", eyes: "#1A1020" };
+  const normalizedNook = { primary: "#abcdef", secondary: "#ff9d76", accent: "#ff7f9e", eyes: "#1a1020" };
+  const themedDefault = mod.setProfileNookTheme(base, "default", nookInput);
+  assert(themedDefault.nookCustom === true && JSON.stringify(themedDefault.nook) === JSON.stringify(normalizedNook), "setProfileNookTheme returns normalized lowercase theme + nookCustom:true: " + JSON.stringify(themedDefault.nook));
+  const defaultMetaPath = path.join(base, "profile.json");
+  assert(existsSync(defaultMetaPath), "profile.json written for default profile");
+  assert((statSync(defaultMetaPath).mode & 0o777) === 0o600, "profile.json written with 0600 mode: " + (statSync(defaultMetaPath).mode & 0o777).toString(8));
+  const defaultMeta = JSON.parse(readFileSync(defaultMetaPath, "utf8"));
+  assert(JSON.stringify(defaultMeta.nook) === JSON.stringify(normalizedNook), "profile.json contains normalized nook: " + JSON.stringify(defaultMeta.nook));
+
+  // Invalid themes throw clear errors and leave the stored palette intact.
+  for (const [label, bad] of [
+    ["missing field", { primary: "#abcdef", secondary: "#ff9d76", accent: "#ff7f9e" }],
+    ["bad hex", { primary: "#zzzzzz", secondary: "#ff9d76", accent: "#ff7f9e", eyes: "#1a1020" }],
+    ["non-object", 42],
+  ]) {
+    let badError = null;
+    try { mod.setProfileNookTheme(base, "default", bad); } catch (error) { badError = error; }
+    assert(badError && /Invalid Nook theme/.test(String(badError?.message || badError)), "invalid Nook theme (" + label + ") throws clear error: " + String(badError?.message || badError));
+  }
+  assert(JSON.stringify(JSON.parse(readFileSync(defaultMetaPath, "utf8")).nook) === JSON.stringify(normalizedNook), "invalid Nook updates leave stored theme intact");
+
+  // Clone from a themed profile copies nook into the new profile.
+  const themedClone = mod.createProfile(base, { id: "themed-copy", name: "Themed Copy", cloneFrom: "default" });
+  assert(themedClone.nookCustom === true && JSON.stringify(themedClone.nook) === JSON.stringify(normalizedNook), "clone from themed profile copies nook: " + JSON.stringify(themedClone.nook));
+  const clonedProfileMetaPath = path.join(themedClone.agentDir, "profile.json");
+  assert(JSON.stringify(JSON.parse(readFileSync(clonedProfileMetaPath, "utf8")).nook) === JSON.stringify(normalizedNook), "cloned profile.json stores copied nook");
+  assert((statSync(clonedProfileMetaPath).mode & 0o777) === 0o600, "cloned profile.json written with 0600 mode");
+
   // export excludes secrets / settings / memory db
   const exported = mod.exportProfile(base, "default");
   const json = mod.exportProfileJson(base, "default");
   assert(exported.schema === 1 && exported.docs["SOUL.md"].includes("Core values") && exported.docs["USER.md"].includes("Prefers concise"), "export includes canonical docs");
   assert(!json.includes("sk-secret-profile-key") && !json.includes("auth.json") && !json.includes("uncheckpointed wal row") && !json.includes("defaultModel"), "export excludes secrets/memory/settings");
   assert(!("auth" in exported) && !("models" in exported), "export shape has no auth/models");
+  assert(JSON.stringify(exported.nook) === JSON.stringify(normalizedNook), "export includes normalized nook: " + JSON.stringify(exported.nook));
   const exportedProfile = mod.exportProfile(base, "research-analyst");
   assert(exportedProfile.docs["SOUL.md"].includes("Customized profile soul"), "export reads canonical profile doc");
 
@@ -151,6 +185,20 @@ try {
   assert(existsSync(path.join(imported.agentDir, "memory", "soul.md")) && readFileSync(path.join(imported.agentDir, "memory", "soul.md"), "utf8").includes("Core values"), "import wrote canonical docs");
   assert(existsSync(path.join(imported.agentDir, "memory", "01-user.md")), "import wrote canonical user doc");
   assert(!existsSync(path.join(imported.agentDir, "auth.json")), "import carries no auth");
+  assert(imported.nookCustom === true && JSON.stringify(imported.nook) === JSON.stringify(normalizedNook), "import applies nook from export: " + JSON.stringify(imported.nook));
+  assert(JSON.stringify(JSON.parse(readFileSync(path.join(imported.agentDir, "profile.json"), "utf8")).nook) === JSON.stringify(normalizedNook), "imported profile.json contains nook");
+  let badNookImport = null;
+  try {
+    mod.importProfile(base, {
+      schema: 1,
+      profile: { id: "bad-nook-persona", name: "Bad Nook" },
+      docs: { "SOUL.md": "# Soul\nBad nook\n" },
+      nook: { primary: "#abcdef", secondary: "#ff9d76", accent: "#ff7f9e", eyes: "not-a-color" },
+    });
+  } catch (error) { badNookImport = error; }
+  assert(badNookImport && /Invalid Nook theme/.test(String(badNookImport?.message || badNookImport)), "import rejects invalid nook: " + String(badNookImport?.message || badNookImport));
+  // Import validates the palette after creating the profile directory; clean up the rejected partial dir.
+  rmSync(path.join(tmp, "profiles", "bad-nook-persona"), { recursive: true, force: true });
   const imported2 = mod.importProfile(base, { schema: 1, profile: { id: "custom-persona", name: "Imported Persona", description: "From export" }, docs: { "SOUL.md": "# Soul\nImported\n" } });
   assert(imported2.id === "custom-persona" && imported2.description === "From export" && imported2.docs.agents, "import with explicit id fills defaults");
   let badImport = false;
@@ -166,6 +214,15 @@ try {
   assert(mod.resolveActiveAgentDir(base) === path.resolve(base), "active dir back to default");
   assert(existsSync(path.join(base, "auth.json")) && readFileSync(path.join(base, "auth.json"), "utf8").includes("sk-secret-profile-key"), "base auth untouched after deleting profile with auth symlink");
   assert(existsSync(baseDbPath) && existsSync(path.join(base, "memory", "soul.md")), "base memory/docs untouched by profile delete");
+
+  // Reset Nook theme with null removes custom palette; deleting a themed profile still works.
+  const resetDefault = mod.setProfileNookTheme(base, "default", null);
+  assert(resetDefault.nookCustom === false && !("nook" in resetDefault), "setProfileNookTheme(null) removes custom theme (nookCustom:false, no nook)");
+  const resetMeta = JSON.parse(readFileSync(defaultMetaPath, "utf8"));
+  assert(!("nook" in resetMeta), "profile.json has no nook key after reset: " + JSON.stringify(resetMeta));
+  assert((statSync(defaultMetaPath).mode & 0o777) === 0o600, "profile.json remains 0600 after reset");
+  const removedThemed = mod.deleteProfile(base, "themed-copy");
+  assert(removedThemed.ok && !existsSync(themedClone.agentDir), "deleting a themed profile removes its directory");
 
   console.log("PROFILES_OK");
 } finally {

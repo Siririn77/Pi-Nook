@@ -29,6 +29,22 @@
   --warning: #e8c98a;
   --on-accent: #08152e;
 
+  /* Nook companion palette — Nocturne defaults; active profile overrides inline on .app */
+  --nook-primary: #c4a7ff;
+  --nook-secondary: #8fb4ff;
+  --nook-accent: #6fd3d0;
+  --nook-eye: #061123;
+  --nook-primary-rgb: 196, 167, 255;
+  --nook-secondary-rgb: 143, 180, 255;
+  --nook-accent-rgb: 111, 211, 208;
+  --nook-primary-soft: #d8c5ff;
+  --nook-secondary-soft: #bcd2ff;
+  --nook-secondary-strong: #7fa0e5;
+  --nook-accent-soft: #a0e2e0;
+  --nook-accent-deep: #58a8aa;
+  --nook-secondary-deep: #445a86;
+  --nook-secondary-darker: #21324f;
+
   /* Lines */
   --hairline: rgba(143, 180, 255, 0.14);
   --hairline-strong: rgba(143, 180, 255, 0.26);

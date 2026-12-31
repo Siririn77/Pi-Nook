@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { IconCheck, IconCopy, IconDownload, IconPlus, IconRefresh, IconTrash, IconUpload, IconUserCircle } from "@tabler/icons-react";
+import { IconCheck, IconCopy, IconDownload, IconPalette, IconPlus, IconRefresh, IconTrash, IconUpload, IconUserCircle } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { ModalShell } from "./ModalShell";
 import { HarnessSelect } from "./HarnessSelect";
+import { NookThemeEditor } from "./NookThemeEditor";
+import { nookThemeStyle, resolveProfileNookTheme } from "../lib/nook-theme";
 import type { AgentProfileInfo } from "../types";
 
 function docsLabel(profile: AgentProfileInfo): string {
@@ -31,6 +33,12 @@ export function ProfilesModal() {
   const [cloneFrom, setCloneFrom] = useState("default");
   const [cloneMemory, setCloneMemory] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const [nookEditingId, setNookEditingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!nookEditingId) return;
+    if (!profiles.some((profile) => profile.id === nookEditingId)) setNookEditingId(null);
+  }, [nookEditingId, profiles]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -87,7 +95,8 @@ export function ProfilesModal() {
     if (!window.confirm(`Delete profile "${profile.name}"? Its profile directory (docs + memory) will be removed. This cannot be undone.`)) return;
     setBusy(profile.id);
     try {
-      await deleteProfile(profile.id);
+      const ok = await deleteProfile(profile.id);
+      if (ok && nookEditingId === profile.id) setNookEditingId(null);
     } finally {
       setBusy(null);
     }
@@ -105,7 +114,7 @@ export function ProfilesModal() {
       anchor.download = `pi-nook-profile-${profile.id}.json`;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 500);
-      pushToast(`Exported ${profile.name} (persona docs only — no secrets)`, "info");
+      pushToast(`Exported ${profile.name} (persona docs + Nook palette — no secrets)`, "info");
     } catch (err) {
       pushToast(`Export failed: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
@@ -133,7 +142,7 @@ export function ProfilesModal() {
   const controlsDisabled = Boolean(busy) || profileSwitching;
 
   return (
-    <ModalShell title="Agent Profiles" subtitle="Isolated personas, docs and memory · live switching · secrets never exported" size="large" onClose={() => setModal(null)}>
+    <ModalShell title="Agent Profiles" subtitle="Isolated personas, docs, memory and Nook colors · live switching · secrets never exported" size="large" onClose={() => setModal(null)}>
       <div className="profiles-body">
         <div className="profiles-toolbar">
           <div className="profiles-create">
@@ -198,8 +207,17 @@ export function ProfilesModal() {
           ) : (
             profiles.map((profile) => {
               const isActive = profile.id === activeProfileId;
+              const nookTheme = resolveProfileNookTheme(profile);
+              const editorOpen = nookEditingId === profile.id;
+              const editorId = `nook-editor-${profile.id}`;
               return (
-                <div key={profile.id} className={`profile-card ${isActive ? "is-active" : ""}`.trim()} data-profile-id={profile.id} data-active={isActive ? "true" : "false"}>
+                <div
+                  key={profile.id}
+                  className={`profile-card ${isActive ? "is-active" : ""}`.trim()}
+                  data-profile-id={profile.id}
+                  data-active={isActive ? "true" : "false"}
+                  style={nookThemeStyle(nookTheme)}
+                >
                   <div className="profile-card-head">
                     <span className="profile-avatar"><IconUserCircle size={18} /></span>
                     <div className="profile-card-main">
@@ -213,9 +231,16 @@ export function ProfilesModal() {
                         <span className="profile-meta-pill is-accent">chats: {typeof profile.sessionCount === "number" ? profile.sessionCount : "—"}</span>
                         <span className={`profile-meta-pill ${profile.hasMemory ? "is-accent" : ""}`.trim()}>memory: {profile.hasMemory ? "yes" : "no"}</span>
                         <span className="profile-meta-pill">docs: {docsLabel(profile)}</span>
+                        <span className={`profile-meta-pill profile-nook-pill ${profile.nookCustom ? "is-accent" : ""}`.trim()}>nook: {profile.nookCustom ? "custom" : "default"}</span>
                         <span className="profile-meta-id">{profile.id}</span>
                       </div>
                     </div>
+                    <span className="profile-nook-swatch" aria-hidden="true" title="Nook palette">
+                      <span style={{ background: "var(--nook-primary)" }} />
+                      <span style={{ background: "var(--nook-secondary)" }} />
+                      <span style={{ background: "var(--nook-accent)" }} />
+                      <span style={{ background: "var(--nook-eye)" }} />
+                    </span>
                   </div>
                   <div className="profile-card-actions">
                     {!isActive && (
@@ -223,6 +248,17 @@ export function ProfilesModal() {
                         <IconCheck size={14} /> {profileSwitching ? "Switching…" : "Use profile"}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className={`btn btn-ghost btn-small profile-nook-btn ${editorOpen ? "is-active" : ""}`.trim()}
+                      onClick={() => setNookEditingId((current) => (current === profile.id ? null : profile.id))}
+                      aria-expanded={editorOpen}
+                      aria-controls={editorOpen ? editorId : undefined}
+                      title="Customize Nook colors for this profile"
+                      disabled={controlsDisabled}
+                    >
+                      <IconPalette size={14} /> Nook colors
+                    </button>
                     <button
                       className="btn btn-ghost btn-small"
                       onClick={() => {
@@ -236,7 +272,7 @@ export function ProfilesModal() {
                     >
                       <IconCopy size={14} /> Clone
                     </button>
-                    <button className="btn btn-ghost btn-small" onClick={() => void exportProfile(profile)} title="Export persona docs as JSON (no secrets)" disabled={controlsDisabled}>
+                    <button className="btn btn-ghost btn-small" onClick={() => void exportProfile(profile)} title="Export persona docs + Nook palette as JSON (no secrets)" disabled={controlsDisabled}>
                       <IconDownload size={14} /> Export
                     </button>
                     {!profile.isDefault && (
@@ -245,13 +281,22 @@ export function ProfilesModal() {
                       </button>
                     )}
                   </div>
+                  {editorOpen && (
+                    <div id={editorId} className="profile-nook-editor">
+                      <NookThemeEditor
+                        profile={profile}
+                        busy={Boolean(busy) || profileSwitching}
+                        onClose={() => setNookEditingId(null)}
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })
           )}
         </div>
         <div className="profiles-footer">
-          Switching profiles applies immediately — each profile keeps its own chats, memory, settings, providers, permissions and checkpoints, and active runs stop when you switch. Export/import carries only SOUL.md, USER.md and AGENTS.md — never secrets, auth.json, models, settings or sessions.
+          Switching profiles applies immediately — each profile keeps its own chats, memory, settings, providers, permissions and checkpoints, and active runs stop when you switch. Export/import carries persona docs (SOUL.md, USER.md, AGENTS.md) and the optional Nook palette — never secrets, auth.json, models, settings or sessions.
         </div>
       </div>
     </ModalShell>

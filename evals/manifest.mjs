@@ -18,6 +18,7 @@ export const cases = [
   { name: "files", file: "cases/files.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "compaction-lib", file: "cases/compaction-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "nook-lib", file: "cases/nook-lib.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "nook-theme", file: "cases/nook-theme.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "stream-lib", file: "cases/stream-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "frame-lib", file: "cases/frame-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "command-deck-lib", file: "cases/command-deck-lib.mjs", suite: "unit", timeoutMs: 60_000 },
@@ -73,6 +74,7 @@ export const cases = [
   { name: "provider-doctor-ui", file: "cases/provider-doctor-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "settings-ui", file: "cases/settings-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "profiles-ui", file: "cases/profiles-ui.mjs", suite: "ui", timeoutMs: 240_000 },
+  { name: "nook-theme-ui", file: "cases/nook-theme-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "permission-prompt-ui", file: "cases/permission-prompt-ui.mjs", suite: "ui", timeoutMs: 240_000 },
 ];
 

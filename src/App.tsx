@@ -1,7 +1,8 @@
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { IconRefresh, IconAlertTriangle } from "@tabler/icons-react";
 import { useApp } from "./state/store";
 import { matchShortcut } from "./lib/keymap";
+import { activeNookTheme, nookThemeStyle } from "./lib/nook-theme";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -29,7 +30,11 @@ export default function App() {
   const appReady = useApp((s) => s.appReady);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const terminalOpen = useApp((s) => s.terminalOpen);
+  const profiles = useApp((s) => s.profiles);
+  const activeProfileId = useApp((s) => s.activeProfileId);
   const [terminalEverOpened, setTerminalEverOpened] = useState(false);
+  const nook = useMemo(() => activeNookTheme(profiles, activeProfileId), [profiles, activeProfileId]);
+  const nookStyle = useMemo(() => nookThemeStyle(nook.theme), [nook.theme]);
 
   useEffect(() => {
     if (terminalOpen) setTerminalEverOpened(true);
@@ -168,7 +173,12 @@ export default function App() {
   const hasError = rpcStatus === "error" || rpcStatus === "exited";
 
   return (
-    <div className="app">
+    <div
+      className="app"
+      style={nookStyle}
+      data-nook-profile={nook.profileId}
+      data-nook-custom={nook.custom ? "true" : "false"}
+    >
       <TitleBar />
       <div className={`app-body ${browserOpen ? "browser-open" : ""}`}>
         {sidebarOpen && <Sidebar />}

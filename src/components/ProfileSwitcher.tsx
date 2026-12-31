@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { IconCheck, IconChevronDown, IconSettings, IconUserCircle } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { nookThemeStyle, resolveProfileNookTheme } from "../lib/nook-theme";
 import { Spinner } from "./Spinner";
 
 const MENU_ITEM_SELECTOR = '[role="menuitemradio"]:not([disabled]), [role="menuitem"]:not([disabled])';
@@ -158,6 +159,11 @@ export function ProfileSwitcher() {
                     <span className="profile-menu-name-line">
                       <span className="profile-menu-name">{profile.name}</span>
                       {profile.isDefault && <span className="profile-menu-badge">Default</span>}
+                      <span className="profile-nook-dots" aria-hidden="true" style={nookThemeStyle(resolveProfileNookTheme(profile))}>
+                        <span style={{ background: "var(--nook-primary)" }} />
+                        <span style={{ background: "var(--nook-secondary)" }} />
+                        <span style={{ background: "var(--nook-accent)" }} />
+                      </span>
                     </span>
                     {metaParts.length > 0 && <span className="profile-menu-meta">{metaParts.join(" · ")}</span>}
                   </span>

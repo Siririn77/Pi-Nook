@@ -394,7 +394,7 @@ async function main() {
   ok(/chats:\s*1/.test(modal.card.meta) && /memory:\s*yes/.test(modal.card.meta), "Default card meta shows chats: and memory: (" + modal.card.meta + ")");
   ok(modal.card.pills.some((pill) => /^chats:\s*1$/.test(pill)) && modal.card.pills.some((pill) => /^memory:\s*yes$/.test(pill)), "Default meta pills expose chats and memory");
   ok(!/restart required/i.test(modal.footer) && !/restart/i.test(modal.footer), "footer copy has no restart-required wording");
-  ok(/Switching profiles applies immediately/i.test(modal.footer) && /each profile keeps its own chats, memory/i.test(modal.footer) && /Export\/import carries only SOUL\.md/i.test(modal.footer), "footer copy explains live switching, isolation and export scope");
+  ok(/Switching profiles applies immediately/i.test(modal.footer) && /each profile keeps its own chats, memory/i.test(modal.footer) && /Export\/import carries persona docs \(SOUL\.md, USER\.md, AGENTS\.md\) and the optional Nook palette/i.test(modal.footer) && /never secrets/i.test(modal.footer), "footer copy explains live switching, isolation and export scope (persona docs + optional Nook palette)");
   ok(modal.nativeSelects === 0 && modal.docNativeSelects === 0, "ProfilesModal renders zero native select/option controls");
   ok(Boolean(modal.harnessSelect) && modal.harnessSelect.tag === "BUTTON" && modal.harnessSelect.role === "combobox" && modal.harnessSelect.haspopup === "listbox" && modal.harnessSelect.harness === "true", "clone picker remains a HarnessSelect combobox: " + JSON.stringify(modal.harnessSelect));
   ok(modal.harnessSelect.value === "default" && /Clone docs and memory from/.test(modal.harnessSelect.ariaLabel), "clone picker defaults to the Default profile");

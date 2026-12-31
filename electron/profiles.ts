@@ -24,6 +24,23 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveSessionRoot } from "./pi-binary.ts";
 
+export interface NookTheme {
+  primary: string;
+  secondary: string;
+  accent: string;
+  eyes: string;
+}
+
+export const DEFAULT_NOOK_THEME: NookTheme = {
+  primary: "#c4a7ff",
+  secondary: "#8fb4ff",
+  accent: "#6fd3d0",
+  eyes: "#061123",
+};
+
+const NOOK_THEME_FIELDS: Array<keyof NookTheme> = ["primary", "secondary", "accent", "eyes"];
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
 export interface ProfileInfo {
   id: string;
   name: string;
@@ -35,6 +52,9 @@ export interface ProfileInfo {
   docs: { soul: boolean; user: boolean; agents: boolean };
   hasMemory: boolean;
   sessionCount: number;
+  /** Custom Nook palette; absent means the default Nocturne look. */
+  nook?: NookTheme;
+  nookCustom: boolean;
 }
 
 export interface ProfileExport {
@@ -42,19 +62,35 @@ export interface ProfileExport {
   exportedAt: string;
   profile: { id: string; name: string; description: string };
   docs: { "SOUL.md": string; "USER.md": string; "AGENTS.md": string };
+  nook?: NookTheme;
 }
 
-interface ProfilesState {
+export interface ProfilesState {
   version: 1;
   activeId: string;
 }
 
-interface ProfileMeta {
+export interface ProfileMeta {
   id: string;
   name: string;
   description: string;
   createdAt: string;
+  nook?: NookTheme;
 }
+
+export interface NookPreset {
+  id: string;
+  name: string;
+  theme: NookTheme;
+  createdAt: string;
+}
+
+export interface NookPresetsState {
+  version: 1;
+  presets: NookPreset[];
+}
+
+export const NOOK_PRESET_LIMIT = 24;
 
 export interface ResolvedProfile {
   id: string;
@@ -63,6 +99,8 @@ export interface ResolvedProfile {
 }
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const NOOK_PRESET_NAME_MAX = 40;
+const NOOK_PRESET_ID_RE = /^nook-[a-z0-9][a-z0-9-]{0,47}$/;
 const DOC_NAMES = ["SOUL.md", "USER.md", "AGENTS.md"] as const;
 const LEGACY_ALIAS: Record<string, string> = { "SOUL.md": "soul.md", "USER.md": "01-user.md", "AGENTS.md": "AGENTS.md" };
 
@@ -76,6 +114,10 @@ function profilesRoot(baseAgentDir: string): string {
 
 function statePath(baseAgentDir: string): string {
   return path.join(configRoot(baseAgentDir), "profiles.json");
+}
+
+function nookPresetsPath(baseAgentDir: string): string {
+  return path.join(configRoot(baseAgentDir), "nook-presets.json");
 }
 
 function writeAtomic(file: string, content: string): void {
@@ -106,14 +148,129 @@ function profileDir(baseAgentDir: string, id: string): string {
   return dir;
 }
 
+export function normalizeNookTheme(input: unknown): NookTheme {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid Nook theme");
+  const raw = input as Record<string, unknown>;
+  const theme = {} as NookTheme;
+  for (const field of NOOK_THEME_FIELDS) {
+    const value = raw[field];
+    if (typeof value !== "string" || !HEX_COLOR_RE.test(value.trim())) {
+      throw new Error(`Invalid Nook theme: ${field} must be a #rrggbb hex color`);
+    }
+    theme[field] = value.trim().toLowerCase();
+  }
+  return theme;
+}
+
+function readThemeValue(input: unknown): NookTheme | undefined {
+  try {
+    return normalizeNookTheme(input);
+  } catch {
+    return undefined;
+  }
+}
+
+function readNookPresets(baseAgentDir: string): NookPreset[] {
+  try {
+    const raw = JSON.parse(readFileSync(nookPresetsPath(baseAgentDir), "utf8"));
+    const list = Array.isArray(raw?.presets) ? raw.presets : [];
+    const seen = new Set<string>();
+    const presets: NookPreset[] = [];
+    for (const item of list) {
+      if (presets.length >= NOOK_PRESET_LIMIT) break;
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const entry = item as Record<string, unknown>;
+      const id = typeof entry.id === "string" && NOOK_PRESET_ID_RE.test(entry.id) ? entry.id : "";
+      const name = typeof entry.name === "string" ? entry.name.trim() : "";
+      const theme = readThemeValue(entry.theme);
+      if (!id || !name || name.length > NOOK_PRESET_NAME_MAX || !theme || seen.has(id)) continue;
+      seen.add(id);
+      const createdAt = typeof entry.createdAt === "string" && entry.createdAt ? entry.createdAt : new Date(0).toISOString();
+      presets.push({ id, name, theme, createdAt });
+    }
+    return presets;
+  } catch {
+    return [];
+  }
+}
+
+function writeNookPresets(baseAgentDir: string, presets: NookPreset[]): void {
+  const state: NookPresetsState = { version: 1, presets };
+  writeAtomic(nookPresetsPath(baseAgentDir), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+function slugifyPresetName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/g, "");
+  return slug || "preset";
+}
+
+function uniquePresetId(presets: NookPreset[], name: string): string {
+  const base = `nook-${slugifyPresetName(name)}`;
+  const used = new Set(presets.map((preset) => preset.id));
+  let id = base;
+  let suffix = 2;
+  while (used.has(id)) id = `${base}-${suffix++}`;
+  return id;
+}
+
+export function listNookPresets(baseAgentDir: string): NookPreset[] {
+  return readNookPresets(baseAgentDir).map((preset) => ({ ...preset, theme: { ...preset.theme } }));
+}
+
+export function saveNookPreset(
+  baseAgentDir: string,
+  input: { name?: unknown; theme?: unknown } = {},
+): { preset: NookPreset; presets: NookPreset[] } {
+  const rawName = typeof input?.name === "string" ? input.name : "";
+  const name = rawName.trim();
+  if (!name) throw new Error("Preset name is required");
+  if (name.length > NOOK_PRESET_NAME_MAX) throw new Error("Preset name is too long");
+  const theme = normalizeNookTheme(input?.theme);
+  const presets = readNookPresets(baseAgentDir);
+  const existingIndex = presets.findIndex((preset) => preset.name.toLowerCase() === name.toLowerCase());
+  let preset: NookPreset;
+  if (existingIndex >= 0) {
+    const existing = presets[existingIndex];
+    preset = { id: existing.id, name, theme, createdAt: existing.createdAt };
+    presets[existingIndex] = preset;
+  } else {
+    if (presets.length >= NOOK_PRESET_LIMIT) throw new Error(`Preset limit reached (${NOOK_PRESET_LIMIT})`);
+    preset = { id: uniquePresetId(presets, name), name, theme, createdAt: new Date().toISOString() };
+    presets.push(preset);
+  }
+  writeNookPresets(baseAgentDir, presets);
+  return {
+    preset: { ...preset, theme: { ...preset.theme } },
+    presets: presets.map((item) => ({ ...item, theme: { ...item.theme } })),
+  };
+}
+
+export function deleteNookPreset(baseAgentDir: string, idInput: string): { presets: NookPreset[] } {
+  const id = typeof idInput === "string" ? idInput.trim() : "";
+  const presets = readNookPresets(baseAgentDir);
+  if (!id || !NOOK_PRESET_ID_RE.test(id)) return { presets };
+  const next = presets.filter((preset) => preset.id !== id);
+  if (next.length !== presets.length) writeNookPresets(baseAgentDir, next);
+  return { presets: next };
+}
+
 function readMeta(agentDir: string, id: string): ProfileMeta {
   try {
     const raw = JSON.parse(readFileSync(path.join(agentDir, "profile.json"), "utf8"));
+    const nook = readThemeValue(raw?.nook);
     return {
       id,
       name: typeof raw?.name === "string" && raw.name.trim() ? raw.name.trim() : id,
       description: typeof raw?.description === "string" ? raw.description : "",
       createdAt: typeof raw?.createdAt === "string" ? raw.createdAt : "",
+      ...(nook ? { nook } : {}),
     };
   } catch {
     return { id, name: id === "default" ? "Default" : id, description: "", createdAt: "" };
@@ -311,6 +468,8 @@ export function listProfiles(baseAgentDir: string): { profiles: ProfileInfo[]; a
       },
       hasMemory: existsSync(path.join(dir, "memory", "memory.db")),
       sessionCount: countSessions(dir),
+      ...(meta.nook ? { nook: { ...meta.nook } } : {}),
+      nookCustom: Boolean(meta.nook),
     });
   }
   return { profiles, activeId };
@@ -362,9 +521,11 @@ export function createProfile(baseAgentDir: string, input: { id?: string; name?:
   if (existsSync(dir)) throw new Error(`Profile "${id}" already exists`);
   const cloneFrom = input.cloneFrom ? validIdOrThrow(input.cloneFrom) : undefined;
   let sourceDir: string | undefined;
+  let sourceMeta: ProfileMeta | undefined;
   if (cloneFrom) {
     sourceDir = profileDir(baseAgentDir, cloneFrom);
     if (!existsSync(sourceDir)) throw new Error(`Clone source profile "${cloneFrom}" not found`);
+    sourceMeta = readMeta(sourceDir, cloneFrom);
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   ensureProfileDocs(dir, sourceDir);
@@ -372,9 +533,29 @@ export function createProfile(baseAgentDir: string, input: { id?: string; name?:
     const srcDb = path.join(sourceDir, "memory", "memory.db");
     if (existsSync(srcDb)) cloneMemoryDatabase(srcDb, path.join(dir, "memory", "memory.db"));
   }
-  const meta: ProfileMeta = { id, name, description: String(input.description || "").trim().slice(0, 240), createdAt: new Date().toISOString() };
+  const meta: ProfileMeta = {
+    id,
+    name,
+    description: String(input.description || "").trim().slice(0, 240),
+    createdAt: new Date().toISOString(),
+    ...(sourceMeta?.nook ? { nook: { ...sourceMeta.nook } } : {}),
+  };
   writeMeta(dir, meta);
   return listProfiles(baseAgentDir).profiles.find((p) => p.id === id)!;
+}
+
+export function setProfileNookTheme(baseAgentDir: string, idInput: string, themeInput: unknown): ProfileInfo {
+  const id = validIdOrThrow(idInput || "default");
+  const dir = profileDir(baseAgentDir, id);
+  if (!existsSync(dir)) throw new Error(`Unknown profile: ${id}`);
+  const meta = readMeta(dir, id);
+  if (themeInput === null || themeInput === undefined) delete meta.nook;
+  else meta.nook = normalizeNookTheme(themeInput);
+  if (!meta.createdAt) meta.createdAt = new Date().toISOString();
+  writeMeta(dir, meta);
+  const profile = listProfiles(baseAgentDir).profiles.find((item) => item.id === id);
+  if (!profile) throw new Error(`Unknown profile: ${id}`);
+  return profile;
 }
 
 export function setActiveProfile(baseAgentDir: string, idInput: string): { ok: boolean; activeId: string } {
@@ -417,6 +598,7 @@ export function exportProfile(baseAgentDir: string, idInput: string): ProfileExp
       "USER.md": readDoc(dir, "USER.md"),
       "AGENTS.md": readDoc(dir, "AGENTS.md"),
     },
+    ...(meta.nook ? { nook: { ...meta.nook } } : {}),
   };
   return data;
 }
@@ -437,6 +619,7 @@ export function importProfile(baseAgentDir: string, payload: unknown): ProfileIn
   }
   const name = String(data.profile.name || "").trim().slice(0, 80);
   if (!name) throw new Error("Imported profile has no name");
+  const importedNook = data.nook !== undefined && data.nook !== null ? normalizeNookTheme(data.nook) : undefined;
   const requestedId = typeof data.profile.id === "string" && ID_RE.test(data.profile.id) && data.profile.id !== "default" ? data.profile.id : undefined;
   const baseId = requestedId || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "profile";
   let id = baseId;
@@ -458,7 +641,8 @@ export function importProfile(baseAgentDir: string, payload: unknown): ProfileIn
     description: String(data.profile.description || "").trim().slice(0, 240),
     createdAt: new Date().toISOString(),
   };
+  if (importedNook) meta.nook = importedNook;
   writeMeta(dir, meta);
-  // Import never brings auth.json, models.json, settings or sessions: only persona docs.
+  // Import never brings auth.json, models.json, settings or sessions: only persona docs and Nook palette.
   return listProfiles(baseAgentDir).profiles.find((p) => p.id === id)!;
 }
