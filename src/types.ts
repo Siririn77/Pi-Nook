@@ -184,6 +184,7 @@ export interface AgentProfileInfo {
   createdAt: string;
   docs: { soul: boolean; user: boolean; agents: boolean };
   hasMemory: boolean;
+  sessionCount?: number;
 }
 
 export interface AgentProfileListResult {
@@ -883,6 +884,10 @@ export interface Prefs {
   recentWorkspaces?: string[];
   piBinary?: string;
   agentDir?: string;
+  profiles?: Record<
+    string,
+    { lastSessionPath?: string | null; lastWorkspace?: string | null; recentWorkspaces?: string[] }
+  >;
 }
 
 export interface ToolExecution {
@@ -1595,10 +1600,11 @@ declare global {
       profiles: {
         list: () => Promise<AgentProfileListResult>;
         create: (payload: { id?: string; name?: string; description?: string; cloneFrom?: string; cloneMemory?: boolean }) => Promise<AgentProfileInfo>;
-        setActive: (id: string) => Promise<{ ok: boolean; activeId: string }>;
-        remove: (id: string) => Promise<{ ok: boolean; activeId: string }>;
+        setActive: (id: string) => Promise<{ ok: boolean; activeId: string; profiles?: AgentProfileInfo[] }>;
+        remove: (id: string) => Promise<{ ok: boolean; activeId: string; profiles?: AgentProfileInfo[] }>;
         exportJson: (id: string) => Promise<string>;
         importJson: (payload: string) => Promise<AgentProfileInfo>;
+        onChanged: (callback: (payload: AgentProfileListResult) => void) => () => void;
       };
       providers: {
         catalog: () => Promise<LlmProviderPresetInfo[]>;

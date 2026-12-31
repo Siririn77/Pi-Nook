@@ -16,7 +16,7 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { PiRpc } from "./pi-rpc.ts";
@@ -56,6 +56,7 @@ export interface SwarmAgentRequest {
   thinking?: string;
   isolation?: SwarmIsolation;
   cwd?: string;
+  profile?: string;
   dependsOn?: string[];
   tools?: string[];
   timeoutMs?: number;
@@ -133,6 +134,9 @@ export interface SwarmAgentState {
   displayName: string;
   task: string;
   role: string;
+  profileId?: string;
+  profileName?: string;
+  agentDir?: string;
   model?: string;
   provider?: string;
   thinking?: string;
@@ -197,6 +201,8 @@ export interface SwarmGroupState {
   id: string;
   title: string;
   cwd: string;
+  profileId?: string;
+  agentDir?: string;
   sessionId?: string;
   sessionPath?: string;
   createdAt: number;
@@ -260,6 +266,10 @@ interface RunningHandle {
 export interface SwarmRuntimeOptions {
   getAgentDir: () => string;
   resolveRuntime: (cwd: string, agentDir: string) => ResolvedPiRuntime;
+  /** Resolve a profile id/name to its runtime dir; null when unknown. */
+  resolveProfile?: (ref: string) => { id: string; name: string; agentDir: string } | null;
+  /** Active profile id (used for group ownership and history defaults). */
+  getProfileId?: () => string;
   onState?: (groups: SwarmGroupState[]) => void;
   onRecord?: (record: Record<string, any>) => void;
   checkpoints?: CheckpointService;
@@ -620,6 +630,7 @@ function roleSystemPrompt(agent: InternalAgent): string {
     "",
     `Your display name: ${agent.displayName || stableSwarmName(`${agent.groupId}:${agent.id}`)} (agent id: ${agent.id})`,
     `Role: ${agent.role} — ${policy.description}`,
+    ...(agent.profileName ? [`Profile: ${agent.profileName}${agent.profileId && agent.profileId !== agent.profileName ? ` (${agent.profileId})` : ""}`] : []),
     `Isolation: ${agent.isolation}`,
     `Working directory: ${agent.effectiveCwd || agent.cwd}`,
     `Soft time budget: ~${minutes} min (the orchestrator can extend, steer, recall or cancel you at any time).`,
@@ -798,6 +809,9 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean, preview = 
     displayName: agent.displayName || stableSwarmName(`${agent.groupId}:${agent.id}`),
     task: agent.task,
     role: agent.role,
+    profileId: agent.profileId,
+    profileName: agent.profileName,
+    agentDir: agent.agentDir,
     model: agent.model,
     provider: agent.provider,
     thinking: agent.thinking,
@@ -854,6 +868,8 @@ function serializeGroup(group: InternalGroup, includeOutput: boolean, preview = 
     id: group.id,
     title: group.title,
     cwd: group.cwd,
+    profileId: group.profileId,
+    agentDir: group.agentDir,
     sessionId: group.sessionId,
     sessionPath: group.sessionPath,
     createdAt: group.createdAt,
@@ -974,7 +990,7 @@ export class SwarmRuntime {
   private stopPromise: Promise<void> | null = null;
   private log: (message: string) => void;
   private checkpoints: CheckpointService;
-  private historyLoaded = false;
+  private historyLoadedDirs = new Set<string>();
 
   constructor(options: SwarmRuntimeOptions) {
     this.options = options;
@@ -1070,27 +1086,31 @@ export class SwarmRuntime {
   }
 
   listGroups(): SwarmGroupState[] {
+    this.loadHistory();
+    const activeDir = this.activeAgentDir();
     return [...this.groups.values()]
+      .filter((group) => this.groupDir(group) === activeDir)
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((group) => serializeGroup(group, true));
   }
 
   /** Slim state payload for IPC broadcasts and live streams (outputPreview ≤ 2KB). */
   listGroupsPreview(): SwarmGroupState[] {
+    this.loadHistory();
+    const activeDir = this.activeAgentDir();
     return [...this.groups.values()]
+      .filter((group) => this.groupDir(group) === activeDir)
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((group) => serializeGroup(group, false, true));
   }
 
   getGroup(groupId: string): SwarmGroupState | null {
-    this.loadHistory();
-    const group = this.groups.get(groupId);
+    const group = this.findGroup(groupId);
     return group ? serializeGroup(group, true) : null;
   }
 
   getGroupEvents(groupId: string, limit?: number): SwarmTimelineEvent[] {
-    this.loadHistory();
-    const group = this.groups.get(String(groupId || ""));
+    const group = this.findGroup(String(groupId || ""));
     if (!group) return [];
     const events = Array.isArray(group._events) ? group._events : [];
     const cap = limit && Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : MAX_GROUP_EVENTS;
@@ -1098,13 +1118,12 @@ export class SwarmRuntime {
   }
 
   getAgentTranscript(groupId: string, agentId: string): SwarmTranscriptResult & { groupId: string; agentId: string; displayName?: string; status?: string } {
-    this.loadHistory();
-    const group = this.groups.get(String(groupId || ""));
+    const group = this.findGroup(String(groupId || ""));
     const agent = group?.agents.find((candidate) => candidate.id === agentId);
     if (!group || !agent) {
       return { groupId: String(groupId || ""), agentId: String(agentId || ""), sessionPath: "", events: [], error: "Subagent not found" };
     }
-    const result = readSwarmTranscript(this.options.getAgentDir(), agent.sessionPath);
+    const result = readSwarmTranscript(agent.agentDir || group.agentDir || this.options.getAgentDir(), agent.sessionPath);
     return {
       ...result,
       groupId: group.id,
@@ -1115,7 +1134,7 @@ export class SwarmRuntime {
   }
 
   cancel(groupId: string, agentId?: string): boolean {
-    const group = this.groups.get(groupId);
+    const group = this.findGroup(groupId);
     if (!group || group._finished) return false;
     if (agentId) {
       const agent = group.agents.find((candidate) => candidate.id === agentId);
@@ -1130,8 +1149,10 @@ export class SwarmRuntime {
   }
 
   cancelAll(): boolean {
+    const activeDir = this.activeAgentDir();
     let any = false;
     for (const group of this.groups.values()) {
+      if (this.groupDir(group) !== activeDir) continue;
       if (!group._finished) {
         this.cancelGroupInternal(group, "Cancelled by client");
         this.recordEvent(group, { recordType: "cancel", message: "Cancelled by client", status: "cancelled" });
@@ -1146,8 +1167,7 @@ export class SwarmRuntime {
     agentId?: string,
     extensionMs?: number,
   ): { ok: boolean; error?: string; group?: SwarmGroupState } {
-    this.loadHistory();
-    const group = this.groups.get(String(groupId || ""));
+    const group = this.findGroup(String(groupId || ""));
     if (!group) return { ok: false, error: "Swarm group not found" };
     if (group._finished) return { ok: false, error: "Swarm group already finished", group: serializeGroup(group, true) };
     const targets = agentId
@@ -1172,8 +1192,7 @@ export class SwarmRuntime {
     groupId: string,
     agentId?: string,
   ): { ok: boolean; recalled: number; error?: string; group?: SwarmGroupState } {
-    this.loadHistory();
-    const group = this.groups.get(String(groupId || ""));
+    const group = this.findGroup(String(groupId || ""));
     if (!group) return { ok: false, recalled: 0, error: "Swarm group not found" };
     if (group._finished) return { ok: true, recalled: 0, group: serializeGroup(group, true) };
     const targets = agentId
@@ -1209,8 +1228,7 @@ export class SwarmRuntime {
   }
 
   async getAgentDiff(groupId: string, agentId: string): Promise<WorktreeDiffResult> {
-    this.loadHistory();
-    const group = this.groups.get(String(groupId || ""));
+    const group = this.findGroup(String(groupId || ""));
     const agent = group?.agents.find((candidate) => candidate.id === agentId);
     if (!group || !agent) return { ok: false, diff: "", binary: false, truncated: false, files: [], error: "Subagent not found" };
     if (!agent.worktreePath || !existsSync(agent.worktreePath)) {
@@ -1220,8 +1238,7 @@ export class SwarmRuntime {
   }
 
   async applyAgent(groupId: string, agentId: string, files?: string[]): Promise<ApplyWorktreeResult & { agent?: SwarmAgentState }> {
-    this.loadHistory();
-    const group = this.groups.get(String(groupId || ""));
+    const group = this.findGroup(String(groupId || ""));
     const agent = group?.agents.find((candidate) => candidate.id === agentId);
     if (!group || !agent) return { ok: false, appliedFiles: [], error: "Subagent not found" };
     if (agent.status === "running" || agent.status === "queued") {
@@ -1267,8 +1284,7 @@ export class SwarmRuntime {
     groupId: string,
     agentIds?: string[],
   ): Promise<SwarmApplyGroupResult> {
-    this.loadHistory();
-    const group = this.groups.get(String(groupId || ""));
+    const group = this.findGroup(String(groupId || ""));
     if (!group) return { ok: false, appliedFiles: [], appliedAgents: [], error: "Swarm group not found" };
     const requested = Array.isArray(agentIds) && agentIds.length > 0 ? new Set(agentIds.map(String)) : null;
     const candidates = group.agents.filter((agent) => {
@@ -1389,8 +1405,7 @@ export class SwarmRuntime {
   }
 
   async discardAgent(groupId: string, agentId: string): Promise<{ ok: boolean; error?: string }> {
-    this.loadHistory();
-    const group = this.groups.get(String(groupId || ""));
+    const group = this.findGroup(String(groupId || ""));
     const agent = group?.agents.find((candidate) => candidate.id === agentId);
     if (!group || !agent) return { ok: false, error: "Subagent not found" };
     if (agent.status === "running" || agent.status === "queued") {
@@ -1456,7 +1471,8 @@ export class SwarmRuntime {
 
   private buildGroup(request: SwarmRunRequest): InternalGroup {
     if (!request || typeof request !== "object") throw new Error("Invalid swarm request");
-    const agentDir = this.options.getAgentDir();
+    const activeAgentDir = path.resolve(this.options.getAgentDir());
+    const activeProfileId = this.options.getProfileId?.();
     const baseCwd = path.resolve(String(request.cwd || process.cwd()));
     if (!existsSync(baseCwd)) throw new Error(`Workspace does not exist: ${baseCwd}`);
     const depth = clamp(Math.floor(num(request.depth)), 0, 10);
@@ -1488,6 +1504,9 @@ export class SwarmRuntime {
       task: string;
       role: string;
       policy: RolePolicy;
+      profileId?: string;
+      profileName?: string;
+      agentDir?: string;
       model?: string;
       provider?: string;
       thinking?: string;
@@ -1542,6 +1561,16 @@ export class SwarmRuntime {
         ? [...new Set(raw.dependsOn.map((dep) => String(dep ?? "").trim()).filter(Boolean))]
         : [];
       if (dependsOn.includes(id)) throw new Error(`Task "${id}" cannot depend on itself`);
+      const profileRef = typeof raw.profile === "string" ? raw.profile.trim() : "";
+      let resolvedProfile: { id: string; name: string; agentDir: string } | undefined;
+      if (profileRef) {
+        if (!this.options.resolveProfile) {
+          throw new Error(`Unknown profile: ${profileRef} (profiles are unavailable)`);
+        }
+        const resolved = this.options.resolveProfile(profileRef);
+        if (!resolved) throw new Error(`Unknown profile: ${profileRef}`);
+        resolvedProfile = { id: resolved.id, name: resolved.name, agentDir: path.resolve(resolved.agentDir) };
+      }
       const taskModel = parseModelSpec(raw.model);
       const provider =
         (typeof raw.provider === "string" && raw.provider.trim() ? raw.provider.trim() : undefined) ||
@@ -1557,6 +1586,9 @@ export class SwarmRuntime {
         task: taskText,
         role: roleResult.role,
         policy: roleResult.policy,
+        profileId: resolvedProfile?.id,
+        profileName: resolvedProfile?.name,
+        agentDir: resolvedProfile?.agentDir,
         model,
         provider: provider || undefined,
         thinking,
@@ -1610,6 +1642,8 @@ export class SwarmRuntime {
             ? "Subagent"
             : `Swarm · ${normalizedTasks.length} tasks`,
       cwd: baseCwd,
+      profileId: activeProfileId,
+      agentDir: activeAgentDir,
       sessionId: typeof request.sessionId === "string" ? request.sessionId : undefined,
       sessionPath: typeof request.sessionPath === "string" ? request.sessionPath : undefined,
       createdAt: now,
@@ -1629,6 +1663,9 @@ export class SwarmRuntime {
         displayName: displayNames[index] || stableSwarmName(`${groupId}:${task.id}`),
         task: task.task,
         role: task.role,
+        profileId: task.profileId || activeProfileId,
+        profileName: task.profileName,
+        agentDir: task.agentDir || activeAgentDir,
         model: task.model,
         provider: task.provider,
         thinking: task.thinking,
@@ -1666,8 +1703,9 @@ export class SwarmRuntime {
     const group = this.buildGroup(request);
     this.groups.set(group.id, group);
     if (this.groups.size > MAX_GROUPS) {
+      const groupDir = this.groupDir(group);
       const finished = [...this.groups.values()]
-        .filter((candidate) => candidate._finished)
+        .filter((candidate) => candidate._finished && this.groupDir(candidate) === groupDir)
         .sort((a, b) => a.createdAt - b.createdAt);
       while (this.groups.size > MAX_GROUPS && finished.length > 0) {
         const oldest = finished.shift()!;
@@ -1767,7 +1805,7 @@ export class SwarmRuntime {
   }
 
   private async startAgent(group: InternalGroup, agent: InternalAgent): Promise<void> {
-    const agentDir = this.options.getAgentDir();
+    const agentDir = agent.agentDir || group.agentDir || this.options.getAgentDir();
     let promptDir: string | undefined;
     let handle: RunningHandle | undefined;
     try {
@@ -1859,7 +1897,7 @@ export class SwarmRuntime {
   private buildHandleSpawn(handle: RunningHandle): { args: string[]; env: Record<string, string> } {
     const { agent, group, runtime, effectiveCwd, promptDir } = handle;
     if (!promptDir) throw new Error("Missing subagent prompt directory");
-    const agentDir = this.options.getAgentDir();
+    const agentDir = agent.agentDir || group.agentDir || this.options.getAgentDir();
     const rolePolicy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
     const promptPath = path.join(promptDir, "role.md");
     const args = [...runtime.baseArgs];
@@ -1932,7 +1970,7 @@ export class SwarmRuntime {
       if (this.scheduleSubagentRetry(handle, reason)) return;
       this.completeAgent(group, agent, "failed", reason);
     });
-    const agentDir = this.options.getAgentDir();
+    const agentDir = agent.agentDir || group.agentDir || this.options.getAgentDir();
     mkdirSync(path.join(agentDir, "sessions", "swarm"), { recursive: true });
     await child.start({
       executable: runtime.executable,
@@ -2624,23 +2662,38 @@ export class SwarmRuntime {
   // Completed-group history (survives app restarts, last MAX_GROUPS)
   // -------------------------------------------------------------------------
 
-  private historyPath(): string {
-    return path.join(this.options.getAgentDir(), "swarm-history.json");
+  private activeAgentDir(): string {
+    return path.resolve(this.options.getAgentDir());
   }
 
-  private loadHistory(): void {
-    if (this.historyLoaded) return;
-    this.historyLoaded = true;
-    const file = this.historyPath();
+  private groupDir(group: SwarmGroupState): string {
+    return path.resolve(group.agentDir || this.options.getAgentDir());
+  }
+
+  private historyPathFor(agentDir: string): string {
+    return path.join(agentDir, "swarm-history.json");
+  }
+
+  private loadHistory(dirInput?: string): void {
+    const dir = path.resolve(dirInput || this.options.getAgentDir());
+    if (this.historyLoadedDirs.has(dir)) return;
+    this.historyLoadedDirs.add(dir);
+    const file = this.historyPathFor(dir);
     if (!existsSync(file)) return;
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8"));
       const saved = Array.isArray(parsed?.groups) ? parsed.groups : [];
+      const activeProfileId = this.options.getProfileId?.();
       for (const raw of saved) {
         if (!raw || typeof raw.id !== "string" || this.groups.has(raw.id)) continue;
+        const groupAgentDir = typeof raw.agentDir === "string" && raw.agentDir.trim() ? path.resolve(raw.agentDir) : dir;
+        const groupProfileId = typeof raw.profileId === "string" && raw.profileId ? raw.profileId : groupAgentDir === this.activeAgentDir() ? activeProfileId : undefined;
         const agents: InternalAgent[] = (Array.isArray(raw.agents) ? raw.agents : []).map((item: any) => ({
           ...item,
           groupId: raw.id,
+          profileId: typeof item.profileId === "string" && item.profileId ? item.profileId : groupProfileId,
+          profileName: typeof item.profileName === "string" && item.profileName ? item.profileName : undefined,
+          agentDir: typeof item.agentDir === "string" && item.agentDir.trim() ? path.resolve(item.agentDir) : groupAgentDir,
           displayName: typeof item.displayName === "string" && item.displayName.trim() ? item.displayName : stableSwarmName(`${raw.id}:${item.id || "agent"}`),
           tools: Array.isArray(item.tools) ? item.tools : [],
           dependsOn: Array.isArray(item.dependsOn) ? item.dependsOn : [],
@@ -2673,6 +2726,8 @@ export class SwarmRuntime {
           })) as SwarmTimelineEvent[];
         const group: InternalGroup = {
           ...raw,
+          profileId: groupProfileId,
+          agentDir: groupAgentDir,
           events: undefined,
           agents,
           _events: events,
@@ -2695,27 +2750,73 @@ export class SwarmRuntime {
     }
   }
 
+  /** Load history for a group anywhere: active profile first, then sibling profile dirs. */
+  private findGroup(groupId: string): InternalGroup | undefined {
+    const id = String(groupId || "");
+    if (!id) return undefined;
+    this.loadHistory();
+    const existing = this.groups.get(id);
+    if (existing) return existing;
+    for (const dir of this.siblingHistoryDirs()) {
+      if (this.historyLoadedDirs.has(dir)) continue;
+      if (!existsSync(this.historyPathFor(dir))) continue;
+      this.loadHistory(dir);
+      const found = this.groups.get(id);
+      if (found) return found;
+    }
+    return this.groups.get(id);
+  }
+
+  private siblingHistoryDirs(): string[] {
+    const activeDir = this.activeAgentDir();
+    const dirs = new Set<string>();
+    for (const group of this.groups.values()) dirs.add(this.groupDir(group));
+    const parent = path.dirname(activeDir);
+    const profilesRoot = path.basename(parent) === "profiles" ? parent : path.join(parent, "profiles");
+    if (existsSync(profilesRoot)) {
+      try {
+        for (const entry of readdirSync(profilesRoot, { withFileTypes: true })) {
+          if (entry.isDirectory()) dirs.add(path.join(profilesRoot, entry.name));
+        }
+      } catch {}
+    }
+    return [...dirs];
+  }
+
   private persistHistory(): void {
     try {
-      const finished = [...this.groups.values()].filter((group) => group._finished).sort((a, b) => b.createdAt - a.createdAt);
-      const keep = new Set(finished.slice(0, MAX_GROUPS).map((group) => group.id));
-      for (const group of finished) {
-        if (keep.has(group.id)) continue;
-        this.groups.delete(group.id);
-        for (const agent of group.agents) {
-          if (agent.worktreePath) void removeWorktree(agent.worktreeRepoRoot, agent.worktreePath);
-        }
+      const activeDir = this.activeAgentDir();
+      const byDir = new Map<string, InternalGroup[]>();
+      for (const group of this.groups.values()) {
+        if (!group._finished) continue;
+        const dir = this.groupDir(group);
+        const list = byDir.get(dir) || [];
+        list.push(group);
+        byDir.set(dir, list);
       }
-      const groups = finished.filter((group) => keep.has(group.id)).map((group) => ({
-        ...serializeGroup(group, false),
-        events: Array.isArray(group._events) ? group._events.slice(-MAX_GROUP_EVENTS) : [],
-        _seq: group._seq || 0,
-      }));
-      const file = this.historyPath();
-      mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync(tmp, `${JSON.stringify({ version: 1, savedAt: Date.now(), groups }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-      renameSync(tmp, file);
+      for (const [dir, all] of byDir) {
+        if (!existsSync(dir)) continue;
+        const finished = all.sort((a, b) => b.createdAt - a.createdAt);
+        const keep = new Set(finished.slice(0, MAX_GROUPS).map((group) => group.id));
+        for (const group of finished) {
+          if (keep.has(group.id)) continue;
+          this.groups.delete(group.id);
+          for (const agent of group.agents) {
+            if (agent.worktreePath) void removeWorktree(agent.worktreeRepoRoot, agent.worktreePath);
+          }
+        }
+        const groups = finished.filter((group) => keep.has(group.id)).map((group) => ({
+          ...serializeGroup(group, false),
+          events: Array.isArray(group._events) ? group._events.slice(-MAX_GROUP_EVENTS) : [],
+          _seq: group._seq || 0,
+        }));
+        const file = this.historyPathFor(dir);
+        mkdirSync(path.dirname(file), { recursive: true });
+        const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+        writeFileSync(tmp, `${JSON.stringify({ version: 1, savedAt: Date.now(), groups }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+        renameSync(tmp, file);
+      }
+      void activeDir;
     } catch (error) {
       this.log(`failed to persist swarm history: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -2831,7 +2932,9 @@ export class SwarmRuntime {
       if (req.method === "GET" && url.pathname === "/state") {
         const sessionId = url.searchParams.get("sessionId") || undefined;
         const groups = this.listGroupsPreview().filter((group) => !sessionId || group.sessionId === sessionId);
-        sendJson(res, 200, { ok: true, groups, active: this.running.size });
+        const activeDir = this.activeAgentDir();
+        const active = [...this.running.values()].filter((handle) => this.groupDir(handle.group) === activeDir).length;
+        sendJson(res, 200, { ok: true, groups, active });
         return;
       }
       if (req.method === "GET" && url.pathname === "/events") {
@@ -2856,13 +2959,12 @@ export class SwarmRuntime {
           sendJson(res, 200, { ok: true, groups: this.listGroupsPreview() });
           return;
         }
-        this.loadHistory();
-        const group = this.groups.get(groupId);
+        const group = this.findGroup(groupId);
         if (!group) {
           sendJson(res, 404, { ok: false, error: "Swarm group not found" });
           return;
         }
-        sendJson(res, 200, { ok: true, group: serializeGroup(group, true) });
+        sendJson(res, 200, { ok: true, group: serializeGroup(group, true) });;
         return;
       }
       if (req.method === "POST" && url.pathname === "/extend") {
@@ -2890,8 +2992,7 @@ export class SwarmRuntime {
       }
       if (req.method === "POST" && url.pathname === "/follow") {
         const body = await readJsonBody(req).catch(() => ({}));
-        this.loadHistory();
-        const group = this.groups.get(String(body?.groupId || ""));
+        const group = this.findGroup(String(body?.groupId || ""));
         if (!group) {
           sendJson(res, 404, { ok: false, error: "Swarm group not found" });
           return;

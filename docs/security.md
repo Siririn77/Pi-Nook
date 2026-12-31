@@ -11,5 +11,5 @@
 - **Scraping/search**: SSRF guard resolves DNS, rejects private/loopback/link-local/metadata/CGNAT and revalidates redirects; size/time limits; hosted scrapers opt-in.
 - **Git operations**: timeouts, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, read-only inspector; Stage promote and Swarm apply require conflict check + mandatory safety checkpoint; checkpoints use shadow refs and never touch ignored files or normal branches.
 - **Checkpoints/Rewind**: restore always creates a safety snapshot first and never dirties the main index.
-- **Agent Profiles**: export/import carries only `SOUL.md`, `USER.md`, `AGENTS.md`; profile directories are 0700 and metadata 0600.
+- **Agent Profiles**: canonical protected docs are `memory/soul.md`, `memory/01-user.md`, `AGENTS.md`; export/import carries only `SOUL.md`, `USER.md`, `AGENTS.md` — never `auth.json`, `models.json`, settings, sessions or memory DB. Profile directories are `0700` and metadata `0600`; runtime auth inheritance is a best-effort symlink (private-copy fallback) from the default `auth.json` without copying secret bytes into exports or memory clones.
 - **Reporting**: see `SECURITY.md`.

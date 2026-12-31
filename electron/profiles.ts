@@ -1,11 +1,28 @@
 /**
- * Agent Profiles v1 — isolated personas/configs living in sibling profile
- * directories. Canonical protected docs are SOUL.md / USER.md / AGENTS.md with
- * legacy lowercase mirrors (soul.md / 01-user.md) so existing extensions keep
- * working. Secrets (auth.json) and models.json are never cloned or exported.
+ * Agent Profiles v2 — isolated personas/configs living in sibling profile
+ * directories. Canonical protected docs are the runtime memory docs
+ * (memory/soul.md, memory/01-user.md) and AGENTS.md; legacy root mirrors
+ * (SOUL.md / USER.md / soul.md / 01-user.md) are still read and migrated.
+ * Secrets are never cloned into exports/imports; runtime activation inherits
+ * missing default auth via a symlink so a fresh profile can run immediately.
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { resolveSessionRoot } from "./pi-binary.ts";
 
 export interface ProfileInfo {
   id: string;
@@ -17,6 +34,7 @@ export interface ProfileInfo {
   createdAt: string;
   docs: { soul: boolean; user: boolean; agents: boolean };
   hasMemory: boolean;
+  sessionCount: number;
 }
 
 export interface ProfileExport {
@@ -36,6 +54,12 @@ interface ProfileMeta {
   name: string;
   description: string;
   createdAt: string;
+}
+
+export interface ResolvedProfile {
+  id: string;
+  name: string;
+  agentDir: string;
 }
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -100,12 +124,27 @@ function writeMeta(agentDir: string, meta: ProfileMeta): void {
   writeAtomic(path.join(agentDir, "profile.json"), `${JSON.stringify(meta, null, 2)}\n`);
 }
 
+function canonicalDocPath(agentDir: string, canonical: string): string {
+  if (canonical === "AGENTS.md") return path.join(agentDir, "AGENTS.md");
+  return path.join(agentDir, "memory", LEGACY_ALIAS[canonical] || canonical);
+}
+
+function docCandidates(agentDir: string, canonical: string): string[] {
+  if (canonical === "AGENTS.md") return [path.join(agentDir, "AGENTS.md")];
+  const legacyName = LEGACY_ALIAS[canonical] || canonical;
+  return [
+    path.join(agentDir, "memory", legacyName),
+    path.join(agentDir, legacyName),
+    path.join(agentDir, canonical),
+  ];
+}
+
 function docFile(agentDir: string, canonical: string): string {
-  const upper = path.join(agentDir, canonical);
-  if (existsSync(upper)) return upper;
-  const legacy = path.join(agentDir, LEGACY_ALIAS[canonical]);
-  if (legacy !== upper && existsSync(legacy)) return legacy;
-  return upper;
+  const candidates = docCandidates(agentDir, canonical);
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return canonicalDocPath(agentDir, canonical);
 }
 
 function readDoc(agentDir: string, canonical: string): string {
@@ -118,22 +157,24 @@ function readDoc(agentDir: string, canonical: string): string {
 }
 
 function writeDoc(agentDir: string, canonical: string, content: string): void {
-  const upper = path.join(agentDir, canonical);
-  writeAtomic(upper, content);
-  const legacyName = LEGACY_ALIAS[canonical];
-  const legacy = path.join(agentDir, legacyName);
-  if (legacy !== upper) writeAtomic(legacy, content);
+  writeAtomic(canonicalDocPath(agentDir, canonical), content);
 }
 
-function ensureDocs(agentDir: string, source?: string): void {
+/**
+ * Create/migrate protected docs in the canonical runtime location. Legacy
+ * profile v1 root files are copied into memory/ without deleting originals.
+ */
+export function ensureProfileDocs(agentDir: string, sourceDir?: string): void {
   const defaults: Record<string, string> = {
     "SOUL.md": "# Soul\n\nStable core of personality and values.\n",
     "USER.md": "# User\n\nPreferences and collaboration notes.\n",
     "AGENTS.md": "# Agent Working Notes\n",
   };
   for (const name of DOC_NAMES) {
-    const existing = readDoc(source ? source : agentDir, name).trim() || defaults[name];
-    writeDoc(agentDir, name, existing.endsWith("\n") ? existing : `${existing}\n`);
+    const existing = readDoc(agentDir, name).trim();
+    const fromSource = sourceDir && path.resolve(sourceDir) !== path.resolve(agentDir) ? readDoc(sourceDir, name).trim() : "";
+    const value = existing || fromSource || defaults[name];
+    writeDoc(agentDir, name, value.endsWith("\n") ? value : `${value}\n`);
   }
 }
 
@@ -141,6 +182,80 @@ function validIdOrThrow(id: string): string {
   const value = String(id || "").trim();
   if (!ID_RE.test(value)) throw new Error("Invalid profile id (lowercase letters, digits, dash; max 32)");
   return value;
+}
+
+function countSessions(agentDir: string): number {
+  let root: string;
+  try {
+    root = resolveSessionRoot(agentDir);
+  } catch {
+    root = path.join(agentDir, "sessions");
+  }
+  if (!existsSync(root)) return 0;
+  let count = 0;
+  const walk = (dir: string, depth: number) => {
+    if (depth > 3) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name.endsWith(".jsonl")) count += 1;
+      else if (entry.isDirectory() && entry.name !== "swarm" && entry.name !== "node_modules") walk(path.join(dir, entry.name), depth + 1);
+    }
+  };
+  walk(root, 0);
+  return count;
+}
+
+function cloneMemoryDatabase(srcDb: string, destDb: string): void {
+  mkdirSync(path.dirname(destDb), { recursive: true, mode: 0o700 });
+  const existingDest = existsSync(destDb);
+  if (existingDest) rmSync(destDb, { force: true });
+  try {
+    const db = new DatabaseSync(srcDb);
+    try {
+      const escaped = destDb.replace(/'/g, "''");
+      db.exec(`VACUUM INTO '${escaped}'`);
+    } finally {
+      db.close();
+    }
+    try { chmodSync(destDb, 0o600); } catch {}
+    return;
+  } catch {
+    if (existsSync(destDb)) rmSync(destDb, { force: true });
+    // Non-SQLite fixture or legacy DB fallback: copy the main file and any WAL/SHM sidecars.
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const src = `${srcDb}${suffix}`;
+      const dst = `${destDb}${suffix}`;
+      if (existsSync(src)) {
+        cpSync(src, dst);
+        try { chmodSync(dst, 0o600); } catch {}
+      }
+    }
+  }
+}
+
+function inheritFile(baseDir: string, destDir: string, name: string, link: boolean): void {
+  const src = path.join(baseDir, name);
+  const dst = path.join(destDir, name);
+  if (existsSync(dst) || !existsSync(src)) return;
+  try {
+    if (link) {
+      try {
+        symlinkSync(src, dst, "file");
+        return;
+      } catch {
+        // Fallback to a private copy when symlinks are unavailable.
+      }
+    }
+    copyFileSync(src, dst);
+    try { chmodSync(dst, name === "auth.json" || name === "permissions.json" ? 0o600 : 0o644); } catch {}
+  } catch {
+    // Inheritance is best-effort; the profile can still be configured manually.
+  }
 }
 
 export function getActiveProfileId(baseAgentDir: string): string {
@@ -156,6 +271,12 @@ export function resolveActiveAgentDir(baseAgentDir: string): string {
   const id = getActiveProfileId(baseAgentDir);
   if (id === "default") return path.resolve(baseAgentDir);
   return profileDir(baseAgentDir, id);
+}
+
+export function checkpointsDirForProfile(baseAgentDir: string, idInput: string): string {
+  const id = validIdOrThrow(idInput || "default");
+  if (id === "default") return path.join(configRoot(baseAgentDir), "checkpoints");
+  return path.join(profileDir(baseAgentDir, id), "checkpoints");
 }
 
 export function listProfiles(baseAgentDir: string): { profiles: ProfileInfo[]; activeId: string } {
@@ -184,14 +305,50 @@ export function listProfiles(baseAgentDir: string): { profiles: ProfileInfo[]; a
       agentDir: dir,
       createdAt: meta.createdAt,
       docs: {
-        soul: existsSync(path.join(dir, "SOUL.md")) || existsSync(path.join(dir, "soul.md")),
-        user: existsSync(path.join(dir, "USER.md")) || existsSync(path.join(dir, "01-user.md")),
+        soul: docCandidates(dir, "SOUL.md").some((file) => existsSync(file)),
+        user: docCandidates(dir, "USER.md").some((file) => existsSync(file)),
         agents: existsSync(path.join(dir, "AGENTS.md")),
       },
       hasMemory: existsSync(path.join(dir, "memory", "memory.db")),
+      sessionCount: countSessions(dir),
     });
   }
   return { profiles, activeId };
+}
+
+export function resolveProfile(baseAgentDir: string, refInput: string): ResolvedProfile {
+  const query = String(refInput || "").trim();
+  if (!query) throw new Error("Profile reference is required");
+  const { profiles } = listProfiles(baseAgentDir);
+  const byId = profiles.find((profile) => profile.id === query);
+  const match = byId || profiles.find((profile) => profile.id.toLowerCase() === query.toLowerCase() || profile.name.toLowerCase() === query.toLowerCase());
+  if (!match) throw new Error(`Unknown profile: ${query}`);
+  return { id: match.id, name: match.name, agentDir: match.agentDir };
+}
+
+/**
+ * Prepare a profile directory for runtime use: canonical docs/migration,
+ * sessions/memory dirs, and best-effort inheritance of missing default
+ * provider/config files (auth via symlink so no secret bytes are duplicated).
+ */
+export function prepareProfileRuntime(baseAgentDir: string, idInput: string): string {
+  const id = validIdOrThrow(idInput || "default");
+  const dir = profileDir(baseAgentDir, id);
+  if (!existsSync(dir)) throw new Error(`Unknown profile: ${id}`);
+  ensureProfileDocs(dir);
+  if (id !== "default") {
+    const base = path.resolve(baseAgentDir);
+    if (base !== path.resolve(dir)) {
+      inheritFile(base, dir, "auth.json", true);
+      inheritFile(base, dir, "models.json", false);
+      inheritFile(base, dir, "models-store.json", false);
+      inheritFile(base, dir, "settings.json", false);
+      inheritFile(base, dir, "permissions.json", false);
+    }
+  }
+  mkdirSync(path.join(dir, "memory"), { recursive: true, mode: 0o700 });
+  mkdirSync(resolveSessionRoot(dir), { recursive: true });
+  return dir;
 }
 
 export function createProfile(baseAgentDir: string, input: { id?: string; name?: string; description?: string; cloneFrom?: string; cloneMemory?: boolean }): ProfileInfo {
@@ -210,13 +367,10 @@ export function createProfile(baseAgentDir: string, input: { id?: string; name?:
     if (!existsSync(sourceDir)) throw new Error(`Clone source profile "${cloneFrom}" not found`);
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  ensureDocs(dir, sourceDir);
+  ensureProfileDocs(dir, sourceDir);
   if (sourceDir && input.cloneMemory !== false) {
     const srcDb = path.join(sourceDir, "memory", "memory.db");
-    if (existsSync(srcDb)) {
-      mkdirSync(path.join(dir, "memory"), { recursive: true, mode: 0o700 });
-      cpSync(srcDb, path.join(dir, "memory", "memory.db"));
-    }
+    if (existsSync(srcDb)) cloneMemoryDatabase(srcDb, path.join(dir, "memory", "memory.db"));
   }
   const meta: ProfileMeta = { id, name, description: String(input.description || "").trim().slice(0, 240), createdAt: new Date().toISOString() };
   writeMeta(dir, meta);
@@ -293,10 +447,10 @@ export function importProfile(baseAgentDir: string, payload: unknown): ProfileIn
   const dir = path.join(profilesRoot(baseAgentDir), id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const docs = data.docs && typeof data.docs === "object" ? data.docs : {};
-  const fallback: Record<string, string> = { "SOUL.md": "# Soul\n", "USER.md": "# User\n", "AGENTS.md": "# Agent Working Notes\n" };
+  const fallback: Record<string, string> = { "SOUL.md": "# Soul\n\nStable core of personality and values.\n", "USER.md": "# User\n", "AGENTS.md": "# Agent Working Notes\n" };
   for (const docName of DOC_NAMES) {
-    const value = typeof docs[docName] === "string" ? docs[docName] : fallback[docName];
-    writeDoc(dir, docName, value);
+    const value = typeof docs[docName] === "string" && docs[docName].trim() ? docs[docName] : fallback[docName];
+    writeDoc(dir, docName, value.endsWith("\n") ? value : `${value}\n`);
   }
   const meta: ProfileMeta = {
     id,

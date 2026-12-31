@@ -135,10 +135,15 @@ if (WITH) {
   process.env.PI_NOOK_SWARM_URL = bridgeUrl;
   process.env.PI_NOOK_SWARM_TOKEN = bridgeToken;
   process.env.PI_NOOK_SWARM_DEPTH = "0";
+  process.env.PI_NOOK_PROFILES = JSON.stringify([
+    { id: "research", name: "Research", description: "Deep research persona" },
+    { id: "ops-bot", name: "Ops Bot", description: "Operations" },
+  ]);
 } else {
   delete process.env.PI_NOOK_SWARM_URL;
   delete process.env.PI_NOOK_SWARM_TOKEN;
   delete process.env.PI_NOOK_SWARM_DEPTH;
+  delete process.env.PI_NOOK_PROFILES;
 }
 const { createJiti } = await import("../../node_modules/jiti/lib/jiti.mjs");
 const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
@@ -183,6 +188,8 @@ try {
     console.log("EXT_NOENV:", JSON.stringify(results));
   } else {
     assert(tools.subagent && tools.swarm && tools.swarm_control, "tools registered with bridge");
+    assert(tools.subagent.parameters?.properties?.profile && tools.swarm.parameters?.properties?.tasks, "profile parameter present on subagent/swarm schemas");
+    assert(tools.subagent.parameters.properties.profile.description.includes("profile"), "subagent profile description explains target profile");
     const ev0 = { systemPromptOptions: { sections: {} } };
     await emit("before_agent_start", ev0);
     assert(!ev0.systemPromptOptions.sections.swarm_mode, "no duplicate swarm_mode section");
@@ -203,6 +210,7 @@ try {
     assert(toolText.includes("Goal;") && toolText.includes("Why/Context") && toolText.includes("Outcome, Changes, Verification, Evidence, Risks / blockers") && toolText.includes("Zippy Archibald"), "brief/report/names contract in tool guidance");
     assert(toolText.includes("Preliminary result:") && toolText.includes("swarm_control"), "timeout/provisional guidance in tool guidance");
     assert(toolText.includes("900000") && toolText.includes("awaiting_decision"), "soft timeout defaults and decision protocol in tool guidance");
+    assert(toolText.includes("profile-as-subagent") && toolText.includes("research") && toolText.includes("Deep research persona") && toolText.includes("ops-bot"), "available profiles surfaced in tool guidance: " + toolText.slice(-400));
     assert(ev1.systemPromptOptions.appendSystemPrompt?.includes('delegation="swarm"'), "runtime_state swarm on");
     assert((ev1.systemPromptOptions.appendSystemPrompt.match(/<runtime_state /g) || []).length === 1, "single runtime_state");
 
@@ -225,6 +233,11 @@ try {
     assert(sub.details.isError === false && sub.details.mode === "subagent", "subagent details");
     assert(updates.length >= 1, "onUpdate progress");
 
+    // profile-as-subagent: profile field is accepted and forwarded to the runtime payload
+    await tools.subagent.execute("callProfile", { task: "Do profile thing", role: "researcher", profile: "research" }, undefined, () => {}, ctx);
+    const bodyProfileSub = spawnBodies.at(-1);
+    assert(bodyProfileSub.tasks.length === 1 && bodyProfileSub.tasks[0].profile === "research", "subagent profile forwarded in task payload: " + JSON.stringify(bodyProfileSub.tasks));
+
     // swarm tool success
     const sw = await tools.swarm.execute("call2", { title: "Two", tasks: [{ id: "a", task: "A", role: "researcher" }, { id: "b", task: "B", role: "coder", dependsOn: ["a"] }] }, undefined, () => {}, ctx);
     assert(sw.details.isError === false && sw.details.mode === "swarm", "swarm details");
@@ -232,6 +245,11 @@ try {
     assert(sw.details.agents[0].displayName === "Zippy Archibald" && sw.details.agents[1].displayName === "Bouncy Barnaby", "swarm details carry displayName");
     const bodySw = spawnBodies.at(-1);
     assert(bodySw.concurrency === 4 && bodySw.maxDepth === 2 && bodySw.tasks.length === 2 && bodySw.tasks[1].dependsOn[0] === "a", "swarm defaults");
+
+    // swarm task profile forwarding
+    await tools.swarm.execute("callProfileSwarm", { title: "Profiles", tasks: [{ id: "a", task: "A", role: "researcher" }, { id: "b", task: "B", role: "coder", profile: "ops-bot" }] }, undefined, undefined, ctx);
+    const bodyProfileSwarm = spawnBodies.at(-1);
+    assert(bodyProfileSwarm.tasks[0].profile === undefined && bodyProfileSwarm.tasks[1].profile === "ops-bot", "swarm task profile mapped: " + JSON.stringify(bodyProfileSwarm.tasks));
 
     // swarm tool model override provider split
     await tools.swarm.execute("call3", { model: "other/model-x", tasks: [{ id: "a", task: "A" }] }, undefined, undefined, ctx);

@@ -23,6 +23,7 @@ import { basenameOf, formatTime, homeShorten } from "../lib/format";
 import type { SessionInfo } from "../types";
 import { LogoMark } from "./LogoMark";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ProfileSwitcher } from "./ProfileSwitcher";
 
 const PINNED_KEY = "pi-nook-pinned-sessions-v1";
 
@@ -401,6 +402,7 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar-bottom">
+        <ProfileSwitcher />
         <button
           className="sidebar-bottom-btn"
           onClick={() => {

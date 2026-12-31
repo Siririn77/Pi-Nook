@@ -45,6 +45,7 @@ assert(report.checks.some((c) => c.id === "auth-permissions" && c.status === "ok
 assert(report.checks.some((c) => c.id === "provider-ping" && c.status === "info"), "live check skipped by default");
 assert(report.checks.some((c) => c.id === "rpc" && c.status === "ok"), "rpc check");
 assert(report.checks.some((c) => c.id === "agent-docs" && (c.status === "ok" || c.status === "info")), "protected docs check");
+assert(report.checks.some((c) => c.id === "agent-docs" && c.status === "info" && c.detail.includes("Missing: memory/soul.md") && c.detail.includes("memory/01-user.md") && c.detail.includes("AGENTS.md")), "missing protected docs info mentions canonical paths");
 assert(report.checks.some((c) => c.id === "model-registry" && c.status === "ok" && c.detail.includes("listed")), "model registry check");
 assert(report.checks.some((c) => c.id === "memory-db" && (c.status === "info" || c.status === "ok")), "memory db check");
 assert(report.checks.some((c) => c.id === "verbose-logs" && (c.status === "info" || c.status === "ok")), "verbose logs check");
@@ -53,6 +54,52 @@ assert(report.checks.some((c) => c.id === "git" && c.status === "info"), "git in
 assert(!JSON.stringify(report).includes(SECRET), "report never includes raw secret");
 const summary = report.summary;
 assert(summary.ok + summary.warn + summary.error + summary.info === report.checks.length, "summary counts match");
+
+// Protected docs: canonical Profiles v2 paths are ok without legacy root mirrors
+const canonicalDir = path.join(tmp, "agent-canonical-docs");
+mkdirSync(path.join(canonicalDir, "memory"), { recursive: true });
+writeFileSync(path.join(canonicalDir, "settings.json"), JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-5.2" }));
+writeFileSync(path.join(canonicalDir, "memory", "soul.md"), "# Soul\n\nCanonical core.\n");
+writeFileSync(path.join(canonicalDir, "memory", "01-user.md"), "# User\n\nCanonical profile.\n");
+writeFileSync(path.join(canonicalDir, "AGENTS.md"), "# Agent Working Notes\n");
+const runDoctorFor = (dir) => mod.runDoctor({
+  agentDir: dir,
+  sessionRoot: path.join(dir, "sessions"),
+  cwd: workspace,
+  appInfo: { piRuntime: "embedded" },
+  env: { SHELL: "/bin/bash", PATH: process.env.PATH || "" },
+  live: false,
+});
+const canonicalDocs = (await runDoctorFor(canonicalDir)).checks.find((c) => c.id === "agent-docs");
+assert(canonicalDocs.status === "ok", "canonical memory docs ok without legacy root mirrors");
+assert(canonicalDocs.detail.includes("Canonical present: memory/soul.md, memory/01-user.md, AGENTS.md"), "canonical docs detail lists canonical paths");
+assert(!canonicalDocs.detail.includes("Canonical missing"), "canonical docs detail reports no canonical missing docs");
+
+// Canonical paths take precedence over legacy root mirrors
+writeFileSync(path.join(canonicalDir, "soul.md"), "# Stale legacy root mirror\n");
+const precedenceDocs = (await runDoctorFor(canonicalDir)).checks.find((c) => c.id === "agent-docs");
+assert(precedenceDocs.status === "ok" && !precedenceDocs.detail.includes("legacy soul.md"), "canonical path takes precedence over legacy root mirror");
+
+// Protected docs: legacy-only root mirrors still pass
+const legacyDir = path.join(tmp, "agent-legacy-docs");
+mkdirSync(legacyDir, { recursive: true });
+writeFileSync(path.join(legacyDir, "settings.json"), JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-5.2" }));
+writeFileSync(path.join(legacyDir, "soul.md"), "# Soul\n\nLegacy core.\n");
+writeFileSync(path.join(legacyDir, "01-user.md"), "# User\n\nLegacy profile.\n");
+writeFileSync(path.join(legacyDir, "AGENTS.md"), "# Agent Working Notes\n");
+const legacyDocs = (await runDoctorFor(legacyDir)).checks.find((c) => c.id === "agent-docs");
+assert(legacyDocs.status === "ok", "legacy lower-case root docs still ok");
+assert(legacyDocs.detail.includes("memory/soul.md (legacy soul.md present)") && legacyDocs.detail.includes("memory/01-user.md (legacy 01-user.md present)"), "legacy lower-case fallback detail");
+
+const legacyUpperDir = path.join(tmp, "agent-legacy-upper-docs");
+mkdirSync(legacyUpperDir, { recursive: true });
+writeFileSync(path.join(legacyUpperDir, "settings.json"), JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-5.2" }));
+writeFileSync(path.join(legacyUpperDir, "SOUL.md"), "# Soul\n\nLegacy upper core.\n");
+writeFileSync(path.join(legacyUpperDir, "USER.md"), "# User\n\nLegacy upper profile.\n");
+writeFileSync(path.join(legacyUpperDir, "AGENTS.md"), "# Agent Working Notes\n");
+const legacyUpperDocs = (await runDoctorFor(legacyUpperDir)).checks.find((c) => c.id === "agent-docs");
+assert(legacyUpperDocs.status === "ok", "legacy upper-case root docs still ok");
+assert(legacyUpperDocs.detail.includes("SOUL.md present") && legacyUpperDocs.detail.includes("USER.md present"), "legacy upper-case fallback detail");
 
 // Permissions warning
 chmodSync(path.join(agentDir, "auth.json"), 0o644);

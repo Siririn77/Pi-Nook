@@ -10,6 +10,21 @@ import "./styles/settings.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
 window.piDesktop.rpc.onExit((info) => useApp.getState().handleRpcExit(info));
+try {
+  const profilesApi = window.piDesktop?.profiles;
+  const offProfilesChanged = profilesApi?.onChanged?.((payload) => {
+    useApp.getState().applyProfilesPayload(payload);
+  });
+  if (offProfilesChanged && import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      try {
+        offProfilesChanged();
+      } catch {}
+    });
+  }
+} catch {
+  // Profiles API is optional in older preloads.
+}
 let sessionsRefreshTimer: number | null = null;
 const scheduleSessionsRefresh = () => {
   if (sessionsRefreshTimer != null) return;

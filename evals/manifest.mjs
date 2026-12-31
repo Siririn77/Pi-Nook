@@ -72,6 +72,7 @@ export const cases = [
   { name: "workbench-ui", file: "cases/workbench-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "provider-doctor-ui", file: "cases/provider-doctor-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "settings-ui", file: "cases/settings-ui.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "profiles-ui", file: "cases/profiles-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "permission-prompt-ui", file: "cases/permission-prompt-ui.mjs", suite: "ui", timeoutMs: 240_000 },
 ];
 

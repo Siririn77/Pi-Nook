@@ -6,6 +6,7 @@
 
 import {
 	addFact,
+	closeMemoryDb,
 	deleteFact,
 	getFact,
 	getMemoryIndexInfo,
@@ -47,6 +48,10 @@ export function memoryDatabasePath(agentDir: string): string {
 
 export function initializeMemoryStore(agentDir: string): { migrated: number; archiveDir: string | null; schemaVersion: number } {
 	return initializeMemory(agentDir);
+}
+
+export function closeMemoryStore(agentDir?: string): void {
+	closeMemoryDb(agentDir);
 }
 
 export function listMemory(agentDir: string): MemoryDocInfo[] {

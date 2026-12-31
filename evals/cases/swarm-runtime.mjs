@@ -10,6 +10,7 @@ const root = process.env.PI_NOOK_EVAL_ROOT || new URL("../..", import.meta.url).
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = mkdtempSync(path.join(os.tmpdir(), "swarm-test-"));
 const agentDir = path.join(tmp, "agent");
+const profileDir = path.join(tmp, "profiles", "other");
 const workspace = path.join(tmp, "workspace");
 const bundleDir = path.join(tmp, "bundles");
 await build({
@@ -24,6 +25,7 @@ const { SwarmRuntime } = await import(pathToFileURL(path.join(bundleDir, "swarm.
 const { resolvePiRuntime } = await import(pathToFileURL(path.join(bundleDir, "pi-runtime.js")).href);
 const { CheckpointService } = await import(pathToFileURL(path.join(bundleDir, "checkpoints.js")).href);
 mkdirSync(path.join(agentDir, "memory"), { recursive: true });
+mkdirSync(path.join(profileDir, "memory"), { recursive: true });
 mkdirSync(workspace, { recursive: true });
 writeFileSync(path.join(workspace, "README.md"), "# swarm test\n");
 execFileSync("git", ["init", "-q"], { cwd: workspace });
@@ -220,12 +222,27 @@ writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({
   retry: { enabled: true, maxRetries: 3, baseDelayMs: 20, maxAgentDelayMs: 100, provider: { maxRetries: 0 } },
 }, null, 2));
 writeFileSync(path.join(agentDir, "auth.json"), "{}");
+writeFileSync(path.join(profileDir, "models.json"), readFileSync(path.join(agentDir, "models.json")));
+writeFileSync(path.join(profileDir, "settings.json"), readFileSync(path.join(agentDir, "settings.json")));
+writeFileSync(path.join(profileDir, "auth.json"), "{}");
+writeFileSync(path.join(profileDir, "memory", "soul.md"), "# Soul\nProfile Other soul\n");
 
 let stateEvents = 0;
 let recordEvents = 0;
+const resolveRuntimeCalls = [];
+const resolveProfileRef = (ref) => {
+  const query = String(ref || "").trim().toLowerCase();
+  if (query === "other" || query === "other profile") return { id: "other", name: "Other Profile", agentDir: profileDir };
+  return null;
+};
 const runtime = new SwarmRuntime({
   getAgentDir: () => agentDir,
-  resolveRuntime: (cwd, dir) => resolvePiRuntime({ projectRoot: root, packaged: false, resourcesPath: "", prefs: {}, agentDir: dir, cwd }),
+  getProfileId: () => "default",
+  resolveProfile: resolveProfileRef,
+  resolveRuntime: (cwd, dir) => {
+    resolveRuntimeCalls.push({ cwd, dir });
+    return resolvePiRuntime({ projectRoot: root, packaged: false, resourcesPath: "", prefs: {}, agentDir: dir, cwd });
+  },
   onState: () => { stateEvents += 1; },
   onRecord: () => { recordEvents += 1; },
   checkpoints: new CheckpointService({ checkpointsDir: path.join(tmp, "checkpoints") }),
@@ -589,12 +606,90 @@ try {
   results.events = { stateEvents, recordEvents };
   results.groups = runtime.listGroups().map((g) => ({ id: g.id, title: g.title, status: g.status, agents: g.agents.length }));
 
+  // 7c) profile-as-subagent: task profile resolution, per-profile agentDir/session/prompt paths, unknown profile error
+  requests.length = 0;
+  resolveRuntimeCalls.length = 0;
+  const profileGroup = await runtime.run({
+    ...base,
+    title: "profile-task",
+    tasks: [{ id: "p", task: "TASK_A", role: "researcher", profile: "other" }],
+  });
+  const profileAgent = profileGroup.agents[0];
+  const profileReq = requests.find((r) => /TASK_A/.test(r.text));
+  const profileSessionRoot = path.join(profileDir, "sessions", "swarm");
+  const profileRuntimeCallDirs = resolveRuntimeCalls.map((call) => path.resolve(call.dir));
+  // Inspect the role prompt while a profile task is still running (prompt dirs are cleaned on completion).
+  const profileSlowPromise = runtime.run({
+    ...base,
+    title: "profile-slow",
+    tasks: [{ id: "ps", task: "SLOW 1", role: "researcher", profile: "other" }],
+  });
+  let profileSlowPrompt = "";
+  let profileSlowGroupId = "";
+  let profileSlowDefaultPromptExists = false;
+  for (let i = 0; i < 60; i++) {
+    await sleep(50);
+    const running = runtime.listGroups().find((g) => g.title === "profile-slow");
+    if (!running) continue;
+    profileSlowGroupId = running.id;
+    const promptPath = path.join(profileDir, "swarm", "runtime", running.id, "ps", "role.md");
+    if (existsSync(promptPath)) {
+      profileSlowPrompt = readFileSync(promptPath, "utf8");
+      profileSlowDefaultPromptExists = existsSync(path.join(agentDir, "swarm", "runtime", running.id, "ps", "role.md"));
+      break;
+    }
+  }
+  await profileSlowPromise;
+  const defaultAfterProfile = await runtime.run({
+    ...base,
+    title: "default-profile-after",
+    tasks: [{ id: "d", task: "TASK_A", role: "researcher" }],
+  });
+  let unknownProfileError = "";
+  try {
+    await runtime.run({ ...base, title: "unknown-profile", tasks: [{ id: "u", task: "TASK_A", role: "researcher", profile: "missing-profile" }] });
+  } catch (error) {
+    unknownProfileError = error instanceof Error ? error.message : String(error);
+  }
+  results.profile = {
+    groupStatus: profileGroup.status,
+    groupProfileId: profileGroup.profileId,
+    groupAgentDir: profileGroup.agentDir,
+    agentProfileId: profileAgent.profileId,
+    agentProfileName: profileAgent.profileName,
+    agentAgentDir: profileAgent.agentDir,
+    resolveRuntimeUsedProfileDir: profileRuntimeCallDirs.includes(path.resolve(profileDir)),
+    sessionPath: profileAgent.sessionPath,
+    sessionInProfileDir: Boolean(profileAgent.sessionPath && path.resolve(profileAgent.sessionPath).startsWith(profileSessionRoot + path.sep)),
+    sessionFileExists: Boolean(profileAgent.sessionPath && existsSync(profileAgent.sessionPath)),
+    slowPromptGroupId: profileSlowGroupId,
+    slowPromptHasProfile: profileSlowPrompt.includes("Profile: Other Profile (other)"),
+    slowPromptDefaultDirAbsent: !profileSlowDefaultPromptExists,
+    childSystemHasProfile: /Profile: Other Profile \(other\)/.test(profileReq?.systemText || ""),
+    unknownProfileError,
+    activeGroupProfile: dag.profileId,
+    activeGroupAgentDir: dag.agentDir,
+    activeDefaultTask: {
+      status: defaultAfterProfile.status,
+      groupProfileId: defaultAfterProfile.profileId,
+      groupAgentDir: defaultAfterProfile.agentDir,
+      agentProfileId: defaultAfterProfile.agents[0].profileId,
+      agentAgentDir: defaultAfterProfile.agents[0].agentDir,
+      sessionUnderDefault: Boolean(defaultAfterProfile.agents[0].sessionPath && path.resolve(defaultAfterProfile.agents[0].sessionPath).startsWith(path.join(agentDir, "sessions", "swarm") + path.sep)),
+    },
+  };
+
   // 8) display names persist in history; legacy records get a deterministic fallback
   const dagNames = dag.agents.map((a) => a.displayName);
   const legacyId = "swarm-legacy-1";
   await runtime.stop();
   const historyFile = path.join(agentDir, "swarm-history.json");
   const historyData = JSON.parse(readFileSync(historyFile, "utf8"));
+  const profileHistoryFile = path.join(profileDir, "swarm-history.json");
+  results.profileHistory = {
+    initialProfileHistoryExists: existsSync(profileHistoryFile),
+    baseHasProfileTaskGroup: historyData.groups.some((g) => g.id === profileGroup.id),
+  };
   const persistedDagEvents = Array.isArray(historyData.groups.find((g) => g.id === dag.id)?.events)
     ? historyData.groups.find((g) => g.id === dag.id).events.length
     : 0;
@@ -613,8 +708,12 @@ try {
     agents: [{ id: "t1", role: "researcher", task: "legacy task", status: "completed", tools: [], dependsOn: [], changedFiles: [], tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0, turns: 0, toolCalls: 0, lastText: "", output: "legacy", depth: 1, createdAt: Date.now() - 1000, endedAt: Date.now() - 900, durationMs: 100, isolation: "readonly", cwd: workspace }],
   });
   writeFileSync(historyFile, JSON.stringify(historyData, null, 2));
+  let runtime2ActiveDir = agentDir;
+  let runtime2ProfileId = "default";
   runtime2 = new SwarmRuntime({
-    getAgentDir: () => agentDir,
+    getAgentDir: () => runtime2ActiveDir,
+    getProfileId: () => runtime2ProfileId,
+    resolveProfile: resolveProfileRef,
     resolveRuntime: (cwd, dir) => resolvePiRuntime({ projectRoot: root, packaged: false, resourcesPath: "", prefs: {}, agentDir: dir, cwd }),
     checkpoints: new CheckpointService({ checkpointsDir: path.join(tmp, "checkpoints") }),
     log: () => {},
@@ -625,6 +724,82 @@ try {
   const legacyNameFirst = restoredLegacy?.agents?.[0]?.displayName;
   const legacyNameSecond = runtime2.getGroup(legacyId)?.agents?.[0]?.displayName;
   const restoredEvents = runtime2.getGroupEvents(dag.id);
+  // Live switch active profile to the other profile: list/state show only that profile's groups.
+  runtime2ActiveDir = profileDir;
+  runtime2ProfileId = "other";
+  const otherActiveListInitially = runtime2.listGroups();
+  // Start a group owned by the other profile, then switch back to default while it runs.
+  const slowPromise = runtime2.run({ ...base, title: "other-running", tasks: [{ id: "run", task: "SLOW 1", role: "researcher" }] });
+  await sleep(60);
+  const otherRunningVisibleToOther = runtime2.listGroups().some((g) => g.title === "other-running");
+  runtime2ActiveDir = agentDir;
+  runtime2ProfileId = "default";
+  const hiddenWhileOtherRunning =
+    !runtime2.listGroups().some((g) => g.title === "other-running") &&
+    !runtime2.listGroupsPreview().some((g) => g.title === "other-running");
+  const slowGroup = await slowPromise;
+  const otherGroupFoundFromDefault = Boolean(runtime2.getGroup(slowGroup.id));
+  const defaultGroupFoundAfterRun = Boolean(runtime2.getGroup(dag.id));
+  await runtime2.stop();
+  const profileHistoryAfterRun = existsSync(profileHistoryFile) ? JSON.parse(readFileSync(profileHistoryFile, "utf8")) : { groups: [] };
+  const baseHistoryAfterRun = JSON.parse(readFileSync(historyFile, "utf8"));
+  // Fresh runtime on default profile lazily discovers the finished other-profile group by id.
+  let runtime3ActiveDir = agentDir;
+  let runtime3ProfileId = "default";
+  const runtime3 = new SwarmRuntime({
+    getAgentDir: () => runtime3ActiveDir,
+    getProfileId: () => runtime3ProfileId,
+    resolveProfile: resolveProfileRef,
+    resolveRuntime: (cwd, dir) => resolvePiRuntime({ projectRoot: root, packaged: false, resourcesPath: "", prefs: {}, agentDir: dir, cwd }),
+    checkpoints: new CheckpointService({ checkpointsDir: path.join(tmp, "checkpoints") }),
+    log: () => {},
+  });
+  await runtime3.start();
+  const lazyProfileGroup = runtime3.getGroup(slowGroup.id);
+  const lazyProfileEvents = runtime3.getGroupEvents(slowGroup.id);
+  const lazyProfileTranscript = runtime3.getAgentTranscript(slowGroup.id, "run");
+  const defaultListExcludesOtherProfileGroup = !runtime3.listGroups().some((g) => g.id === slowGroup.id);
+  runtime3ActiveDir = profileDir;
+  runtime3ProfileId = "other";
+  const activeOtherListIds = runtime3.listGroups().map((g) => g.id);
+  const activeOtherOnlyOwnDir = runtime3.listGroups().length > 0 && runtime3.listGroups().every((g) => path.resolve(g.agentDir || "") === path.resolve(profileDir));
+  const activeOtherPreviewOnlyOwnDir = runtime3.listGroupsPreview().length > 0 && runtime3.listGroupsPreview().every((g) => path.resolve(g.agentDir || "") === path.resolve(profileDir));
+  const baseGroupFoundWhenOtherActive = Boolean(runtime3.getGroup(dag.id));
+  await runtime3.stop();
+  const profileHistoryFinal = existsSync(profileHistoryFile) ? JSON.parse(readFileSync(profileHistoryFile, "utf8")) : { groups: [] };
+  const baseHistoryFinal = JSON.parse(readFileSync(historyFile, "utf8"));
+  results.profileIsolation = {
+    otherActiveListInitiallyEmpty: otherActiveListInitially.length === 0,
+    otherRunningVisibleToOther,
+    hiddenWhileOtherRunning,
+    slowGroupStatus: slowGroup.status,
+    slowGroupOwnedByProfile: path.resolve(slowGroup.agentDir || "") === path.resolve(profileDir),
+    slowGroupAgentDir: slowGroup.agents[0].agentDir,
+    slowGroupSessionInProfile: Boolean(slowGroup.agents[0].sessionPath && path.resolve(slowGroup.agents[0].sessionPath).startsWith(path.join(profileDir, "sessions", "swarm") + path.sep)),
+    otherGroupFoundFromDefault,
+    defaultGroupFoundAfterRun,
+    crossProfileGroupFound: Boolean(lazyProfileGroup),
+    crossProfileAgentProfileId: lazyProfileGroup?.agents?.[0]?.profileId || null,
+    crossProfileAgentDir: lazyProfileGroup?.agents?.[0]?.agentDir || null,
+    crossProfileEvents: lazyProfileEvents.length,
+    crossProfileTranscriptEvents: lazyProfileTranscript.events.length,
+    crossProfileTranscriptError: lazyProfileTranscript.error || null,
+    defaultListExcludesOtherProfileGroup,
+    activeOtherListIds,
+    activeOtherOnlyOwnDir,
+    activeOtherPreviewOnlyOwnDir,
+    baseGroupFoundWhenOtherActive,
+    profileHistoryAfterHasProfileGroup: profileHistoryAfterRun.groups.some((g) => g.id === slowGroup.id),
+    profileHistoryAfterHasDefaultGroup: profileHistoryAfterRun.groups.some((g) => g.id === dag.id || g.id === profileGroup.id),
+    profileHistoryAfterOnlyOwnDir: profileHistoryAfterRun.groups.length > 0 && profileHistoryAfterRun.groups.every((g) => path.resolve(g.agentDir || "") === path.resolve(profileDir)),
+    baseHistoryAfterHasProfileGroup: baseHistoryAfterRun.groups.some((g) => g.id === slowGroup.id),
+    baseHistoryAfterHasDefaultGroup: baseHistoryAfterRun.groups.some((g) => g.id === dag.id),
+    baseHistoryAfterHasProfileTaskOwnedByDefault: baseHistoryAfterRun.groups.some((g) => g.id === profileGroup.id),
+    finalProfileHistoryHasProfileGroup: profileHistoryFinal.groups.some((g) => g.id === slowGroup.id),
+    finalProfileHistoryHasDefaultGroup: profileHistoryFinal.groups.some((g) => g.id === dag.id),
+    finalBaseHistoryHasProfileGroup: baseHistoryFinal.groups.some((g) => g.id === slowGroup.id),
+    finalBaseHistoryHasDefaultGroup: baseHistoryFinal.groups.some((g) => g.id === dag.id),
+  };
   results.history = {
     dagNamesPreserved: restoredDag?.agents.map((a) => a.displayName),
     legacyName: legacyNameFirst,
@@ -649,6 +824,9 @@ try {
   console.log("PAYLOAD:", JSON.stringify(results.payload));
   console.log("EVENTS_EXT:", JSON.stringify(results.eventsExt));
   console.log("HISTORY_EVENTS:", JSON.stringify(results.history));
+  console.log("PROFILE:", JSON.stringify(results.profile));
+  console.log("PROFILE_HISTORY:", JSON.stringify(results.profileHistory));
+  console.log("PROFILE_ISOLATION:", JSON.stringify(results.profileIsolation));
 
   const assert = (cond, message) => { if (!cond) throw new Error("ASSERT: " + message); };
   assert(results.health.noAuth === 401 && results.health.auth === 200, "bridge auth health");
@@ -743,6 +921,26 @@ try {
   assert(/not found/i.test(ext.missingError || ""), "missing agent transcript returns an error");
   assert(ext.eventsRouteOk && ext.eventsRouteCount === ext.writeEvents, "bridge /events replays group timeline");
   assert(results.history.persistedEvents > 0 && results.history.restoredEvents > 0 && results.history.restoredSeqOk, "timeline events persist and replay after restart: " + JSON.stringify(results.history));
+  const profile = results.profile;
+  assert(profile.groupProfileId === "default" && path.resolve(profile.groupAgentDir) === path.resolve(agentDir), "group keeps active profile ownership: " + JSON.stringify(profile));
+  assert(profile.agentProfileId === "other" && profile.agentProfileName === "Other Profile" && path.resolve(profile.agentAgentDir) === path.resolve(profileDir), "profile task stores resolved profile id/name/agentDir");
+  assert(profile.resolveRuntimeUsedProfileDir === true, "profile child runtime resolves with profile agentDir");
+  assert(profile.sessionFileExists && profile.sessionInProfileDir, "profile child session lives under profile sessions/swarm: " + profile.sessionPath);
+  assert(Boolean(profile.slowPromptGroupId) && profile.slowPromptHasProfile && profile.slowPromptDefaultDirAbsent, "profile child role prompt lives under profile dir and names the profile: " + JSON.stringify({ group: profile.slowPromptGroupId, hasProfile: profile.slowPromptHasProfile, defaultDirAbsent: profile.slowPromptDefaultDirAbsent }));
+  assert(profile.childSystemHasProfile === true, "profile child system prompt includes profile name");
+  assert(/Unknown profile: missing-profile/.test(profile.unknownProfileError), "unknown profile rejected with clear error: " + profile.unknownProfileError);
+  assert(profile.activeGroupProfile === "default" && path.resolve(profile.activeGroupAgentDir) === path.resolve(agentDir), "default task group owns active profile");
+  assert(profile.activeDefaultTask.status === "completed" && profile.activeDefaultTask.groupProfileId === "default" && profile.activeDefaultTask.agentProfileId === "default" && path.resolve(profile.activeDefaultTask.agentAgentDir) === path.resolve(agentDir) && profile.activeDefaultTask.sessionUnderDefault, "default task uses active profile agentDir: " + JSON.stringify(profile.activeDefaultTask));
+  const profileHistory = results.profileHistory;
+  assert(profileHistory.initialProfileHistoryExists === false && profileHistory.baseHasProfileTaskGroup === true, "group owned by active default profile persists in default history even when its task runs under another profile: " + JSON.stringify(profileHistory));
+  const isolation = results.profileIsolation;
+  assert(isolation.otherActiveListInitiallyEmpty && isolation.otherRunningVisibleToOther && isolation.hiddenWhileOtherRunning, "running group stays visible to its owning profile and hidden from other active profile: " + JSON.stringify(isolation));
+  assert(isolation.slowGroupStatus === "completed" && isolation.slowGroupOwnedByProfile && path.resolve(isolation.slowGroupAgentDir) === path.resolve(profileDir) && isolation.slowGroupSessionInProfile, "profile-owned active run uses profile agentDir and session dir: " + JSON.stringify(isolation));
+  assert(isolation.otherGroupFoundFromDefault && isolation.defaultGroupFoundAfterRun, "getGroup finds running/finished groups across profiles by id");
+  assert(isolation.crossProfileGroupFound && isolation.crossProfileAgentProfileId === "other" && isolation.crossProfileAgentDir && path.resolve(isolation.crossProfileAgentDir) === path.resolve(profileDir) && isolation.crossProfileEvents > 0 && isolation.crossProfileTranscriptEvents > 0 && !isolation.crossProfileTranscriptError, "lazy cross-profile history lookup finds group/events/transcript by id: " + JSON.stringify(isolation));
+  assert(isolation.defaultListExcludesOtherProfileGroup && isolation.activeOtherOnlyOwnDir && isolation.activeOtherPreviewOnlyOwnDir && isolation.activeOtherListIds.length === 1 && isolation.baseGroupFoundWhenOtherActive, "list/preview scope to active profile dir while cross-profile lookup still works: " + JSON.stringify(isolation));
+  assert(isolation.profileHistoryAfterHasProfileGroup && !isolation.profileHistoryAfterHasDefaultGroup && isolation.profileHistoryAfterOnlyOwnDir && !isolation.baseHistoryAfterHasProfileGroup && isolation.baseHistoryAfterHasDefaultGroup && isolation.baseHistoryAfterHasProfileTaskOwnedByDefault, "swarm history files are partitioned by group profile dir without cross-contamination: " + JSON.stringify(isolation));
+  assert(isolation.finalProfileHistoryHasProfileGroup && !isolation.finalProfileHistoryHasDefaultGroup && !isolation.finalBaseHistoryHasProfileGroup && isolation.finalBaseHistoryHasDefaultGroup, "persistHistory keeps profile files isolated after restart: " + JSON.stringify(isolation));
   console.log("RETRY:", JSON.stringify({ inner: results.retryInner, outer: results.retryOuter, auth: results.retryAuth }));
   console.log("SWARM_RUNTIME_OK");
 } finally {

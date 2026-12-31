@@ -272,7 +272,7 @@ function summarizeFileList(files: CheckpointFileStat[]): string {
 }
 
 export class CheckpointService {
-  private readonly dir: string;
+  private dir: string;
   private readonly onChange?: () => void;
   private readonly log?: (message: string) => void;
   private readonly maxPerRepo: number;
@@ -287,6 +287,16 @@ export class CheckpointService {
 
   get checkpointsDir(): string {
     return this.dir;
+  }
+
+  setBaseDir(dir: string): void {
+    if (!dir || typeof dir !== "string") return;
+    this.dir = path.resolve(dir);
+    try {
+      mkdirSync(this.dir, { recursive: true });
+    } catch {
+      // Best effort: the directory is also created on write.
+    }
   }
 
   private sidecarPath(repoRoot: string): string {

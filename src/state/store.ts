@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type {
   AgentMode,
+  AgentProfileInfo,
+  AgentProfileListResult,
   AppInfo,
   CompactionSettingsResult,
   ExtensionDialog,
@@ -147,6 +149,7 @@ function saveSettingsCategory(category: SettingsCategory): void {
 }
 
 let rpcEpoch = 0;
+let profileEpoch = 0;
 let toastCounter = 1;
 let gitEpoch = 0;
 let gitQuickEpoch = 0;
@@ -157,6 +160,23 @@ let sessionsRefreshAgain = false;
 
 async function rpcCommand<T = any>(command: Record<string, unknown>): Promise<T> {
   return await window.piDesktop.rpc.command(command);
+}
+
+async function fetchProfilesListSafe(): Promise<AgentProfileListResult | null> {
+  try {
+    const api = window.piDesktop?.profiles;
+    if (!api?.list) return null;
+    const result = await api.list();
+    return result && typeof result === "object" ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeProfiles(profiles: AgentProfileInfo[] | undefined, activeId: string): AgentProfileInfo[] {
+  return (Array.isArray(profiles) ? profiles : [])
+    .filter((profile): profile is AgentProfileInfo => Boolean(profile && typeof profile === "object"))
+    .map((profile) => ({ ...profile, active: profile.id === activeId }));
 }
 
 function stripAnsi(value: string): string {
@@ -256,6 +276,9 @@ export interface QueuedPrompt {
 export interface AppState {
   booted: boolean;
   appReady: boolean;
+  profiles: AgentProfileInfo[];
+  activeProfileId: string;
+  profileSwitching: boolean;
   appInfo: AppInfo | null;
   prefs: Prefs | null;
   settings: AppSettings;
@@ -323,6 +346,11 @@ export interface AppState {
   terminalHeight: number;
 
   boot: () => Promise<void>;
+  resetForProfile: () => void;
+  loadProfiles: () => Promise<AgentProfileInfo[]>;
+  applyProfilesPayload: (payload: { activeId: string; profiles: AgentProfileInfo[] }) => void;
+  switchProfile: (id: string) => Promise<boolean>;
+  deleteProfile: (id: string) => Promise<boolean>;
   refreshSessions: () => Promise<void>;
   openSession: (session: Partial<SessionInfo> & { path?: string | null; cwd: string }) => Promise<void>;
   newChat: (cwd?: string) => Promise<void>;
@@ -528,6 +556,9 @@ let pendingContextReload = false;
 export const useApp = create<AppState>((set, get) => ({
   booted: false,
   appReady: false,
+  profiles: [],
+  activeProfileId: "default",
+  profileSwitching: false,
   appInfo: null,
   prefs: null,
   settings: loadLocalSettings(),
@@ -598,15 +629,22 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().booted) return;
     set({ booted: true, rpcStatus: "starting" });
     try {
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups] = await Promise.all([
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
         window.piDesktop.sessions.busy().catch(() => [] as string[]),
         window.piDesktop.swarm.list().catch(() => [] as SwarmGroupState[]),
+        fetchProfilesListSafe(),
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
-      set({ appInfo, sessions, prefs, sessionsLoaded: true, workingSessions, swarmGroups });
+      const profilePatch: Partial<AppState> = {};
+      if (profileList) {
+        const activeId = typeof profileList.activeId === "string" && profileList.activeId ? profileList.activeId : "default";
+        profilePatch.profiles = normalizeProfiles(profileList.profiles, activeId);
+        profilePatch.activeProfileId = activeId;
+      }
+      set({ appInfo, sessions, prefs, sessionsLoaded: true, workingSessions, swarmGroups, ...profilePatch });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (target) {
         await get().openSession(target);
@@ -622,14 +660,182 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
+  resetForProfile: () => {
+    clearPendingStream();
+    resetCompactionSettingsDeferrals();
+    pendingContextReload = false;
+    rpcEpoch += 1;
+    profileEpoch += 1;
+    sessionsRefreshInFlight = null;
+    sessionsRefreshAgain = false;
+    set({
+      booted: false,
+      appReady: false,
+      appInfo: null,
+      prefs: null,
+      permissionsSnapshot: null,
+      permissionsLoading: false,
+      permissionsError: null,
+      permissionRequests: [],
+      rpcStatus: "idle",
+      rpcError: null,
+      rpcLog: [],
+      sessions: [],
+      sessionsLoaded: false,
+      workingSessions: [],
+      activeSessionPath: null,
+      activeSessionId: null,
+      activeTitle: "New chat",
+      cwd: "",
+      sessionName: null,
+      messages: [],
+      toolExec: {},
+      busy: false,
+      compacting: false,
+      queuedPrompts: [],
+      queues: { steering: [], followUp: [] },
+      planState: EMPTY_PLAN,
+      todoItems: [],
+      model: null,
+      thinkingLevel: "off",
+      availableModels: [],
+      availableThinking: ["off"],
+      commands: [],
+      stats: null,
+      autoCompactionEnabled: true,
+      compactionSettings: null,
+      compactionLoading: false,
+      compactionSaving: false,
+      mcpState: null,
+      mcpLoading: false,
+      lspState: null,
+      lspLoading: false,
+      skillsState: null,
+      skillsLoading: false,
+      statuses: {},
+      dialogs: [],
+      gitInfo: null,
+      gitLoading: false,
+      gitError: null,
+      swarmGroups: [],
+      swarmEvents: [],
+      swarmModeActive: false,
+      modal: null,
+      modalBack: [],
+      composerPatch: null,
+      pendingEdit: null,
+      recallJump: null,
+      composerBusySending: false,
+    });
+  },
+
+  loadProfiles: async () => {
+    const api = window.piDesktop?.profiles;
+    if (!api?.list) return get().profiles;
+    const result = await api.list();
+    const activeId = typeof result?.activeId === "string" && result.activeId ? result.activeId : "default";
+    const profiles = normalizeProfiles(result?.profiles, activeId);
+    set({ profiles, activeProfileId: activeId });
+    return profiles;
+  },
+
+  applyProfilesPayload: (payload) => {
+    if (!payload || typeof payload !== "object") return;
+    const activeId = typeof payload.activeId === "string" && payload.activeId ? payload.activeId : "default";
+    const profiles = normalizeProfiles(payload.profiles, activeId);
+    set({ profiles, activeProfileId: activeId });
+  },
+
+  switchProfile: async (id) => {
+    const targetId = String(id || "").trim();
+    const state = get();
+    if (state.profileSwitching) return false;
+    if (!targetId) return false;
+    if (targetId === state.activeProfileId) return true;
+    if (state.busy || state.compacting) {
+      const question = state.compacting
+        ? "Compaction is in progress and will be cancelled. Switch profile?"
+        : "Active runs will stop. Switch profile?";
+      if (typeof window.confirm === "function" && !window.confirm(question)) return false;
+    }
+    const api = window.piDesktop?.profiles;
+    if (!api?.setActive) {
+      get().pushToast("Profile switching is unavailable in this build", "error");
+      return false;
+    }
+    const targetName = state.profiles.find((profile) => profile.id === targetId)?.name || targetId;
+    set({ profileSwitching: true });
+    get().pushToast("Switching profile…", "info");
+    try {
+      const result = await api.setActive(targetId);
+      if (result && result.ok === false) throw new Error("Profile switch was rejected");
+      const nextActiveId = typeof result?.activeId === "string" && result.activeId ? result.activeId : targetId;
+      const nextProfiles = Array.isArray(result?.profiles) ? result.profiles : get().profiles;
+      get().applyProfilesPayload({ activeId: nextActiveId, profiles: nextProfiles });
+      const switchedName = get().profiles.find((profile) => profile.id === nextActiveId)?.name || targetName;
+      get().resetForProfile();
+      await get().boot();
+      get().pushToast(`Switched to ${switchedName}`, "info");
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Profile switch failed: ${message}`, "error");
+      await get().loadProfiles().catch(() => undefined);
+      return false;
+    } finally {
+      set({ profileSwitching: false });
+    }
+  },
+
+  deleteProfile: async (id) => {
+    const targetId = String(id || "").trim();
+    const state = get();
+    if (state.profileSwitching) return false;
+    if (!targetId || targetId === "default") return false;
+    const api = window.piDesktop?.profiles;
+    if (!api?.remove) {
+      get().pushToast("Profile deletion is unavailable in this build", "error");
+      return false;
+    }
+    const previousActiveId = state.activeProfileId;
+    const targetName = state.profiles.find((profile) => profile.id === targetId)?.name || targetId;
+    set({ profileSwitching: true });
+    try {
+      const result = await api.remove(targetId);
+      if (result && result.ok === false) throw new Error("Profile delete was rejected");
+      const nextActiveId = typeof result?.activeId === "string" && result.activeId ? result.activeId : get().activeProfileId;
+      const nextProfiles = Array.isArray(result?.profiles) ? result.profiles : get().profiles;
+      if (nextActiveId !== previousActiveId) {
+        get().applyProfilesPayload({ activeId: nextActiveId, profiles: nextProfiles });
+        get().resetForProfile();
+        await get().boot();
+        const activeName = get().profiles.find((profile) => profile.id === nextActiveId)?.name || (nextActiveId === "default" ? "Default" : nextActiveId);
+        get().pushToast(`Profile deleted: ${targetName} — switched to ${activeName}`, "info");
+      } else {
+        await get().loadProfiles().catch(() => undefined);
+        get().pushToast(`Profile deleted: ${targetName}`, "info");
+      }
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Delete failed: ${message}`, "error");
+      await get().loadProfiles().catch(() => undefined);
+      return false;
+    } finally {
+      set({ profileSwitching: false });
+    }
+  },
+
   refreshSessions: async () => {
     if (sessionsRefreshInFlight) {
       sessionsRefreshAgain = true;
       return sessionsRefreshInFlight;
     }
     const run = (async () => {
+      const epoch = profileEpoch;
       try {
         const sessions = await window.piDesktop.sessions.list();
+        if (epoch !== profileEpoch) return;
         const state = get();
         const activePath = state.activeSessionPath;
         const active = activePath ? sessions.find((s) => s.path === activePath) : null;
@@ -661,6 +867,7 @@ export const useApp = create<AppState>((set, get) => ({
         }
         if (Object.keys(patch).length > 0) set(patch);
       } catch (error) {
+        if (epoch !== profileEpoch) return;
         get().pushToast(`Sessions refresh failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
       }
     })();
@@ -668,7 +875,7 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       await run;
     } finally {
-      sessionsRefreshInFlight = null;
+      if (sessionsRefreshInFlight === run) sessionsRefreshInFlight = null;
     }
     if (sessionsRefreshAgain) {
       sessionsRefreshAgain = false;

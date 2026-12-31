@@ -9,7 +9,7 @@ flowchart LR
   MAIN --> RPC["Pi RPC pool<br/>embedded vendor/pi"]
   RPC --> EXT["Bundled extensions<br/>agent/extensions/"]
   MAIN --> SVC["Services: providers, doctor,<br/>checkpoints, stage, chronicle,<br/>browser, vision, profiles, swarm"]
-  SVC --> FS["Agent dir + workspace<br/>(~/.config/pi-nook/agent)"]
+  SVC --> FS["Agent dir + profiles<br/>(~/.config/pi-nook)"]
 ```
 
 ## Layers
@@ -26,10 +26,33 @@ flowchart LR
 - Live mode awareness uses request-time reminders appended to the newest user message (`renderLiveModeReminder`) and `<runtime_state>` in the system addendum; reminders are never persisted.
 - Ask/Plan are strictly read-only: mutating tools and delegation are hidden and blocked in `tool_call`.
 
+## Profiles v2
+
+Agent Profiles v2 isolate a complete agent directory, not just persona docs. The default profile is the base agent dir; every other profile is a sibling directory under `<config>/pi-nook/profiles/<id>/` (`<config>` = `<XDG_CONFIG_HOME>/pi-nook`). The active profile id is stored atomically in `<config>/profiles.json` (`0600`), and profile metadata (`name`, `description`, `createdAt`) lives in `<profileDir>/profile.json`. Ids must match `^[a-z0-9][a-z0-9-]{0,31}$`, are path-guarded to the profiles root, and profile directories are created `0700`.
+
+| Scope | Default profile | Named profile |
+| --- | --- | --- |
+| Agent dir | `<config>/agent/` (or `PI_NOOK_AGENT_DIR`) | `<config>/profiles/<id>/` |
+| Canonical protected docs | `<agentDir>/memory/soul.md`, `<agentDir>/memory/01-user.md`, `<agentDir>/AGENTS.md` | same relative paths in the profile dir |
+| Memory DB | `<agentDir>/memory/memory.db` | `<agentDir>/memory/memory.db` |
+| Sessions | `<sessionRoot>/` (default `<agentDir>/sessions/`; swarm children in `sessions/swarm/`) | same |
+| Config/secrets | `auth.json`, `models.json`, `models-store.json`, `settings.json`, `permissions.json`, `mcp.json`, `lsp.json`, `browser-settings.json`, etc. | same (profile-owned) |
+| Checkpoints | `<config>/checkpoints/` | `<profileDir>/checkpoints/` |
+| Swarm history | `<agentDir>/swarm-history.json` | `<agentDir>/swarm-history.json` |
+| App prefs | `prefs.json` top-level (legacy fallback) + `profiles.default` overlay | `prefs.json` `profiles.<id>` overlay |
+
+- **Canonical docs and legacy migration.** Protected docs live canonically at `memory/soul.md`, `memory/01-user.md` and root `AGENTS.md`. Legacy root mirrors (`SOUL.md`, `USER.md`, `soul.md`, `01-user.md`) are still read and `prepareProfileRuntime` migrates them into `memory/` without deleting originals (existing canonical content wins, then clone source, then defaults); `soul.md` cannot be emptied.
+- **Create, clone, export, import.** `createProfile` builds canonical docs from a clone source when `cloneFrom` is set and, unless `cloneMemory: false`, clones `<source>/memory/memory.db` with SQLite `VACUUM INTO` (includes uncheckpointed WAL rows; falls back to copying `.db` + `-wal`/`-shm`, `0600`). Cloning never copies `auth.json`, `models.json`, settings, permissions or sessions. Export/import (schema 1) carries only `SOUL.md`, `USER.md` and `AGENTS.md` plus profile name/description — never secrets, memory, settings or sessions; import allocates a unique id suffix on collision.
+- **Runtime preparation and inheritance.** `prepareProfileRuntime` runs on app ready, live switch and profile-as-subagent resolution. It ensures canonical docs, `memory/` and session dirs, and for named profiles best-effort inherits missing default config: `auth.json` is symlinked from the default profile (private-copy fallback when symlinking fails) so secret bytes are not duplicated, while missing `models.json`, `models-store.json`, `settings.json` and `permissions.json` are copied (`auth.json`/`permissions.json` `0600`). Existing profile files are never overwritten. Saving providers through Provider Hub writes atomically into the active profile's `auth.json` (replacing an inherited symlink with a profile-local file), `models.json` and `settings.json`.
+- **Live switching.** IPC surface: `profiles:list`, `profiles:create`, `profiles:set-active`, `profiles:delete`, `profiles:export`, `profiles:import`; main broadcasts `profiles:changed` (`{ activeId, profiles }`). `profiles:set-active` persists the new id, stops the active RPC and removes its pool key (pooled background RPCs of other profiles stay pooled), prepares the target runtime, then `rebindProfileServices`: checkpoints base dir, close previous memory store + initialize the new one, restart Recall indexing, recreate MCP/skills services, shut down and restart LSP service + bridge, stop and recreate browser/search manager + bridge and reattach the window, restart the session watcher. It then broadcasts `profiles:changed`, `sessions:changed` and a swarm state preview. On failure it restores the previous profile, prepares and rebinds it, and rethrows. `profiles:delete` stops pooled RPCs of the deleted profile, closes its memory store, removes its directory (default is protected), resets active to default when needed and rebinds. The renderer `switchProfile`/`deleteProfile` guards busy/compacting with a confirm, sets `profileSwitching`, calls IPC, applies the payload, runs `resetForProfile()` + `boot()` and toasts; failure reloads the profile list.
+- **RPC pool and runtime env.** Pool keys are `profile:<profileId>:session:<abs-session-path>` or `profile:<profileId>:new:<abs-cwd>`; `rpc:rekey` and busy-session reporting stay scoped to the active profile. Each spawned Pi process receives `PI_CODING_AGENT_DIR=<active agentDir>`, `PI_NOOK_PROFILE_ID`, `PI_NOOK_PROFILE_NAME` and `PI_NOOK_PROFILES` (JSON catalog of `{ id, name, description }`). Agent-dir-scoped IPC (sessions, memory, permissions, providers, compaction, browser/search, MCP/LSP/skills, migration, doctor, attachments, checkpoints) resolves `getAgentDir()` dynamically or is rebound as above; the permissions bridge also resolves the active agent dir dynamically.
+- **Per-profile app prefs.** `prefs.json` keeps global fields (`windowBounds`, `piBinary`, `agentDir`) and a `profiles` map with per-profile `lastSessionPath`, `lastWorkspace` and `recentWorkspaces` (max 12). `prefs:get`/`prefs:update` split profile fields into `updateProfilePrefs` and global fields into `updatePrefs`; named profiles do not inherit the default's legacy top-level session/workspace fields, while the default profile falls back to them and keeps them in sync.
+- **Profile-as-subagent.** `subagent` and `swarm` task objects accept `profile` (id or display name resolved case-insensitively by `resolveProfile`; unknown profiles fail validation). The swarm runtime resolves and prepares the target profile, stores `profileId`/`profileName`/`agentDir` on the task, agent and group, and spawns the child with the profile's agentDir, session dir `<agentDir>/sessions/swarm`, role prompt `<agentDir>/swarm/runtime/<groupId>/<agentId>/role.md`, runtime/model/auth/settings/permissions and memory/docs; the role system prompt includes `Profile: <name> (<id>)`. `swarm-history.json` is stored per owning profile dir (last 30 groups); `findGroup` lazily scans sibling profile dirs so a group stays openable after switching, while `listGroups`/`listGroupsPreview` filter to the active profile dir.
+
 ## Storage
 
-- Agent data: `<XDG_CONFIG_HOME>/pi-nook/agent/` (override with `PI_NOOK_AGENT_DIR`).
-- Profiles: sibling `<XDG_CONFIG_HOME>/pi-nook/profiles/<id>/`; active id in `profiles.json` (0600).
-- Checkpoints: shadow git refs + sidecar under `<config>/checkpoints/`.
+- Agent data: `<XDG_CONFIG_HOME>/pi-nook/agent/` (override with `PI_NOOK_AGENT_DIR`); this is also the default profile dir.
+- Profiles: sibling `<XDG_CONFIG_HOME>/pi-nook/profiles/<id>/`; active id in `profiles.json` (0600); per-profile docs, memory, sessions, settings, providers, permissions, checkpoints, logs and DBs (see Profiles v2).
+- Checkpoints: default `<config>/checkpoints/`; named profiles `<profileDir>/checkpoints/` (shadow git refs + sidecar).
 - Stage worktrees: `<userData>/stage/<repoKey>/<takeId>`; promoted only through conflict check + mandatory safety checkpoint.
 - Browser/recall SQLite DBs live in the agent dir; verbose logs (opt-in) in `agent/logs/` JSONL 0600.

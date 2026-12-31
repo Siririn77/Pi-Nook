@@ -227,19 +227,44 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     }
   }
 
-  // Protected agent documents (Prompt v2)
-  const docChecks = [
-    ["soul-doc", "Soul document", path.join(agentDir, "soul.md")],
-    ["user-doc", "User profile document", path.join(agentDir, "01-user.md")],
-    ["agents-doc", "Global AGENTS.md", path.join(agentDir, "AGENTS.md")],
-  ] as const;
-  const missingDocs = docChecks.filter(([, , file]) => !existsSync(file));
+  // Protected agent documents (Profiles v2 canonical paths with legacy root fallback)
+  const docSpecs: Array<{ canonicalRel: string; canonical: string; legacy: string[] }> = [
+    {
+      canonicalRel: "memory/soul.md",
+      canonical: path.join(agentDir, "memory", "soul.md"),
+      legacy: [path.join(agentDir, "soul.md"), path.join(agentDir, "SOUL.md")],
+    },
+    {
+      canonicalRel: "memory/01-user.md",
+      canonical: path.join(agentDir, "memory", "01-user.md"),
+      legacy: [path.join(agentDir, "01-user.md"), path.join(agentDir, "USER.md")],
+    },
+    {
+      canonicalRel: "AGENTS.md",
+      canonical: path.join(agentDir, "AGENTS.md"),
+      legacy: [],
+    },
+  ];
+  const docResults = docSpecs.map((doc) => {
+    const hasCanonical = existsSync(doc.canonical);
+    const legacyFile = hasCanonical ? null : doc.legacy.find((file) => existsSync(file)) || null;
+    return { ...doc, hasCanonical, legacyFile };
+  });
+  const canonicalPresent = docResults.filter((doc) => doc.hasCanonical).map((doc) => doc.canonicalRel);
+  const legacyFallbacks = docResults
+    .filter((doc) => !doc.hasCanonical && doc.legacyFile)
+    .map((doc) => `${doc.canonicalRel} (legacy ${path.relative(agentDir, doc.legacyFile!)} present)`);
+  const missingDocs = docResults.filter((doc) => !doc.hasCanonical && !doc.legacyFile).map((doc) => doc.canonicalRel);
+  const detailParts: string[] = [];
+  if (canonicalPresent.length > 0) detailParts.push(`Canonical present: ${canonicalPresent.join(", ")}`);
+  if (legacyFallbacks.length > 0) detailParts.push(`Canonical missing: ${legacyFallbacks.join(", ")}`);
+  if (missingDocs.length > 0) detailParts.push(`Missing: ${missingDocs.join(", ")}`);
   add({
     id: "agent-docs",
     group: "Configuration",
     label: "Protected agent docs",
     status: missingDocs.length === 0 ? "ok" : "info",
-    detail: missingDocs.length === 0 ? "soul.md, 01-user.md, AGENTS.md present" : `Missing: ${missingDocs.map(([id]) => id.replace("-doc", ".md")).join(", ")}`,
+    detail: detailParts.join(" · "),
     hint: missingDocs.length > 0 ? "Restart Pi Nook to recreate missing protected documents." : undefined,
     action: "agentDir",
   });

@@ -47,7 +47,7 @@
 - **Rehearse, inspect, rewind** — **Nocturne Stage** gives each rehearsal an isolated git worktree until you Promote it. **Chronicle** renders the session move tree with tool durations, errors, tokens, a timeline scrubber and Branch from here. Shadow checkpoints power Rewind with a mandatory safety snapshot before every restore. → [Design notes](docs/design.md)
 - **Browser + Vision QA** — Embedded Chromium with search, tabs, console/network buffers and high-level agent tools over a bearer-protected loopback bridge; `browser_visual_diff` compares screenshot baselines and returns pixel-change stats plus a highlighted diff PNG. → [Security](docs/security.md)
 - **Context that stays small** — **Nook Prompt v2** is one canonical English core; dynamic environment, project and memory context travel as change-only user-role snapshots with persisted markers. **Project Map v2** (`/init`) is deterministic, English-only and capped; memory facts live in SQLite/FTS5 with only an `ID — Title` index in the prompt. → [Architecture](docs/architecture.md)
-- **Profiles & background work** — Isolated Agent Profiles clone docs and memory but never secrets; export/import carries persona docs only. `background_process` starts and supervises dev servers, watchers and long builds with guarded `cwd`, ring buffers, soft wait and clean shutdown. → [FAQ](docs/faq.md)
+- **Profiles & background work** — Live multi-profile switching with no restart: each profile keeps its own chats, memory, canonical docs (`memory/soul.md`, `memory/01-user.md`, `AGENTS.md`), settings, providers, permissions and checkpoints; clone docs + memory WAL-safe, inherit auth via symlink, export/import persona docs only, and delegate a subagent under another profile. `background_process` starts and supervises dev servers, watchers and long builds with guarded `cwd`, ring buffers, soft wait and clean shutdown. → [Architecture](docs/architecture.md)
 - **A calm desktop** — One dark Nocturne theme, 13-pose Nook companion, Command Deck, Workbench, Flight Recorder, Total Recall, integrated PTY terminal, rich media (images + Mermaid), streaming block reveal and a compact Claude-style composer with prompt history. → [Design](docs/design.md)
 
 ## Screenshots
@@ -119,7 +119,7 @@ flowchart LR
 | Data | Location |
 | --- | --- |
 | Agent config, sessions, memory | `$XDG_CONFIG_HOME/pi-nook/agent` (or `PI_NOOK_AGENT_DIR`) |
-| Agent Profiles | Sibling `profiles/<id>/` dirs; active id in `profiles.json` (`0600`) |
+| Agent Profiles | Sibling `profiles/<id>/` dirs (default = base agent dir); canonical docs `memory/soul.md`, `memory/01-user.md`, `AGENTS.md`; active id in `profiles.json` (`0600`) |
 | File checkpoints | Shadow git refs `refs/pi-nook/checkpoints/...` + sidecar under `checkpoints/` |
 | Stage worktrees | `<userData>/stage/<repoKey>/<takeId>` (promote or discard) |
 | Verbose logs (opt-in) | `<agentDir>/logs/verbose-YYYYMMDD.jsonl` (`0600`, redacted) |
@@ -143,7 +143,7 @@ Full layer boundaries and storage notes: [docs/architecture.md](docs/architectur
 
 | | |
 | --- | --- |
-| [Architecture](docs/architecture.md) | Layers, IPC, context model, storage |
+| [Architecture](docs/architecture.md) | Layers, IPC, context model, profiles, storage |
 | [Modes & delegation](docs/modes-and-delegation.md) | Ask/Plan/Build, Sole/Swarm, worktree review, live evals |
 | [Providers & Doctor](docs/providers.md) | Provider Hub, credentials, model refresh, diagnostics |
 | [Testing](docs/testing.md) · [Development](docs/development.md) | Evals, headless mode, live gates, local dev loop |

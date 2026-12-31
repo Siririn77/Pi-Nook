@@ -33,6 +33,36 @@ const BRIDGE_TOKEN = String(process.env.PI_NOOK_SWARM_TOKEN || "").trim();
 const BRIDGE_DEPTH = Number(process.env.PI_NOOK_SWARM_DEPTH || 0) || 0;
 const BRIDGE_AVAILABLE = Boolean(BRIDGE_URL && BRIDGE_TOKEN);
 
+interface SwarmProfileInfo {
+  id: string;
+  name: string;
+  description: string;
+}
+
+function readAvailableProfiles(): SwarmProfileInfo[] {
+  const raw = String(process.env.PI_NOOK_PROFILES || "").trim();
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item: any) => item && typeof item === "object" && typeof item.id === "string" && item.id.trim())
+      .map((item: any) => ({
+        id: item.id.trim(),
+        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : item.id.trim(),
+        description: typeof item.description === "string" ? item.description.trim().slice(0, 120) : "",
+      }));
+  } catch {
+    return [];
+  }
+}
+
+const AVAILABLE_PROFILES = readAvailableProfiles();
+const PROFILE_GUIDANCE =
+  AVAILABLE_PROFILES.length > 0
+    ? `Profiles available for profile-as-subagent (set profile on a task to run it under that profile's memory/docs/sessions/settings/permissions and model/auth; omit for the active profile): ${AVAILABLE_PROFILES.map((profile) => `${profile.id}${profile.name && profile.name !== profile.id ? ` ${profile.name}` : ""}${profile.description ? ` — ${profile.description}` : ""}`).join("; ")}.`
+    : "";
+
 const STATE_TYPE = "swarm-mode";
 const DEFAULT_CONCURRENCY = 4;
 const MAX_CONCURRENCY = 8;
@@ -810,6 +840,12 @@ export default function swarmExtension(pi: ExtensionAPI) {
       Type.String({ description: "Isolation: worktree (default for coder/tester), readonly, shared" }),
     ),
     cwd: Type.Optional(Type.String({ description: "Working directory relative to the workspace" })),
+    profile: Type.Optional(
+      Type.String({
+        description:
+          "Target profile id or name; the child runs with that profile's memory/docs/sessions/settings/permissions and model/auth. Omit for the active profile.",
+      }),
+    ),
     tools: Type.Optional(Type.Array(Type.String(), { description: "Optional explicit tool allowlist" })),
     timeoutMs: Type.Optional(Type.Number({ description: "Soft task deadline in milliseconds (default 900000 = 15 min; max 3600000 = 60 min). On expiry the subagent keeps running and the tool returns awaiting_decision with provisional results for swarm_control." })),
     title: Type.Optional(Type.String({ description: "Short run title" })),
@@ -823,6 +859,12 @@ export default function swarmExtension(pi: ExtensionAPI) {
     thinking: Type.Optional(Type.String({ description: "Optional thinking level override" })),
     isolation: Type.Optional(Type.String({ description: "Isolation: worktree, readonly, shared" })),
     cwd: Type.Optional(Type.String({ description: "Working directory relative to the workspace" })),
+    profile: Type.Optional(
+      Type.String({
+        description:
+          "Target profile id or name; this child runs with that profile's memory/docs/sessions/settings/permissions and model/auth. Omit for the active profile.",
+      }),
+    ),
     dependsOn: Type.Optional(Type.Array(Type.String(), { description: "Task ids that must complete before this task starts" })),
     tools: Type.Optional(Type.Array(Type.String(), { description: "Optional explicit tool allowlist" })),
     timeoutMs: Type.Optional(Type.Number({ description: "Soft task deadline in milliseconds (default 900000 = 15 min; max 3600000)" })),
@@ -854,6 +896,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "The subagent runs in its own Pi session with its own tools; coder/tester roles default to an isolated git worktree (changes are not applied to the workspace; only the changed-file list is returned).",
       "Use readonly roles (researcher/reviewer) for investigation and review; use coder for scoped implementation in a worktree.",
       "Soft deadline: a timeout never kills the subagent. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and the subagent keeps running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
+      ...(PROFILE_GUIDANCE ? [PROFILE_GUIDANCE] : []),
     ].join(" "),
     promptSnippet: "Delegate a focused task to an isolated subagent (MANDATORY first step for substantive work in Swarm mode)",
     promptGuidelines: [
@@ -865,6 +908,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Use readonly roles (researcher/reviewer) when no files should change; coder/tester run in an isolated worktree by default (only changed files are returned, not applied).",
       "Give large codebase tasks a generous timeoutMs (900000–1800000, default 900000); subagents write `Preliminary result:` updates after each milestone. Never treat awaiting_decision as failure — inspect provisional output and use swarm_control to status, extend, steer, recall (keep partial) or cancel.",
       "Nested spawning is disabled; subagents cannot spawn other subagents.",
+      ...(PROFILE_GUIDANCE ? [PROFILE_GUIDANCE] : []),
     ],
     parameters: SubagentParams,
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
@@ -881,6 +925,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
               thinking: params?.thinking,
               isolation: params?.isolation,
               cwd: params?.cwd,
+              profile: params?.profile,
               tools: params?.tools,
               timeoutMs: params?.timeoutMs,
             },
@@ -919,8 +964,9 @@ export default function swarmExtension(pi: ExtensionAPI) {
     renderCall(args: any, theme: any) {
       const role = args?.role || "coder";
       const preview = args?.task ? String(args.task).slice(0, 70) : "";
+      const profile = typeof args?.profile === "string" && args.profile.trim() ? ` → ${args.profile.trim()}` : "";
       return new Text(
-        `${theme.fg("toolTitle", theme.bold("subagent "))}${theme.fg("accent", role)} ${theme.fg("dim", preview)}`,
+        `${theme.fg("toolTitle", theme.bold("subagent "))}${theme.fg("accent", role)}${theme.fg("dim", profile)} ${theme.fg("dim", preview)}`,
         0,
         0,
       );
@@ -959,6 +1005,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Roles: researcher/reviewer (read-only), tester (bash without edit/write, worktree), coder (edit/write/bash, worktree default). Isolation: worktree/readonly/shared.",
       "Tasks may be objects ({ id?, task, role?, dependsOn?, ... }) or plain strings shorthand (equivalent to { task }).",
       "Soft deadline: a timeout never kills agents. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and agents keep running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
+      ...(PROFILE_GUIDANCE ? [PROFILE_GUIDANCE] : []),
     ].join(" "),
     promptSnippet: "Run a DAG of isolated subagents in parallel (MANDATORY first step for substantive multi-part work in Swarm mode)",
     promptGuidelines: [
@@ -969,15 +1016,20 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Agents get fun random display names (adjective + western name) shown with their ids; refer to them by name + id in updates and address swarm_control actions by agentId.",
       "Respect role policies: researcher/reviewer read-only; tester/coder isolated worktree by default (changes returned as changed files, not applied); shared writes to the workspace and must be explicit.",
       "Nested spawning is disabled; budgets cancel the run when exceeded. Use generous timeoutMs (900000–1800000 for broad codebase audits; default 900000); subagents write `Preliminary result:` updates after each milestone. On awaiting_decision, inspect provisional results and call swarm_control: status (query anytime), extend (more time, waits), steer (guidance, waits), recall (stop and keep partial), or cancel.",
+      ...(PROFILE_GUIDANCE ? [PROFILE_GUIDANCE] : []),
     ],
     parameters: SwarmParams,
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
       try {
         const rawTasks = Array.isArray(params?.tasks) ? params.tasks : [];
         const tasks = rawTasks
-          .map((item: any, index: number) =>
-            typeof item === "string" ? { id: `t${index + 1}`, task: item.trim() } : item,
-          )
+          .map((item: any, index: number) => {
+            if (typeof item === "string") return { id: `t${index + 1}`, task: item.trim() };
+            if (!item || typeof item !== "object" || typeof item.task !== "string" || !item.task.trim()) return item;
+            const mapped: Record<string, unknown> = { ...item };
+            if (typeof item.profile === "string" && item.profile.trim()) mapped.profile = item.profile.trim();
+            return mapped;
+          })
           .filter((item: any) => item && typeof item === "object" && typeof item.task === "string" && item.task.trim());
         if (tasks.length === 0) return failedResult("Swarm failed: tasks must contain at least one task.", "swarm");
         const payload: Record<string, unknown> = {
@@ -1037,7 +1089,11 @@ export default function swarmExtension(pi: ExtensionAPI) {
     renderCall(args: any, theme: any) {
       const count = Array.isArray(args?.tasks) ? args.tasks.length : 0;
       const title = args?.title || "swarm";
-      return new Text(`${theme.fg("toolTitle", theme.bold("swarm "))}${theme.fg("accent", `${count} tasks`)} ${theme.fg("dim", title)}`, 0, 0);
+      const profiles = Array.isArray(args?.tasks)
+        ? [...new Set(args.tasks.map((task: any) => (task && typeof task === "object" && typeof task.profile === "string" ? task.profile.trim() : "")).filter(Boolean))]
+        : [];
+      const profileText = profiles.length > 0 ? ` → ${profiles.join(", ")}` : "";
+      return new Text(`${theme.fg("toolTitle", theme.bold("swarm "))}${theme.fg("accent", `${count} tasks`)}${theme.fg("dim", profileText)} ${theme.fg("dim", title)}`, 0, 0);
     },
     renderResult(result: any, { expanded }: any, theme: any) {
       const text = result?.content?.[0]?.type === "text" ? result.content[0].text : "(no output)";

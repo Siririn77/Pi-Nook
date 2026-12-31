@@ -68,6 +68,11 @@ const api = {
     remove: (id: string) => ipcRenderer.invoke("profiles:delete", id),
     exportJson: (id: string) => ipcRenderer.invoke("profiles:export", id),
     importJson: (payload: string) => ipcRenderer.invoke("profiles:import", payload),
+    onChanged: (callback: (payload: { activeId: string; profiles: any[] }) => void) => {
+      const listener = (_event: unknown, payload: { activeId: string; profiles: any[] }) => callback(payload);
+      ipcRenderer.on("profiles:changed", listener);
+      return () => ipcRenderer.removeListener("profiles:changed", listener);
+    },
   },
   providers: {
     catalog: () => ipcRenderer.invoke("providers:catalog"),

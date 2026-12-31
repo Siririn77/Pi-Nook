@@ -7,6 +7,6 @@
 5. **AppImage won't start**: `--no-sandbox` on systems without unprivileged user namespaces; or `./Pi-Nook-*.AppImage --appimage-extract-and-run`. Verify `SHA256SUMS.txt`.
 6. **auth.json warnings**: Doctor checks 0600 permissions; `chmod 600 <agentDir>/auth.json`.
 7. **Stage promote blocked**: main workspace has uncommitted changes in the same files (conflict list is shown); commit/revert or discard the rehearsal. Promote always creates a safety checkpoint first.
-8. **Profiles**: switching sets the active profile but restart Pi Nook to apply everywhere; export/import never carries secrets, so reconnect providers in a new profile if needed.
+8. **Profiles**: switching profiles applies live (the active run stops after confirmation); each profile keeps its own chats, memory, docs, settings, providers, permissions and checkpoints. Doctor reports canonical protected docs (`memory/soul.md`, `memory/01-user.md`, `AGENTS.md`; legacy root mirrors are accepted as fallback). Fresh profiles inherit missing default `auth.json` via symlink (or a private copy fallback), so save provider settings inside the profile to give it its own credentials; export/import never carries secrets.
 9. **Windows/macOS build warnings**: unsigned artifacts may trigger SmartScreen/Gatekeeper; see `docs/release-ops.md` for signing secrets.
 10. **Logs**: verbose JSONL in `<agentDir>/logs/` (opt-in), eval reports in `evals/reports/`. Never paste API keys into issues.

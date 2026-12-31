@@ -16,11 +16,13 @@ import { PiRpc } from "./pi-rpc.ts";
 import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, getSessionBranchState, listSessions, watchSessions } from "./sessions.ts";
-import { loadPrefs, updatePrefs, type WindowBounds } from "./prefs.ts";
+import { loadPrefs, loadProfilePrefs, updatePrefs, updateProfilePrefs, type Prefs, type WindowBounds } from "./prefs.ts";
 import {
   addMemoryFact,
+  closeMemoryStore,
   deleteMemoryFact,
   getMemoryFact,
+  initializeMemoryStore,
   listMemory,
   listMemoryFacts,
   memoryIndexInfo,
@@ -44,7 +46,19 @@ import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 import { StageService } from "./stage.ts";
 import { buildChronicle } from "./chronicle.ts";
-import { createProfile, deleteProfile, exportProfileJson, importProfile, listProfiles, resolveActiveAgentDir, setActiveProfile } from "./profiles.ts";
+import {
+  checkpointsDirForProfile,
+  createProfile,
+  deleteProfile,
+  exportProfileJson,
+  getActiveProfileId,
+  importProfile,
+  listProfiles,
+  prepareProfileRuntime,
+  resolveActiveAgentDir,
+  resolveProfile,
+  setActiveProfile,
+} from "./profiles.ts";
 import { FlightRecorder } from "./flight-recorder.ts";
 import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
@@ -70,7 +84,10 @@ const projectRoot = path.resolve(__dirname, "..");
 let mainWindow: BrowserWindow | null = null;
 let rpc: PiRpc | null = null;
 let activeRpcKey: string | null = null;
-const rpcPool = new Map<string, { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean }>();
+const rpcPool = new Map<
+  string,
+  { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean; profileId?: string; agentDir?: string; sessionPath?: string | null; cwd?: string }
+>();
 const MAX_RPC_PROCESSES = 6;
 let lastWorkingSig = "";
 let stopWatching: (() => void) | null = null;
@@ -86,6 +103,7 @@ let lspService: LspService | null = null;
 let lspBridge: LspBridge | null = null;
 let skillsService: SkillsService | null = null;
 let mediaService: RemoteImageService | null = null;
+let boundAgentDir: string | null = null;
 
 function getFlightRecorder(): FlightRecorder {
   return new FlightRecorder({
@@ -116,6 +134,17 @@ function getStageService(): StageService {
 const swarm = new SwarmRuntime({
   getAgentDir: () => getAgentDir(),
   resolveRuntime: (cwd: string, agentDir: string) => getPiRuntime(loadPrefs(), agentDir, cwd),
+  resolveProfile: (ref: string) => {
+    try {
+      const base = getBaseAgentDir();
+      const profile = resolveProfile(base, ref);
+      const dir = prepareProfileRuntime(base, profile.id);
+      return { id: profile.id, name: profile.name, agentDir: dir };
+    } catch {
+      return null;
+    }
+  },
+  getProfileId: () => getActiveProfileId(getBaseAgentDir()),
   onState: (groups) => sendToRenderer("swarm:state", groups),
   onRecord: (record) => sendToRenderer("swarm:record", record),
   checkpoints,
@@ -243,15 +272,26 @@ function broadcastToWindows(channel: string, payload?: unknown): void {
   }
 }
 
-function rpcKeyFor(sessionPath: string | null, cwd: string): string {
-  return sessionPath ? `session:${path.resolve(sessionPath)}` : `new:${path.resolve(cwd)}`;
+function rpcKeyFor(profileId: string, sessionPath: string | null, cwd: string): string {
+  return sessionPath
+    ? `profile:${profileId}:session:${path.resolve(sessionPath)}`
+    : `profile:${profileId}:new:${path.resolve(cwd)}`;
+}
+
+function parseRpcKey(key: string): { profileId: string; kind: "session" | "new"; target: string } | null {
+  const match = /^profile:([^:]+):(session|new):(.+)$/.exec(key);
+  if (!match) return null;
+  return { profileId: match[1], kind: match[2] as "session" | "new", target: match[3] };
 }
 
 function workingSessionPaths(): string[] {
+  const activeProfileId = getActiveProfileId(getBaseAgentDir());
   const paths = new Set<string>();
   for (const [key, entry] of rpcPool) {
     if (!entry.busy && !entry.compacting) continue;
-    if (key.startsWith("session:")) paths.add(key.slice("session:".length));
+    const parsed = parseRpcKey(key);
+    if (!parsed || parsed.profileId !== activeProfileId) continue;
+    if (parsed.kind === "session") paths.add(parsed.target);
   }
   return [...paths].sort();
 }
@@ -370,6 +410,135 @@ function createWindow(): void {
   browserManager?.attachWindow(mainWindow);
 }
 
+/**
+ * Bind all agent-dir-scoped main-process services to a profile. Called once at
+ * app ready and again on live profile switch/delete. The permissions bridge and
+ * RPC pool resolve getAgentDir() dynamically, so they are not recreated here.
+ */
+async function rebindProfileServices(agentDir: string, profileId: string): Promise<void> {
+  const previousAgentDir = boundAgentDir;
+  const baseAgentDir = getBaseAgentDir();
+  const nextAgentDir = path.resolve(agentDir);
+  try {
+    checkpoints.setBaseDir(checkpointsDirForProfile(baseAgentDir, profileId));
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to set checkpoints dir: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    if (previousAgentDir && previousAgentDir !== nextAgentDir) closeMemoryStore(previousAgentDir);
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to close previous memory store: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    initializeMemoryStore(nextAgentDir);
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to initialize memory store: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    if (recall) {
+      recall.stop();
+      recall = null;
+    }
+    recall = new RecallService({
+      agentDir: nextAgentDir,
+      sessionRoot: resolveSessionRoot(nextAgentDir),
+      checkpoints,
+      onProgress: (progress) => sendToRenderer("recall:index-progress", progress),
+      log: (message) => process.stderr.write(`[recall] ${message}\n`),
+    });
+    recall.start();
+  } catch (error) {
+    recall = null;
+    process.stderr.write(`[pi-nook] failed to start recall indexer: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    mcpService = new McpService({
+      agentDir: nextAgentDir,
+      log: (message) => process.stderr.write(`[mcp] ${message}\n`),
+    });
+    skillsService = new SkillsService({ agentDir: nextAgentDir });
+  } catch (error) {
+    mcpService = null;
+    skillsService = null;
+    process.stderr.write(`[pi-nook] failed to rebind MCP/skills services: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    if (lspBridge) {
+      lspBridge.stop();
+      lspBridge = null;
+    }
+    if (lspService) {
+      void lspService.shutdown();
+      lspService = null;
+    }
+    lspService = new LspService({
+      agentDir: nextAgentDir,
+      onChange: () => sendToRenderer("lsp:changed"),
+      log: (message) => process.stderr.write(`[lsp] ${message}\n`),
+    });
+    lspBridge = new LspBridge({
+      service: lspService,
+      log: (message) => process.stderr.write(`[lsp] ${message}\n`),
+    });
+    await lspBridge.start();
+  } catch (error) {
+    try {
+      lspBridge?.stop();
+    } catch {}
+    lspBridge = null;
+    if (lspService) {
+      void lspService.shutdown();
+      lspService = null;
+    }
+    process.stderr.write(`[pi-nook] failed to start LSP bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    if (browserBridge) {
+      browserBridge.stop();
+      browserBridge = null;
+    }
+    if (browserManager) {
+      browserManager.stopManager();
+      browserManager = null;
+    }
+    searchService = new SearchService(nextAgentDir);
+    browserManager = new BrowserManager({
+      agentDir: nextAgentDir,
+      onState: (state) => sendToRenderer("browser:state", state),
+      onOpenRequested: () => sendToRenderer("browser:open-requested"),
+      log: (message) => process.stderr.write(`[browser] ${message}\n`),
+    });
+    browserBridge = new BrowserBridge({
+      browser: browserManager,
+      search: searchService,
+      log: (message) => process.stderr.write(`[browser] ${message}\n`),
+    });
+    await browserBridge.start();
+    if (mainWindow && !mainWindow.isDestroyed()) browserManager.attachWindow(mainWindow);
+  } catch (error) {
+    try {
+      browserBridge?.stop();
+    } catch {}
+    try {
+      browserManager?.stopManager();
+    } catch {}
+    browserBridge = null;
+    browserManager = null;
+    searchService = null;
+    process.stderr.write(`[pi-nook] failed to start browser layer: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    if (stopWatching) {
+      stopWatching();
+      stopWatching = null;
+    }
+    stopWatching = watchSessions(nextAgentDir, () => sendToRenderer("sessions:changed"));
+  } catch {
+    stopWatching = null;
+  }
+  boundAgentDir = nextAgentDir;
+}
+
 function registerIpc(): void {
   ipcMain.handle("permissions:get", () => getPermissionsSnapshot(getAgentDir()));
 
@@ -442,16 +611,25 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("rpc:start", async (_event, options: { cwd: string; sessionPath?: string | null }) => {
-    const prefs = loadPrefs();
+    const baseAgentDir = getBaseAgentDir();
+    const activeProfileId = getActiveProfileId(baseAgentDir);
+    const prefs = loadProfilePrefs(activeProfileId);
     const agentDir = getAgentDir();
 
-    let cwd = typeof options?.cwd === "string" && options.cwd.trim() ? path.resolve(options.cwd) : process.env.HOME || "/";
+    let cwd = typeof options?.cwd === "string" && options.cwd.trim() ? path.resolve(options.cwd) : path.resolve(prefs.lastWorkspace || process.env.HOME || "/");
     if (!existsSync(cwd)) cwd = process.env.HOME || "/";
-    let sessionPath = typeof options?.sessionPath === "string" && options.sessionPath.trim() ? path.resolve(options.sessionPath) : null;
+    let sessionPath: string | null;
+    if (typeof options?.sessionPath === "string" && options.sessionPath.trim()) {
+      sessionPath = path.resolve(options.sessionPath);
+    } else if (options?.sessionPath === undefined && prefs.lastSessionPath) {
+      sessionPath = path.resolve(prefs.lastSessionPath);
+    } else {
+      sessionPath = null;
+    }
     if (sessionPath && !existsSync(sessionPath)) sessionPath = null;
 
     const runtime = getPiRuntime(prefs, agentDir, cwd);
-    const key = rpcKeyFor(sessionPath, cwd);
+    const key = rpcKeyFor(activeProfileId, sessionPath, cwd);
     let reused = false;
 
     const existing = rpcPool.get(key);
@@ -460,11 +638,11 @@ function registerIpc(): void {
       existing.lastUsed = Date.now();
       rpc = existing.rpc;
       activeRpcKey = key;
-      vlog("rpc_start", { key, reused, cwd, sessionPath: sessionPath ?? null });
+      vlog("rpc_start", { key, reused, cwd, sessionPath: sessionPath ?? null, profileId: activeProfileId });
     } else {
       if (existing) rpcPool.delete(key);
       const instance = new PiRpc();
-      const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false };
+      const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false, profileId: activeProfileId, agentDir, sessionPath, cwd };
       rpc = instance;
       activeRpcKey = key;
       rpcPool.set(key, poolEntry);
@@ -516,11 +694,19 @@ function registerIpc(): void {
       const verboseEnv: Record<string, string> = isVerboseLogEnabled(agentDir)
         ? { PI_NOOK_VERBOSE_LOG: "1", PI_NOOK_AGENT_DIR: agentDir }
         : {};
+      let profileName = activeProfileId;
+      let profilesEnv = "[]";
+      try {
+        const listing = listProfiles(baseAgentDir);
+        profileName = listing.profiles.find((profile) => profile.id === activeProfileId)?.name || activeProfileId;
+        profilesEnv = JSON.stringify(listing.profiles.map((profile) => ({ id: profile.id, name: profile.name, description: profile.description })));
+      } catch {}
       vlog("rpc_start", {
         key,
         reused,
         cwd,
         sessionPath: sessionPath ?? null,
+        profileId: activeProfileId,
         runtimeKind: runtime.kind,
         runtimeVersion: runtime.version,
         extensions: runtime.extensions.map((file) => path.basename(file)),
@@ -532,6 +718,9 @@ function registerIpc(): void {
         env: {
           ...runtime.env,
           PI_CODING_AGENT_DIR: agentDir,
+          PI_NOOK_PROFILE_ID: activeProfileId,
+          PI_NOOK_PROFILE_NAME: profileName,
+          PI_NOOK_PROFILES: profilesEnv,
           PI_NOOK_MCP_CONTROL: "1",
           ...verboseEnv,
           ...swarmEnv,
@@ -552,15 +741,15 @@ function registerIpc(): void {
     const swarmRootPath = path.join(resolveSessionRoot(agentDir), "swarm");
     const viewingSwarmSession = Boolean(sessionPath && (sessionPath === swarmRootPath || sessionPath.startsWith(`${swarmRootPath}${path.sep}`)));
     if (sessionPath && !viewingSwarmSession) {
-      updatePrefs({ lastSessionPath: sessionPath, lastWorkspace: cwd });
+      updateProfilePrefs(activeProfileId, { lastSessionPath: sessionPath, lastWorkspace: cwd });
     } else if (!sessionPath) {
-      updatePrefs({ lastSessionPath: null, lastWorkspace: cwd });
+      updateProfilePrefs(activeProfileId, { lastSessionPath: null, lastWorkspace: cwd });
     } else {
-      updatePrefs({ lastWorkspace: cwd });
+      updateProfilePrefs(activeProfileId, { lastWorkspace: cwd });
     }
-    const current = loadPrefs();
+    const current = loadProfilePrefs(activeProfileId);
     const recent = [cwd, ...(current.recentWorkspaces || []).filter((p) => p !== cwd)].slice(0, 8);
-    updatePrefs({ recentWorkspaces: recent });
+    updateProfilePrefs(activeProfileId, { recentWorkspaces: recent });
     // Ensure session directory exists so watchers can observe new sessions.
     mkdirSync(resolveSessionRoot(agentDir), { recursive: true });
     return { cwd, sessionPath, binary: runtime.entry, runtime: runtime.kind, piVersion: runtime.version, reused };
@@ -638,12 +827,15 @@ function registerIpc(): void {
 
   ipcMain.handle("rpc:rekey", async (_event, sessionPath: string) => {
     if (!rpc || typeof sessionPath !== "string" || !sessionPath.trim()) return false;
-    const nextKey = `session:${path.resolve(sessionPath)}`;
-    if (activeRpcKey === nextKey) return true;
+    const resolvedSessionPath = path.resolve(sessionPath);
+    const profileId = getActiveProfileId(getBaseAgentDir());
     const entry = activeRpcKey ? rpcPool.get(activeRpcKey) : undefined;
+    const nextKey = rpcKeyFor(profileId, resolvedSessionPath, entry?.cwd || process.cwd());
+    if (activeRpcKey === nextKey) return true;
     if (activeRpcKey) rpcPool.delete(activeRpcKey);
     if (entry) {
       entry.lastUsed = Date.now();
+      entry.sessionPath = resolvedSessionPath;
       const existing = rpcPool.get(nextKey);
       if (existing && existing.rpc !== entry.rpc && existing.rpc.isRunning) {
         // Another process already serves this session file; keep the existing one in the pool.
@@ -708,16 +900,94 @@ function registerIpc(): void {
     createProfile(getBaseAgentDir(), payload || {}),
   );
   ipcMain.handle("profiles:set-active", async (_event, id: string) => {
-    const result = setActiveProfile(getBaseAgentDir(), String(id || "default"));
-    await stopIdleRpcAfterProviderChange();
-    vlog("profile_set_active", { activeId: result.activeId });
-    return result;
+    const base = getBaseAgentDir();
+    const previousActiveId = getActiveProfileId(base);
+    const result = setActiveProfile(base, String(id || "default"));
+    if (result.activeId === previousActiveId) {
+      return { ok: true, activeId: result.activeId, profiles: listProfiles(base).profiles };
+    }
+    // Stop the active RPC process cleanly; background entries of other profiles stay pooled.
+    const oldRpc = rpc;
+    const oldKey = activeRpcKey;
+    rpc = null;
+    activeRpcKey = null;
+    if (oldKey) rpcPool.delete(oldKey);
+    notifyWorkingChanged();
+    if (oldRpc) {
+      try {
+        await oldRpc.stop();
+      } catch {}
+    }
+    try {
+      const newActiveId = result.activeId;
+      const newAgentDir = prepareProfileRuntime(base, newActiveId);
+      await rebindProfileServices(newAgentDir, newActiveId);
+      const listing = listProfiles(base);
+      const payload = { activeId: listing.activeId, profiles: listing.profiles };
+      vlog("profile_set_active", { activeId: newActiveId, previousActiveId, agentDir: newAgentDir });
+      broadcastToWindows("profiles:changed", payload);
+      sendToRenderer("sessions:changed");
+      sendToRenderer("swarm:state", swarm.listGroupsPreview());
+      return { ok: true, activeId: listing.activeId, profiles: listing.profiles };
+    } catch (error) {
+      process.stderr.write(`[pi-nook] failed to switch profile to ${result.activeId}: ${error instanceof Error ? error.message : String(error)}\n`);
+      try {
+        setActiveProfile(base, previousActiveId);
+        const restoredDir = prepareProfileRuntime(base, previousActiveId);
+        await rebindProfileServices(restoredDir, previousActiveId);
+        broadcastToWindows("profiles:changed", { activeId: previousActiveId, profiles: listProfiles(base).profiles });
+        sendToRenderer("sessions:changed");
+      } catch (restoreError) {
+        process.stderr.write(`[pi-nook] failed to restore profile ${previousActiveId}: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}\n`);
+      }
+      throw error;
+    }
   });
   ipcMain.handle("profiles:delete", async (_event, id: string) => {
-    const result = deleteProfile(getBaseAgentDir(), String(id || ""));
-    await stopIdleRpcAfterProviderChange();
-    vlog("profile_deleted", { id: String(id || ""), activeId: result.activeId });
-    return result;
+    const base = getBaseAgentDir();
+    const targetId = String(id || "");
+    const previousActiveId = getActiveProfileId(base);
+    const previousAgentDir = getAgentDir();
+    let targetDir: string | null = null;
+    try {
+      targetDir = listProfiles(base).profiles.find((profile) => profile.id === targetId)?.agentDir || null;
+    } catch {}
+    // Stop pooled RPC processes belonging to the profile being deleted.
+    for (const [key, entry] of Array.from(rpcPool.entries())) {
+      const parsed = parseRpcKey(key);
+      if (!parsed || parsed.profileId !== targetId) continue;
+      rpcPool.delete(key);
+      if (rpc === entry.rpc) {
+        rpc = null;
+        activeRpcKey = null;
+      }
+      try {
+        await entry.rpc.stop();
+      } catch {}
+    }
+    notifyWorkingChanged();
+    try {
+      if (targetDir) closeMemoryStore(targetDir);
+    } catch {}
+    const result = deleteProfile(base, targetId);
+    const wasActive = previousActiveId === targetId;
+    if (wasActive && result.activeId !== previousActiveId) {
+      try {
+        const newAgentDir = prepareProfileRuntime(base, result.activeId);
+        await rebindProfileServices(newAgentDir, result.activeId);
+      } catch (error) {
+        process.stderr.write(`[pi-nook] failed to rebind default profile after delete: ${error instanceof Error ? error.message : String(error)}\n`);
+        // Keep services bound to the deleted profile's dir only if rebind failed; previousAgentDir is no longer valid.
+        void previousAgentDir;
+      }
+      const listing = listProfiles(base);
+      broadcastToWindows("profiles:changed", { activeId: listing.activeId, profiles: listing.profiles });
+      sendToRenderer("sessions:changed");
+      sendToRenderer("swarm:state", swarm.listGroupsPreview());
+    }
+    vlog("profile_deleted", { id: targetId, activeId: result.activeId, wasActive });
+    const listing = listProfiles(base);
+    return { ...result, profiles: listing.profiles };
   });
   ipcMain.handle("profiles:export", (_event, id: string) => exportProfileJson(getBaseAgentDir(), String(id || "")));
   ipcMain.handle("profiles:import", (_event, payload: unknown) => importProfile(getBaseAgentDir(), payload));
@@ -936,17 +1206,18 @@ function registerIpc(): void {
   );
 
   ipcMain.handle("sessions:delete", async (_event, sessionPath: string) => {
-    const key = `session:${path.resolve(sessionPath)}`;
-    const entry = rpcPool.get(key);
-    if (entry) {
+    const resolved = path.resolve(String(sessionPath || ""));
+    for (const [key, entry] of Array.from(rpcPool.entries())) {
+      const parsed = parseRpcKey(key);
+      if (!parsed || parsed.kind !== "session" || parsed.target !== resolved) continue;
       rpcPool.delete(key);
-      notifyWorkingChanged();
       if (rpc === entry.rpc) {
         rpc = null;
         activeRpcKey = null;
       }
       await entry.rpc.stop();
     }
+    notifyWorkingChanged();
     await deleteSession(getAgentDir(), sessionPath);
     sendToRenderer("sessions:changed");
     return true;
@@ -1256,8 +1527,27 @@ function registerIpc(): void {
     return true;
   });
 
-  ipcMain.handle("prefs:get", () => loadPrefs());
-  ipcMain.handle("prefs:update", (_event, patch: Record<string, unknown>) => updatePrefs(patch));
+  ipcMain.handle("prefs:get", () => loadProfilePrefs(getActiveProfileId(getBaseAgentDir())));
+  ipcMain.handle("prefs:update", (_event, patch: Record<string, unknown>) => {
+    const activeId = getActiveProfileId(getBaseAgentDir());
+    const profilePatch: Partial<Pick<Prefs, "lastSessionPath" | "lastWorkspace" | "recentWorkspaces">> = {};
+    const globalPatch: Record<string, unknown> = { ...(patch || {}) };
+    if ("lastSessionPath" in globalPatch) {
+      profilePatch.lastSessionPath = globalPatch.lastSessionPath as string | null;
+      delete globalPatch.lastSessionPath;
+    }
+    if ("lastWorkspace" in globalPatch) {
+      profilePatch.lastWorkspace = globalPatch.lastWorkspace as string | null;
+      delete globalPatch.lastWorkspace;
+    }
+    if ("recentWorkspaces" in globalPatch) {
+      profilePatch.recentWorkspaces = globalPatch.recentWorkspaces as string[];
+      delete globalPatch.recentWorkspaces;
+    }
+    if (Object.keys(profilePatch).length > 0) updateProfilePrefs(activeId, profilePatch);
+    if (Object.keys(globalPatch).length > 0) updatePrefs(globalPatch as Partial<Prefs>);
+    return loadProfilePrefs(activeId);
+  });
 
   ipcMain.handle("window:minimize", () => {
     (BrowserWindow.getFocusedWindow() || mainWindow)?.minimize();
@@ -1299,7 +1589,9 @@ function registerIpc(): void {
 
 app.whenReady().then(async () => {
   const prefs = loadPrefs();
-  const agentDir = getAgentDir();
+  const baseAgentDir = getBaseAgentDir();
+  const activeProfileId = getActiveProfileId(baseAgentDir);
+  let agentDir = getAgentDir();
   vlog("app_ready", {
     appVersion: app.getVersion(),
     electron: process.versions.electron,
@@ -1308,6 +1600,7 @@ app.whenReady().then(async () => {
     arch: process.arch,
     headless: HEADLESS_EVAL,
     agentDir,
+    profileId: activeProfileId,
     userData: app.getPath("userData"),
   });
   void prefs;
@@ -1318,6 +1611,16 @@ app.whenReady().then(async () => {
     }
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to prepare agent dir: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    agentDir = prepareProfileRuntime(baseAgentDir, activeProfileId);
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to prepare profile runtime: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    checkpoints.setBaseDir(checkpointsDirForProfile(baseAgentDir, activeProfileId));
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to set checkpoints dir: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   try {
     await swarm.start();
@@ -1333,54 +1636,7 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start checkpoint bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
-  try {
-    recall = new RecallService({
-      agentDir,
-      sessionRoot: resolveSessionRoot(agentDir),
-      checkpoints,
-      onProgress: (progress) => sendToRenderer("recall:index-progress", progress),
-      log: (message) => process.stderr.write(`[recall] ${message}\n`),
-    });
-    recall.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start recall indexer: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    mcpService = new McpService({
-      agentDir,
-      log: (message) => process.stderr.write(`[mcp] ${message}\n`),
-    });
-    skillsService = new SkillsService({ agentDir });
-    lspService = new LspService({
-      agentDir,
-      onChange: () => sendToRenderer("lsp:changed"),
-      log: (message) => process.stderr.write(`[lsp] ${message}\n`),
-    });
-    lspBridge = new LspBridge({
-      service: lspService,
-      log: (message) => process.stderr.write(`[lsp] ${message}\n`),
-    });
-    await lspBridge.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start LSP bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    searchService = new SearchService(agentDir);
-    browserManager = new BrowserManager({
-      agentDir,
-      onState: (state) => sendToRenderer("browser:state", state),
-      onOpenRequested: () => sendToRenderer("browser:open-requested"),
-      log: (message) => process.stderr.write(`[browser] ${message}\n`),
-    });
-    browserBridge = new BrowserBridge({
-      browser: browserManager,
-      search: searchService,
-      log: (message) => process.stderr.write(`[browser] ${message}\n`),
-    });
-    await browserBridge.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start browser layer: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
+  await rebindProfileServices(agentDir, activeProfileId);
   try {
     const permissionInfo = await startPermissionBridge({
       getAgentDir: () => getAgentDir(),
@@ -1394,11 +1650,6 @@ app.whenReady().then(async () => {
   }
   registerIpc();
   createWindow();
-  try {
-    stopWatching = watchSessions(agentDir, () => sendToRenderer("sessions:changed"));
-  } catch {
-    stopWatching = null;
-  }
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -1446,6 +1697,9 @@ app.on("before-quit", () => {
     browserManager = null;
   }
   searchService = null;
+  try {
+    closeMemoryStore();
+  } catch {}
   const old = rpc;
   rpc = null;
   activeRpcKey = null;
