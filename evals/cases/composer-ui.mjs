@@ -1,6 +1,6 @@
 delete process.env.ELECTRON_RUN_AS_NODE;
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -165,6 +165,7 @@ async function layoutAt(width, height) {
         workspace: Boolean(q('.composer-chip-workspace')),
         mode: Boolean(q('.composer-chip-mode')),
         agent: Boolean(q('.composer-chip-agent')),
+        permissions: Boolean(q('.composer-chip-permissions')),
         viewPlan: Boolean(q('.composer-chip-view-plan')),
         context: Boolean(q('.composer-chip-context')),
         model: Boolean(q('.composer-chip-model')),
@@ -175,6 +176,11 @@ async function layoutAt(width, height) {
       },
       sendDisabled: q('.composer-send-btn')?.disabled,
       agentLabelDisplay: getComputedStyle(q('.composer-chip-agent .composer-chip-label')).display,
+      permissionsLabelDisplay: (() => { const el = q('.composer-chip-permissions .composer-chip-label'); return el ? getComputedStyle(el).display : 'missing'; })(),
+      permissionsLabelWidth: q('.composer-chip-permissions .composer-chip-label')?.getBoundingClientRect().width,
+      permissionsTriggerWidth: q('.composer-chip-permissions')?.getBoundingClientRect().width,
+      permissionsLabel: q('.composer-chip-permissions .composer-chip-label')?.textContent,
+      permissionsAria: q('.composer-chip-permissions')?.getAttribute('aria-label'),
       workspaceLabelWidth: q('.composer-chip-workspace .composer-chip-label')?.getBoundingClientRect().width,
       modelValueWidth: q('.composer-chip-model .composer-chip-value')?.getBoundingClientRect().width,
     };
@@ -186,6 +192,7 @@ try {
   await metrics(1440, 920);
   await send("Page.bringToFront");
   await waitFor(() => evaluate(`(() => { const st = document.querySelector('.titlebar-status')?.textContent || ''; return st.includes('Ready') && (document.querySelector('.composer-chip-model')?.textContent || '').includes('mock-model'); })()`), 30000);
+  await waitFor(() => evaluate(`document.querySelector('.composer-chip-permissions .composer-chip-label')?.textContent === 'Smart ask' && !document.querySelector('.composer-chip-permissions')?.disabled`), 10000);
   await sleep(1300);
 
   const l1440 = await layoutAt(1440, 920);
@@ -197,6 +204,7 @@ try {
   ok(l1440.placeholder === "Ask anything…", "short placeholder");
   ok(Object.values(l1440.actions).every(Boolean), "all composer actions present");
   ok(l1440.sendDisabled === true, "send disabled when empty");
+  ok(l1440.permissionsLabel === "Smart ask", "permissions chip shows default Smart ask");
   await evaluate(`document.querySelector('.composer-input').focus()`);
   await send("Input.insertText", { text: "hi" });
   await sleep(100);
@@ -228,6 +236,132 @@ try {
   await evaluate(`(() => { const ta = document.querySelector('.composer-input'); const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; setter.call(ta, ''); ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await sleep(80);
   await shot("/tmp/pinook-composer-ux.png");
+
+  // Permissions chip: three modes, ARIA radio menu, persistence via permissions IPC, keyboard, outside click.
+  const permTrigger = ".composer-chip-permissions";
+  const permLabel = () => evaluate(`document.querySelector('${permTrigger} .composer-chip-label')?.textContent || ''`);
+  const permSnapshotMode = () => evaluate(`(async () => (await window.piDesktop.permissions.get()).config.mode)()`);
+  const readPermissionsFile = () => JSON.parse(readFileSync(path.join(agentDir, "permissions.json"), "utf8"));
+  const permBefore = await evaluate(`window.piDesktop.permissions.get()`);
+  const permAria = await evaluate(`(() => { const b = document.querySelector('${permTrigger}'); return { haspopup: b?.getAttribute('aria-haspopup'), expanded: b?.getAttribute('aria-expanded'), aria: b?.getAttribute('aria-label'), title: b?.getAttribute('title') || '' }; })()`);
+  console.log("PERM_TRIGGER", JSON.stringify(permAria));
+  ok(permAria.haspopup === "menu" && permAria.expanded === "false" && permAria.aria === "Permissions: Smart ask", "permissions trigger exposes menu semantics");
+  ok(permAria.title.includes("Smart ask") && permAria.title.includes("read-only"), "permissions trigger tooltip explains current mode");
+  await evaluate(`document.querySelector('${permTrigger}').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
+  await sleep(180);
+  const permMenu = await evaluate(`(() => {
+    const menu = document.querySelector('.chip-select-menu');
+    const mr = menu.getBoundingClientRect();
+    const tr = document.querySelector('${permTrigger}').getBoundingClientRect();
+    return {
+      role: menu.getAttribute('role'),
+      head: document.querySelector('.chip-select-head')?.textContent,
+      items: [...menu.querySelectorAll('.chip-select-item')].map((el) => ({
+        label: el.querySelector('.chip-select-label')?.textContent,
+        desc: el.querySelector('.chip-select-desc')?.textContent || '',
+        role: el.getAttribute('role'),
+        checked: el.getAttribute('aria-checked'),
+      })),
+      menuTop: mr.top, menuBottom: mr.bottom, menuLeft: mr.left, menuRight: mr.right,
+      triggerTop: tr.top, triggerBottom: tr.bottom,
+      expanded: document.querySelector('${permTrigger}').getAttribute('aria-expanded'),
+    };
+  })()`);
+  console.log("PERM_MENU", JSON.stringify(permMenu));
+  ok(permMenu.role === "menu" && permMenu.head === "Permissions", "permissions menu semantics and label");
+  ok(permMenu.expanded === "true", "permissions trigger expanded reflects open menu");
+  ok(permMenu.items.map((i) => i.label).join(",") === "Always ask,Smart ask,Never ask", "permissions menu offers Always ask, Smart ask, Never ask");
+  ok(permMenu.items.every((i) => i.role === "menuitemradio" && i.desc.length > 0), "permissions items are menuitemradio with descriptions");
+  ok(permMenu.items.filter((i) => i.checked === "true").map((i) => i.label).join(",") === "Smart ask", "current Smart ask is checked");
+  ok(permMenu.menuBottom <= permMenu.triggerTop + 1, "permissions menu opens upward");
+  ok(permMenu.menuLeft >= 0 && permMenu.menuRight <= 1440 && permMenu.menuTop >= 0, "permissions menu stays within viewport");
+  await shot("/tmp/pinook-composer-permissions-menu.png");
+
+  await evaluate(`[...document.querySelectorAll('.chip-select-menu .chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === 'Always ask').click()`);
+  await waitFor(async () => (await permLabel()) === "Always ask", 5000);
+  await waitFor(async () => (await permSnapshotMode()) === "always-ask", 5000);
+  const permAlways = await evaluate(`(async () => {
+    const snap = await window.piDesktop.permissions.get();
+    const t = document.querySelector('${permTrigger}');
+    return {
+      mode: snap.config.mode,
+      label: t.querySelector('.composer-chip-label')?.textContent,
+      aria: t.getAttribute('aria-label'),
+      warn: t.classList.contains('is-warn'),
+      expanded: t.getAttribute('aria-expanded'),
+      tools: snap.config.tools,
+      presets: snap.config.bash.activePresetIds,
+      sandbox: snap.config.sandbox,
+    };
+  })()`);
+  console.log("PERM_ALWAYS", JSON.stringify(permAlways));
+  ok(permAlways.mode === "always-ask" && permAlways.label === "Always ask" && permAlways.aria === "Permissions: Always ask", "Always ask updates chip and permissions snapshot");
+  ok(!permAlways.warn && permAlways.expanded === "false", "Always ask closes menu without warning style");
+  ok(
+    JSON.stringify(permAlways.tools) === JSON.stringify(permBefore.config.tools) &&
+      JSON.stringify(permAlways.presets) === JSON.stringify(permBefore.config.bash.activePresetIds) &&
+      JSON.stringify(permAlways.sandbox) === JSON.stringify(permBefore.config.sandbox),
+    "mode switch preserves tool rules, bash presets and sandbox config",
+  );
+  ok(readPermissionsFile().mode === "always-ask", "permissions.json persists always-ask");
+  ok((statSync(path.join(agentDir, "permissions.json")).mode & 0o777) === 0o600, "permissions.json stays 0600");
+
+  await evaluate(`document.querySelector('${permTrigger}').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
+  await evaluate(`[...document.querySelectorAll('.chip-select-menu .chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === 'Never ask').click()`);
+  await waitFor(async () => (await permLabel()) === "Never ask", 5000);
+  await waitFor(async () => (await permSnapshotMode()) === "never-ask", 5000);
+  const permNever = await evaluate(`(async () => {
+    const snap = await window.piDesktop.permissions.get();
+    const t = document.querySelector('${permTrigger}');
+    return { mode: snap.config.mode, label: t.querySelector('.composer-chip-label')?.textContent, aria: t.getAttribute('aria-label'), warn: t.classList.contains('is-warn') };
+  })()`);
+  console.log("PERM_NEVER", JSON.stringify(permNever));
+  ok(permNever.mode === "never-ask" && permNever.label === "Never ask" && permNever.aria === "Permissions: Never ask", "Never ask updates chip and permissions snapshot");
+  ok(permNever.warn, "Never ask chip carries warning style");
+  ok(readPermissionsFile().mode === "never-ask", "permissions.json persists never-ask");
+  await shot("/tmp/pinook-composer-permissions-never.png");
+
+  // Keyboard: open on current mode, wrap with ArrowDown/ArrowUp, Esc restores focus, Enter selects.
+  await evaluate(`document.querySelector('${permTrigger}').focus()`);
+  await key("ArrowDown", "ArrowDown", 40);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
+  await sleep(140);
+  ok((await evaluate(`document.activeElement?.querySelector('.chip-select-label')?.textContent || ''`)) === "Never ask", "keyboard opens permissions menu on current mode");
+  await key("ArrowDown", "ArrowDown", 40);
+  await sleep(100);
+  ok((await evaluate(`document.activeElement?.querySelector('.chip-select-label')?.textContent || ''`)) === "Always ask", "ArrowDown wraps permissions options");
+  await key("ArrowUp", "ArrowUp", 38);
+  await sleep(100);
+  ok((await evaluate(`document.activeElement?.querySelector('.chip-select-label')?.textContent || ''`)) === "Never ask", "ArrowUp returns to Never ask");
+  await key("Escape", "Escape", 27);
+  await waitFor(() => evaluate(`!document.querySelector('.chip-select-menu')`), 3000);
+  const afterEsc = await evaluate(`({ menu: Boolean(document.querySelector('.chip-select-menu')), focus: document.activeElement === document.querySelector('${permTrigger}'), label: document.querySelector('${permTrigger} .composer-chip-label')?.textContent })`);
+  console.log("PERM_ESC", JSON.stringify(afterEsc));
+  ok(!afterEsc.menu && afterEsc.focus && afterEsc.label === "Never ask", "Escape closes permissions menu without change and restores trigger focus");
+  await key("ArrowDown", "ArrowDown", 40);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
+  await sleep(140);
+  await key("ArrowDown", "ArrowDown", 40);
+  await sleep(100);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: "\r" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await waitFor(async () => (await permLabel()) === "Always ask", 5000);
+  await waitFor(async () => (await permSnapshotMode()) === "always-ask", 5000);
+  ok(true, "Enter in permissions menu selects Always ask");
+
+  await evaluate(`document.querySelector('${permTrigger}').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
+  await evaluate(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+  await waitFor(() => evaluate(`!document.querySelector('.chip-select-menu')`), 3000);
+  ok(true, "outside mousedown closes permissions menu");
+  await evaluate(`document.querySelector('${permTrigger}').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
+  await evaluate(`[...document.querySelectorAll('.chip-select-menu .chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === 'Smart ask').click()`);
+  await waitFor(async () => (await permLabel()) === "Smart ask", 5000);
+  await waitFor(async () => (await permSnapshotMode()) === "smart", 5000);
+  ok((await permLabel()) === "Smart ask", "Smart ask restored via permissions chip");
 
   // Context menu opens upward and its entries open real modals.
   await evaluate(`document.querySelector('.composer-chip-workspace').click()`);
@@ -303,6 +437,7 @@ try {
   ok(l1280.overflow <= 1 && l1280.wrapOverflow <= 1, "1280: no horizontal overflow");
   ok(l1280.rowSpread <= 1.5, "1280: actions stay on one row");
   ok(l1280.composer.h <= 160, "1280: composer compact");
+  ok(l1280.actions.permissions && l1280.permissionsLabelDisplay !== "none" && l1280.permissionsLabelWidth >= 36, "1280: permissions chip keeps readable label");
   await shot("/tmp/pinook-composer-small.png");
 
   await sleep(3200);
@@ -310,7 +445,30 @@ try {
   console.log("LAYOUT_1024", JSON.stringify(l1024));
   ok(l1024.overflow <= 1 && l1024.wrapOverflow <= 1, "1024: no horizontal overflow");
   ok(l1024.rowSpread <= 1.5, "1024: actions stay on one row");
+  ok(l1024.actions.permissions, "1024: permissions chip present");
+  ok(l1024.permissionsLabelDisplay !== "none" && l1024.permissionsLabelWidth >= 36, "1024: permissions label remains readable (" + l1024.permissionsLabelWidth + "px)");
+  ok((l1024.permissionsAria || "") === "Permissions: Smart ask", "1024: permissions aria label exposes current mode");
   await shot("/tmp/pinook-composer-1024.png");
+  await evaluate(`document.querySelector('.composer-chip-permissions').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
+  await sleep(150);
+  const perm1024 = await evaluate(`(() => {
+    const menu = document.querySelector('.chip-select-menu');
+    const mr = menu.getBoundingClientRect();
+    const tr = document.querySelector('.composer-chip-permissions').getBoundingClientRect();
+    return {
+      top: mr.top, bottom: mr.bottom, left: mr.left, right: mr.right,
+      triggerTop: tr.top,
+      checked: [...menu.querySelectorAll('.chip-select-item')].filter((el) => el.getAttribute('aria-checked') === 'true').map((el) => el.querySelector('.chip-select-label')?.textContent),
+    };
+  })()`);
+  console.log("PERM_MENU_1024", JSON.stringify(perm1024));
+  ok(perm1024.bottom <= perm1024.triggerTop + 1, "1024: permissions menu opens upward");
+  ok(perm1024.left >= 0 && perm1024.right <= 1024 && perm1024.top >= 0, "1024: permissions menu fits viewport");
+  ok(perm1024.checked.join(",") === "Smart ask", "1024: permissions menu marks current mode");
+  await shot("/tmp/pinook-composer-permissions-1024.png");
+  await key("Escape", "Escape", 27);
+  await waitFor(() => evaluate(`!document.querySelector('.chip-select-menu')`), 3000);
 
   console.log("CONSOLE", JSON.stringify(consoleEvents.slice(0, 10)));
   ok(consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error").length === 0, "no renderer errors");

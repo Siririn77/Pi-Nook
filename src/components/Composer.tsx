@@ -15,12 +15,15 @@ import {
   IconPhotoPlus,
   IconPlayerStop,
   IconRotateClockwise,
+  IconShieldCheck,
+  IconShieldOff,
+  IconShieldQuestion,
   IconSitemap,
   IconUser,
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import type { AgentMode, PromptAttachment, PromptImageAttachment } from "../types";
+import type { AgentMode, PermissionMode, PromptAttachment, PromptImageAttachment } from "../types";
 import { formatBytes } from "../lib/format";
 import { promptHistoryFromMessages } from "../lib/prompt-history";
 import {
@@ -151,6 +154,36 @@ const AGENT_OPTIONS: ChipSelectOption<AgentChoice>[] = [
   { value: "swarm", label: "Swarm", description: "Recommended: delegate parallel or isolated work", icon: <IconSitemap size={15} /> },
 ];
 
+const PERMISSION_MODE_META: Record<PermissionMode, { label: string; description: string; hint: string }> = {
+  "always-ask": {
+    label: "Always ask",
+    description: "Prompt before every tool call unless a rule explicitly allows it",
+    hint: "prompt before every tool call not explicitly allowed by a rule",
+  },
+  smart: {
+    label: "Smart ask",
+    description: "Read-only tools run automatically; writes, shell and network ask first",
+    hint: "read-only tools run automatically; writes, shell and network ask first",
+  },
+  "never-ask": {
+    label: "Never ask",
+    description: "Run all tools without approval prompts — explicit deny rules, path guards and sandbox still apply",
+    hint: "run all tools without approval prompts; explicit deny rules, path guards and sandbox still apply",
+  },
+};
+
+const PERMISSION_MODE_ICONS: Record<PermissionMode, React.ReactNode> = {
+  "always-ask": <IconShieldQuestion size={14} />,
+  smart: <IconShieldCheck size={14} />,
+  "never-ask": <IconShieldOff size={14} />,
+};
+
+const PERMISSION_OPTIONS: ChipSelectOption<PermissionMode>[] = [
+  { value: "always-ask", label: "Always ask", description: PERMISSION_MODE_META["always-ask"].description, icon: <IconShieldQuestion size={15} /> },
+  { value: "smart", label: "Smart ask", description: PERMISSION_MODE_META.smart.description, icon: <IconShieldCheck size={15} /> },
+  { value: "never-ask", label: "Never ask", description: PERMISSION_MODE_META["never-ask"].description, icon: <IconShieldOff size={15} /> },
+];
+
 export function Composer() {
   const busy = useApp((s) => s.busy);
   const compacting = useApp((s) => s.compacting);
@@ -176,6 +209,9 @@ export function Composer() {
   const swarmModeActive = useApp((s) => s.swarmModeActive);
   const setSwarmMode = useApp((s) => s.setSwarmMode);
   const compactSession = useApp((s) => s.compactSession);
+  const permissionsSnapshot = useApp((s) => s.permissionsSnapshot);
+  const loadPermissions = useApp((s) => s.loadPermissions);
+  const setPermissionMode = useApp((s) => s.setPermissionMode);
 
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -215,6 +251,10 @@ export function Composer() {
       });
     }
   }, [composerPatch]);
+
+  useEffect(() => {
+    if (!permissionsSnapshot) void loadPermissions(true);
+  }, [permissionsSnapshot, loadPermissions]);
 
   useEffect(() => {
     if (!pendingEdit) return;
@@ -562,6 +602,10 @@ export function Composer() {
   };
 
   const disabled = rpcStatus !== "ready";
+  const permissionsAvailable =
+    typeof window !== "undefined" && Boolean(window.piDesktop?.permissions?.get && window.piDesktop?.permissions?.set);
+  const permissionMode: PermissionMode = permissionsSnapshot?.config?.mode ?? (permissionsAvailable ? "smart" : "always-ask");
+  const permissionMeta = PERMISSION_MODE_META[permissionMode];
   const sendLabel = composerBusySending
     ? "Sending"
     : compacting
@@ -989,6 +1033,22 @@ export function Composer() {
               buttonClassName={`composer-chip composer-chip-agent ${swarmModeActive ? "is-active" : ""}`}
               menuLabel="Agent"
               disabled={disabled}
+            />
+            <ChipSelect<PermissionMode>
+              value={permissionMode}
+              options={PERMISSION_OPTIONS}
+              onSelect={(next) => void setPermissionMode(next)}
+              icon={PERMISSION_MODE_ICONS[permissionMode]}
+              label={permissionMeta.label}
+              title={
+                permissionsAvailable
+                  ? `Permissions · ${permissionMeta.label}: ${permissionMeta.hint}`
+                  : "Permissions backend is unavailable in this build."
+              }
+              ariaLabel={`Permissions: ${permissionMeta.label}`}
+              buttonClassName={`composer-chip composer-chip-permissions ${permissionMode === "never-ask" ? "is-warn" : ""}`}
+              menuLabel="Permissions"
+              disabled={disabled || !permissionsAvailable}
             />
             <button
               type="button"

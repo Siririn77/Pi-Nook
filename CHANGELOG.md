@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.22
+- Composer permissions mode switcher: switch Always ask / Smart ask / Never ask directly from the Composer toolbar (`.composer-chip-permissions`, after Agent before View-plan), with shield icons, warning style for Never ask, accessible radio menu (keyboard/ARIA/outside click/upward), and persistence through `store.setPermissionMode` -> `permissions.set` without changing tool rules, bash presets or sandbox config. Label stays readable while the toolbar stays one row with zero overflow at 1440×920 and 1024×600.
+- Updated `composer-ui` eval with permissions menu, persistence, keyboard, 0600/config-preservation and responsive checks; docs (`AGENTS.md`, `docs/design.md`).
+
 ## 0.3.21
 - Permissions & sandbox system: three modes (`always-ask`, `smart` default, `never-ask`), per-tool allow/ask/deny glob rules, bash presets + segment parser (deny-wins, redirects/substitutions, per-segment test), `permissions.json` (`0600`, lock + atomic writes, hot reload), in-memory session approvals, sensitive-path/workspace path guards. Optional sandbox (`off` default / `read-only` / `workspace-write`, network, `failClosed`, extra writable paths) for `bash` and `background_process` using `bwrap`/`sandbox-exec`; Windows has no backend (fail-closed when enabled). Loopback bearer permission bridge for RPC + swarm subagents with timeout/abort and headless fail-closed; Pi extension `permissions.ts` with hard-guard ordering and TUI fallback.
 - Settings 2.0: large two-column modal (`min(1080px, 100vw-40px)` × `min(760px, 100vh-40px)`) with 220px category nav + independent content scroll, six logical categories (General, Permissions & Sandbox, Models & Providers, Integrations, Diagnostics, Advanced), ARIA tabs + keyboard navigation, preserved existing settings sections; fits 1024×600.

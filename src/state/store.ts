@@ -11,6 +11,7 @@ import type {
   MigrationResult,
   ModelInfo,
   PendingEdit,
+  PermissionMode,
   PermissionRequest,
   PermissionResponse,
   PermissionTestResult,
@@ -394,6 +395,7 @@ export interface AppState {
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
+  setPermissionMode: (mode: PermissionMode) => Promise<PermissionsSnapshot | null>;
   resetPermissions: () => Promise<PermissionsSnapshot | null>;
   testPermissionCommand: (command: string, config?: PermissionsConfig) => Promise<PermissionTestResult | null>;
   applyPermissionsSnapshot: (snapshot: PermissionsSnapshot) => void;
@@ -1923,6 +1925,37 @@ export const useApp = create<AppState>((set, get) => ({
       const message = error instanceof Error ? error.message : String(error);
       set({ permissionsError: message });
       get().pushToast(`Save failed: ${message}`, "error");
+      return null;
+    }
+  },
+
+  setPermissionMode: async (mode) => {
+    if (mode !== "always-ask" && mode !== "smart" && mode !== "never-ask") return null;
+    const api = window.piDesktop?.permissions;
+    if (!api?.set) {
+      const message = "Permissions backend is unavailable in this build.";
+      set({ permissionsError: message });
+      get().pushToast(message, "error");
+      return null;
+    }
+    let snapshot = get().permissionsSnapshot;
+    if (!snapshot?.config) {
+      snapshot = (await get().loadPermissions(true)) || get().permissionsSnapshot;
+    }
+    if (!snapshot?.config) {
+      get().pushToast("Could not switch permission mode: permissions are not loaded.", "error");
+      return null;
+    }
+    if (snapshot.config.mode === mode) return snapshot;
+    const config: PermissionsConfig = { ...snapshot.config, mode };
+    try {
+      const next = await api.set(config);
+      set({ permissionsSnapshot: next, permissionsError: null });
+      return next;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ permissionsError: message });
+      get().pushToast(`Could not switch permission mode: ${message}`, "error");
       return null;
     }
   },

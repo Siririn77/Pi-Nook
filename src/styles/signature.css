@@ -4818,6 +4818,7 @@ html[data-reduced-motion="true"] .terminal-resize-handle::after {
 
 .composer-chip-mode .composer-chip-label,
 .composer-chip-agent .composer-chip-label,
+.composer-chip-permissions .composer-chip-label,
 .composer-chip-workspace .composer-chip-label {
   min-width: 0;
   overflow: hidden;
@@ -4843,8 +4844,22 @@ html[data-reduced-motion="true"] .terminal-resize-handle::after {
   max-width: 92px;
 }
 
+.composer-chip-permissions .composer-chip-label {
+  max-width: 78px;
+}
+
+.composer-chip.composer-chip-permissions.is-warn {
+  color: var(--warning);
+}
+
+.composer-chip.composer-chip-permissions.is-warn svg:first-child {
+  color: var(--warning);
+  opacity: 0.9;
+}
+
 .composer-chip-mode svg:last-child,
 .composer-chip-agent svg:last-child,
+.composer-chip-permissions svg:last-child,
 .composer-chip-workspace svg:last-child {
   color: var(--faint);
   opacity: 0.62;
@@ -5268,6 +5283,9 @@ html[data-reduced-motion="true"] .terminal-resize-handle::after {
   .composer-chip-agent {
     padding: 0 6px;
   }
+  .composer-chip-permissions .composer-chip-label {
+    max-width: 68px;
+  }
   .composer-chip-workspace .composer-chip-label {
     max-width: 72px;
   }
@@ -5282,6 +5300,9 @@ html[data-reduced-motion="true"] .terminal-resize-handle::after {
 @media (max-width: 980px) {
   .composer-wrap {
     padding: 0 18px 12px;
+  }
+  .composer-chip-permissions .composer-chip-label {
+    max-width: 58px;
   }
   .composer-chip-workspace .composer-chip-label {
     max-width: 60px;
@@ -5306,6 +5327,9 @@ html[data-reduced-motion="true"] .terminal-resize-handle::after {
   }
   .composer-plan-badge {
     display: none;
+  }
+  .composer-chip-permissions .composer-chip-label {
+    max-width: 54px;
   }
   .composer-chip-workspace .composer-chip-label {
     display: none;
