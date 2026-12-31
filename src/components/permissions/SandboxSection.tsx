@@ -61,7 +61,7 @@ export function SandboxSection({
   const backendLabel = sandbox.backend === "bwrap" ? "bwrap" : sandbox.backend === "sandbox-exec" ? "sandbox-exec" : "Unavailable";
 
   return (
-    <section className="perm-section" data-perm-section="sandbox">
+    <section className="perm-section" data-perm-section="sandbox" data-settings-section="sandbox" tabIndex={-1}>
       <div className="perm-section-head">
         <div>
           <div className="settings-section-title">Sandbox</div>

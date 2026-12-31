@@ -138,7 +138,7 @@ export function ToolRulesSection({
   const totalTools = catalog.length + customEntries.length;
 
   return (
-    <section className="perm-section" data-perm-section="tools">
+    <section className="perm-section" data-perm-section="tools" data-settings-section="tool-rules" tabIndex={-1}>
       <div className="perm-section-head">
         <div>
           <div className="settings-section-title">Tool rules</div>

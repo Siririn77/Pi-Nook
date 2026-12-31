@@ -95,9 +95,15 @@ try {
     `window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', ctrlKey: true, bubbles: true, cancelable: true }))`,
   );
   await waitFor(() => app.evaluate(`(document.querySelector('.modal-title')?.textContent || '') === 'Settings'`), 5000);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-settings'))`), 4000);
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="appearance"]')?.click()`);
+  await waitFor(
+    () => app.evaluate(`document.querySelector('.settings-tab[data-category="appearance"]')?.getAttribute('aria-selected') === 'true' && !document.querySelector('#settings-panel-appearance')?.hidden`),
+    4000,
+  );
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.appearance-section'))`), 4000);
   const appearance = await app.evaluate(`(() => {
-    const pane = document.querySelector('#settings-panel-general');
+    const pane = document.querySelector('#settings-panel-appearance');
     const chips = [...document.querySelectorAll('.appearance-section .settings-theme-chip')].map((el) => ({
       id: el.dataset.themeId,
       text: el.textContent.replace(/\\s+/g, ' ').trim(),
@@ -111,13 +117,13 @@ try {
       chips,
       hasFont: Boolean(pane?.querySelector('[data-font-scale="large"]')),
       hasMotion: Boolean(pane?.querySelector('button[aria-label="Reduced motion"]')),
-      hasNotifications: Boolean(pane?.querySelector('button[aria-label="Native notifications"]')),
+      hasNotifications: Boolean(document.querySelector('#settings-panel-general button[aria-label="Native notifications"]')),
     };
   })()`);
-  ok(appearance.hasSection && appearance.hasOpen, "General shows Appearance section with Theme Studio button");
+  ok(appearance.hasSection && appearance.hasOpen, "Appearance category shows Appearance section with Theme Studio button");
   ok(appearance.badge === "Nocturne", "active theme badge starts as Nocturne (got " + appearance.badge + ")");
   ok(appearance.chips.length >= 8 && appearance.chips[0].id === "nocturne" && appearance.chips[0].active, "theme library strip renders built-ins with Nocturne active");
-  ok(appearance.hasFont && appearance.hasMotion && appearance.hasNotifications, "General preserves font size, reduced motion and notifications controls");
+  ok(appearance.hasFont && appearance.hasMotion && appearance.hasNotifications, "Appearance preserves font size and reduced motion; General keeps notifications");
 
   await app.evaluate(`document.querySelector('.appearance-section .settings-theme-chip[data-theme-id="neon-arcade"]')?.click()`);
   await waitFor(
@@ -269,6 +275,12 @@ try {
   await sleep(150);
   await app.evaluate(
     `window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', ctrlKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-settings'))`), 4000);
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="appearance"]')?.click()`);
+  await waitFor(
+    () => app.evaluate(`document.querySelector('.settings-tab[data-category="appearance"]')?.getAttribute('aria-selected') === 'true' && !document.querySelector('#settings-panel-appearance')?.hidden`),
+    4000,
   );
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.appearance-open-studio'))`), 4000);
   await app.evaluate(`document.querySelector('.appearance-open-studio')?.click()`);

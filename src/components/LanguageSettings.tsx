@@ -200,7 +200,7 @@ export function LanguageSettings() {
   };
 
   return (
-    <section className="settings-section language-section" data-testid="language-settings">
+    <section className="settings-section language-section" data-testid="language-settings" data-settings-section="ui-language" tabIndex={-1}>
       <div className="settings-section-title">{t("language.title")}</div>
       <div className="language-subtitle">{t("language.subtitle")}</div>
 
@@ -234,7 +234,7 @@ export function LanguageSettings() {
         </div>
       </div>
 
-      <div className="language-section-head">
+      <div className="language-section-head" data-settings-section="locale-packs" tabIndex={-1}>
         <div>
           <div className="settings-label">{t("language.customPacks")}</div>
           <div className="settings-desc">{t("language.customPacksDesc")}</div>

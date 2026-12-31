@@ -145,7 +145,7 @@ export function BrowserSettingsSection() {
 
   return (
     <>
-      <section className="settings-section browser-settings-section">
+      <section className="settings-section browser-settings-section" data-settings-section="search" tabIndex={-1}>
         <div className="settings-section-title">Search &amp; Browser</div>
         <div className="settings-row">
           <div>
@@ -278,7 +278,7 @@ export function BrowserSettingsSection() {
         </div>
         {config?.configPath && <div className="settings-desc browser-settings-path">Config: {config.configPath} (0600, keys never leave the main process)</div>}
 
-        <div className="browser-settings-grid">
+        <div className="browser-settings-grid" data-settings-section="browser" tabIndex={-1}>
           <label className="browser-settings-field">
             <span>Homepage</span>
             <input

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect } from "react";
 import {
   IconArrowUpRight,
   IconBook2,
@@ -33,16 +33,15 @@ export function NewChatSections() {
   const refreshMcp = useApp((s) => s.refreshMcp);
   const refreshLsp = useApp((s) => s.refreshLsp);
   const setModal = useApp((s) => s.setModal);
-  const lazyRequestedRef = useRef(false);
+  const showNewChatSections = useApp((s) => s.uiPrefs.showNewChatSections);
 
   useEffect(() => {
-    if (lazyRequestedRef.current) return;
-    lazyRequestedRef.current = true;
+    if (!showNewChatSections) return;
     if (!skillsState && !skillsLoading) void refreshSkills(false);
     if (!mcpState && !mcpLoading) void refreshMcp(false);
     if (!lspState && !lspLoading) void refreshLsp(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [showNewChatSections]);
 
   const skills = skillsState?.skills || [];
   const activeSkills = skills.filter((skill) => skill.enabled && skill.status === "ok").length;
@@ -95,7 +94,7 @@ export function NewChatSections() {
       title: "Plugins",
       status: pluginsStatus,
       icon: <IconPlug size={15} />,
-      onClick: () => setModal({ kind: "settings", payload: { category: "integrations", section: "plugins" } }),
+      onClick: () => setModal({ kind: "settings", payload: { category: "extensions", section: "plugins" } }),
     },
     {
       id: "mcp",
@@ -112,6 +111,8 @@ export function NewChatSections() {
       onClick: () => setModal({ kind: "diagnostics" }),
     },
   ];
+
+  if (!showNewChatSections) return null;
 
   return (
     <section className="new-chat-sections" aria-label="Launchpad">

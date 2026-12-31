@@ -43,6 +43,8 @@ try {
   const coverageCss = readFileSync("src/styles/theme-coverage.css", "utf8");
   const appCss = readFileSync("src/styles/app.css", "utf8");
   const settingsCss = readFileSync("src/styles/settings.css", "utf8");
+  const settingsV3Css = readFileSync("src/styles/settings-v3.css", "utf8");
+  const contextBreakdownCss = readFileSync("src/styles/context-breakdown.css", "utf8");
   const pluginsCss = readFileSync("src/styles/plugins.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
@@ -51,9 +53,12 @@ try {
   const idxSignature = mainTsx.indexOf('import "./styles/signature.css";');
   const idxRtl = mainTsx.indexOf('import "./styles/rtl.css";');
   const idxPlugins = mainTsx.indexOf('import "./styles/plugins.css";');
+  const idxContextBreakdown = mainTsx.indexOf('import "./styles/context-breakdown.css";');
+  const idxSettingsV3 = mainTsx.indexOf('import "./styles/settings-v3.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
   ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
+  ok(idxSettingsV3 > idxPlugins && idxSettingsV3 > idxContextBreakdown && idxSettingsV3 < idxCoverage, "settings-v3.css is imported after context-breakdown.css and before theme-coverage.css");
   ok(idxCoverage > idxSignature && idxCoverage > idxRtl, "theme-coverage.css is imported after signature.css and rtl.css");
 
   // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
@@ -204,12 +209,21 @@ try {
   for (const [label, css] of [
     ["app.css", appCss],
     ["settings.css", settingsCss],
+    ["settings-v3.css", settingsV3Css],
+    ["context-breakdown.css", contextBreakdownCss],
     ["plugins.css", pluginsCss],
     ["base.css", baseCss],
   ]) {
     const hits = paletteLiterals(css);
     ok(hits.length === 0, `${label} has no hardcoded palette color literals left (${hits.slice(0, 3).join(", ")})`);
   }
+  for (const selector of [".settings-planned", ".settings-search-result", ".settings-pane-head"]) {
+    ok(settingsV3Css.includes(selector), `settings-v3.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(settingsV3Css), "settings-v3.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(settingsV3Css), "settings-v3.css has no native thin scrollbar overrides");
+  ok(settingsV3Css.includes('data-density="compact"') && settingsV3Css.includes('data-density="spacious"'), "settings-v3.css applies density data attributes");
+  ok(settingsV3Css.includes('data-contrast="high"') && settingsV3Css.includes('data-focus-mode="outline"') && settingsV3Css.includes('data-focus-mode="dim"'), "settings-v3.css applies contrast and focus-mode data attributes");
   for (const selector of [".plugins-section", ".plugin-card", ".plugin-confirm-dialog", ".new-chat-sections", ".launchpad-tile"]) {
     ok(pluginsCss.includes(selector), `plugins.css covers ${selector}`);
   }

@@ -820,6 +820,7 @@ export function PluginsSettings() {
     <section
       className="settings-section plugins-section"
       data-testid="plugins-settings"
+      data-settings-section="plugins"
       aria-labelledby="plugins-section-title"
       tabIndex={-1}
     >

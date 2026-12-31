@@ -1,5 +1,5 @@
 
-import type { UiPrefs } from "./lib/settings-registry";
+import type { SettingsCategoryId, UiPrefs } from "./lib/settings-registry";
 import type { ContextBreakdownResult } from "./lib/context-breakdown";
 import type {
   ThemeRecord,
@@ -108,28 +108,9 @@ export interface WorkbenchState {
 
 type Loose<T> = T & Record<string, any>;
 
-export type SettingsCategory =
-  | "general"
-  | "appearance"
-  | "focus"
-  | "language"
-  | "chat"
-  | "agent"
-  | "routines"
-  | "models"
-  | "permissions"
-  | "secrets"
-  | "memory"
-  | "extensions"
-  | "integrations"
-  | "editor"
-  | "voice"
-  | "accessibility"
-  | "remote"
-  | "about"
-  // Legacy Settings 2.0 ids until step 9; canonical registry in src/lib/settings-registry.ts.
-  | "diagnostics"
-  | "advanced";
+// Canonical Settings 3.0 category ids; legacy `diagnostics`/`advanced` map to `about`
+// via canonicalSettingsCategory/settingsDeepLink in src/lib/settings-registry.ts.
+export type SettingsCategory = SettingsCategoryId;
 
 export type ToolDecision = "allow" | "ask" | "deny";
 export type PermissionMode = "always-ask" | "smart" | "never-ask";
@@ -257,7 +238,7 @@ export interface PermissionsApi {
 }
 
 export interface ModalPayloadMap {
-  settings: Loose<{ category?: SettingsCategory }>;
+  settings: Loose<{ category?: SettingsCategory | "diagnostics" | "advanced"; section?: string }>;
   themeStudio: Loose<{ themeId?: string }>;
   shortcuts: Loose<Record<string, any>>;
   about: Loose<Record<string, any>>;

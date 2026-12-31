@@ -26,7 +26,11 @@ export default function App() {
   const booted = useApp((s) => s.boot);
   const sidebarOpen = useApp((s) => s.sidebarOpen);
   const browserOpen = useApp((s) => s.browserOpen);
-  const settings = useApp((s) => s.settings);
+  const density = useApp((s) => s.uiPrefs.density);
+  const contrast = useApp((s) => s.uiPrefs.contrast);
+  const focusMode = useApp((s) => s.uiPrefs.focusMode);
+  const fontScale = useApp((s) => s.uiPrefs.fontScale);
+  const reducedMotion = useApp((s) => s.uiPrefs.reducedMotion);
   const rpcStatus = useApp((s) => s.rpcStatus);
   const rpcError = useApp((s) => s.rpcError);
   const activeCwd = useApp((s) => s.cwd);
@@ -185,9 +189,12 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.fontScale = settings.fontScale;
-    root.dataset.reducedMotion = settings.reducedMotion ? "true" : "false";
-  }, [settings.fontScale, settings.reducedMotion]);
+    root.dataset.fontScale = fontScale;
+    root.dataset.reducedMotion = reducedMotion ? "true" : "false";
+    root.dataset.density = density;
+    root.dataset.contrast = contrast;
+    root.dataset.focusMode = focusMode;
+  }, [fontScale, reducedMotion, density, contrast, focusMode]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -286,6 +293,9 @@ export default function App() {
       data-theme-id={activeThemeId}
       data-ui-language={uiLanguage}
       data-ui-dir={uiDir}
+      data-density={density}
+      data-contrast={contrast}
+      data-focus-mode={focusMode}
     >
       <TitleBar />
       <div className={`app-body ${browserOpen ? "browser-open" : ""}`}>

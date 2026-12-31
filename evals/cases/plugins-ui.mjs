@@ -1,5 +1,5 @@
 /**
- * plugins-ui — Plugins section in Settings → Integrations (templates, create,
+ * plugins-ui — Plugins section in Settings → Extensions (templates, create,
  * edit via plugins:get, enable/disable code confirmation, import/export,
  * delete, restart notice) and the new-chat launchpad (Skills / Plugins /
  * MCP servers / LSP) with live counts, deep links, responsive layout and
@@ -31,11 +31,23 @@ let app;
 
 const CATEGORIES = [
   ["general", "General"],
-  ["permissions", "Permissions & Sandbox"],
+  ["appearance", "Appearance & Themes"],
+  ["focus", "Focus & Coach"],
+  ["language", "Language & Region"],
+  ["chat", "Chat & Composer"],
+  ["agent", "Agent & Delegation"],
+  ["routines", "Routines & Automations"],
   ["models", "Models & Providers"],
+  ["permissions", "Permissions & Sandbox"],
+  ["secrets", "Secrets & Vault"],
+  ["memory", "Memory & Context"],
+  ["extensions", "Extensions (Skills/Plugins/MCP/LSP)"],
   ["integrations", "Integrations"],
-  ["diagnostics", "Diagnostics"],
-  ["advanced", "Advanced"],
+  ["editor", "Editor & IDE"],
+  ["voice", "Voice & Speech"],
+  ["accessibility", "Accessibility & Reading"],
+  ["remote", "Remote Access"],
+  ["about", "Data, Diagnostics & About"],
 ];
 
 const configRoot = path.join(temp.xdg, "pi-nook");
@@ -150,16 +162,16 @@ try {
   await waitFor(() => app.evaluate(`!document.getElementById('boot-splash')`), 6000).catch(() => {});
   await sleep(220);
 
-  // 1. Settings → Integrations renders the Plugins section; six tabs/labels intact.
+  // 1. Settings → Extensions renders the Plugins section; 18 registry tabs/labels intact.
   await openSettings();
-  await clickCategory("integrations");
+  await clickCategory("extensions");
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugins-section'))`), 5000);
   await app.evaluate(`document.querySelector('.plugins-section')?.scrollIntoView({ block: 'start' })`);
   await sleep(150);
 
   const initial = await app.evaluate(`(() => {
     const section = document.querySelector('.plugins-section');
-    const pane = document.querySelector('#settings-panel-integrations');
+    const pane = document.querySelector('#settings-panel-extensions');
     const card = document.querySelector('.modal-settings')?.getBoundingClientRect();
     const tabs = [...document.querySelectorAll('.settings-tab')].map((el) => ({
       category: el.dataset.category,
@@ -191,14 +203,14 @@ try {
   ok(initial.title === "Plugins", "Plugins section title renders: " + initial.title);
   ok((initial.subtitle || "").length > 20 && /disabled until you enable/i.test(initial.subtitle), "Plugins subtitle explains the disabled-by-default rule");
   ok(initial.count === "0/0", "Plugins count starts at 0/0: " + initial.count);
-  ok(initial.tabs.length === 6 && CATEGORIES.every(([id, label], index) => initial.tabs[index]?.category === id && initial.tabs[index]?.label === label), "six Settings tabs and English labels unchanged: " + JSON.stringify(initial.tabs.map((t) => t.label)));
+  ok(initial.tabs.length === 18 && CATEGORIES.every(([id, label], index) => initial.tabs[index]?.category === id && initial.tabs[index]?.label === label), "18 Settings tabs and registry labels unchanged: " + JSON.stringify(initial.tabs.map((t) => t.label)));
   ok(initial.buttons.some((b) => b.cls.includes("plugins-new-btn") && b.text === "New plugin"), "New plugin action present");
   ok(initial.buttons.some((b) => b.cls.includes("plugins-import-btn") && b.text === "Import"), "Import action present");
   ok(initial.buttons.some((b) => b.cls.includes("plugins-export-btn") && b.disabled), "Export action disabled with no plugins");
   ok(initial.nativeSelects === 0, "Plugins section renders zero native select/option controls: " + initial.nativeSelects);
   ok(initial.hasEmpty && /No local plugins yet/i.test(initial.emptyText), "Empty state invites creating the first plugin");
   ok(["empty", "skill-pack", "slash-commands", "extension-tool"].every((id) => initial.emptyTemplates.includes(id)), "Empty state exposes all four template cards: " + JSON.stringify(initial.emptyTemplates));
-  ok(initial.paneOverflowX <= 1 && initial.docOverflow <= 0, `Integrations pane has no horizontal overflow at 1440 (${initial.paneOverflowX}/${initial.docOverflow})`);
+  ok(initial.paneOverflowX <= 1 && initial.docOverflow <= 0, `Extensions pane has no horizontal overflow at 1440 (${initial.paneOverflowX}/${initial.docOverflow})`);
   ok(initial.card && initial.card.w <= 1080 && initial.card.h <= 760 && initial.card.left >= 0 && initial.card.top >= 0, "Settings modal fits 1440x920: " + JSON.stringify(initial.card));
   await clearToasts();
   const shotSettings = artifactPath("plugins-settings-1440.png");
@@ -585,15 +597,15 @@ try {
   await app.screenshot(shotLaunch1440);
   console.log("ARTIFACT", shotLaunch1440);
 
-  // Clicking Plugins opens Settings → Integrations and focuses/scrolls to .plugins-section.
+  // Clicking Plugins opens Settings → Extensions and focuses/scrolls to .plugins-section.
   await app.evaluate(`document.querySelector('.launchpad-tile[data-launchpad="plugins"]')?.click()`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-settings'))`), 5000);
-  await waitFor(() => app.evaluate(`document.querySelector('.settings-tab[data-category="integrations"]')?.getAttribute('aria-selected') === 'true'`), 4000);
+  await waitFor(() => app.evaluate(`document.querySelector('.settings-tab[data-category="extensions"]')?.getAttribute('aria-selected') === 'true'`), 4000);
   await waitFor(
     () =>
       app.evaluate(`(() => {
         const section = document.querySelector('.plugins-section');
-        const pane = document.querySelector('#settings-panel-integrations');
+        const pane = document.querySelector('#settings-panel-extensions');
         if (!section || !pane || pane.hidden) return false;
         const sectionRect = section.getBoundingClientRect();
         const paneRect = pane.getBoundingClientRect();
@@ -602,16 +614,20 @@ try {
     5000,
   );
   const deepLink = await app.evaluate(`(() => {
-    const pane = document.querySelector('#settings-panel-integrations');
+    const pane = document.querySelector('#settings-panel-extensions');
     const section = document.querySelector('.plugins-section');
+    const sectionRect = section.getBoundingClientRect();
+    const paneRect = pane.getBoundingClientRect();
     return {
       scrollTop: pane.scrollTop,
+      scrollable: pane.scrollHeight > pane.clientHeight,
+      visible: sectionRect.top >= paneRect.top - 2 && sectionRect.top < paneRect.bottom && sectionRect.bottom <= paneRect.bottom + 2,
       focused: document.activeElement === section,
       title: document.querySelector('.modal-title')?.textContent?.trim(),
       tabs: document.querySelectorAll('.settings-tab').length,
     };
   })()`);
-  ok(deepLink.title === "Settings" && deepLink.tabs === 6 && deepLink.focused && deepLink.scrollTop > 0, "Plugins tile opens Settings → Integrations and scrolls/focuses the plugins section: " + JSON.stringify(deepLink));
+  ok(deepLink.title === "Settings" && deepLink.tabs === 18 && deepLink.focused && deepLink.visible && (!deepLink.scrollable || deepLink.scrollTop >= 0), "Plugins tile opens Settings → Extensions, brings the plugins section into view and focuses it: " + JSON.stringify(deepLink));
   await closeModalViaEscape();
 
   // Other tiles open their existing modals.
@@ -673,13 +689,13 @@ try {
   console.log("ARTIFACT", shotLaunch1024);
 
   await openSettings();
-  await clickCategory("integrations");
+  await clickCategory("extensions");
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugins-section'))`), 4000);
   await app.evaluate(`document.querySelector('.plugins-section')?.scrollIntoView({ block: 'start' })`);
   await sleep(160);
   const compactSettings = await app.evaluate(`(() => {
     const card = document.querySelector('.modal-settings').getBoundingClientRect();
-    const pane = document.querySelector('#settings-panel-integrations');
+    const pane = document.querySelector('#settings-panel-extensions');
     const section = document.querySelector('.plugins-section').getBoundingClientRect();
     const pluginCard = document.querySelector('.plugin-card')?.getBoundingClientRect();
     return {
@@ -764,7 +780,7 @@ try {
   ok(forestLaunchpad.tileBgUsesTheme === themeResult.bg.toLowerCase(), "Launchpad inherits the active theme --stage variable");
 
   await openSettings();
-  await clickCategory("integrations");
+  await clickCategory("extensions");
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugins-section'))`), 4000);
   await app.evaluate(`document.querySelector('.plugins-section')?.scrollIntoView({ block: 'start' })`);
   await sleep(160);

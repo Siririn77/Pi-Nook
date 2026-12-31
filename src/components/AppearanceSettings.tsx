@@ -26,7 +26,7 @@ export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void
 
   return (
     <>
-      <section className="settings-section appearance-section">
+      <section className="settings-section appearance-section" data-settings-section="themes" tabIndex={-1}>
         <div className="settings-section-title">{t("appearance.title")}</div>
         <div className="settings-row">
           <div>
@@ -37,7 +37,7 @@ export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void
           </div>
           <span className="badge badge-accent" data-theme-active-badge>{activeName}</span>
         </div>
-        <div className="settings-row appearance-theme-row">
+        <div className="settings-row appearance-theme-row" data-settings-section="theme-studio" tabIndex={-1}>
           <div>
             <div className="settings-label">{t("appearance.themeLibrary")}</div>
             <div className="settings-desc">{t("appearance.themeLibraryDesc")}</div>

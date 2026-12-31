@@ -260,7 +260,7 @@ export function BashPresetsSection({ config, update }: { config: PermissionsConf
   const presetNameFor = (presetId: string) => presets.find((preset) => preset.id === presetId)?.name || presetId;
 
   return (
-    <section className="perm-section" data-perm-section="bash">
+    <section className="perm-section" data-perm-section="bash" data-settings-section="bash-presets" tabIndex={-1}>
       <div className="perm-section-head">
         <div>
           <div className="settings-section-title">Bash presets & rules</div>

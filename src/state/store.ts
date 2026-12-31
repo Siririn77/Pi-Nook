@@ -87,7 +87,15 @@ import {
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
-import { DEFAULT_UI_PREFS, normalizeUiPrefs, type UiPrefs, type UiPrefsPatch } from "../lib/settings-registry";
+import {
+  DEFAULT_UI_PREFS,
+  SETTINGS_CATEGORY_IDS,
+  canonicalSettingsCategory,
+  normalizeUiPrefs,
+  type SettingsCategoryId,
+  type UiPrefs,
+  type UiPrefsPatch,
+} from "../lib/settings-registry";
 import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLanguage } from "../lib/i18n";
 import type { LocalePack } from "../lib/locale-spec";
 import type { ContextBreakdownResult } from "../lib/context-breakdown";
@@ -118,7 +126,7 @@ export interface AppSettings {
 const EMPTY_PLAN: PlanState = { active: false, mode: "build", plan: "", title: "", updatedAt: null };
 const SETTINGS_KEY = "pi-nook-settings-v1";
 export const SETTINGS_CATEGORY_KEY = "pi-nook-settings-category-v1";
-const SETTINGS_CATEGORIES: SettingsCategory[] = ["general", "permissions", "models", "integrations", "diagnostics", "advanced"];
+const SETTINGS_CATEGORIES: readonly SettingsCategoryId[] = SETTINGS_CATEGORY_IDS;
 const TERMINAL_HEIGHT_KEY = "pi-nook-terminal-height-v1";
 const DEFAULT_TERMINAL_HEIGHT = 280;
 const MIN_TERMINAL_HEIGHT = 160;
@@ -160,13 +168,14 @@ function saveLocalSettings(settings: AppSettings): void {
 }
 
 function isSettingsCategory(value: unknown): value is SettingsCategory {
-  return typeof value === "string" && SETTINGS_CATEGORIES.includes(value as SettingsCategory);
+  return typeof value === "string" && SETTINGS_CATEGORIES.includes(value as SettingsCategoryId);
 }
 
 function loadSettingsCategory(): SettingsCategory {
   try {
     const raw = localStorage.getItem(SETTINGS_CATEGORY_KEY);
-    return isSettingsCategory(raw) ? raw : "general";
+    // Tolerate legacy Settings 2.0 values (`diagnostics`/`advanced` -> `about`).
+    return canonicalSettingsCategory(raw) || "general";
   } catch {
     return "general";
   }
@@ -2499,6 +2508,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   updateUiPrefs: async (patch) => {
     const previous = get().uiPrefs;
+    const previousSettings = get().settings;
     const safePatch = patch && typeof patch === "object" ? patch : {};
     const optimistic = normalizeUiPrefs({
       ...previous,
@@ -2508,7 +2518,16 @@ export const useApp = create<AppState>((set, get) => ({
         ...(safePatch.ide && typeof safePatch.ide === "object" ? safePatch.ide : {}),
       },
     });
-    set({ uiPrefs: optimistic });
+    // Keep the legacy AppSettings mirror (notifications/reducedMotion/fontScale)
+    // in lockstep with UiPrefs so every surface reads the same source of truth.
+    const optimisticSettings: AppSettings = {
+      ...get().settings,
+      notifications: optimistic.notifications,
+      reducedMotion: optimistic.reducedMotion,
+      fontScale: optimistic.fontScale,
+    };
+    saveLocalSettings(optimisticSettings);
+    set({ uiPrefs: optimistic, settings: optimisticSettings });
     if (optimistic.uiLanguage !== previous.uiLanguage) {
       setI18nLanguage(optimistic.uiLanguage);
       applyLocaleToDocument();
@@ -2518,14 +2537,22 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       const saved = await api.set(safePatch as Partial<UiPrefs>);
       const next = saved && typeof saved === "object" ? normalizeUiPrefs(saved) : optimistic;
-      set({ uiPrefs: next });
+      const nextSettings: AppSettings = {
+        ...get().settings,
+        notifications: next.notifications,
+        reducedMotion: next.reducedMotion,
+        fontScale: next.fontScale,
+      };
+      saveLocalSettings(nextSettings);
+      set({ uiPrefs: next, settings: nextSettings });
       if (next.uiLanguage !== getI18nLanguage()) {
         setI18nLanguage(next.uiLanguage);
         applyLocaleToDocument();
       }
       return next;
     } catch (error) {
-      set({ uiPrefs: previous });
+      set({ uiPrefs: previous, settings: previousSettings });
+      saveLocalSettings(previousSettings);
       if (previous.uiLanguage !== getI18nLanguage()) {
         setI18nLanguage(previous.uiLanguage);
         applyLocaleToDocument();
@@ -2831,9 +2858,10 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   setSettingsCategory: (category) => {
-    if (!isSettingsCategory(category)) return;
-    saveSettingsCategory(category);
-    set({ settingsCategory: category });
+    const canonical = canonicalSettingsCategory(category);
+    if (!canonical) return;
+    saveSettingsCategory(canonical);
+    set({ settingsCategory: canonical });
   },
 
   loadPermissions: async (silent = false) => {

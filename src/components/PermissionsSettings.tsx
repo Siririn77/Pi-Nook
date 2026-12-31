@@ -146,7 +146,7 @@ export function PermissionsSettings() {
         </div>
       )}
 
-      <section className="perm-section" data-perm-section="mode">
+      <section className="perm-section" data-perm-section="mode" data-settings-section="mode" tabIndex={-1}>
         <div className="perm-section-head">
           <div>
             <div className="settings-section-title">Permission mode</div>

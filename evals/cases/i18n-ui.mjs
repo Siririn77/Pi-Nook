@@ -20,6 +20,8 @@ import {
   writeSessionFixture,
 } from "../lib/index.mjs";
 
+const EXPECTED_TABS = "General|Appearance & Themes|Focus & Coach|Language & Region|Chat & Composer|Agent & Delegation|Routines & Automations|Models & Providers|Permissions & Sandbox|Secrets & Vault|Memory & Context|Extensions (Skills/Plugins/MCP/LSP)|Integrations|Editor & IDE|Voice & Speech|Accessibility & Reading|Remote Access|Data, Diagnostics & About";
+
 delete process.env.ELECTRON_RUN_AS_NODE;
 const { ok, finish } = createReporter("i18n-ui");
 const temp = makeTempEnv("pi-nook-i18n-ui-");
@@ -73,7 +75,16 @@ async function openSettings(expectedTitle) {
       4000,
     );
   }
-  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.language-section'))`), 4000);
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="language"]')?.click()`);
+  await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const tab = document.querySelector('.settings-tab[data-category="language"]');
+        const pane = document.querySelector('#settings-panel-language');
+        return tab?.getAttribute('aria-selected') === 'true' && pane && !pane.hidden && Boolean(document.querySelector('.language-section')) && pane.getClientRects().length > 0;
+      })()`),
+    5000,
+  );
   await sleep(150);
 }
 
@@ -146,7 +157,7 @@ try {
   ok(initial.selectValue === "en" && /English/.test(initial.selectText), "language picker starts at English");
   ok(/English/.test(initial.pill) && initial.sampleDir === "ltr", "active pill and preview are ltr English");
   ok(initial.hasNew && initial.hasImport && initial.nativeSelects === 0, "custom pack controls exist with zero native selects");
-  ok(initial.tabs.join("|") === "General|Permissions & Sandbox|Models & Providers|Integrations|Diagnostics|Advanced", "English settings tabs are unchanged");
+  ok(initial.tabs.join("|") === EXPECTED_TABS, "English settings tabs match the 18-category registry");
   await app.evaluate(`document.querySelector('.language-section')?.scrollIntoView({ block: 'center' })`);
   await sleep(100);
   const shot1 = artifactPath("i18n-language-en-1440.png");
@@ -173,7 +184,8 @@ try {
     hasCyrillic: /[А-Яа-я]/.test(document.querySelector('.language-section')?.textContent || ''),
   }))()`);
   ok(russian.title === "Настройки" && /[А-Яа-я]/.test(russian.sectionTitle || ""), "Russian UI translates Settings modal and section title live");
-  ok(russian.tabs[0] === "Общие" && russian.tabs[1] === "Права и песочница", "Settings category labels localize");
+  ok(russian.tabs[0] === "Общие" && russian.tabs[8] === "Права и песочница" && russian.tabs[7] === "Модели и провайдеры" && russian.tabs[12] === "Интеграции", "Settings category labels localize where existing i18n keys apply");
+  ok(russian.tabs.length === 18 && russian.tabs[1] === "Appearance & Themes" && russian.tabs[17] === "Data, Diagnostics & About", "New Settings 3.0 category labels stay English until localization step 10");
   ok(russian.lang === "ru" && russian.dir === "ltr" && russian.appDir === "ltr", "Russian sets html lang ru, ltr");
   ok(/Русский/.test(russian.pill || "") && russian.sampleDir === "ltr" && russian.hasCyrillic, "Russian active pill and preview render");
   ok(await waitDisk(() => readJson(prefsFile).ui?.uiLanguage === "ru"), "Russian preference persisted to prefs.json");
