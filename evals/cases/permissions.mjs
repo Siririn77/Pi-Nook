@@ -153,6 +153,19 @@ try {
   eq(bashSmart("echo `pwd`").decision, "allow", "backtick nested safe");
   eq(bashSmart("echo hi | grep h").decision, "allow", "pipe safe");
   eq(bashSmart("echo hi > /tmp/out.txt").decision, "allow", "safe redirect allowed");
+  for (const cmd of ["echo hi 2>&1", "echo hi 1>&2", "echo hi 2>/dev/null", "echo hi &> /tmp/out.txt", "echo hi 2>> /tmp/out.txt", "echo hi >| /tmp/out.txt", "echo hi 2>& 1"]) {
+    const res = bashSmart(cmd);
+    eq(res.decision, "allow", `redirect syntax allowed: ${cmd}`);
+    ok(!res.segments.some((s) => /Missing redirect/.test(s.note || "")), `redirect syntax parsed cleanly: ${cmd}`);
+    eq(res.segments.length, 1, `redirect syntax stays one segment: ${cmd}`);
+  }
+  const pipeDup = bashSmart("cat file.txt 2>&1 | head -5");
+  eq(pipeDup.decision, "allow", "pipe with fd duplication allowed");
+  eq(pipeDup.segments.length, 2, "pipe with fd duplication splits into two segments");
+  ok(pipeDup.segments.every((s) => s.decision === "allow") && !pipeDup.segments.some((s) => /Missing redirect/.test(s.note || "")), "fd duplication does not trigger redirect parse errors");
+  const malformedRedirect = bashSmart("echo hi 2>");
+  eq(malformedRedirect.decision, "ask", "truly malformed redirect still asks in smart mode");
+  ok(/Missing redirect target/.test(malformedRedirect.reason), "malformed redirect explains missing target");
   eq(bashSmart("echo x > ~/.ssh/authorized_keys").decision, "deny", "sensitive redirect denied");
   eq(bashSmart("cat < ~/.aws/credentials").decision, "deny", "sensitive input redirect denied");
   eq(bashSmart("echo 'a; rm -rf /'").decision, "allow", "quoted operator not split");
@@ -180,6 +193,20 @@ try {
   eq(policy.evaluateBashCommand("curl https://example.com", neverBash).decision, "allow", "never-ask allows unknown");
   eq(policy.evaluateBashCommand("blocked now", neverBash).decision, "deny", "never-ask custom deny wins");
   eq(policy.evaluateBashCommand("sudo ls", neverBash).decision, "deny", "never-ask dangerous deny still active");
+  const screenshotCommand = 'git diff --cached --check | head -10; git commit -m "v0.3.22: composer permissions mode switcher" 2>&1 | tail -6 && git push origin main 2>&1 | tail -8';
+  const shotNever = policy.evaluateBashCommand(screenshotCommand, neverBash);
+  eq(shotNever.decision, "allow", "never-ask allows git commit/push with 2>&1 redirects");
+  ok(shotNever.segments.length === 6, "screenshot command parses into six segments");
+  ok(shotNever.segments.every((s) => s.decision === "allow"), "all screenshot segments allowed in never-ask");
+  ok(!shotNever.segments.some((s) => /Missing redirect/.test(s.note || "") || s.rule === "parse:redirect"), "2>&1 is not treated as missing redirect target");
+  const shotSmart = policy.evaluateBashCommand(screenshotCommand, smart);
+  eq(shotSmart.decision, "ask", "smart still asks for git push/commit in screenshot command");
+  ok(!shotSmart.segments.some((s) => /Missing redirect/.test(s.note || "") || s.rule === "parse:redirect"), "smart parsing of screenshot command has no redirect parse error");
+  eq(policy.evaluateBashCommand("echo hi 2>", neverBash).decision, "deny", "never-ask denies malformed redirect instead of prompting");
+  eq(policy.evaluateBashCommand("echo 'unterminated", neverBash).decision, "deny", "never-ask denies unparseable command instead of prompting");
+  const neverAskExplicitAsk = policy.normalizePermissionsConfig({ mode: "never-ask", tools: { bash: "ask" }, bash: { activePresetIds: ["dangerous-deny"], presets: [], customRules: [{ id: "ask-echo", match: "^echo\\b", decision: "ask" }] } });
+  eq(policy.resolveToolDecision("bash", neverAskExplicitAsk).decision, "allow", "never-ask ignores explicit ask tool rule");
+  eq(policy.evaluateBashCommand("echo hi", neverAskExplicitAsk).decision, "allow", "never-ask ignores explicit ask bash rule");
 
   /* ---------------- path guards ---------------- */
   ok(policy.isSensitivePath("~/.ssh/id_rsa"), "tilde ssh sensitive");
@@ -382,6 +409,44 @@ try {
   const execRO = sandbox.buildSandboxArgv({ backend: "sandbox-exec", mode: "read-only", network: "on", cwd, extraWritablePaths: [], command: "ls", agentDir });
   ok(!execRO.argv[2].includes(`(subpath "${cwd}")`), "read-only profile does not allow workspace write");
   ok(execRO.argv[2].includes("(allow network*)") && !execRO.argv[2].includes("(deny network*)"), "profile network on allows network");
+
+  /* ---------------- bridge + extension regressions for never-ask/redirects ---------------- */
+  const bridgeMod = await jiti.import(new URL("../../electron/permissions-bridge.ts", import.meta.url).pathname);
+  const runtimeMod = await jiti.import(new URL("../../agent/extensions/ui/runtime-state.ts", import.meta.url).pathname);
+  const permissionsExtMod = await jiti.import(new URL("../../agent/extensions/permissions.ts", import.meta.url).pathname);
+  const neverConfig = { mode: "never-ask", tools: {}, bash: { activePresetIds: ["dangerous-deny"], presets: [] }, sandbox: { mode: "off", network: "off", failClosed: true, extraWritablePaths: [] } };
+  writeFileSync(path.join(agentDir, "permissions.json"), JSON.stringify(neverConfig), { mode: 0o600 });
+  const bridge = new bridgeMod.PermissionBridge({ getAgentDir: () => agentDir, hasRenderer: () => true, isHeadless: () => false });
+  try {
+    const bridgeAllow = await bridge.check({ toolName: "bash", input: { command: screenshotCommand }, cwd, phase: "build", delegation: "swarm", requester: { cwd } });
+    eq(bridgeAllow.decision, "allow", "bridge never-ask allows screenshot command with 2>&1");
+    eq(bridgeAllow.matchedRule?.pattern, "mode:never-ask", "bridge never-ask reports mode rule");
+    const bridgeMalformed = await bridge.check({ toolName: "bash", input: { command: "echo hi 2>" }, cwd, phase: "build", delegation: "swarm", requester: { cwd } });
+    eq(bridgeMalformed.decision, "deny", "bridge never-ask denies malformed redirect without ask");
+  } finally {
+    bridge.stop();
+  }
+  let extHandler;
+  permissionsExtMod.default({ on(name, fn) { if (name === "tool_call") extHandler = fn; } });
+  const savedAgentDir = process.env.PI_NOOK_AGENT_DIR;
+  const savedBridgeUrl = process.env.PI_NOOK_PERMISSION_URL;
+  const savedBridgeToken = process.env.PI_NOOK_PERMISSION_TOKEN;
+  process.env.PI_NOOK_AGENT_DIR = agentDir;
+  delete process.env.PI_NOOK_PERMISSION_URL;
+  delete process.env.PI_NOOK_PERMISSION_TOKEN;
+  runtimeMod.setRuntimeAgentMode("build");
+  runtimeMod.setRuntimeDelegation("swarm");
+  let selectCalls = 0;
+  try {
+    const event = { toolName: "bash", input: { command: screenshotCommand }, toolCallId: "perm-fix" };
+    const block = await extHandler(event, { cwd, hasUI: true, ui: { select: async () => { selectCalls += 1; return "Deny"; } } });
+    eq(block, undefined, "extension never-ask does not block screenshot command");
+    eq(selectCalls, 0, "extension never-ask opens no permission prompt");
+  } finally {
+    if (savedAgentDir === undefined) delete process.env.PI_NOOK_AGENT_DIR; else process.env.PI_NOOK_AGENT_DIR = savedAgentDir;
+    if (savedBridgeUrl === undefined) delete process.env.PI_NOOK_PERMISSION_URL; else process.env.PI_NOOK_PERMISSION_URL = savedBridgeUrl;
+    if (savedBridgeToken === undefined) delete process.env.PI_NOOK_PERMISSION_TOKEN; else process.env.PI_NOOK_PERMISSION_TOKEN = savedBridgeToken;
+  }
 
   console.log(`PERMISSIONS_OK (${checks} checks)`);
 } finally {

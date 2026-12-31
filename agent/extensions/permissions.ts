@@ -401,10 +401,21 @@ async function evaluateLocal(
 					decision = toolEval.decision;
 					reason = toolEval.reason;
 					matchedRule = toolEval.rule;
+				} else if (config.mode === "never-ask" && bash.decision === "ask") {
+					// Never ask is a no-prompt mode: policy-level parse/ask fallbacks
+					// must not open an approval dialog (hard deny/path guards already ran).
+					decision = "allow";
+					reason = `Allowed in never-ask mode (${bash.reason})`;
+					matchedRule = { kind: "mode", pattern: "never-ask", decision: "allow" };
 				} else {
 					decision = bash.decision;
 					reason = bash.reason;
-					const ruleId = bash.segments.find((segment) => segment.rule)?.rule;
+					// Report the rule from the segment that decided the outcome, not the
+					// first allowed segment (e.g. `mode:never-ask` masking a later ask).
+					const decidingSegment =
+						bash.segments.find((segment) => segment.decision === bash.decision && segment.rule) ||
+						bash.segments.find((segment) => segment.rule);
+					const ruleId = decidingSegment?.rule;
 					matchedRule =
 						bash.matchedPresetIds.length > 0
 							? { kind: "preset", preset: bash.matchedPresetIds[0], decision: bash.decision, pattern: ruleId }

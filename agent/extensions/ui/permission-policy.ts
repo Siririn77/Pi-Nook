@@ -840,11 +840,28 @@ function splitBashSegments(command: string, depth = 0): ParsedBashCommand {
 			continue;
 		}
 		if (ch === "|") {
+			if (command[i - 1] === ">") {
+				// Clobber redirect operator `>|` stays inside the segment.
+				current += ch;
+				continue;
+			}
 			flush();
 			if (command[i + 1] === "|") i += 1;
 			continue;
 		}
 		if (ch === "&") {
+			const prev = command[i - 1] || "";
+			const next = command[i + 1] || "";
+			// Keep shell redirect operators inside the segment: `2>&1`, `>&2`,
+			// `<&0`, `&>file`, `&>>file`; a plain `&` or `&&` still separates.
+			if (prev === ">" || prev === "<") {
+				current += ch;
+				continue;
+			}
+			if (next === ">") {
+				current += ch;
+				continue;
+			}
 			if (command[i + 1] === "&") {
 				flush();
 				i += 1;
@@ -878,6 +895,33 @@ function extractRedirects(segment: string): RedirectExtraction {
 	let cleaned = "";
 	const targets: string[] = [];
 	let quote: string | null = null;
+	const stripTrailingFd = () => {
+		const match = cleaned.match(/(^|\s)\d+$/);
+		if (match) cleaned = cleaned.slice(0, cleaned.length - match[0].length + match[1].length);
+	};
+	const readTarget = (start: number): { target: string; next: number; error?: string } => {
+		let j = start;
+		while (j < segment.length && /\s/.test(segment[j])) j += 1;
+		if (j >= segment.length) return { target: "", next: j, error: "missing" };
+		let target = "";
+		const tQuote = segment[j] === "'" || segment[j] === '"' ? segment[j] : null;
+		if (tQuote) {
+			j += 1;
+			while (j < segment.length && segment[j] !== tQuote) {
+				target += segment[j];
+				j += 1;
+			}
+			if (j >= segment.length) return { target, next: j, error: "unterminated" };
+			j += 1;
+		} else {
+			while (j < segment.length && !/\s/.test(segment[j]) && segment[j] !== ";" && segment[j] !== "|" && segment[j] !== "&" && segment[j] !== ">" && segment[j] !== "<") {
+				target += segment[j];
+				j += 1;
+			}
+		}
+		if (!target) return { target: "", next: j, error: "empty" };
+		return { target, next: j };
+	};
 	for (let i = 0; i < segment.length; i += 1) {
 		const ch = segment[i];
 		if (quote) {
@@ -895,39 +939,38 @@ function extractRedirects(segment: string): RedirectExtraction {
 			cleaned += ch;
 			continue;
 		}
+		if (ch === "&" && segment[i + 1] === ">") {
+			let op = "&>";
+			let j = i + 2;
+			if (segment[j] === ">") {
+				op = "&>>";
+				j += 1;
+			}
+			const read = readTarget(j);
+			if (read.error === "unterminated") return { cleaned: cleaned.trim(), targets, error: "Unterminated redirect target" };
+			if (read.error || !read.target) return { cleaned: cleaned.trim(), targets, error: `Missing redirect target after ${op}` };
+			targets.push(read.target);
+			cleaned += " ";
+			i = read.next - 1;
+			continue;
+		}
 		if (ch === ">" || ch === "<") {
 			let op = ch;
 			let j = i + 1;
-			while (j < segment.length && (segment[j] === ">" || segment[j] === "<" || segment[j] === "&")) {
+			while (j < segment.length && (segment[j] === ">" || segment[j] === "<" || segment[j] === "&" || segment[j] === "|")) {
 				op += segment[j];
 				j += 1;
 			}
 			// Strip a leading fd digit already appended to cleaned (e.g. 2>).
-			cleaned = cleaned.replace(/\d$/, "");
-			while (j < segment.length && /\s/.test(segment[j])) j += 1;
-			if (j >= segment.length) {
-				return { cleaned: cleaned.trim(), targets, error: `Missing redirect target after ${op}` };
-			}
-			let target = "";
-			const tQuote = segment[j] === "'" || segment[j] === '"' ? segment[j] : null;
-			if (tQuote) {
-				j += 1;
-				while (j < segment.length && segment[j] !== tQuote) {
-					target += segment[j];
-					j += 1;
-				}
-				if (j >= segment.length) return { cleaned: cleaned.trim(), targets, error: "Unterminated redirect target" };
-				j += 1;
-			} else {
-				while (j < segment.length && !/\s/.test(segment[j]) && segment[j] !== ";" && segment[j] !== "|" && segment[j] !== "&") {
-					target += segment[j];
-					j += 1;
-				}
-			}
-			if (!target) return { cleaned: cleaned.trim(), targets, error: "Missing redirect target" };
-			if (!/^&\d+$/.test(target) && target !== "&") targets.push(target);
+			if (ch === ">" || ch === "<") stripTrailingFd();
+			const read = readTarget(j);
+			if (read.error === "unterminated") return { cleaned: cleaned.trim(), targets, error: "Unterminated redirect target" };
+			if (read.error || !read.target) return { cleaned: cleaned.trim(), targets, error: `Missing redirect target after ${op}` };
+			const fdDup = (op === ">&" || op === "<&") && /^(?:\d+|-)$/.test(read.target);
+			const hereDoc = op.startsWith("<<");
+			if (!fdDup && !hereDoc) targets.push(read.target);
 			cleaned += " ";
-			i = j - 1;
+			i = read.next - 1;
 			continue;
 		}
 		cleaned += ch;
@@ -947,6 +990,9 @@ function evaluateSegment(
 	if (!raw) return { command: rawSegment, decision: "ask", rule: "empty", note: "Empty command segment" };
 	const redirectInfo = extractRedirects(raw);
 	if (redirectInfo.error) {
+		if (config?.mode === "never-ask") {
+			return { command: raw, decision: "deny", rule: "parse:redirect", note: `${redirectInfo.error} (never-ask mode denies malformed commands safely)` };
+		}
 		return { command: raw, decision: "ask", rule: "parse:redirect", note: redirectInfo.error };
 	}
 	const cleaned = redirectInfo.cleaned || raw;
@@ -1037,6 +1083,14 @@ export function evaluateBashCommand(command: string, config: PermissionsConfig):
 	const matchedPresetIds = new Set<string>();
 
 	if (parsed.error) {
+		if (cfg.mode === "never-ask") {
+			return {
+				decision: "deny",
+				reason: `Command could not be parsed safely and is denied in never-ask mode: ${parsed.error}`,
+				segments: [],
+				matchedPresetIds: [],
+			};
+		}
 		return {
 			decision: "ask",
 			reason: `Command could not be parsed safely: ${parsed.error}`,
@@ -1045,6 +1099,9 @@ export function evaluateBashCommand(command: string, config: PermissionsConfig):
 		};
 	}
 	if (parsed.segments.length === 0) {
+		if (cfg.mode === "never-ask") {
+			return { decision: "allow", reason: "Empty command allowed (never-ask mode)", segments: [], matchedPresetIds: [] };
+		}
 		return {
 			decision: "ask",
 			reason: "Empty command requires approval",
@@ -1089,6 +1146,14 @@ export function evaluateBashCommand(command: string, config: PermissionsConfig):
 	}
 	const asked = segments.find((segment) => segment.decision === "ask");
 	if (asked) {
+		if (cfg.mode === "never-ask") {
+			return {
+				decision: "allow",
+				reason: `Allowed in never-ask mode (${asked.note || asked.rule || "segment requires approval"})`,
+				segments,
+				matchedPresetIds: orderedPresetIds,
+			};
+		}
 		return {
 			decision: "ask",
 			reason: `Segment "${asked.command}" requires approval: ${asked.note || asked.rule || "unknown command"}`,

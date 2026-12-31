@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.23
+- Fix: `never-ask` mode no longer opens a permission prompt for bash commands. Bash parsing kept treating the `&` inside `2>&1` as a background separator, so a segment ended with `2>` and failed as a missing redirect target; policy/extension/bridge then overrode the never-ask allow with `ask` and reported the first segment's misleading `mode:never-ask` rule. Redirect operators (`2>&1`, `1>&2`, `2>/dev/null`, `&>`, `2>>`, `>|`, fd duplication) now stay in their segment and parse correctly; never-ask never prompts (policy ask fallbacks resolve to allow, genuinely malformed commands are denied safely), the deciding segment supplies the matched rule, and regression tests cover the exact command plus parser cases.
+
 ## 0.3.22
 - Composer permissions mode switcher: switch Always ask / Smart ask / Never ask directly from the Composer toolbar (`.composer-chip-permissions`, after Agent before View-plan), with shield icons, warning style for Never ask, accessible radio menu (keyboard/ARIA/outside click/upward), and persistence through `store.setPermissionMode` -> `permissions.set` without changing tool rules, bash presets or sandbox config. Label stays readable while the toolbar stays one row with zero overflow at 1440×920 and 1024×600.
 - Updated `composer-ui` eval with permissions menu, persistence, keyboard, 0600/config-preservation and responsive checks; docs (`AGENTS.md`, `docs/design.md`).
