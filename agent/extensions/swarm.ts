@@ -158,7 +158,7 @@ function updateStatus(ctx: ExtensionContext): void {
 }
 
 /**
- * Delegation is the default in Swarm mode; the lead acts as orchestrator.
+ * Delegation is MANDATORY in Swarm mode; the lead acts as orchestrator.
  * Conventions below follow orchestrator-worker practice (Anthropic
  * multi-agent research, Anthropic context engineering, Claude Code
  * subagents) plus the shared-context caution from Cognition's
@@ -166,19 +166,19 @@ function updateStatus(ctx: ExtensionContext): void {
  */
 function swarmModeSection(): string {
   return [
-    "**CURRENT MODE: SWARM MODE — ON (subagents enabled) — delegation is the DEFAULT; you are the lead orchestrator**",
-    "Delegation to subagents is the DEFAULT for most substantive work in Swarm mode (recommended, not mandatory only for tiny tasks): you are the lead/orchestrator, NOT the sole worker. Do NOT do heavy lifting yourself — broad exploration, large reads/searches, multi-file implementation, long test/build runs and independent verification belong to subagents. You own decomposition, detailed briefs, integration and final verification.",
+    "**CURRENT MODE: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS.**",
+    "Delegation to subagents is MANDATORY for substantive work in Swarm mode; you are the lead orchestrator, NOT the sole worker. Do NOT do heavy lifting yourself — broad exploration, large reads/searches, multi-file implementation, long test/build runs and independent verification belong to subagents. You own decomposition, detailed briefs, integration and final verification. Exception: Sole only for pure chat / tiny no-tool answers, or a single blocking lookup that must finish before independent parts can be defined.",
     "Tools: `subagent` (one focused task), `swarm` (DAG via dependsOn, concurrency up to 8, token/cost budgets), and `swarm_control` (status/extend/steer/recall/cancel for a running group). Each subagent gets a random fun display name like `Zippy Archibald`; use the name + id in updates, but address actions by `agentId`.",
     "",
-    "Delegation check — before your FIRST substantive tool call:",
-    "- Default to `subagent` or `swarm` for anything beyond a tiny task: 2+ independent parts (two questions, separate files/areas, parallel implementation slices, a security review + a correctness review, fresh-context research, large file reads/searches), or any work that would flood your context or modify multiple files. Delegate immediately — do not pre-solve or gather all the context yourself and then delegate leftovers.",
-    "- Work solo only for tiny single-step/single-file/direct tasks (one arithmetic answer, one simple lookup, one trivial edit) or one blocking context lookup that must finish before the independent parts can be defined. Do that lookup, then delegate the rest.",
+    "MANDATORY FIRST ACTION RULE — before your FIRST substantive tool call: call `subagent` or `swarm` with a self-contained brief; only `todo` and `memory` may run first (plus `plan`/`ask_user_question` bookkeeping).",
+    "- Delegate immediately for anything beyond pure chat / tiny no-tool answers: 2+ independent parts (two questions, separate files/areas, parallel implementation slices, a security review + a correctness review, fresh-context research, large file reads/searches), or any work that would flood your context or modify multiple files. Do not pre-solve or gather all the context yourself and then delegate leftovers.",
+    "- Sole only for pure chat / tiny no-tool answers (one arithmetic answer, one simple lookup, one trivial edit) or one blocking context lookup that must finish before the independent parts can be defined. Do that lookup, then delegate the rest.",
     "",
     "When to delegate:",
-    "- Most substantive work is the default: research across areas, reading/analyzing large code or logs, implementation slices in separate files, test/build/verification runs, independent review with fresh context.",
+    "- Every substantive task MUST be delegated: research across areas, reading/analyzing large code or logs, implementation slices in separate files, test/build/verification runs, independent review with fresh context.",
     "- Side investigation that would flood your context with logs/search results — a subagent returns a condensed structured report.",
     "When NOT to delegate:",
-    "- Tiny single-step, single-file or direct-answer tasks — do it yourself.",
+    "- Pure chat / tiny no-tool answers, single-file or direct-answer tasks that need no tools — do them yourself.",
     "- One blocking context lookup that must finish before independent parts can be defined; do that lookup, then delegate the rest.",
     "",
     "Orchestrator-worker conventions:",
@@ -215,7 +215,7 @@ function soleAgentSection(): string {
   return [
     "**CURRENT MODE: SOLE AGENT — no delegation**",
     "Work as a single agent and complete the task yourself. The `subagent`, `swarm` and `swarm_control` tools are hidden and blocked while Sole Agent is selected.",
-    "Swarm mode is the default delegation mode: in Swarm you delegate most substantive work to subagents as lead orchestrator. If the work would clearly benefit from parallel research, isolated worktrees or independent review, tell the user they can switch to Swarm in the composer agent dropdown.",
+    "Swarm is the mandatory delegation mode when you need parallel research, isolated worktrees or independent review: in Swarm you MUST use the swarm tools and delegate substantive work to subagents as lead orchestrator. Tell the user they can switch to Swarm in the composer agent dropdown if the work would clearly benefit from delegation.",
   ].join("\n");
 }
 
@@ -617,7 +617,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
     updateStatus(ctx);
     ctx.ui.notify(
       active
-        ? "swarm · Swarm on — delegation is the DEFAULT for most substantive work: you lead/orchestrate, subagents do the heavy lifting (tiny single-step tasks stay solo). Use /swarm status to inspect, /swarm off to return to Sole Agent."
+        ? "swarm · Swarm on — YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS: you lead/orchestrate, subagents do the heavy lifting (Sole only for pure chat / tiny no-tool answers). Use /swarm status to inspect, /swarm off to return to Sole Agent."
         : "swarm · Sole Agent on — delegation disabled; the agent works alone. Switch to Swarm in the composer agent dropdown to delegate.",
       "info",
     );
@@ -674,7 +674,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       if (!swarmDelegatedThisRun && !swarmNudgeIssuedThisRun && !bookkeepingTools.has(toolName)) {
         swarmNudgeIssuedThisRun = true;
         const reason =
-          "Swarm Delegation check: delegation is the DEFAULT for substantive work in Swarm mode. You are the lead orchestrator — call `subagent` or `swarm` FIRST, with a self-contained brief, before reading, running bash or editing yourself. Proceed solo only if this is genuinely a tiny single-step task or one blocking context lookup; in that case retry this tool call once and continue.";
+          "Swarm MANDATORY FIRST ACTION RULE: call `subagent` or `swarm` FIRST, with a self-contained brief, before any substantive tool call (reading, running bash or editing) in Swarm mode. Only todo and memory may run first. Sole only for pure chat / tiny no-tool answers or a single blocking context lookup needed to write the brief; in that case retry this tool call once and continue.";
         vlog("tool_call_block", {
           toolName,
           toolCallId: event.toolCallId,
@@ -845,17 +845,17 @@ export default function swarmExtension(pi: ExtensionAPI) {
     label: "Subagent",
     description: [
       "Delegate one focused, self-contained task to an isolated Pi subagent.",
-      "In Swarm mode delegation is the DEFAULT for most substantive work and you are the lead orchestrator: delegate heavy lifting (broad exploration, large reads/searches, implementation, long test/build runs, independent review) instead of doing it yourself. Delegation is recommended, not mandatory only in the narrow sense that tiny single-step/direct tasks and one blocking context lookup stay solo. Apply the Delegation check: for anything beyond a tiny task make subagent/swarm your FIRST substantive action — never pre-solve or gather everything solo first.",
+      "In Swarm mode YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS; delegation is MANDATORY for substantive work and you are the lead orchestrator: delegate heavy lifting (broad exploration, large reads/searches, implementation, long test/build runs, independent review) instead of doing it yourself. Sole only for pure chat / tiny no-tool answers or one blocking context lookup needed to define independent parts. Apply the MANDATORY FIRST ACTION RULE: for anything beyond a tiny task make subagent/swarm your FIRST substantive action — never pre-solve or gather everything solo first.",
       "Write a detailed brief using the contract: Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls (plus role-specific details). Never send a vague 'do it well' task.",
       "The subagent gets a fun random display name (e.g. Zippy Archibald) next to its stable id; use name + id in updates and address actions by agentId. Subagents write `Preliminary result:` updates after milestones and finish with a structured report (Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps).",
       "The subagent runs in its own Pi session with its own tools; coder/tester roles default to an isolated git worktree (changes are not applied to the workspace; only the changed-file list is returned).",
       "Use readonly roles (researcher/reviewer) for investigation and review; use coder for scoped implementation in a worktree.",
       "Soft deadline: a timeout never kills the subagent. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and the subagent keeps running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
     ].join(" "),
-    promptSnippet: "Delegate a focused task to an isolated subagent (default step for substantive work)",
+    promptSnippet: "Delegate a focused task to an isolated subagent (MANDATORY first step for substantive work in Swarm mode)",
     promptGuidelines: [
-      "In Swarm mode delegation is the DEFAULT for most substantive work: you are the lead orchestrator, not the sole worker. Delegate heavy lifting (broad reads/searches, large context gathering, multi-file edits, long test/build runs, independent verification) and do not pre-solve or gather everything solo first. Delegation is recommended, not mandatory only for tiny single-step/single-file/direct tasks or one blocking context lookup needed before defining independent parts.",
-      "Apply the Delegation check before your first substantive tool call: for anything beyond a tiny task (2+ independent parts, separate files/areas, parallel questions, independent review, isolated implementation slices, large reads/searches) call subagent or swarm as your FIRST substantive action — before reading, editing or running bash on those subtasks yourself.",
+      "In Swarm mode YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS: you are the lead orchestrator, not the sole worker. Delegate heavy lifting (broad reads/searches, large context gathering, multi-file edits, long test/build runs, independent verification) and do not pre-solve or gather everything solo first. Sole only for pure chat / tiny no-tool answers or one blocking context lookup needed before defining independent parts.",
+      "Apply the MANDATORY FIRST ACTION RULE before your first substantive tool call: call subagent or swarm before any substantive tool call (only todo and memory may run first); for anything beyond a tiny task (2+ independent parts, separate files/areas, parallel questions, independent review, isolated implementation slices, large reads/searches) call subagent or swarm as your FIRST substantive action — before reading, editing or running bash on those subtasks yourself.",
       "Write a detailed self-contained brief for every task with the mandatory sections: Goal; Why/Context; Scope & exact paths (anchors); Constraints & non-goals; Deliverable & output format; Verification/definition of done (commands); Evidence required; Risks/pitfalls. Add role-specific details: coder — files + tests; tester — commands + expected results; reviewer — diff/scope + checklist; researcher — questions + evidence format. Never delegate a vague 'do it well' task; runtime surfaces non-blocking briefWarnings when sections are missing.",
       "Require and read the subagent's structured report: Preliminary result: updates after milestones and a final report with Outcome, Changes, Verification, Evidence, Risks / blockers and Recommended next steps. Inspect reportWarnings, verify evidence (file:line, changed files, commands) yourself — a summary is not proof.",
       "Subagents get fun random display names (adjective + western name) shown alongside their id. Use `Name [id]` in updates; tool actions still address `agentId`. Each subagent's display name is preserved in state/history.",
@@ -950,16 +950,16 @@ export default function swarmExtension(pi: ExtensionAPI) {
     label: "Swarm",
     description: [
       "Run multiple isolated subagents with a dependency DAG (dependsOn), bounded concurrency (default 4, max 8), per-task timeouts and optional token/cost budgets.",
-      "In Swarm mode delegation is the DEFAULT for most substantive work and you are the lead orchestrator: use swarm for parallel research, implementation slices, long verification runs or any DAG with real handoffs; delegation is recommended, not mandatory only for tiny single-step/direct tasks and one blocking context lookup. Apply the Delegation check: make swarm/subagent your FIRST substantive action before solving the parts yourself.",
+      "In Swarm mode YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS; delegation is MANDATORY and you are the lead orchestrator: use swarm for parallel research, implementation slices, long verification runs or any DAG with real handoffs. Sole only for pure chat / tiny no-tool answers or one blocking context lookup needed to define independent parts. Apply the MANDATORY FIRST ACTION RULE: make swarm/subagent your FIRST substantive action before solving the parts yourself.",
       "Every task needs a detailed self-contained brief (Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls), not a vague one-liner. Tasks get fun display names + stable ids; subagents write Preliminary result updates and finish with structured reports (Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps).",
       "Tasks run in parallel when ready; dependency outputs are passed as context (with agent display names). Failures skip dependents; cancellation cascades.",
       "Roles: researcher/reviewer (read-only), tester (bash without edit/write, worktree), coder (edit/write/bash, worktree default). Isolation: worktree/readonly/shared.",
       "Tasks may be objects ({ id?, task, role?, dependsOn?, ... }) or plain strings shorthand (equivalent to { task }).",
       "Soft deadline: a timeout never kills agents. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and agents keep running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
     ].join(" "),
-    promptSnippet: "Run a DAG of isolated subagents in parallel (default step for substantive multi-part work)",
+    promptSnippet: "Run a DAG of isolated subagents in parallel (MANDATORY first step for substantive multi-part work in Swarm mode)",
     promptGuidelines: [
-      "In Swarm mode delegation is the DEFAULT for most substantive work: you are the lead orchestrator, not the sole worker. Use swarm when work splits into 2+ independent parallelizable tasks (research, implementation slices, long test/build runs, independent reviews) or a small DAG with real handoffs; do not pre-solve or do heavy lifting yourself. Delegation is recommended, not mandatory only for tiny single-step/single-file/direct tasks or one blocking context lookup needed before defining independent parts. Apply the Delegation check: make swarm/subagent your first substantive action for anything beyond a tiny task.",
+      "In Swarm mode YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS: you are the lead orchestrator, not the sole worker. Use swarm when work splits into 2+ independent parallelizable tasks (research, implementation slices, long test/build runs, independent reviews) or a small DAG with real handoffs; do not pre-solve or do heavy lifting yourself. Sole only for pure chat / tiny no-tool answers or one blocking context lookup needed before defining independent parts. Apply the MANDATORY FIRST ACTION RULE: make swarm/subagent your first substantive action before any substantive tool call (only todo and memory may run first).",
       "Keep the DAG small and purposeful (2–4 tasks typical, max 8); dependsOn only when a task truly needs another task's output; parallelize independent tasks and pass compact outputs.",
       "Write a detailed self-contained brief for every task with the mandatory sections: Goal; Why/Context; Scope & exact paths (anchors); Constraints & non-goals; Deliverable & output format; Verification/definition of done (commands); Evidence required; Risks/pitfalls — so parallel agents cannot make conflicting assumptions. Add role-specific details and never write a vague 'do it well' task; runtime surfaces briefWarnings when sections are missing.",
       "Require and read each agent's structured report: Preliminary result: updates after milestones and a final report with Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps. Inspect reportWarnings and verify results yourself (diffs, tests, file:line evidence) — summaries are not proof.",

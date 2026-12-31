@@ -25,6 +25,7 @@ import { CheckpointService } from "./checkpoints.ts";
 import { applyWorktreeChanges, findWorktreeConflicts, getWorktreeDiff, type ApplyWorktreeResult, type WorktreeDiffResult } from "./swarm-apply.ts";
 import { generateSwarmNames, stableSwarmName } from "./swarm-names.ts";
 import { readSwarmTranscript, type SwarmTranscriptResult } from "./swarm-transcript.ts";
+import { getPermissionBridge } from "./permissions-bridge.ts";
 
 export type SwarmIsolation = "shared" | "readonly" | "worktree";
 export type SwarmAgentStatus =
@@ -1775,6 +1776,13 @@ export class SwarmRuntime {
       }
 
       const child = new PiRpc();
+      const permissionInfo = getPermissionBridge()?.getInfo();
+      const permissionEnv: Record<string, string> = permissionInfo
+        ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
+        : {
+            PI_NOOK_PERMISSION_URL: process.env.PI_NOOK_PERMISSION_URL || "",
+            PI_NOOK_PERMISSION_TOKEN: process.env.PI_NOOK_PERMISSION_TOKEN || "",
+          };
       const env: Record<string, string> = {
         ...runtime.env,
         PI_CODING_AGENT_DIR: agentDir,
@@ -1790,6 +1798,13 @@ export class SwarmRuntime {
         PI_NOOK_MCP_CONTROL: "",
         PI_NOOK_LSP_URL: "",
         PI_NOOK_LSP_TOKEN: "",
+        ...permissionEnv,
+        PI_NOOK_PERMISSION_GROUP_ID: group.id,
+        PI_NOOK_PERMISSION_AGENT_ID: agent.id,
+        PI_NOOK_PERMISSION_AGENT_NAME: agent.displayName || stableSwarmName(`${group.id}:${agent.id}`),
+        PI_NOOK_PERMISSION_ROLE: "subagent",
+        PI_NOOK_PERMISSION_SESSION_ID: group.sessionId || "",
+        PI_NOOK_PERMISSION_CWD: effectiveCwd,
       };
       handle = {
         child,

@@ -34,17 +34,23 @@ electron/     main process (esbuild -> dist-electron/main.mjs ESM, preload.cjs)
   memory.ts recall*.ts compaction.ts git.ts terminal.ts files.ts media.ts
   checkpoints.ts swarm*.ts browser*.ts search.ts scrape.ts mcp.ts lsp.ts skills.ts
   providers.ts  provider hub (presets/local/custom, masked auth/models/settings, test, hot-reload IPC)
+  permissions.ts  permissions.json store (0600/lock/atomic/hot reload, session approvals, policy responses)
+  sandbox.ts  bwrap/sandbox-exec detection + argv/profile generation (read-only/workspace-write, network, sensitive paths)
+  permissions-bridge.ts  loopback HTTP + bearer bridge (long-poll /check, respond, timeout/abort, broadcast)
   doctor.ts     read-only health checks (redacted report, opt-in live ping)
 agent/extensions/  bundled Pi extensions shared by Pi Nook (RPC) and Pi TUI
   prompt.ts / ui/context-snapshot.ts  canonical English Nook Prompt v2 + change-only durable snapshots (markers)
   plan.ts / todo.ts / memory.ts / memory-db.ts / init.ts + init/scan.ts|analyze.ts|render.ts / project-context.ts
   swarm.ts / chat-control.ts / browser.ts / checkpoints.ts / mcp-control.ts / lsp.ts
+  permissions.ts  tool_call approval bridge/local policy fallback + bash/background sandbox wrap
+  ui/permission-policy.ts  pure permission policy (modes, tool globs, bash segment parser/presets, path guards, risk catalog)
   context.ts / tools-catalog.ts / rich-media.ts / ui/*
 src/          renderer (React; no Node, only window.piDesktop preload bridge)
   state/store.ts  RPC reducer/actions, plan/todo restoration, compaction deferrals
-  components/     TitleBar, Sidebar, TopBar, TodoStrip, Composer, ModalHost/Shell,
-                  CommandDeck, Workbench, Panels, Recall/Rewind/Flight modals,
-                  SwarmPanel/Board/NookOffice, Terminal/Browser, ProviderHub, DoctorModal, chat/*
+  components/     TitleBar, Sidebar, TopBar, TodoStrip, Composer, ModalHost/Shell, SettingsModal,
+                  PermissionsSettings, PermissionPrompt, CommandDeck, Workbench, Panels,
+                  Recall/Rewind/Flight modals, SwarmPanel/Board/NookOffice, Terminal/Browser,
+                  ProviderHub, DoctorModal, chat/*
   lib/            commands.ts, keymap.ts, messages.ts, attachments.ts, rich-media.ts,
                   stream-markdown.ts, nook.ts, office.ts, swarm-*.ts, context.ts
   styles/         tokens.css, base.css, app.css, signature.css (signature loaded last)
@@ -58,12 +64,13 @@ Key boundaries:
 - Agent dir: `PI_NOOK_AGENT_DIR` > `prefs.agentDir` > `$XDG_CONFIG_HOME/pi-nook/agent`; sessions: `PI_NOOK_SESSION_DIR` > `settings.sessionDir` > `<agentDir>/sessions`; legacy `~/.pi/agent` is only for bootstrap/explicit import.
 - Pi Nook storage is separate from Pi. `~/.pi/agent` is not modified except synced extension mirrors.
 - `agent/extensions/*` also work in Pi TUI: TUI widgets are ignored in RPC; extension UI dialogs go through `extension_ui_request` -> `ExtensionDialogHost`.
-- Mode awareness: Ask/Plan are strictly read-only (edit/write/bash + delegation hidden by `filterToolsForMode` and blocked in `plan.ts`; `runtime_state` shows `delegation="unavailable"`). `prompt.ts` `context` hook appends ephemeral `renderLiveModeReminder()` to the newest user message every LLM call (never persisted) so history/compaction/restart cannot override the live mode. Swarm enforces FIRST ACTION RULE + one-time `swarm_nudge`; Sole hides/blocks delegation.
+- Mode awareness: Ask/Plan are strictly read-only (edit/write/bash + delegation hidden by `filterToolsForMode` and blocked in `plan.ts`; `runtime_state` shows `delegation="unavailable"`). `<runtime_state>` in the system prompt/addendum is authoritative; `prompt.ts` persists one compact turn-start `nook/runtime_state` custom snapshot per turn in `before_agent_start` (change-only `nook-context-marker`, re-injected after compaction/branch summaries, never mutates prior messages or the newest user message — prompt-cache safe). Swarm enforces MANDATORY first-action rule (`subagent`/`swarm` before any substantive tool call; only todo/memory plus plan/ask/swarm_control bookkeeping may run first) + one-time `swarm_nudge`; tiny pure-chat/no-tool answers stay solo. Sole hides/blocks delegation.
 - Verbose logs: `PI_NOOK_VERBOSE_LOG=1` or `settings.json { verboseLog: true }`; `electron/verbose-log.ts` + `ui/verbose-log.ts` write `<agentDir>/logs/verbose-YYYYMMDD.jsonl` (`0600`, rotation, prune, redaction, stderr). `debug-log.ts` logs sessions, transitions, prompt sections, snapshots, tool allow/block, compaction, real provider payload (`PI_NOOK_VERBOSE_PAYLOAD=1` full). Never log credentials/auth headers.
 - Headless evals: `PI_NOOK_EVAL_HEADLESS=1` = hidden offscreen window (`offscreen:true`, `focusable:false`, `skipTaskbar`, no show/focus/notifications); CDP/screenshots work without flicker or focus theft.
 - Prompt/context: `init/scan.ts` → `analyze.ts` → `render.ts` write deterministic English `PROJECT-MAP.md` (≤16K, no timestamps; full facts sidecar under `<agentDir>/project-maps/`, not injected); `/init` never rewrites `AGENTS.md` unless `force`.
 - Dynamic env/project/memory context is budgeted and injected as user-role `nook-context` custom messages (`nook/environment`, `nook/project_context`, `nook/memory_context`) with `nook-context-marker` key+hash branch entries so unchanged snapshots are skipped and compacted/branched ones re-inject; Recall/Flight Recorder ignore markers. Budgets: AGENTS 12K, map 16K, combined 26K. `tools_catalog` preserved.
 - Provider Hub: secrets only in main (`auth.json` `0600`, `models.json`, `settings.json`), file locks + atomic writes, masked renderer status; keyless custom/local gets dummy `local` credential. Save/remove stops idle pool RPCs; active idle chat reloads via `store.reloadAfterProviderChange()`, busy/compacting warns. Doctor is read-only, redacted, live ping opt-in (separate from LSP Diagnostics).
+- Permissions & sandbox: independent third axis (mode `always-ask`/`smart` default/`never-ask`, tool glob rules, bash presets/rules, in-memory session approvals) stored in `<agentDir>/permissions.json` (0600, lock+atomic, hot reload). Main bridge (loopback + bearer env) evaluates/prompts for RPC and swarm subagents; Ask/Plan/Sole hard guards run first and hard-blocked tools skip prompts; headless/eval `ask` auto-denies fast. Sandbox `off` default / `read-only` / `workspace-write` with `bwrap`/`sandbox-exec`, network/failClosed/extra paths; Windows has no backend (fail-closed if enabled). File-tool path guards protect sensitive paths and workspace boundaries. Never claim permissions are OS isolation. UI: Settings 2.0 two-column modal (6 categories), `PermissionsSettings`, `PermissionPrompt` overlay above modals.
 - UI state/tests rely on stable classes: `.composer-*`, `.topbar-*`, `.titlebar-session-title`, `.todo-strip*`, `.swarm-*`, `.modal-*`, `.deck-*`, `.workbench-*`, `.recall-*`, `.rewind-*`, `.message-assistant`, `.tool-card`, `.assistant-actions`. Do not rename them casually.
 
 ## Working Rules
@@ -76,7 +83,7 @@ Key boundaries:
 - Attachments/@: hide `<pi_nook_attachments>`; images native, text inline, binaries in `<agentDir>/attachments/`; @-picker + `Choose image…` inserts @path and attaches once. Rich media via main `media:fetch-image` (SSRF, magic bytes), workspace via `files:read`; Mermaid lazy/strict/LRU 32/fallback.
 - Compaction: never edit `models.json` contextWindow; overrides in `settings.json`; `/nook-context-reload`; defer agent settings until `compaction_end`.
 - Checkpoints/Rewind: shadow Git via `CheckpointService`/`CheckpointBridge`/`swarm-apply.ts`; restore always takes a safety snapshot; ignored files untouched; path-guard; dedupe `toolCallId`.
-- Swarm: delegation recommended (default Swarm); lead orchestrates; self-contained brief + structured report; soft timeout → awaiting decision, never kills; worktree apply after conflict check + safety checkpoint; history last 30.
+- Swarm: delegation MANDATORY in Build+Swarm for substantive work (MUST wording in runtime state, core prompt, swarm instructions/descriptions/guidelines, nudge); tiny pure-chat/no-tool exception; lead orchestrates; self-contained brief + structured report; soft timeout → awaiting decision, never kills; worktree apply after conflict check + safety checkpoint; history last 30.
 - Background processes: `processes.ts` `background_process` (start/list/status/logs/wait/stop; Build-only; cwd guard, ring buffers, soft wait, SIGTERM→SIGKILL, shutdown cleanup).
 - Git inspector is read-only. Plan/Build/Ask modes are independent from Sole/Swarm; `/plan on|off`, `/mode`, `/swarm on|off`, F3/F4/F6 etc. are defined in `src/lib/keymap.ts`.
 - Versioning: every commit bumps `version` in `package.json` and root version in `package-lock.json` (patch), then commit + push to `origin` (GitHub). Never commit secrets, `release/`, `dist/`, `dist-electron/`, `vendor/`, `evals/reports/`.
@@ -88,9 +95,10 @@ Key boundaries:
 2. `npm run perf:smoke` (idle animations 0, autoscroll gap ≤2 px, thresholds unchanged) and `npm run smoke:terminal`.
 3. Relevant evals via `node evals/run.mjs --suite unit|runtime|ui --case <name>` or full `npm run eval`; never leave stale Electron/Pi processes.
 4. UI changes: CDP screenshots at 1440×920 and 1024×600; zero overflow/console errors; focus trap/restore/Esc; contrast.
-5. Extensions/prompt: keep `modes-extension`, `plan-extension`, `runtime-state`, `swarm-contract`, `tools-catalog`, `project-map`, `prompt-lib` green; no Russian in model-facing text; snapshots change-only + re-inject after compaction.
-6. Providers/Doctor: unit `providers,doctor` and UI `provider-doctor-ui`; English-only, budget caps, redaction/masking, hot-reload (model appears in picker and becomes active), 1024×600 modal fit, zero console errors; TUI behavior checks when extension output changes.
-7. Modes/delegation: real `npm run eval:modes:real` (`MODE_EVAL_GATE=1`) must keep awareness ≥0.90, behavior ≥0.90, Swarm first-action ≥0.80, zero Sole leaks/tiny failures; never add real-LLM evals to default `npm run eval`. Verbose redaction/0600 covered by `verbose-log`; composer history/todo prefix by `composer-lib`.
+5. Extensions/prompt: keep `modes-extension`, `plan-extension`, `runtime-state`, `swarm-contract`, `tools-catalog`, `project-map`, `prompt-lib` green; no Russian in model-facing text; snapshots change-only + re-inject after compaction; never re-add ephemeral user-message mutation (prompt-cache safe).
+6. Permissions/sandbox: keep `permissions` unit, `settings-ui`, `permission-prompt-ui`, `nook-ui` (Nook bottom anchor stable across textarea growth/queue-bar) green; verify `permissions.json` 0600 + bridge auth/headless fail-closed + sandbox fail-closed; Settings fits 1024×600 without overflow/console errors.
+7. Providers/Doctor: unit `providers,doctor` and UI `provider-doctor-ui`; English-only, budget caps, redaction/masking, hot-reload (model appears in picker and becomes active), 1024×600 modal fit, zero console errors; TUI behavior checks when extension output changes.
+8. Modes/delegation: real `npm run eval:modes:real` (`MODE_EVAL_GATE=1`) must keep awareness ≥0.90, behavior ≥0.90, Swarm first-action ≥0.90, zero Sole leaks/tiny failures; never add real-LLM evals to default `npm run eval`. Verbose redaction/0600 covered by `verbose-log`; composer history/todo prefix by `composer-lib`.
 
 ## Pitfalls
 
@@ -98,6 +106,7 @@ Key boundaries:
 - Pi appends `before_agent_start` custom messages after the user prompt; mock providers strip `<!-- pi-nook:context:... -->` and `<!-- pi-nook:mode:... -->` in `userTexts`/`lastUserText`. Dedupe snapshots with persisted `nook-context-marker` entries; compaction/branch summaries reset them.
 - Avoid `get_entries` in hot paths (use session index, Flight Recorder byte cache, Recall).
 - `content-visibility` + follow-mode: unpin only on real upward scroll/wheel-up; keep `scroll-behavior: auto`.
+- Nook companion vertical anchor: `.nook-companion` sits on `bottom: var(--composer-bottom-pad)` in `.composer-wrap`, never centered on the wrap height; composer growth (textarea/attachments/queue-bar) must not move Nook. Keep `nook-ui` geometry deltas ≤1px.
 - Eval fixtures need `usage.cost`; slow-stream evals `closeAllConnections()` and exit after cleanup. Launch Electron detached and clean its process group; no stray Pi RPC processes.
 - Never reuse third-party OAuth credentials; preserve notices (`THIRD_PARTY_NOTICES.md`); Hermes patterns are MIT-attributed; Graphify is not used.
 - Model-facing prompt/context is English-only; user replies remain Russian.

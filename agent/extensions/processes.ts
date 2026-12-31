@@ -6,12 +6,19 @@
  * Ask/Plan, with a defense-in-depth mode check inside the tool itself.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+	DEFAULT_PERMISSIONS,
+	normalizePermissionsConfig,
+	type PermissionsConfig,
+	type SandboxStatus,
+} from "./ui/permission-policy.ts";
 import { getRuntimeState } from "./ui/runtime-state.ts";
-import { vlog } from "./ui/verbose-log.ts";
+import { verboseAgentDir, vlog } from "./ui/verbose-log.ts";
 
 const MAX_ACTIVE = 16;
 const MAX_FINISHED = 40;
@@ -240,22 +247,319 @@ function evictFinished(): void {
 	}
 }
 
-function startProcess(command: string, cwd: string, name: string, group: string): ManagedProcess | { error: string } {
+/* ------------------------------------------------------------------ */
+/* Sandbox wrapping (permissions.json sandbox mode)                    */
+/* ------------------------------------------------------------------ */
+
+type SandboxBackend = "bwrap" | "sandbox-exec" | "none";
+
+interface SandboxArgvSpec {
+	argv: string[];
+	env?: Record<string, string>;
+	degraded?: boolean;
+	reason?: string;
+}
+
+interface SandboxArgvInput {
+	backend: SandboxBackend;
+	mode: "read-only" | "workspace-write";
+	network: "off" | "on";
+	cwd: string;
+	extraWritablePaths: string[];
+	command: string;
+	agentDir?: string;
+	homeDir?: string;
+}
+
+function isExecutableFile(candidate: string): boolean {
+	try {
+		accessSync(candidate, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function findExecutableOnPath(name: string): string | null {
+	const dirs = String(process.env.PATH || "").split(path.delimiter);
+	for (const dir of dirs) {
+		if (!dir) continue;
+		const candidate = path.join(dir, name);
+		if (isExecutableFile(candidate)) return candidate;
+	}
+	return null;
+}
+
+export function detectLocalSandboxStatus(): SandboxStatus {
+	const platform = process.platform;
+	if (platform === "win32") {
+		return { platform, backend: "none", available: false, detail: "Windows has no supported sandbox backend" };
+	}
+	if (platform === "darwin") {
+		const candidate = "/usr/bin/sandbox-exec";
+		if (isExecutableFile(candidate) || existsSync(candidate)) {
+			return { platform, backend: "sandbox-exec", available: true, detail: "macOS sandbox-exec available" };
+		}
+		return { platform, backend: "none", available: false, detail: "sandbox-exec not found at /usr/bin/sandbox-exec" };
+	}
+	if (platform === "linux") {
+		const found = findExecutableOnPath("bwrap");
+		if (found) return { platform, backend: "bwrap", available: true, detail: `bwrap found at ${found}` };
+		return { platform, backend: "none", available: false, detail: "bwrap not found in PATH" };
+	}
+	return { platform, backend: "none", available: false, detail: `Unsupported platform: ${platform}` };
+}
+
+function sandboxHomeDir(homeDir?: string): string {
+	const raw = homeDir || process.env.HOME || "";
+	if (raw) return raw;
+	try {
+		return os.homedir() || process.env.USERPROFILE || "";
+	} catch {
+		return process.env.USERPROFILE || "";
+	}
+}
+
+function expandHomePath(input: string, home: string): string {
+	const value = String(input || "").trim();
+	if (!value) return "";
+	if (value === "~") return home || "~";
+	if (value.startsWith("~/")) return home ? path.join(home, value.slice(2)) : value;
+	return value;
+}
+
+function resolveSandboxWritable(input: string, cwd: string, home: string): string {
+	const expanded = expandHomePath(input, home);
+	if (!expanded) return "";
+	if (path.isAbsolute(expanded)) return path.normalize(expanded);
+	return path.resolve(cwd, expanded);
+}
+
+function collectSandboxSensitivePaths(opts: SandboxArgvInput, home: string): { dirs: string[]; files: string[] } {
+	const dirs: string[] = [];
+	const files: string[] = [];
+	const addDir = (candidate: string) => {
+		if (!candidate) return;
+		const normalized = path.normalize(candidate);
+		if (!dirs.includes(normalized) && existsSync(normalized)) dirs.push(normalized);
+	};
+	const addFile = (candidate: string) => {
+		if (!candidate) return;
+		const normalized = path.normalize(candidate);
+		if (!files.includes(normalized) && existsSync(normalized)) files.push(normalized);
+	};
+	if (opts.agentDir) {
+		const agent = path.resolve(opts.agentDir);
+		if (agent && agent !== path.parse(agent).root && !dirs.includes(agent)) dirs.push(agent);
+	}
+	if (home) {
+		addDir(path.join(home, ".ssh"));
+		addDir(path.join(home, ".gnupg"));
+		addDir(path.join(home, ".aws"));
+		addDir(path.join(home, ".kube"));
+		addDir(path.join(home, ".config", "gh"));
+		addFile(path.join(home, ".netrc"));
+		addFile(path.join(home, ".git-credentials"));
+		addFile(path.join(home, ".npmrc"));
+		addFile(path.join(home, ".pypirc"));
+		addFile(path.join(home, ".docker", "config.json"));
+	}
+	return { dirs, files };
+}
+
+function escapeSandboxProfileString(value: string): string {
+	return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/** Local fallback mirroring electron/sandbox.ts when the module is absent (packaged runtime). */
+export function buildLocalSandboxArgv(opts: SandboxArgvInput): SandboxArgvSpec {
+	const backend = opts?.backend || "none";
+	if (backend === "none") {
+		return {
+			argv: [],
+			degraded: true,
+			reason: `Sandbox backend unavailable: cannot enforce ${opts?.mode || "workspace-write"} sandbox on this platform`,
+		};
+	}
+	const cwd = path.resolve(opts.cwd || ".");
+	const home = sandboxHomeDir(opts.homeDir);
+	const masks = collectSandboxSensitivePaths(opts, home);
+	const env: Record<string, string> = {
+		PI_NOOK_SANDBOX: "1",
+		PI_NOOK_SANDBOX_MODE: opts.mode,
+		PI_NOOK_SANDBOX_NETWORK: opts.network,
+	};
+	if (home) env.HOME = home;
+	if (backend === "bwrap") {
+		const argv: string[] = ["bwrap", "--die-with-parent", "--ro-bind", "/", "/"];
+		if (opts.mode === "workspace-write") {
+			argv.push("--bind", cwd, cwd);
+			for (const extra of opts.extraWritablePaths || []) {
+				const resolved = resolveSandboxWritable(extra, cwd, home);
+				if (resolved) argv.push("--bind", resolved, resolved);
+			}
+		}
+		argv.push("--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc");
+		for (const dir of masks.dirs) argv.push("--tmpfs", dir);
+		for (const file of masks.files) argv.push("--ro-bind", "/dev/null", file);
+		argv.push(opts.network === "off" ? "--unshare-net" : "--share-net");
+		argv.push("--", "/bin/bash", "-lc", opts.command);
+		return { argv, env, degraded: false, reason: `bwrap sandbox (${opts.mode}, network ${opts.network})` };
+	}
+	if (backend === "sandbox-exec") {
+		const lines: string[] = [
+			"(version 1)",
+			"(deny default)",
+			"(allow process*)",
+			"(allow signal (target self))",
+			"(allow sysctl-read)",
+			"(allow file-read*)",
+			'(allow file-write* (literal "/dev/null") (subpath "/tmp") (subpath "/private/tmp"))',
+		];
+		if (opts.mode === "workspace-write") {
+			const writable = [cwd];
+			for (const extra of opts.extraWritablePaths || []) {
+				const resolved = resolveSandboxWritable(extra, cwd, home);
+				if (resolved) writable.push(resolved);
+			}
+			const subpaths = writable.map((entry) => `(subpath "${escapeSandboxProfileString(entry)}")`).join(" ");
+			lines.push(`(allow file-write* ${subpaths})`);
+		}
+		lines.push(opts.network === "off" ? "(deny network*)" : "(allow network*)");
+		for (const dir of masks.dirs) lines.push(`(deny file-read* file-write* (subpath "${escapeSandboxProfileString(dir)}"))`);
+		for (const file of masks.files) lines.push(`(deny file-read* file-write* (literal "${escapeSandboxProfileString(file)}"))`);
+		const profile = lines.join("\n");
+		return {
+			argv: ["sandbox-exec", "-p", profile, "/bin/bash", "-lc", opts.command],
+			env,
+			degraded: false,
+			reason: `sandbox-exec sandbox (${opts.mode}, network ${opts.network})`,
+		};
+	}
+	return { argv: [], degraded: true, reason: `Unknown sandbox backend: ${String(backend)}` };
+}
+
+let sandboxModulePromise: Promise<any | null> | null = null;
+
+function loadSandboxModule(): Promise<any | null> {
+	if (!sandboxModulePromise) {
+		sandboxModulePromise = (async () => {
+			try {
+				const href = new URL("../../electron/sandbox.ts", import.meta.url).href;
+				const mod: any = await import(href);
+				if (mod && typeof mod.detectSandboxStatus === "function" && typeof mod.buildSandboxArgv === "function") return mod;
+				return null;
+			} catch {
+				return null;
+			}
+		})();
+	}
+	return sandboxModulePromise;
+}
+
+export async function detectSandboxCompat(): Promise<{ status: SandboxStatus; canonical: boolean }> {
+	const mod = await loadSandboxModule();
+	if (mod) {
+		try {
+			return { status: mod.detectSandboxStatus(), canonical: true };
+		} catch {
+			// fall through to local detection
+		}
+	}
+	return { status: detectLocalSandboxStatus(), canonical: false };
+}
+
+export async function buildSandboxArgvCompat(opts: SandboxArgvInput): Promise<SandboxArgvSpec> {
+	const mod = await loadSandboxModule();
+	if (mod) {
+		try {
+			return mod.buildSandboxArgv(opts) as SandboxArgvSpec;
+		} catch {
+			// fall through to local builder
+		}
+	}
+	return buildLocalSandboxArgv(opts);
+}
+
+function loadProcessPermissionsConfig(): { config: PermissionsConfig; agentDir: string } {
+	const agentDir = verboseAgentDir();
+	try {
+		const file = path.join(agentDir, "permissions.json");
+		if (existsSync(file)) {
+			const raw = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+			if (raw.trim()) return { config: normalizePermissionsConfig(JSON.parse(raw)), agentDir };
+		}
+	} catch {
+		// Invalid permissions.json falls back to defaults (sandbox off).
+	}
+	return { config: normalizePermissionsConfig(DEFAULT_PERMISSIONS), agentDir };
+}
+
+interface ProcessSandbox {
+	argv: string[];
+	env?: Record<string, string>;
+	mode: string;
+}
+
+async function resolveProcessSandbox(command: string, cwd: string): Promise<ProcessSandbox | { error: string } | null> {
+	const { config, agentDir } = loadProcessPermissionsConfig();
+	const mode = config.sandbox?.mode || "off";
+	if (mode === "off") return null;
+	const { status } = await detectSandboxCompat();
+	if (!status.available) {
+		const detail = status.detail ? ` (${status.detail})` : "";
+		const message = `Sandbox backend unavailable on ${status.platform}${detail}`;
+		if (config.sandbox.failClosed) {
+			return { error: `${message}; background process blocked because failClosed is enabled.` };
+		}
+		vlog("background_process_sandbox", { degraded: true, mode, reason: message });
+		return null;
+	}
+	const result = await buildSandboxArgvCompat({
+		backend: status.backend,
+		mode,
+		network: config.sandbox.network,
+		cwd,
+		extraWritablePaths: config.sandbox.extraWritablePaths || [],
+		command,
+		agentDir,
+	});
+	if (!result || result.degraded || !Array.isArray(result.argv) || result.argv.length === 0) {
+		const message = result?.reason || "Sandbox argv could not be built";
+		if (config.sandbox.failClosed) {
+			return { error: `${message}; background process blocked because failClosed is enabled.` };
+		}
+		vlog("background_process_sandbox", { degraded: true, mode, reason: message });
+		return null;
+	}
+	return { argv: result.argv, env: result.env, mode };
+}
+
+async function startProcess(command: string, cwd: string, name: string, group: string): Promise<ManagedProcess | { error: string }> {
 	const active = [...processes.values()].filter((entry) => entry.status === "running").length;
 	if (active >= MAX_ACTIVE) {
 		return { error: `Too many active background processes (${active}/${MAX_ACTIVE}); stop one before starting another.` };
 	}
+	const sandbox = await resolveProcessSandbox(command, cwd);
+	if (sandbox && "error" in sandbox) return { error: sandbox.error };
 	const shell = process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : process.env.SHELL || "/bin/bash";
-	const args = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-lc", command];
+	let executable = shell;
+	let args = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-lc", command];
+	let env: NodeJS.ProcessEnv = { ...process.env, TERM: process.env.TERM || "xterm-256color", NO_COLOR: "1" };
+	if (sandbox) {
+		executable = sandbox.argv[0]!;
+		args = sandbox.argv.slice(1);
+		env = { ...env, ...(sandbox.env || {}) };
+	}
 	const id = `bg-${Date.now().toString(36)}-${++sequence}`;
 	let child: ChildProcess;
 	try {
-		child = spawn(shell, args, {
+		child = spawn(executable, args, {
 			cwd,
 			detached: process.platform !== "win32",
 			shell: false,
 			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, TERM: process.env.TERM || "xterm-256color", NO_COLOR: "1" },
+			env,
 		});
 	} catch (error) {
 		return { error: `Failed to start process: ${error instanceof Error ? error.message : String(error)}` };
@@ -301,6 +605,8 @@ function startProcess(command: string, cwd: string, name: string, group: string)
 		command: clip(command, 300),
 		cwd,
 		pid: entry.pid,
+		sandboxed: Boolean(sandbox),
+		...(sandbox ? { sandboxMode: sandbox.mode } : {}),
 	});
 	return entry;
 }
@@ -405,7 +711,7 @@ export default function processesExtension(pi: ExtensionAPI): void {
 				if (!command) return errorResult("start requires a non-empty command.", { action });
 				const cwdCheck = validateCwd(root, params?.cwd);
 				if (cwdCheck.error) return errorResult(cwdCheck.error, { action });
-				const started = startProcess(command, cwdCheck.cwd || root, String(params?.name || "").trim(), String(params?.group || "default").trim() || "default");
+				const started = await startProcess(command, cwdCheck.cwd || root, String(params?.name || "").trim(), String(params?.group || "default").trim() || "default");
 				if (!("stdout" in started)) {
 					return errorResult((started as { error: string }).error || "Failed to start background process.", { action });
 				}

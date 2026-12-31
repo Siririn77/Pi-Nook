@@ -11,7 +11,7 @@ export function ModalShell({
 }: {
   title: string;
   subtitle?: string;
-  size?: "small" | "medium" | "large" | "xlarge";
+  size?: "small" | "medium" | "large" | "xlarge" | "settings";
   onClose: () => void;
   children: React.ReactNode;
 }) {

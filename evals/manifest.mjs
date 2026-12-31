@@ -38,6 +38,7 @@ export const cases = [
   { name: "profiles", file: "cases/profiles.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "providers", file: "cases/providers.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "doctor", file: "cases/doctor.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "permissions", file: "cases/permissions.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "checkpoints", file: "cases/checkpoints.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "swarm-apply", file: "cases/swarm-apply.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "mcp", file: "cases/mcp.mjs", suite: "unit", timeoutMs: 120_000 },
@@ -69,6 +70,8 @@ export const cases = [
   { name: "command-deck", file: "cases/command-deck.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "workbench-ui", file: "cases/workbench-ui.mjs", suite: "ui", timeoutMs: 180_000 },
   { name: "provider-doctor-ui", file: "cases/provider-doctor-ui.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "settings-ui", file: "cases/settings-ui.mjs", suite: "ui", timeoutMs: 180_000 },
+  { name: "permission-prompt-ui", file: "cases/permission-prompt-ui.mjs", suite: "ui", timeoutMs: 240_000 },
 ];
 
 export const suites = ["unit", "runtime", "ui"];

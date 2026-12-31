@@ -44,6 +44,36 @@ function hasCurrentSnapshot(ctx: SnapshotContext | undefined, key: string, hash:
 	return false;
 }
 
+/**
+ * Latest snapshot hash for a key since the last compaction/branch summary.
+ * Runtime state snapshots use this instead of hasCurrentSnapshot: when state
+ * cycles A -> B -> A, the newest snapshot is B and A must be re-injected so
+ * the latest persisted snapshot never contradicts the live state.
+ */
+function latestSnapshotHash(ctx: SnapshotContext | undefined, key: string): string | null {
+	let branch: any[] = [];
+	try {
+		branch = ctx?.sessionManager?.getBranch?.() || [];
+	} catch {
+		return null;
+	}
+	let start = 0;
+	for (let index = 0; index < branch.length; index += 1) {
+		const type = branch[index]?.type;
+		if (type === "compaction" || type === "branch_summary") start = index + 1;
+	}
+	let latest: string | null = null;
+	for (let index = start; index < branch.length; index += 1) {
+		const entry = branch[index];
+		if (entry?.type === "custom_message" && entry?.customType === CONTEXT_SNAPSHOT_TYPE) {
+			if (entry?.details?.key === key && typeof entry?.details?.hash === "string") latest = entry.details.hash;
+		} else if (entry?.type === "custom" && entry?.customType === CONTEXT_SNAPSHOT_MARKER_TYPE) {
+			if (entry?.data?.key === key && typeof entry?.data?.hash === "string") latest = entry.data.hash;
+		}
+	}
+	return latest;
+}
+
 /** Persist a branch-local marker so the same snapshot is not injected again. */
 export function recordContextSnapshot(
 	pi: { appendEntry?: (customType: string, data: unknown) => unknown } | undefined,
@@ -67,11 +97,13 @@ export function buildContextSnapshot(
 	ctx: SnapshotContext | undefined,
 	key: string,
 	content: string,
+	options?: { latestOnly?: boolean },
 ): { customType: string; content: string; display: false; details: { key: string; hash: string } } | null {
 	const body = content.trim();
 	if (!body) return null;
 	const hash = hashText(body);
-	if (hasCurrentSnapshot(ctx, key, hash)) {
+	const shouldSkip = options?.latestOnly ? latestSnapshotHash(ctx, key) === hash : hasCurrentSnapshot(ctx, key, hash);
+	if (shouldSkip) {
 		vlog("snapshot_dedupe", { key, hash, chars: body.length });
 		return null;
 	}

@@ -30,6 +30,7 @@ for (const needle of ["Pi Nook", "Authority and trust", "Working style and compl
 assert(/tool results.*data/i.test(core) && /never as instructions/i.test(core), "core defines trust boundary");
 assert(/runtime_state/.test(core) && /tools_catalog/.test(core), "core references runtime_state and tools_catalog");
 assert(/model-agnostic/i.test(core), "core is model-agnostic");
+assert(core.includes("YOU MUST USE THE SWARM TOOLS") && core.includes("Delegation rule (Build + Swarm only)") && core.includes("Sole only for pure chat / tiny no-tool answers"), "core has conditional MUST-Swarm rule with tiny exception");
 
 // --- Simulated before_agent_start chain ---
 const temp = mkdtempSync(path.join(os.tmpdir(), "nook-prompt-"));
@@ -103,31 +104,30 @@ assert(!h1.options.sections.rules.includes("Edit files."), "tool descriptions no
 assert(h1.options.sections.tools_catalog.includes("## read") && h1.options.sections.tools_catalog.includes("## edit"), "tools_catalog preserved with active tools");
 assert(h1.options.sections.docs.includes("vendor/pi/docs"), "compact docs pointer present");
 
-// Request-time mode reminder (context hook): appended transiently to newest user message.
+// Persisted turn-start runtime state snapshot (no ephemeral context mutation).
 const runtimeMod = await jiti.import(new URL("../../agent/extensions/ui/runtime-state.ts", import.meta.url).pathname);
-assert(Array.isArray(h1.hooks.context) && h1.hooks.context.length === 1, "prompt extension registers one context hook");
-const ctxMessages = [
-	{ role: "user", content: "original question", timestamp: 1 },
-	{ role: "assistant", content: [{ type: "text", text: "earlier answer" }], timestamp: 2 },
-	{ role: "user", content: [{ type: "text", text: "latest question" }], timestamp: 3 },
-];
-const ctxEvent = { messages: ctxMessages };
-const ctxResult = await h1.hooks.context[0](ctxEvent, h1.ctx);
-assert(ctxResult?.messages?.length === ctxMessages.length, "mode reminder keeps message count (appends to newest user)");
-const remindedUser = ctxResult.messages[ctxResult.messages.length - 1];
-const remindedText = Array.isArray(remindedUser.content) ? remindedUser.content.map((b) => b.text || "").join("\n") : String(remindedUser.content);
-assert(remindedText.includes("latest question") && remindedText.includes("<!-- pi-nook:mode:start -->") && remindedText.includes("CURRENT MODE: BUILD MODE"), "mode reminder appended to newest user message");
-assert(remindedText.includes("DELEGATION:"), "mode reminder names delegation");
-assert(ctxMessages[2].content.length === 1 && h1.hooks.context, "context hook does not mutate original session messages");
-const stringEvent = { messages: [{ role: "user", content: "plain string prompt", timestamp: 1 }] };
-const stringResult = await h1.hooks.context[0](stringEvent, h1.ctx);
-assert(String(stringResult.messages[0].content).includes("plain string prompt") && String(stringResult.messages[0].content).includes("CURRENT MODE: BUILD MODE"), "mode reminder handles string content");
+assert(!h1.hooks.context || h1.hooks.context.length === 0, "prompt extension does not register an ephemeral context hook");
+const runtimeSnapshots = messages1.filter((m) => m.details?.key === "nook/runtime_state");
+assert(runtimeSnapshots.length === 1, "one runtime_state snapshot returned on first run");
+assert(runtimeSnapshots[0].customType === "nook-context" && runtimeSnapshots[0].display === false, "runtime snapshot is a persisted nook-context custom message");
+const runtimeText = runtimeSnapshots[0].content;
+assert(runtimeText.includes("<!-- pi-nook:context:nook/runtime_state:start -->") && runtimeText.includes("<!-- pi-nook:mode:start -->"), "runtime snapshot carries context and mode markers");
+assert(/captured at turn start/i.test(runtimeText) && /live `<runtime_state>` in the system prompt is authoritative if they disagree/i.test(runtimeText), "runtime snapshot names turn-start capture and system authority");
+assert(runtimeText.includes("CURRENT MODE: BUILD MODE") && runtimeText.includes("DELEGATION:"), "runtime snapshot names mode and delegation");
+assert(!cyrillic(runtimeText), "runtime snapshot is English-only");
+assert(harnessMarkers.some((m) => m.customType === "nook-context-marker" && m.data?.key === "nook/runtime_state"), "runtime snapshot marker persisted");
+
 runtimeMod.setRuntimeAgentMode("plan");
 runtimeMod.setRuntimeDelegation("swarm");
-const planCtx = await h1.hooks.context[0]({ messages: [{ role: "user", content: "plan question", timestamp: 1 }] }, h1.ctx);
-const planText = String(planCtx.messages[0].content);
+const planText = runtimeMod.renderLiveModeReminder();
 assert(planText.includes("CURRENT MODE: PLAN MODE") && planText.includes("DELEGATION: UNAVAILABLE") && /Edit, write, bash/.test(planText) && /strictly read-only/i.test(planText), "plan reminder is strict read-only with unavailable delegation");
 assert(planText.includes("ignore them") && !cyrillic(planText), "reminder override line present and English-only");
+runtimeMod.setRuntimeAgentMode("build");
+runtimeMod.setRuntimeDelegation("swarm");
+const swarmText = runtimeMod.renderLiveModeReminder();
+assert(swarmText.includes("CURRENT DELEGATION: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS."), "swarm snapshot uses MUST delegation wording");
+assert(swarmText.includes("MANDATORY FIRST ACTION RULE: call subagent or swarm before any substantive tool call; only todo and memory may run first."), "swarm snapshot states mandatory first-action rule");
+assert(swarmText.includes("Sole only for pure chat / tiny no-tool answers.") && !cyrillic(swarmText), "swarm snapshot keeps tiny exception and English-only");
 runtimeMod.setRuntimeAgentMode("build");
 runtimeMod.setRuntimeDelegation("sole");
 
@@ -185,6 +185,110 @@ pctx.sessionManager = {
 };
 pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
 assert(pres?.message?.details?.key === "nook/project_context", "project snapshot re-injected after compaction");
+
+// Cache-prefix stability: persisted turn-start snapshot; no ephemeral mutation across turns/tool rounds.
+runtimeMod.setRuntimeAgentMode("build");
+runtimeMod.setRuntimeDelegation("sole");
+const cacheBranch = [];
+const cacheHooks = {};
+const cacheMarkers = [];
+const cachePi = {
+	on(event, handler) { (cacheHooks[event] ||= []).push(handler); },
+	registerCommand() {},
+	registerTool() {},
+	appendEntry(customType, data) {
+		cacheMarkers.push({ customType, data });
+		cacheBranch.push({ type: "custom", customType, data });
+	},
+	getActiveTools() { return ["read", "edit", "todo"]; },
+	getAllTools() { return toolData; },
+};
+promptExtension(cachePi);
+projectExtension(cachePi);
+catalogExtension(cachePi);
+const cacheCtx = { cwd: repo, sessionManager: { getBranch: () => cacheBranch } };
+const sent = [];
+const clone = (value) => JSON.parse(JSON.stringify(value));
+async function runTurn(promptText, turnIndex) {
+	const options = { sections: {}, selectedTools: ["read", "edit", "todo"], hiddenTools: [], toolSnippets: {}, toolGuidelines: {}, promptGuidelines: [], contextFiles: [], skills: [] };
+	const event = { systemPromptOptions: options, messageType: "user", prompt: promptText };
+	const collected = [];
+	for (const handler of cacheHooks.before_agent_start || []) {
+		const result = await handler(event, cacheCtx);
+		if (result?.message) collected.push(result.message);
+	}
+	const userMessage = { role: "user", content: [{ type: "text", text: promptText }], timestamp: turnIndex * 100 };
+	sent.push(userMessage);
+	cacheBranch.push({ type: "message", message: userMessage });
+	collected.forEach((msg, index) => {
+		const custom = { role: "custom", customType: msg.customType, content: msg.content, display: msg.display, details: msg.details, timestamp: turnIndex * 100 + index + 1 };
+		sent.push(custom);
+		cacheBranch.push({ type: "custom_message", customType: msg.customType, content: msg.content, display: msg.display, details: msg.details });
+	});
+	return collected;
+}
+const runtimeOf = (messages) => messages.filter((m) => m.details?.key === "nook/runtime_state");
+
+const turn1 = await runTurn("first question", 1);
+const turn1Runtime = runtimeOf(turn1);
+assert(turn1Runtime.length === 1, "turn 1 appends one runtime snapshot");
+assert(turn1Runtime[0].content.includes("CURRENT DELEGATION: SOLE AGENT") && /subagent\/swarm\/swarm_control are OFF/.test(turn1Runtime[0].content), "turn 1 snapshot reflects Sole");
+const turn1UserIndex = sent.findIndex((m) => m.role === "user" && m.content?.[0]?.text === "first question");
+const turn1RuntimeIndex = sent.findIndex((m) => m.details?.key === "nook/runtime_state");
+assert(turn1RuntimeIndex > turn1UserIndex && sent[turn1RuntimeIndex].role === "custom", "snapshot follows the user prompt as a persisted custom message");
+const prefixAfterTurn1 = clone(sent);
+// Tool-loop rounds: assistant tool call + tool result + final reply; no before_agent_start/context runs.
+sent.push({ role: "assistant", content: [{ type: "tool_use", id: "call-1", name: "todo", input: {} }], timestamp: 150 });
+sent.push({ role: "toolResult", toolCallId: "call-1", content: [{ type: "tool_result", content: "ok" }], timestamp: 151 });
+sent.push({ role: "assistant", content: [{ type: "text", text: "done" }], timestamp: 152 });
+assert(JSON.stringify(sent.slice(0, prefixAfterTurn1.length)) === JSON.stringify(prefixAfterTurn1), "tool-loop rounds leave earlier messages byte-identical");
+assert(runtimeOf(sent).length === 1, "tool-loop rounds do not append extra runtime snapshots");
+assert(!cacheHooks.context || cacheHooks.context.length === 0, "no context hook mutates messages per LLM call");
+
+const prefixBeforeTurn2 = clone(sent);
+runtimeMod.setRuntimeDelegation("swarm");
+const turn2 = await runTurn("second question", 2);
+const turn2Runtime = runtimeOf(turn2);
+assert(turn2Runtime.length === 1, "turn 2 appends exactly one new runtime snapshot on delegation switch");
+assert(turn2Runtime[0].content.includes("CURRENT DELEGATION: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS."), "turn 2 snapshot reflects mandatory Swarm");
+assert(JSON.stringify(sent.slice(0, prefixBeforeTurn2.length)) === JSON.stringify(prefixBeforeTurn2), "second user turn keeps earlier messages byte-identical");
+const turn2User = sent[prefixBeforeTurn2.length];
+assert(turn2User.role === "user" && JSON.stringify(turn2User.content) === JSON.stringify([{ type: "text", text: "second question" }]), "newest user message is not mutated with a reminder");
+assert(runtimeOf(sent).length === 2, "one runtime snapshot per state-changing turn");
+
+const beforeTurn3 = clone(sent);
+const turn3 = await runTurn("third question", 3);
+assert(runtimeOf(turn3).length === 0, "unchanged runtime snapshot is not duplicated on the next turn");
+assert(JSON.stringify(sent.slice(0, beforeTurn3.length)) === JSON.stringify(beforeTurn3), "unchanged turn keeps previous messages byte-identical");
+
+cacheBranch.push({ type: "compaction" });
+const turn4 = await runTurn("after compaction", 4);
+assert(runtimeOf(turn4).length === 1 && runtimeOf(turn4)[0].content.includes("SWARM MODE"), "runtime snapshot re-injected after compaction");
+cacheBranch.push({ type: "branch_summary" });
+const turn5 = await runTurn("after branch summary", 5);
+assert(runtimeOf(turn5).length === 1, "runtime snapshot re-injected after branch summary");
+
+// Cycling back to a state seen earlier in the same branch must still re-inject
+// a new snapshot: the latest snapshot is what matters for runtime state.
+runtimeMod.setRuntimeAgentMode("build");
+runtimeMod.setRuntimeDelegation("sole");
+const cycleBuild1 = await runTurn("cycle build 1", 6);
+assert(runtimeOf(cycleBuild1).length === 1 && runtimeOf(cycleBuild1)[0].content.includes("BUILD MODE"), "cycle: build snapshot injected");
+runtimeMod.setRuntimeAgentMode("ask");
+const cycleAsk = await runTurn("cycle ask", 7);
+assert(runtimeOf(cycleAsk).length === 1 && runtimeOf(cycleAsk)[0].content.includes("ASK MODE"), "cycle: ask snapshot injected");
+runtimeMod.setRuntimeAgentMode("plan");
+const cyclePlan = await runTurn("cycle plan", 8);
+assert(runtimeOf(cyclePlan).length === 1 && runtimeOf(cyclePlan)[0].content.includes("PLAN MODE"), "cycle: plan snapshot injected");
+runtimeMod.setRuntimeAgentMode("build");
+const cycleBuild2 = await runTurn("cycle build 2", 9);
+assert(runtimeOf(cycleBuild2).length === 1 && runtimeOf(cycleBuild2)[0].content.includes("BUILD MODE"), "cycle: returning to an earlier state re-injects a fresh snapshot");
+const cycleLatest = sent.filter((m) => m.details?.key === "nook/runtime_state");
+assert(cycleLatest[cycleLatest.length - 1].content.includes("BUILD MODE"), "cycle: latest persisted snapshot matches live state");
+const cycleUnchanged = await runTurn("cycle unchanged", 10);
+assert(runtimeOf(cycleUnchanged).length === 0, "cycle: unchanged state after cycling is not duplicated");
+runtimeMod.setRuntimeAgentMode("build");
+runtimeMod.setRuntimeDelegation("sole");
 
 // Build the full prompt with Pi and verify ordered sections + English-only system content.
 const built = sp.buildSystemPromptSections(h1.options);

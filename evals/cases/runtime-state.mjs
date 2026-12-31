@@ -65,10 +65,11 @@ async function promptText(mode, swarmOn, order = "plan-first") {
 
 const buildSwarm = await promptText("build", true);
 assert(buildSwarm.text.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="swarm"/>'), "build+swarm attrs");
-assert(buildSwarm.text.includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "swarm default delegation header in runtime note");
-assert(/delegation is the DEFAULT/i.test(buildSwarm.text), "runtime note says delegation is the default");
+assert(buildSwarm.text.includes("CURRENT DELEGATION: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS."), "swarm mandatory delegation header in runtime note");
+assert(/MANDATORY FIRST ACTION RULE: call subagent or swarm before any substantive tool call; only todo and memory may run first\./i.test(buildSwarm.text), "runtime note states mandatory first-action rule");
 assert(/lead orchestrator/i.test(buildSwarm.text), "runtime note names the lead orchestrator role");
-assert(/recommended, not mandatory/i.test(buildSwarm.text), "runtime note keeps recommended-not-mandatory nuance for tiny tasks");
+assert(buildSwarm.text.includes("Sole only for pure chat / tiny no-tool answers."), "runtime note keeps pure-chat/tiny exception");
+assert(!/recommended, not mandatory/i.test(buildSwarm.text) && !/delegation is the DEFAULT/i.test(buildSwarm.text), "runtime note drops soft recommended-not-mandatory wording");
 assert(buildSwarm.text.includes("CURRENT MODE: BUILD MODE — full access"), "build mode mentioned in runtime note");
 assert(buildSwarm.text.includes("ignore older mode/delegation claims"), "authoritative override line");
 const planSole = await promptText("plan", false, "swarm-first");
@@ -91,7 +92,9 @@ await plan.emit("before_agent_start", ev);
 await swarm.emit("before_agent_start", ev);
 assert(!ev.systemPromptOptions.sections.swarm_mode, "duplicate swarm_mode section removed");
 const swarmDesc = [String(swarm.tools.subagent.description || ""), String(swarm.tools.swarm.description || ""), ...(swarm.tools.subagent.promptGuidelines || []), ...(swarm.tools.swarm.promptGuidelines || [])].join("\n");
-assert(/delegation is the DEFAULT/i.test(swarmDesc) && /recommended, not mandatory/i.test(swarmDesc), "delegation is default in tool descriptions");
+assert(/YOU MUST USE THE SWARM TOOLS \(subagent \/ swarm\) TO COMPLETE TASKS/i.test(swarmDesc) && /MANDATORY FIRST ACTION RULE/i.test(swarmDesc), "mandatory delegation wording in tool descriptions");
+assert(/Sole only for pure chat \/ tiny no-tool answers/i.test(swarmDesc), "tool descriptions keep tiny exception");
+assert(!/recommended, not mandatory/i.test(swarmDesc) && !/delegation is the DEFAULT/i.test(swarmDesc), "no soft recommended-not-mandatory wording in tool descriptions");
 assert(/lead orchestrator/i.test(swarmDesc), "lead is orchestrator in tool descriptions");
 assert(/heavy lifting/i.test(swarmDesc), "orchestrator does not do heavy lifting");
 assert(swarmDesc.includes("Goal;") && swarmDesc.includes("Why/Context") && swarmDesc.includes("Scope & exact paths"), "self-contained brief contract in tool descriptions");
@@ -106,10 +109,10 @@ assert(!/actively delegate/i.test(swarmDesc), "no forced delegation wording");
 // Tool guidelines communicate optional/recommended delegation.
 const subGuid = swarm.tools.subagent.promptGuidelines.join("\n");
 const swGuid = swarm.tools.swarm.promptGuidelines.join("\n");
-assert(subGuid.includes("recommended, not mandatory") && subGuid.includes("self-contained") && /delegation is the DEFAULT/i.test(subGuid), "subagent guidelines");
+assert(subGuid.includes("YOU MUST USE THE SWARM TOOLS") && subGuid.includes("MANDATORY FIRST ACTION RULE") && subGuid.includes("self-contained") && subGuid.includes("Sole only for pure chat / tiny no-tool answers"), "subagent guidelines use mandatory wording");
 assert(subGuid.includes("Goal;") && subGuid.includes("Risks/pitfalls") && subGuid.includes("Outcome, Changes, Verification, Evidence"), "subagent guideline brief + report sections");
 assert(subGuid.includes("display names") && subGuid.includes("agentId"), "subagent guideline names");
-assert(swGuid.includes("recommended, not mandatory") && swGuid.includes("2–4 tasks typical") && /verify results yourself/i.test(swGuid) && /delegation is the DEFAULT/i.test(swGuid), "swarm guidelines");
+assert(swGuid.includes("YOU MUST USE THE SWARM TOOLS") && swGuid.includes("MANDATORY FIRST ACTION RULE") && swGuid.includes("2–4 tasks typical") && /verify results yourself/i.test(swGuid) && swGuid.includes("Sole only for pure chat / tiny no-tool answers"), "swarm guidelines use mandatory wording");
 assert(swGuid.includes("Goal;") && swGuid.includes("briefWarnings") && swGuid.includes("reportWarnings") && swGuid.includes("display names"), "swarm guidelines brief/report/names");
 
 // buildSystemPromptSections ordering: addendum immediately after docs and before custom sections.

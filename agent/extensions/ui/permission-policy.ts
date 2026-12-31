@@ -1,0 +1,1200 @@
+/**
+ * Pure permissions policy core for Pi Nook.
+ *
+ * No Electron / Node imports: usable from bundled Pi extensions and from the
+ * Electron main process (esbuild / jiti). All state is passed in explicitly.
+ */
+
+export type ToolDecision = "allow" | "ask" | "deny";
+export type PermissionMode = "always-ask" | "smart" | "never-ask";
+export type SandboxMode = "off" | "read-only" | "workspace-write";
+export type SandboxNetwork = "off" | "on";
+
+export interface PermissionsConfig {
+	version: 1;
+	mode: PermissionMode;
+	tools: Record<string, ToolDecision>;
+	bash: {
+		activePresetIds: string[];
+		presets: BashPreset[];
+		customRules?: BashPresetRule[];
+	};
+	sandbox: {
+		mode: SandboxMode;
+		network: SandboxNetwork;
+		failClosed: boolean;
+		extraWritablePaths: string[];
+	};
+}
+
+export interface BashPresetRule {
+	id: string;
+	match: string;
+	decision: ToolDecision;
+	note?: string;
+}
+
+export interface BashPreset {
+	id: string;
+	name: string;
+	builtin?: boolean;
+	rules: BashPresetRule[];
+}
+
+export interface ToolCatalogEntry {
+	name: string;
+	group: string;
+	description: string;
+	risk: "read" | "write" | "shell" | "network" | "unknown";
+	defaultDecision: ToolDecision;
+}
+
+export interface PermissionRuleRef {
+	kind: "tool" | "bash" | "mode" | "sandbox" | "preset";
+	pattern?: string;
+	preset?: string;
+	decision: ToolDecision;
+}
+
+export interface PermissionTestSegment {
+	command: string;
+	decision: ToolDecision;
+	rule?: string;
+	note?: string;
+}
+
+export interface PermissionTestResult {
+	decision: ToolDecision;
+	reason: string;
+	segments: PermissionTestSegment[];
+	matchedPresetIds: string[];
+}
+
+export interface SandboxStatus {
+	platform: string;
+	backend: "bwrap" | "sandbox-exec" | "none";
+	available: boolean;
+	detail?: string;
+}
+
+const VALID_DECISIONS: ToolDecision[] = ["allow", "ask", "deny"];
+const VALID_MODES: PermissionMode[] = ["always-ask", "smart", "never-ask"];
+const VALID_SANDBOX_MODES: SandboxMode[] = ["off", "read-only", "workspace-write"];
+const VALID_SANDBOX_NETWORKS: SandboxNetwork[] = ["off", "on"];
+
+const DELEGATION_TOOLS = new Set(["subagent", "swarm", "swarm_control"]);
+const WRITE_TOOLS = new Set(["edit", "write", "background_process"]);
+
+function isPlainObject(value: unknown): value is Record<string, any> {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isDecision(value: unknown): value is ToolDecision {
+	return typeof value === "string" && (VALID_DECISIONS as string[]).includes(value);
+}
+
+function isMode(value: unknown): value is PermissionMode {
+	return typeof value === "string" && (VALID_MODES as string[]).includes(value);
+}
+
+function isSandboxMode(value: unknown): value is SandboxMode {
+	return typeof value === "string" && (VALID_SANDBOX_MODES as string[]).includes(value);
+}
+
+function isSandboxNetwork(value: unknown): value is SandboxNetwork {
+	return typeof value === "string" && (VALID_SANDBOX_NETWORKS as string[]).includes(value);
+}
+
+function cloneRule(rule: BashPresetRule): BashPresetRule {
+	const out: BashPresetRule = { id: rule.id, match: rule.match, decision: rule.decision };
+	if (rule.note) out.note = rule.note;
+	return out;
+}
+
+function clonePreset(preset: BashPreset): BashPreset {
+	const out: BashPreset = { id: preset.id, name: preset.name, rules: preset.rules.map(cloneRule) };
+	if (preset.builtin) out.builtin = true;
+	return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Built-in presets and defaults                                       */
+/* ------------------------------------------------------------------ */
+
+const BUILTIN_PRESETS: BashPreset[] = [
+	{
+		id: "safe-readonly",
+		name: "Safe read-only",
+		builtin: true,
+		rules: [
+			{
+				id: "safe-readonly:inspect",
+				match: "^(?:echo|pwd|ls|cat|head|tail|wc|rg|grep|find|stat|file|which|whoami|date|uname|printf|basename|dirname|realpath|sort|uniq|cut|tr)(?:\\s|$)",
+				decision: "allow",
+				note: "Read-only inspection commands",
+			},
+			{
+				id: "safe-readonly:git-read",
+				match: "^git\\s+(?:status|diff|log|show|branch|rev-parse|ls-files|blame)(?:\\s|$)",
+				decision: "allow",
+				note: "Read-only git commands",
+			},
+		],
+	},
+	{
+		id: "dev-toolchain",
+		name: "Dev toolchain",
+		builtin: true,
+		rules: [
+			{
+				id: "dev-toolchain:npm-scripts",
+				match: "^(?:npm|pnpm|yarn)\\s+(?:run\\s+)?(?:build|typecheck|test|lint|dev)(?:\\s|$)",
+				decision: "allow",
+				note: "Project build / typecheck / test scripts",
+			},
+			{
+				id: "dev-toolchain:runners",
+				match: "^(?:npx\\s+)?(?:tsc|eslint|vitest|jest|node|python3?)(?:\\s|$)",
+				decision: "allow",
+				note: "Compiler and test runners",
+			},
+			{
+				id: "dev-toolchain:fs-create",
+				match: "^(?:mkdir|touch)(?:\\s|$)",
+				decision: "allow",
+				note: "Create files and directories",
+			},
+			{
+				id: "dev-toolchain:sleep",
+				match: "^sleep\\s+\\d+(?:\\.\\d+)?s?(?:\\s|$)",
+				decision: "allow",
+				note: "Wait",
+			},
+		],
+	},
+	{
+		id: "dangerous-deny",
+		name: "Dangerous deny",
+		builtin: true,
+		rules: [
+			{
+				id: "dangerous-deny:sudo",
+				match: "^(?:sudo|doas)(?:\\s|$)",
+				decision: "deny",
+				note: "Privilege escalation",
+			},
+			{
+				id: "dangerous-deny:rm-root",
+				match: "^rm\\s+(?:-[^\\s]+\\s+)*(?:--no-preserve-root\\s+)?(?:/|/\\*|~|~/|\\$HOME|\\$\\{HOME\\})(?:\\s|$)",
+				decision: "deny",
+				note: "Recursive removal of root or home",
+			},
+			{
+				id: "dangerous-deny:mkfs",
+				match: "^(?:mkfs(?:\\.[a-z0-9]+)?|mkswap|wipefs)(?:\\s|$)",
+				decision: "deny",
+				note: "Filesystem formatting",
+			},
+			{
+				id: "dangerous-deny:dd-device",
+				match: "^dd\\s+.*\\bof=/dev/(?:sd|nvme|hd|vd|xvd|disk|mmcblk|md|loop|mem|kmem|port)",
+				decision: "deny",
+				note: "Raw device write",
+			},
+			{
+				id: "dangerous-deny:curl-pipe-sh",
+				match: "(?:^|(?:&&|\\|\\||;|\\n)\\s*)(?:curl|wget)\\b[^|]*\\|\\s*(?:sh|bash|zsh|dash|ksh|fish)(?:\\s|$)",
+				decision: "deny",
+				note: "Remote script piped into a shell",
+			},
+			{
+				id: "dangerous-deny:shutdown",
+				match: "^(?:shutdown|reboot|poweroff|halt)(?:\\s|$)",
+				decision: "deny",
+				note: "System power control",
+			},
+			{
+				id: "dangerous-deny:init",
+				match: "^(?:init\\s+[06]|systemctl\\s+(?:poweroff|reboot|halt))(?:\\s|$)",
+				decision: "deny",
+				note: "System power control",
+			},
+			{
+				id: "dangerous-deny:fork-bomb",
+				match: ":\\s*\\(\\s*\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&\\s*\\}\\s*;?\\s*:",
+				decision: "deny",
+				note: "Fork bomb",
+			},
+			{
+				id: "dangerous-deny:disk-redirect",
+				match: ">\\s*/dev/(?:sd|nvme|hd|vd|xvd|disk|mmcblk|mem|kmem|port)",
+				decision: "deny",
+				note: "Raw device redirect",
+			},
+			{
+				id: "dangerous-deny:chmod-root",
+				match: "^chmod\\s+(?:-R\\s+)?0?777\\s+/(?:\\s|$)",
+				decision: "deny",
+				note: "World-writable root",
+			},
+		],
+	},
+];
+
+const SMART_SAFE_COMMANDS: Array<{ id: string; match: string; note: string }> = [
+	{
+		id: "smart:read-only",
+		match: "^(?:echo|pwd|ls|cat|head|tail|wc|rg|grep|find)(?:\\s|$)",
+		note: "Safe read-only command",
+	},
+	{
+		id: "smart:git-read",
+		match: "^git\\s+(?:status|diff|log|show)(?:\\s|$)",
+		note: "Read-only git command",
+	},
+	{
+		id: "smart:npm-scripts",
+		match: "^(?:npm|pnpm|yarn)\\s+(?:run\\s+)?(?:build|typecheck|test)(?:\\s|$)",
+		note: "Dev build / typecheck / test script",
+	},
+	{
+		id: "smart:tsc",
+		match: "^(?:npx\\s+)?tsc(?:\\s|$)",
+		note: "TypeScript compiler",
+	},
+	{
+		id: "smart:runtimes",
+		match: "^(?:node|python3?)(?:\\s|$)",
+		note: "Runtime execution",
+	},
+	{
+		id: "smart:sleep",
+		match: "^sleep\\s+\\d+(?:\\.\\d+)?s?(?:\\s|$)",
+		note: "Wait",
+	},
+	{
+		id: "smart:fs-create",
+		match: "^(?:mkdir|touch)(?:\\s|$)",
+		note: "Workspace file creation",
+	},
+];
+
+export const DEFAULT_PERMISSIONS: PermissionsConfig = {
+	version: 1,
+	mode: "smart",
+	tools: {},
+	bash: {
+		activePresetIds: ["dangerous-deny"],
+		presets: BUILTIN_PRESETS.map(clonePreset),
+		customRules: [],
+	},
+	sandbox: {
+		mode: "off",
+		network: "off",
+		failClosed: true,
+		extraWritablePaths: [],
+	},
+};
+
+/* ------------------------------------------------------------------ */
+/* Normalization                                                       */
+/* ------------------------------------------------------------------ */
+
+function normalizeRuleList(raw: unknown, prefix: string): BashPresetRule[] {
+	if (!Array.isArray(raw)) return [];
+	const out: BashPresetRule[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		if (!isPlainObject(item)) continue;
+		const match = typeof item.match === "string" ? item.match.trim() : "";
+		if (!match) continue;
+		if (!isDecision(item.decision)) continue;
+		let id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : `${prefix}-${out.length + 1}`;
+		if (seen.has(id)) {
+			let n = 2;
+			while (seen.has(`${id}-${n}`)) n += 1;
+			id = `${id}-${n}`;
+		}
+		seen.add(id);
+		const rule: BashPresetRule = { id, match, decision: item.decision };
+		const note = typeof item.note === "string" ? item.note.trim() : "";
+		if (note) rule.note = note;
+		out.push(rule);
+	}
+	return out;
+}
+
+function normalizeStringList(raw: unknown, max = 128): string[] {
+	if (!Array.isArray(raw)) return [];
+	const out: string[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		if (typeof item !== "string") continue;
+		const value = item.trim();
+		if (!value || seen.has(value)) continue;
+		seen.add(value);
+		out.push(value);
+		if (out.length >= max) break;
+	}
+	return out;
+}
+
+function normalizeTools(raw: unknown): Record<string, ToolDecision> {
+	const out: Record<string, ToolDecision> = {};
+	if (!isPlainObject(raw)) return out;
+	for (const key of Object.keys(raw)) {
+		const name = key.trim();
+		if (!name || name === "__proto__" || name === "constructor" || name === "prototype") continue;
+		const decision = raw[key];
+		if (!isDecision(decision)) continue;
+		out[name] = decision;
+	}
+	return out;
+}
+
+export function normalizePermissionsConfig(raw: unknown): PermissionsConfig {
+	const source = isPlainObject(raw) ? raw : {};
+	const bashRaw = isPlainObject(source.bash) ? source.bash : {};
+	const sandboxRaw = isPlainObject(source.sandbox) ? source.sandbox : {};
+
+	const presets: BashPreset[] = BUILTIN_PRESETS.map(clonePreset);
+	const presetIndex = new Map<string, number>();
+	presets.forEach((preset, index) => presetIndex.set(preset.id, index));
+
+	if (Array.isArray(bashRaw.presets)) {
+		for (const item of bashRaw.presets) {
+			if (!isPlainObject(item)) continue;
+			const id = typeof item.id === "string" ? item.id.trim() : "";
+			if (!id) continue;
+			const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : id;
+			const rules = normalizeRuleList(item.rules, `${id}:rule`);
+			const existing = presetIndex.get(id);
+			if (existing !== undefined) {
+				const builtin = presets[existing].builtin === true;
+				const preset: BashPreset = { id, name, rules };
+				if (builtin) preset.builtin = true;
+				presets[existing] = preset;
+			} else {
+				const preset: BashPreset = { id, name, rules };
+				if (item.builtin === true) preset.builtin = true;
+				presetIndex.set(id, presets.length);
+				presets.push(preset);
+			}
+		}
+	}
+
+	const presetIds = new Set(presets.map((preset) => preset.id));
+	let activePresetIds: string[];
+	if (Array.isArray(bashRaw.activePresetIds)) {
+		activePresetIds = normalizeStringList(bashRaw.activePresetIds).filter((id) => presetIds.has(id));
+	} else {
+		activePresetIds = ["dangerous-deny"].filter((id) => presetIds.has(id));
+	}
+
+	const mode: PermissionMode = isMode(source.mode) ? source.mode : DEFAULT_PERMISSIONS.mode;
+	const sandboxMode: SandboxMode = isSandboxMode(sandboxRaw.mode) ? sandboxRaw.mode : DEFAULT_PERMISSIONS.sandbox.mode;
+	const sandboxNetwork: SandboxNetwork = isSandboxNetwork(sandboxRaw.network)
+		? sandboxRaw.network
+		: DEFAULT_PERMISSIONS.sandbox.network;
+	const failClosed = typeof sandboxRaw.failClosed === "boolean" ? sandboxRaw.failClosed : DEFAULT_PERMISSIONS.sandbox.failClosed;
+
+	return {
+		version: 1,
+		mode,
+		tools: normalizeTools(source.tools),
+		bash: {
+			activePresetIds,
+			presets,
+			customRules: normalizeRuleList(bashRaw.customRules, "custom:rule"),
+		},
+		sandbox: {
+			mode: sandboxMode,
+			network: sandboxNetwork,
+			failClosed,
+			extraWritablePaths: normalizeStringList(sandboxRaw.extraWritablePaths),
+		},
+	};
+}
+
+/* ------------------------------------------------------------------ */
+/* Rule matching helpers                                               */
+/* ------------------------------------------------------------------ */
+
+function compileRegex(source: string): RegExp | null {
+	if (!source || typeof source !== "string") return null;
+	try {
+		return new RegExp(source);
+	} catch {
+		return null;
+	}
+}
+
+function ruleMatchesCommand(rule: BashPresetRule, command: string): boolean {
+	const re = compileRegex(rule.match);
+	if (!re) return false;
+	try {
+		return re.test(command);
+	} catch {
+		return false;
+	}
+}
+
+export function getActiveBashRules(config: PermissionsConfig): BashPresetRule[] {
+	const out: BashPresetRule[] = [];
+	const active = new Set(config?.bash?.activePresetIds || []);
+	for (const preset of config?.bash?.presets || []) {
+		if (!active.has(preset.id)) continue;
+		for (const rule of preset.rules || []) out.push(rule);
+	}
+	for (const rule of config?.bash?.customRules || []) out.push(rule);
+	return out;
+}
+
+function globToRegExp(glob: string): RegExp | null {
+	const text = String(glob || "").trim();
+	if (!text) return null;
+	let pattern = "^";
+	for (const ch of text) {
+		if (ch === "*") pattern += ".*";
+		else if (ch === "?") pattern += ".";
+		else pattern += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	}
+	pattern += "$";
+	try {
+		return new RegExp(pattern, "i");
+	} catch {
+		return null;
+	}
+}
+
+function isGlob(pattern: string): boolean {
+	return pattern.includes("*") || pattern.includes("?");
+}
+
+function matchToolRules(
+	toolName: string,
+	tools: Record<string, ToolDecision>,
+): { decision: ToolDecision; pattern: string } | null {
+	if (!tools || !toolName) return null;
+	const exact = tools[toolName];
+	if (exact && isDecision(exact)) return { decision: exact, pattern: toolName };
+	let allow: { decision: ToolDecision; pattern: string } | null = null;
+	let deny: { decision: ToolDecision; pattern: string } | null = null;
+	for (const pattern of Object.keys(tools)) {
+		if (!isGlob(pattern)) continue;
+		const re = globToRegExp(pattern);
+		if (!re || !re.test(toolName)) continue;
+		const decision = tools[pattern];
+		if (decision === "deny" && !deny) deny = { decision, pattern };
+		else if (decision === "allow" && !allow) allow = { decision, pattern };
+	}
+	return deny || allow;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tool catalog                                                        */
+/* ------------------------------------------------------------------ */
+
+function catalogEntry(
+	name: string,
+	group: string,
+	description: string,
+	risk: ToolCatalogEntry["risk"],
+	defaultDecision: ToolDecision,
+): ToolCatalogEntry {
+	return { name, group, description, risk, defaultDecision };
+}
+
+export const TOOL_RISK_CATALOG: ToolCatalogEntry[] = [
+	catalogEntry("read", "Files & Shell", "Read a file from the workspace", "read", "allow"),
+	catalogEntry("grep", "Files & Shell", "Search file contents", "read", "allow"),
+	catalogEntry("find", "Files & Shell", "Find files by glob pattern", "read", "allow"),
+	catalogEntry("ls", "Files & Shell", "List directory contents", "read", "allow"),
+	catalogEntry("lsp", "Files & Shell", "Read-only language intelligence", "read", "allow"),
+	catalogEntry("bash", "Files & Shell", "Run a shell command", "shell", "ask"),
+	catalogEntry("edit", "Files & Shell", "Edit a file in place", "write", "allow"),
+	catalogEntry("write", "Files & Shell", "Create or overwrite a file", "write", "allow"),
+	catalogEntry("background_process", "Files & Shell", "Manage background processes", "shell", "ask"),
+	catalogEntry("todo", "Core", "Track the visible todo list", "read", "allow"),
+	catalogEntry("memory", "Memory & Todo", "Read and curate durable memory", "read", "allow"),
+	catalogEntry("plan", "Core", "Plan mode controls", "read", "allow"),
+	catalogEntry("ask_user_question", "Core", "Ask the user a structured question", "read", "allow"),
+	catalogEntry("context", "Memory & Todo", "Inspect dynamic context snapshots", "read", "allow"),
+	catalogEntry("tools-catalog", "Core", "Inspect available tool schemas", "read", "allow"),
+	catalogEntry("subagent", "Swarm", "Delegate work to a subagent", "read", "allow"),
+	catalogEntry("swarm", "Swarm", "Start a swarm group", "read", "allow"),
+	catalogEntry("swarm_control", "Swarm", "Steer, recall or cancel swarm agents", "read", "allow"),
+	catalogEntry("browser", "Browser & Web", "Control the embedded browser", "network", "ask"),
+	catalogEntry("browser_navigate", "Browser & Web", "Open a URL in the browser", "network", "ask"),
+	catalogEntry("browser_click", "Browser & Web", "Click an element in the page", "network", "ask"),
+	catalogEntry("browser_type", "Browser & Web", "Type into a page field", "network", "ask"),
+	catalogEntry("browser_snapshot", "Browser & Web", "Read a page accessibility snapshot", "network", "ask"),
+	catalogEntry("browser_evaluate", "Browser & Web", "Run JavaScript in the page", "network", "ask"),
+	catalogEntry("browser_tabs", "Browser & Web", "Manage browser tabs", "network", "ask"),
+	catalogEntry("browser_screenshot", "Browser & Web", "Capture a page screenshot", "network", "ask"),
+	catalogEntry("mcp__*", "MCP & Codemode", "MCP server tools (pattern)", "unknown", "ask"),
+	catalogEntry("codemode", "MCP & Codemode", "Run a codemode script", "unknown", "ask"),
+];
+
+function classifyToolName(name: string): ToolCatalogEntry {
+	if (name.startsWith("browser_") || name === "browser") {
+		return catalogEntry(name, "Browser & Web", "Browser automation tool", "network", "ask");
+	}
+	if (name.startsWith("mcp__") || name === "mcp" || name.startsWith("codemode")) {
+		return catalogEntry(name, "MCP & Codemode", "MCP / codemode tool", "unknown", "ask");
+	}
+	if (DELEGATION_TOOLS.has(name) || name.startsWith("swarm")) {
+		return catalogEntry(name, "Swarm", "Swarm delegation tool", "read", "allow");
+	}
+	return catalogEntry(name, "Other", "Tool", "unknown", "ask");
+}
+
+export function buildToolCatalog(extraNames?: string[]): ToolCatalogEntry[] {
+	const out: ToolCatalogEntry[] = TOOL_RISK_CATALOG.map((entry) => ({ ...entry }));
+	const seen = new Set(out.map((entry) => entry.name));
+	for (const rawName of extraNames || []) {
+		const name = String(rawName || "").trim();
+		if (!name || seen.has(name)) continue;
+		seen.add(name);
+		out.push(classifyToolName(name));
+	}
+	return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Path guards (pure string normalization, no Node path module)        */
+/* ------------------------------------------------------------------ */
+
+export function normalizePathString(input: string): string {
+	let text = String(input ?? "").trim();
+	if (!text) return "";
+	text = text.replace(/\\/g, "/");
+	let prefix = "";
+	let drive = "";
+	const driveMatch = /^([A-Za-z]:)\//.exec(text);
+	if (driveMatch) {
+		drive = driveMatch[1];
+		text = text.slice(3);
+	} else if (text.startsWith("/")) {
+		prefix = "/";
+	}
+	const isAbs = prefix === "/" || Boolean(drive);
+	const out: string[] = [];
+	for (const part of text.split("/")) {
+		if (!part || part === ".") continue;
+		if (part === "..") {
+			if (out.length && out[out.length - 1] !== "..") out.pop();
+			else if (!isAbs) out.push("..");
+			continue;
+		}
+		out.push(part);
+	}
+	const joined = out.join("/");
+	if (drive) return `${drive}/${joined}`;
+	if (prefix === "/") return joined ? `/${joined}` : "/";
+	return joined || ".";
+}
+
+function resolveAgainstCwd(target: string, cwd: string): string {
+	const value = String(target ?? "").trim();
+	if (!value) return normalizePathString(cwd);
+	if (value === "~" || value.startsWith("~/")) return normalizePathString(value);
+	if (value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value)) return normalizePathString(value);
+	const base = normalizePathString(cwd || ".");
+	if (base === "." || base === "") return normalizePathString(value);
+	const joined = base.endsWith("/") ? `${base}${value}` : `${base}/${value}`;
+	return normalizePathString(joined);
+}
+
+function pathWithin(child: string, root: string): boolean {
+	const c = normalizePathString(child);
+	const r = normalizePathString(root);
+	if (!c || !r) return false;
+	const isAbs = c.startsWith("/") || /^[A-Za-z]:\//.test(c) || c === "~" || c.startsWith("~/");
+	if (r === "." || r === "") return !isAbs;
+	if (c === r) return true;
+	const prefix = r.endsWith("/") ? r : `${r}/`;
+	return c.startsWith(prefix);
+}
+
+const SENSITIVE_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".kube", ".1password", ".secrets"]);
+const SENSITIVE_BASENAMES = new Set([
+	".netrc",
+	".git-credentials",
+	".npmrc",
+	".pypirc",
+	"id_rsa",
+	"id_dsa",
+	"id_ecdsa",
+	"id_ed25519",
+	"id_rsa.pub",
+	"id_ed25519.pub",
+	"hosts.yml",
+]);
+const SENSITIVE_ABS_PATHS = new Set([
+	"/etc/shadow",
+	"/etc/gshadow",
+	"/etc/sudoers",
+	"/proc/self/environ",
+]);
+
+export function isSensitivePath(targetPath: string, agentDir?: string): boolean {
+	const raw = normalizePathString(targetPath);
+	if (!raw || raw === "." || raw === "/") return false;
+	const norm = raw.toLowerCase();
+
+	if (agentDir) {
+		const agent = normalizePathString(agentDir);
+		if (agent && agent !== "." && agent !== "/" && pathWithin(raw, agent)) return true;
+	}
+
+	const segments = norm.split("/");
+	for (const segment of segments) {
+		if (SENSITIVE_SEGMENTS.has(segment)) return true;
+	}
+
+	const base = segments[segments.length - 1] || "";
+	if (SENSITIVE_BASENAMES.has(base)) return true;
+	if (base === ".env" || (base.startsWith(".env.") && !/^\.env\.(?:example|sample|template|dist)$/.test(base))) return true;
+	if (/\.(?:pem|p12|pfx)$/.test(base)) return true;
+
+	if (SENSITIVE_ABS_PATHS.has(norm)) return true;
+	if (norm === "/etc/sudoers.d" || norm.startsWith("/etc/sudoers.d/")) return true;
+	if (norm === "/etc/ssh" || norm.startsWith("/etc/ssh/")) return true;
+	if (norm === "/proc/self/environ" || /^\/proc\/\d+\/environ$/.test(norm)) return true;
+	if (norm.endsWith("/.docker/config.json") || norm === "~/.docker/config.json") return true;
+	if (norm.includes("/.config/gh/") || norm === "~/.config/gh" || norm.startsWith("~/.config/gh/")) return true;
+	if (/^\/dev\/(?:sd|nvme|hd|vd|xvd|disk|mmcblk|md|loop|mem|kmem|port)/.test(norm)) return true;
+
+	return false;
+}
+
+export interface PathAccessResult {
+	decision: ToolDecision;
+	reason: string;
+}
+
+export function checkPathAccess(
+	targetPath: string,
+	config: PermissionsConfig,
+	opts: { cwd: string; write: boolean; agentDir?: string },
+): PathAccessResult {
+	const cfg = config || DEFAULT_PERMISSIONS;
+	const resolved = resolveAgainstCwd(targetPath, opts?.cwd || ".");
+	const direct = normalizePathString(targetPath);
+	if (isSensitivePath(resolved, opts?.agentDir) || isSensitivePath(direct, opts?.agentDir)) {
+		return { decision: "deny", reason: "Sensitive path is protected" };
+	}
+	if (!opts?.write) return { decision: "allow", reason: "Read access allowed" };
+
+	const sandboxMode = cfg.sandbox?.mode || "off";
+	if (sandboxMode === "read-only") {
+		return { decision: "deny", reason: "Writes are blocked in read-only sandbox mode" };
+	}
+
+	const roots = [normalizePathString(opts?.cwd || ".")];
+	for (const extra of cfg.sandbox?.extraWritablePaths || []) {
+		const extraPath = String(extra || "").trim();
+		if (!extraPath) continue;
+		roots.push(resolveAgainstCwd(extraPath, opts?.cwd || "."));
+	}
+	const inside = roots.some((root) => pathWithin(resolved, root));
+	if (inside) return { decision: "allow", reason: "Write inside workspace" };
+
+	if (sandboxMode === "workspace-write") {
+		if (cfg.mode === "never-ask") return { decision: "deny", reason: "Write outside workspace is blocked" };
+		return { decision: "ask", reason: "Write outside workspace requires approval" };
+	}
+	if (cfg.mode === "never-ask") return { decision: "allow", reason: "Default allow (never-ask mode)" };
+	return { decision: "ask", reason: "Write outside workspace requires approval" };
+}
+
+/* ------------------------------------------------------------------ */
+/* Bash command parsing / evaluation                                   */
+/* ------------------------------------------------------------------ */
+
+export interface ParsedBashCommand {
+	segments: string[];
+	error?: string;
+}
+
+function extractNestedCommand(command: string, start: number, openChar: string, closeChar: string): { inner: string; end: number } | null {
+	let depth = 0;
+	let quote: string | null = null;
+	for (let i = start; i < command.length; i += 1) {
+		const ch = command[i];
+		if (quote) {
+			if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+				i += 1;
+				continue;
+			}
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			continue;
+		}
+		if (ch === openChar) depth += 1;
+		else if (ch === closeChar) {
+			depth -= 1;
+			if (depth === 0) {
+				return { inner: command.slice(start + 1, i), end: i };
+			}
+		}
+	}
+	return null;
+}
+
+function splitBashSegments(command: string, depth = 0): ParsedBashCommand {
+	if (depth > 6) return { segments: [], error: "Command nesting is too deep" };
+	const segments: string[] = [];
+	let current = "";
+	let quote: string | null = null;
+	let error: string | undefined;
+	const nested: string[] = [];
+
+	const flush = () => {
+		const text = current.trim();
+		if (text) segments.push(text);
+		current = "";
+	};
+
+	for (let i = 0; i < command.length; i += 1) {
+		const ch = command[i];
+		if (quote) {
+			current += ch;
+			if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+				current += command[i + 1];
+				i += 1;
+				continue;
+			}
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === "\\" && i + 1 < command.length) {
+			current += ch + command[i + 1];
+			i += 1;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			current += ch;
+			continue;
+		}
+		if (ch === "$" && command[i + 1] === "(") {
+			const found = extractNestedCommand(command, i + 1, "(", ")");
+			if (!found) {
+				error = "Unterminated command substitution";
+				break;
+			}
+			const raw = command.slice(i, found.end + 1);
+			current += raw;
+			if (found.inner.trim()) nested.push(found.inner);
+			i = found.end;
+			continue;
+		}
+		if (ch === "`") {
+			let end = -1;
+			for (let j = i + 1; j < command.length; j += 1) {
+				if (command[j] === "\\" && j + 1 < command.length) {
+					j += 1;
+					continue;
+				}
+				if (command[j] === "`") {
+					end = j;
+					break;
+				}
+			}
+			if (end < 0) {
+				error = "Unterminated backtick command substitution";
+				break;
+			}
+			const inner = command.slice(i + 1, end);
+			current += command.slice(i, end + 1);
+			if (inner.trim()) nested.push(inner);
+			i = end;
+			continue;
+		}
+		if (ch === "(") {
+			const found = extractNestedCommand(command, i, "(", ")");
+			if (!found) {
+				error = "Unterminated subshell";
+				break;
+			}
+			if (found.inner.trim()) nested.push(found.inner);
+			if (current.trim()) current += command.slice(i, found.end + 1);
+			i = found.end;
+			continue;
+		}
+		if (ch === ")" && !quote) {
+			error = "Unexpected closing parenthesis";
+			break;
+		}
+		if (ch === "\n" || ch === "\r") {
+			flush();
+			continue;
+		}
+		if (ch === ";") {
+			flush();
+			continue;
+		}
+		if (ch === "|") {
+			flush();
+			if (command[i + 1] === "|") i += 1;
+			continue;
+		}
+		if (ch === "&") {
+			if (command[i + 1] === "&") {
+				flush();
+				i += 1;
+				continue;
+			}
+			// Single `&` backgrounds the preceding command; treat as separator.
+			flush();
+			continue;
+		}
+		current += ch;
+	}
+	if (quote) error = error || "Unterminated quote";
+	if (!error) flush();
+	if (error) return { segments, error };
+
+	for (const inner of nested) {
+		const sub = splitBashSegments(inner, depth + 1);
+		if (sub.error) return { segments, error: sub.error };
+		for (const seg of sub.segments) segments.push(seg);
+	}
+	return { segments };
+}
+
+interface RedirectExtraction {
+	cleaned: string;
+	targets: string[];
+	error?: string;
+}
+
+function extractRedirects(segment: string): RedirectExtraction {
+	let cleaned = "";
+	const targets: string[] = [];
+	let quote: string | null = null;
+	for (let i = 0; i < segment.length; i += 1) {
+		const ch = segment[i];
+		if (quote) {
+			cleaned += ch;
+			if (ch === "\\" && quote === '"' && i + 1 < segment.length) {
+				cleaned += segment[i + 1];
+				i += 1;
+				continue;
+			}
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			cleaned += ch;
+			continue;
+		}
+		if (ch === ">" || ch === "<") {
+			let op = ch;
+			let j = i + 1;
+			while (j < segment.length && (segment[j] === ">" || segment[j] === "<" || segment[j] === "&")) {
+				op += segment[j];
+				j += 1;
+			}
+			// Strip a leading fd digit already appended to cleaned (e.g. 2>).
+			cleaned = cleaned.replace(/\d$/, "");
+			while (j < segment.length && /\s/.test(segment[j])) j += 1;
+			if (j >= segment.length) {
+				return { cleaned: cleaned.trim(), targets, error: `Missing redirect target after ${op}` };
+			}
+			let target = "";
+			const tQuote = segment[j] === "'" || segment[j] === '"' ? segment[j] : null;
+			if (tQuote) {
+				j += 1;
+				while (j < segment.length && segment[j] !== tQuote) {
+					target += segment[j];
+					j += 1;
+				}
+				if (j >= segment.length) return { cleaned: cleaned.trim(), targets, error: "Unterminated redirect target" };
+				j += 1;
+			} else {
+				while (j < segment.length && !/\s/.test(segment[j]) && segment[j] !== ";" && segment[j] !== "|" && segment[j] !== "&") {
+					target += segment[j];
+					j += 1;
+				}
+			}
+			if (!target) return { cleaned: cleaned.trim(), targets, error: "Missing redirect target" };
+			if (!/^&\d+$/.test(target) && target !== "&") targets.push(target);
+			cleaned += " ";
+			i = j - 1;
+			continue;
+		}
+		cleaned += ch;
+	}
+	return { cleaned: cleaned.trim(), targets };
+}
+
+const BUILTIN_DANGER_RULES: BashPresetRule[] =
+	BUILTIN_PRESETS.find((preset) => preset.id === "dangerous-deny")?.rules.map(cloneRule) || [];
+
+function evaluateSegment(
+	rawSegment: string,
+	config: PermissionsConfig,
+	matchedPresetIds: Set<string>,
+): PermissionTestSegment {
+	const raw = rawSegment.trim();
+	if (!raw) return { command: rawSegment, decision: "ask", rule: "empty", note: "Empty command segment" };
+	const redirectInfo = extractRedirects(raw);
+	if (redirectInfo.error) {
+		return { command: raw, decision: "ask", rule: "parse:redirect", note: redirectInfo.error };
+	}
+	const cleaned = redirectInfo.cleaned || raw;
+	const commandForMatch = cleaned;
+
+	for (const target of redirectInfo.targets) {
+		if (isSensitivePath(target)) {
+			return {
+				command: raw,
+				decision: "deny",
+				rule: "redirect:sensitive-path",
+				note: `Redirect to sensitive path: ${target}`,
+			};
+		}
+	}
+
+	let denyRule: { rule: BashPresetRule; presetId?: string } | null = null;
+	let allowRule: { rule: BashPresetRule; presetId?: string } | null = null;
+	const active = new Set(config?.bash?.activePresetIds || []);
+	for (const preset of config?.bash?.presets || []) {
+		if (!active.has(preset.id)) continue;
+		for (const rule of preset.rules || []) {
+			if (!ruleMatchesCommand(rule, commandForMatch)) continue;
+			matchedPresetIds.add(preset.id);
+			if (rule.decision === "deny" && !denyRule) denyRule = { rule, presetId: preset.id };
+			else if (rule.decision === "allow" && !allowRule) allowRule = { rule, presetId: preset.id };
+		}
+	}
+	for (const rule of config?.bash?.customRules || []) {
+		if (!ruleMatchesCommand(rule, commandForMatch)) continue;
+		if (rule.decision === "deny" && !denyRule) denyRule = { rule };
+		else if (rule.decision === "allow" && !allowRule) allowRule = { rule };
+	}
+
+	if (denyRule) {
+		return {
+			command: raw,
+			decision: "deny",
+			rule: `${denyRule.rule.id}`,
+			note: denyRule.rule.note || "Denied by rule",
+		};
+	}
+	if (allowRule) {
+		return {
+			command: raw,
+			decision: "allow",
+			rule: allowRule.rule.id,
+			note: allowRule.rule.note || "Allowed by rule",
+		};
+	}
+
+	for (const rule of BUILTIN_DANGER_RULES) {
+		if (ruleMatchesCommand(rule, commandForMatch)) {
+			return {
+				command: raw,
+				decision: "deny",
+				rule: `builtin:${rule.id}`,
+				note: rule.note || "Dangerous command",
+			};
+		}
+	}
+
+	if (config?.mode === "never-ask") {
+		return { command: raw, decision: "allow", rule: "mode:never-ask", note: "Default allow (never-ask mode)" };
+	}
+
+	if (config?.mode === "smart") {
+		for (const rule of SMART_SAFE_COMMANDS) {
+			const re = compileRegex(rule.match);
+			if (re && re.test(commandForMatch)) {
+				return { command: raw, decision: "allow", rule: rule.id, note: rule.note };
+			}
+		}
+	}
+
+	return {
+		command: raw,
+		decision: "ask",
+		rule: config?.mode === "smart" ? "mode:smart" : "mode:always-ask",
+		note: "Command requires approval",
+	};
+}
+
+export function evaluateBashCommand(command: string, config: PermissionsConfig): PermissionTestResult {
+	const cfg = config || DEFAULT_PERMISSIONS;
+	const text = String(command ?? "").trim();
+	const parsed = splitBashSegments(text);
+	const matchedPresetIds = new Set<string>();
+
+	if (parsed.error) {
+		return {
+			decision: "ask",
+			reason: `Command could not be parsed safely: ${parsed.error}`,
+			segments: [],
+			matchedPresetIds: [],
+		};
+	}
+	if (parsed.segments.length === 0) {
+		return {
+			decision: "ask",
+			reason: "Empty command requires approval",
+			segments: [],
+			matchedPresetIds: [],
+		};
+	}
+
+	const segments = parsed.segments.map((segment) => evaluateSegment(segment, cfg, matchedPresetIds));
+
+	// Pipe-based dangers (curl ... | sh) only exist across segments, so check the
+	// full command text when no individual segment already denied.
+	if (!segments.some((segment) => segment.decision === "deny")) {
+		for (const rule of BUILTIN_DANGER_RULES) {
+			if (ruleMatchesCommand(rule, text)) {
+				for (const preset of cfg.bash?.presets || []) {
+					if (!(cfg.bash?.activePresetIds || []).includes(preset.id)) continue;
+					if ((preset.rules || []).some((item) => item.id === rule.id && item.match === rule.match)) {
+						matchedPresetIds.add(preset.id);
+					}
+				}
+				segments.push({
+					command: text,
+					decision: "deny",
+					rule: `builtin:${rule.id}`,
+					note: rule.note || "Dangerous command",
+				});
+				break;
+			}
+		}
+	}
+	const orderedPresetIds = (cfg.bash?.activePresetIds || []).filter((id) => matchedPresetIds.has(id));
+
+	const denied = segments.find((segment) => segment.decision === "deny");
+	if (denied) {
+		return {
+			decision: "deny",
+			reason: `Denied segment "${denied.command}": ${denied.note || denied.rule || "dangerous command"}`,
+			segments,
+			matchedPresetIds: orderedPresetIds,
+		};
+	}
+	const asked = segments.find((segment) => segment.decision === "ask");
+	if (asked) {
+		return {
+			decision: "ask",
+			reason: `Segment "${asked.command}" requires approval: ${asked.note || asked.rule || "unknown command"}`,
+			segments,
+			matchedPresetIds: orderedPresetIds,
+		};
+	}
+	return {
+		decision: "allow",
+		reason: "All command segments are allowed",
+		segments,
+		matchedPresetIds: orderedPresetIds,
+	};
+}
+
+/* ------------------------------------------------------------------ */
+/* Tool resolution                                                     */
+/* ------------------------------------------------------------------ */
+
+function isMutatingToolName(name: string, entry: ToolCatalogEntry): boolean {
+	if (DELEGATION_TOOLS.has(name)) return true;
+	return entry.risk !== "read";
+}
+
+export function resolveToolDecision(
+	toolName: string,
+	config: PermissionsConfig,
+	opts?: { phase?: "ask" | "plan" | "build"; delegation?: "sole" | "swarm" | "unavailable"; cwd?: string },
+): { decision: ToolDecision; rule?: PermissionRuleRef; reason: string } {
+	const cfg = config || DEFAULT_PERMISSIONS;
+	const name = String(toolName || "").trim();
+	const catalog = TOOL_RISK_CATALOG.find((entry) => entry.name === name) || classifyToolName(name);
+	const phase = opts?.phase;
+	const delegation = opts?.delegation;
+
+	// Hard guards come before explicit allows.
+	if (phase === "ask" || phase === "plan") {
+		if (isMutatingToolName(name, catalog)) {
+			return {
+				decision: "deny",
+				rule: { kind: "mode", decision: "deny", pattern: phase },
+				reason: `Tool "${name}" is blocked in ${phase} mode (read-only)`,
+			};
+		}
+	}
+	if (delegation === "unavailable" && DELEGATION_TOOLS.has(name)) {
+		return {
+			decision: "deny",
+			rule: { kind: "mode", decision: "deny", pattern: "delegation:unavailable" },
+			reason: `Tool "${name}" is unavailable while delegation is off`,
+		};
+	}
+
+	const explicit = matchToolRules(name, cfg.tools || {});
+	if (explicit?.decision === "deny") {
+		return {
+			decision: "deny",
+			rule: { kind: "tool", pattern: explicit.pattern, decision: "deny" },
+			reason: `Tool "${name}" is denied by rule "${explicit.pattern}"`,
+		};
+	}
+
+	// Sandbox guard: read-only sandbox forbids mutating file tools even when allowed.
+	if (cfg.sandbox?.mode === "read-only" && (WRITE_TOOLS.has(name) || catalog.risk === "write")) {
+		if (name !== "background_process") {
+			return {
+				decision: "deny",
+				rule: { kind: "sandbox", decision: "deny", pattern: "read-only" },
+				reason: `Tool "${name}" writes files and is blocked in read-only sandbox mode`,
+			};
+		}
+	}
+
+	if (explicit?.decision === "allow") {
+		return {
+			decision: "allow",
+			rule: { kind: "tool", pattern: explicit.pattern, decision: "allow" },
+			reason: `Tool "${name}" is allowed by rule "${explicit.pattern}"`,
+		};
+	}
+
+	if (cfg.mode === "never-ask") {
+		return {
+			decision: "allow",
+			rule: { kind: "mode", pattern: "never-ask", decision: "allow" },
+			reason: "Default allow (never-ask mode)",
+		};
+	}
+	if (cfg.mode === "always-ask") {
+		return {
+			decision: "ask",
+			rule: { kind: "mode", pattern: "always-ask", decision: "ask" },
+			reason: "Tool requires approval (always-ask mode)",
+		};
+	}
+
+	// smart mode
+	const decision = catalog.defaultDecision;
+	return {
+		decision,
+		rule: { kind: "mode", pattern: "smart", decision },
+		reason:
+			decision === "allow"
+				? `Auto-allowed by smart mode (${catalog.risk} tool)`
+				: decision === "deny"
+					? `Denied by smart mode (${catalog.risk} tool)`
+					: `Tool "${name}" requires approval in smart mode`,
+	};
+}

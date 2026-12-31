@@ -18,8 +18,135 @@ export interface WorkbenchState {
 
 type Loose<T> = T & Record<string, any>;
 
+export type SettingsCategory = "general" | "permissions" | "models" | "integrations" | "diagnostics" | "advanced";
+
+export type ToolDecision = "allow" | "ask" | "deny";
+export type PermissionMode = "always-ask" | "smart" | "never-ask";
+export type SandboxMode = "off" | "read-only" | "workspace-write";
+export type SandboxNetwork = "off" | "on";
+
+export interface PermissionBashRule {
+  id: string;
+  match: string;
+  decision: ToolDecision;
+  note?: string;
+}
+
+export interface PermissionBashPreset {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  rules: PermissionBashRule[];
+}
+
+export interface PermissionBashConfig {
+  activePresetIds: string[];
+  presets: PermissionBashPreset[];
+  customRules?: PermissionBashRule[];
+}
+
+export interface PermissionSandboxConfig {
+  mode: SandboxMode;
+  network: SandboxNetwork;
+  failClosed: boolean;
+  extraWritablePaths: string[];
+}
+
+export interface PermissionsConfig {
+  version: 1;
+  mode: PermissionMode;
+  tools: Record<string, ToolDecision>;
+  bash: PermissionBashConfig;
+  sandbox: PermissionSandboxConfig;
+}
+
+export interface SandboxStatus {
+  platform: string;
+  backend: "bwrap" | "sandbox-exec" | "none";
+  available: boolean;
+  detail?: string;
+}
+
+export interface ToolCatalogEntry {
+  name: string;
+  group: string;
+  description: string;
+  risk: "read" | "write" | "shell" | "network" | "unknown";
+  defaultDecision: ToolDecision;
+}
+
+export interface PermissionsSnapshot {
+  config: PermissionsConfig;
+  path: string;
+  sandbox: SandboxStatus;
+  catalog: ToolCatalogEntry[];
+}
+
+export interface PermissionRuleRef {
+  kind: "tool" | "bash" | "mode" | "sandbox" | "preset";
+  pattern?: string;
+  preset?: string;
+  decision: ToolDecision;
+}
+
+export interface PermissionRequester {
+  sessionId?: string;
+  agentId?: string;
+  agentName?: string;
+  groupId?: string;
+  cwd?: string;
+  role?: "lead" | "subagent";
+}
+
+export interface PermissionRequest {
+  id: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  inputSummary: string;
+  risk: "low" | "medium" | "high";
+  reason: string;
+  matchedRule?: PermissionRuleRef;
+  requester: PermissionRequester;
+  createdAt: number;
+  sandbox?: SandboxStatus;
+}
+
+export interface PermissionResponse {
+  id: string;
+  action: "deny" | "allow-once" | "allow-session" | "always-allow-tool" | "always-allow-command";
+  pattern?: string;
+  presetId?: string;
+  toolName?: string;
+}
+
+export interface PermissionTestSegment {
+  command: string;
+  decision: ToolDecision;
+  rule?: string;
+  note?: string;
+}
+
+export interface PermissionTestResult {
+  decision: ToolDecision;
+  reason: string;
+  segments: PermissionTestSegment[];
+  matchedPresetIds: string[];
+}
+
+export interface PermissionsApi {
+  get: () => Promise<PermissionsSnapshot>;
+  set: (config: PermissionsConfig) => Promise<PermissionsSnapshot>;
+  test: (command: string, config?: PermissionsConfig) => Promise<PermissionTestResult>;
+  respond: (response: PermissionResponse) => Promise<boolean>;
+  reset: () => Promise<PermissionsSnapshot>;
+  sandboxStatus: () => Promise<SandboxStatus>;
+  onRequest: (callback: (request: PermissionRequest) => void) => () => void;
+  onResolved: (callback: (event: { id: string; decision?: ToolDecision }) => void) => () => void;
+  onChange: (callback: (snapshot: PermissionsSnapshot) => void) => () => void;
+}
+
 export interface ModalPayloadMap {
-  settings: Loose<Record<string, any>>;
+  settings: Loose<{ category?: SettingsCategory }>;
   shortcuts: Loose<Record<string, any>>;
   about: Loose<Record<string, any>>;
   model: Loose<Record<string, any>>;
@@ -1639,6 +1766,7 @@ declare global {
       notify: (title: string, body: string) => Promise<boolean>;
       openExternal: (url: string) => Promise<boolean>;
       openPath: (target: string) => Promise<string>;
+      permissions?: PermissionsApi;
     };
   }
 }

@@ -353,11 +353,11 @@ try {
   await sendPrompt("CHECK_SWARM_PROMPT");
   req = mockRequests[mockRequests.length - 1];
   console.log("SWARM_REQ", JSON.stringify({ hasSole: req.systemText.includes("SOLE AGENT"), hasSwarm: req.systemText.includes("SWARM MODE — ON") }));
-  ok(req.systemText.includes("SWARM MODE — ON (subagents enabled)"), "Swarm prompt section sent to model");
-  ok(req.systemText.includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "Swarm CURRENT DELEGATION mention in runtime note");
+  ok(req.systemText.includes("SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS."), "Swarm prompt section sent to model");
+  ok(req.systemText.includes("CURRENT DELEGATION: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS."), "Swarm CURRENT DELEGATION mention in runtime note");
   ok(req.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="swarm"/>'), "Swarm runtime_state sent to model");
-  ok(req.systemText.includes("delegation is the DEFAULT for most substantive work") && req.systemText.includes("recommended, not mandatory"), "Swarm prompt says delegation is the default (recommended, not mandatory for tiny tasks)");
-  ok(req.systemText.includes("Delegation check") && req.systemText.includes("tiny single-step") && req.systemText.includes("When NOT to delegate") === false, "Swarm delegation check lives in tool guidelines, not a duplicate section");
+  ok(req.systemText.includes("YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS") && req.systemText.includes("MANDATORY FIRST ACTION RULE") && req.systemText.includes("Sole only for pure chat / tiny no-tool answers"), "Swarm prompt states mandatory delegation with tiny exception");
+  ok(req.systemText.includes("MANDATORY FIRST ACTION RULE") && req.systemText.includes("tiny no-tool") && req.systemText.includes("When NOT to delegate") === false, "Swarm first-action rule lives in tool guidelines, not a duplicate section");
   ok(req.systemText.includes("self-contained") && req.systemText.includes("file:line") && req.systemText.includes("2–4 tasks typical"), "Swarm brief/verification/DAG conventions sent");
   ok(!/CURRENT MODE: SWARM MODE/.test(req.systemText) && !/actively delegate/i.test(req.systemText), "Swarm prompt has one runtime state and no forced-delegation wording");
   ok(req.tools.includes("subagent") && req.tools.includes("swarm") && req.tools.includes("swarm_control"), "Swarm request exposes subagent, swarm and swarm_control tools");

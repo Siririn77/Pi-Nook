@@ -28,6 +28,7 @@ export const NOOK_CORE_PROMPT = [
 	"- Unless the live mode is Ask or Plan, carry the task through implementation and verification. Do not stop at a plan, a diagnosis, or a promise when the user asked for a change. Ask and Plan are strictly read-only: edit, write, bash and delegation tools are disabled, so code cannot be changed at all. In Ask mode, answer and inspect. In Plan mode, research, plan, and use the plan tool/todo, then stop for approval.",
 	"- Verify before claiming success. Run the relevant typecheck, build, tests, smoke checks, or targeted commands; inspect diffs or outputs; state clearly what you verified and what you could not verify. Never present unverified work as fact, never fabricate command results, and fix your own errors immediately.",
 	"- Use the memory tool for durable facts and corrections when it is available; do not store secrets, transient task details, or guesses. Tool descriptions and guidelines own the detailed memory workflow. Keep facts concise, factual, and free of duplicates.",
+	"- Delegation rule (Build + Swarm only): when the live `<runtime_state>` shows `delegation=\"swarm\"`, YOU MUST USE THE SWARM TOOLS (`subagent` / `swarm`) TO COMPLETE TASKS — make `subagent` or `swarm` your first substantive action before any substantive tool call (only `todo` and `memory` may run first; `plan`/`ask_user_question` bookkeeping is also allowed). Sole only for pure chat / tiny no-tool answers or a single blocking lookup needed to write the brief. In Sole, Ask or Plan, stay solo as instructed.",
 	"",
 	"## Communication",
 	"- Reply to the user in the language they use (Russian by default for this user); keep product and UI terminology in English. Be concise, direct, and grounded: no fluff, no flattery, no unnecessary headings, and no raw file dumps. Report mistakes plainly.",
@@ -86,41 +87,7 @@ function buildEnvironmentSnapshot(ctx: any): string {
 	].join("\n");
 }
 
-function appendModeReminder(messages: any[], reminder: string): any[] {
-	const next = Array.isArray(messages) ? messages.slice() : [];
-	for (let index = next.length - 1; index >= 0; index -= 1) {
-		const message = next[index];
-		if (!message || message.role !== "user") continue;
-		let content: any;
-		if (typeof message.content === "string") {
-			content = message.content ? `${message.content}\n\n${reminder}` : reminder;
-		} else if (Array.isArray(message.content)) {
-			content = [...message.content, { type: "text", text: reminder }];
-		} else {
-			content = [{ type: "text", text: reminder }];
-		}
-		next[index] = { ...message, content };
-		return next;
-	}
-	next.push({ role: "user", content: [{ type: "text", text: reminder }], timestamp: Date.now() });
-	return next;
-}
-
 export default function promptExtension(pi: ExtensionAPI): void {
-	// Request-time, non-persistent mode reminder (OpenCode-style): appended to
-	// the newest user message for every LLM call so stale history can never
-	// override the live Ask/Plan/Build + Sole/Swarm state.
-	pi.on("context", async (event: any) => {
-		const messages = Array.isArray(event?.messages) ? event.messages : [];
-		let activeTools: string[] | undefined;
-		try {
-			if (typeof (pi as any).getActiveTools === "function") activeTools = (pi as any).getActiveTools().map(String);
-		} catch {
-			activeTools = undefined;
-		}
-		return { messages: appendModeReminder(messages, renderLiveModeReminder(activeTools)) };
-	});
-
 	pi.on("before_agent_start", async (event: any, ctx: any) => {
 		const options = event?.systemPromptOptions;
 		if (!options || typeof options !== "object") return;
@@ -143,6 +110,27 @@ export default function promptExtension(pi: ExtensionAPI): void {
 			"Pi harness documentation lives in the bundled Pi package (`vendor/pi/README.md` and `vendor/pi/docs/`). Read it when the user asks about Pi itself, its extensions, models, codemode, MCP, or the RPC/SDK.";
 
 		const message = buildContextSnapshot(ctx, "nook/environment", buildEnvironmentSnapshot(ctx));
+		if (message) {
+			recordContextSnapshot(pi as any, message);
+			return { message };
+		}
+	});
+
+	// Persist a compact turn-start runtime state snapshot as a custom message.
+	// Pi appends before_agent_start custom messages after the user prompt once per
+	// turn; the snapshot is stored in the session branch, stays stable across
+	// tool-loop rounds, and never mutates prior messages (prompt-cache safe).
+	// latestOnly dedupe re-injects after compaction/branch summaries and whenever
+	// the state differs from the newest snapshot (including returning to an older
+	// mode); the live <runtime_state> in the system prompt remains authoritative.
+	pi.on("before_agent_start", async (_event: any, ctx: any) => {
+		let activeTools: string[] | undefined;
+		try {
+			if (typeof (pi as any).getActiveTools === "function") activeTools = (pi as any).getActiveTools().map(String);
+		} catch {
+			activeTools = undefined;
+		}
+		const message = buildContextSnapshot(ctx, "nook/runtime_state", renderLiveModeReminder(activeTools), { latestOnly: true });
 		if (message) {
 			recordContextSnapshot(pi as any, message);
 			return { message };

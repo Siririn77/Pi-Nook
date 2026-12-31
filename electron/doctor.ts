@@ -5,6 +5,8 @@
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync, statfsSync } from "node:fs";
 import path from "node:path";
 import { listProviders, testProvider, type ProviderRuntimeOptions } from "./providers.ts";
+import { normalizePermissionsConfig } from "../agent/extensions/ui/permission-policy.ts";
+import { detectSandboxStatus } from "./sandbox.ts";
 
 export type DoctorStatus = "ok" | "warn" | "error" | "info";
 
@@ -257,6 +259,88 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     });
   } else {
     add({ id: "auth-permissions", group: "Security", label: "Credential file permissions", status: "info", detail: "No auth.json yet" });
+  }
+
+  // Permissions config and command sandbox backend (read-only)
+  const permissionsFile = path.join(agentDir, "permissions.json");
+  const permissionsStatus = readJsonStatus(permissionsFile);
+  let permissionsConfig: ReturnType<typeof normalizePermissionsConfig> | null = null;
+  if (permissionsStatus.exists && permissionsStatus.valid) {
+    try {
+      const raw = readFileSync(permissionsFile, "utf8").replace(/^\uFEFF/, "");
+      permissionsConfig = normalizePermissionsConfig(raw.trim() ? JSON.parse(raw) : null);
+    } catch {
+      permissionsConfig = null;
+    }
+  }
+  const permissionsMode = fileMode(permissionsFile);
+  const loosePermissions = permissionsMode !== null && (permissionsMode & 0o077) !== 0;
+  if (!permissionsStatus.exists) {
+    add({
+      id: "permissions",
+      group: "Security",
+      label: "Permissions config",
+      status: "info",
+      detail: "permissions.json not found · using defaults (smart mode, sandbox off)",
+    });
+  } else if (!permissionsStatus.valid) {
+    add({
+      id: "permissions",
+      group: "Security",
+      label: "Permissions config",
+      status: "warn",
+      detail: `Invalid JSON: ${permissionsStatus.error || "parse error"} · falling back to defaults`,
+      hint: "Fix or reset permissions.json; invalid files are ignored until valid.",
+      action: "agentDir",
+    });
+  } else {
+    const cfg = permissionsConfig || normalizePermissionsConfig(null);
+    const modeLabel = permissionsMode !== null ? ` · file mode ${permissionsMode.toString(8)}` : "";
+    add({
+      id: "permissions",
+      group: "Security",
+      label: "Permissions config",
+      status: loosePermissions ? "warn" : "ok",
+      detail: loosePermissions
+        ? `Valid JSON · mode ${cfg.mode} · sandbox ${cfg.sandbox.mode} · file mode ${permissionsMode!.toString(8)} is readable by others`
+        : `Valid JSON · mode ${cfg.mode} · sandbox ${cfg.sandbox.mode}${modeLabel}`,
+      hint: loosePermissions ? "Run chmod 600 on permissions.json." : undefined,
+      action: loosePermissions ? "agentDir" : undefined,
+    });
+  }
+  const sandboxStatus = detectSandboxStatus({ pathEnv: env.PATH !== undefined ? env.PATH : process.env.PATH });
+  const configuredSandboxMode = permissionsConfig?.sandbox.mode || "off";
+  const sandboxFailClosed = permissionsConfig?.sandbox.failClosed !== false;
+  if (!sandboxStatus.available) {
+    const detail = sandboxStatus.detail ? ` (${sandboxStatus.detail})` : "";
+    if (configuredSandboxMode !== "off") {
+      add({
+        id: "sandbox",
+        group: "Security",
+        label: "Command sandbox",
+        status: "warn",
+        detail: `Configured sandbox mode ${configuredSandboxMode} but no backend is available on ${sandboxStatus.platform}${detail}`,
+        hint: sandboxFailClosed
+          ? "Install bubblewrap (bwrap) on Linux or use macOS sandbox-exec; failClosed blocks shell commands until a backend is available."
+          : "Install bubblewrap (bwrap) on Linux or use macOS sandbox-exec; failClosed is off so commands run unsandboxed.",
+      });
+    } else {
+      add({
+        id: "sandbox",
+        group: "Security",
+        label: "Command sandbox",
+        status: "info",
+        detail: `Sandbox off (default) · backend ${sandboxStatus.backend} unavailable on ${sandboxStatus.platform}${detail}`,
+      });
+    }
+  } else {
+    add({
+      id: "sandbox",
+      group: "Security",
+      label: "Command sandbox",
+      status: configuredSandboxMode !== "off" ? "ok" : "info",
+      detail: `${sandboxStatus.backend} available${sandboxStatus.detail ? ` (${sandboxStatus.detail})` : ""} · sandbox mode ${configuredSandboxMode}`,
+    });
   }
 
   // Providers

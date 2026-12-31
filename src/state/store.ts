@@ -11,6 +11,11 @@ import type {
   MigrationResult,
   ModelInfo,
   PendingEdit,
+  PermissionRequest,
+  PermissionResponse,
+  PermissionTestResult,
+  PermissionsConfig,
+  PermissionsSnapshot,
   PlanState,
   Prefs,
   RecallJump,
@@ -22,6 +27,7 @@ import type {
   RpcRecord,
   SessionInfo,
   SessionStats,
+  SettingsCategory,
   SkillsState,
   StatusItem,
   SwarmApplyGroupResult,
@@ -76,6 +82,8 @@ export interface AppSettings {
 
 const EMPTY_PLAN: PlanState = { active: false, mode: "build", plan: "", title: "", updatedAt: null };
 const SETTINGS_KEY = "pi-nook-settings-v1";
+export const SETTINGS_CATEGORY_KEY = "pi-nook-settings-category-v1";
+const SETTINGS_CATEGORIES: SettingsCategory[] = ["general", "permissions", "models", "integrations", "diagnostics", "advanced"];
 const TERMINAL_HEIGHT_KEY = "pi-nook-terminal-height-v1";
 const DEFAULT_TERMINAL_HEIGHT = 280;
 const MIN_TERMINAL_HEIGHT = 160;
@@ -111,6 +119,27 @@ function loadLocalSettings(): AppSettings {
 function saveLocalSettings(settings: AppSettings): void {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function isSettingsCategory(value: unknown): value is SettingsCategory {
+  return typeof value === "string" && SETTINGS_CATEGORIES.includes(value as SettingsCategory);
+}
+
+function loadSettingsCategory(): SettingsCategory {
+  try {
+    const raw = localStorage.getItem(SETTINGS_CATEGORY_KEY);
+    return isSettingsCategory(raw) ? raw : "general";
+  } catch {
+    return "general";
+  }
+}
+
+function saveSettingsCategory(category: SettingsCategory): void {
+  try {
+    localStorage.setItem(SETTINGS_CATEGORY_KEY, category);
   } catch {
     // ignore storage failures
   }
@@ -229,6 +258,11 @@ export interface AppState {
   appInfo: AppInfo | null;
   prefs: Prefs | null;
   settings: AppSettings;
+  settingsCategory: SettingsCategory;
+  permissionsSnapshot: PermissionsSnapshot | null;
+  permissionsLoading: boolean;
+  permissionsError: string | null;
+  permissionRequests: PermissionRequest[];
   rpcStatus: "idle" | "starting" | "ready" | "exited" | "error";
   rpcError: string | null;
   rpcLog: string[];
@@ -357,6 +391,15 @@ export interface AppState {
   toggleTerminal: () => void;
   setTerminalHeight: (height: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
+  setSettingsCategory: (category: SettingsCategory) => void;
+  loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
+  savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
+  resetPermissions: () => Promise<PermissionsSnapshot | null>;
+  testPermissionCommand: (command: string, config?: PermissionsConfig) => Promise<PermissionTestResult | null>;
+  applyPermissionsSnapshot: (snapshot: PermissionsSnapshot) => void;
+  handlePermissionRequest: (request: PermissionRequest) => void;
+  handlePermissionResolved: (event: { id: string; decision?: string }) => void;
+  respondPermission: (response: PermissionResponse) => Promise<boolean>;
   setComposerPatch: (text: string) => void;
   editMessage: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   rollbackMessage: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
@@ -486,6 +529,11 @@ export const useApp = create<AppState>((set, get) => ({
   appInfo: null,
   prefs: null,
   settings: loadLocalSettings(),
+  settingsCategory: loadSettingsCategory(),
+  permissionsSnapshot: null,
+  permissionsLoading: false,
+  permissionsError: null,
+  permissionRequests: [],
   rpcStatus: "idle",
   rpcError: null,
   rpcLog: [],
@@ -1831,6 +1879,128 @@ export const useApp = create<AppState>((set, get) => ({
     const next = { ...get().settings, ...patch };
     saveLocalSettings(next);
     set({ settings: next });
+  },
+
+  setSettingsCategory: (category) => {
+    if (!isSettingsCategory(category)) return;
+    saveSettingsCategory(category);
+    set({ settingsCategory: category });
+  },
+
+  loadPermissions: async (silent = false) => {
+    const api = window.piDesktop?.permissions;
+    if (!api?.get) {
+      set({ permissionsLoading: false, permissionsError: "Permissions API is unavailable in this build." });
+      return null;
+    }
+    if (!silent) set({ permissionsLoading: true });
+    try {
+      const snapshot = await api.get();
+      set({ permissionsSnapshot: snapshot, permissionsLoading: false, permissionsError: null });
+      return snapshot;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ permissionsLoading: false, permissionsError: message });
+      if (!silent) get().pushToast(`Failed to load permissions: ${message}`, "error");
+      return null;
+    }
+  },
+
+  savePermissions: async (config) => {
+    const api = window.piDesktop?.permissions;
+    if (!api?.set) {
+      const message = "Permissions backend is unavailable in this build.";
+      set({ permissionsError: message });
+      get().pushToast(message, "error");
+      return null;
+    }
+    try {
+      const snapshot = await api.set(config);
+      set({ permissionsSnapshot: snapshot, permissionsError: null });
+      get().pushToast("Permission settings saved.", "info");
+      return snapshot;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ permissionsError: message });
+      get().pushToast(`Save failed: ${message}`, "error");
+      return null;
+    }
+  },
+
+  resetPermissions: async () => {
+    const api = window.piDesktop?.permissions;
+    if (!api?.reset) {
+      const message = "Permissions backend is unavailable in this build.";
+      set({ permissionsError: message });
+      get().pushToast(message, "error");
+      return null;
+    }
+    try {
+      const snapshot = await api.reset();
+      set({ permissionsSnapshot: snapshot, permissionsError: null });
+      get().pushToast("Permission settings reset to defaults.", "info");
+      return snapshot;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ permissionsError: message });
+      get().pushToast(`Reset failed: ${message}`, "error");
+      return null;
+    }
+  },
+
+  testPermissionCommand: async (command, config) => {
+    const api = window.piDesktop?.permissions;
+    if (!api?.test) {
+      get().pushToast("Permissions backend is unavailable in this build.", "warning");
+      return null;
+    }
+    try {
+      return await api.test(command, config);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Command test failed: ${message}`, "error");
+      return null;
+    }
+  },
+
+  applyPermissionsSnapshot: (snapshot) => {
+    if (!snapshot) return;
+    set({ permissionsSnapshot: snapshot, permissionsError: null });
+  },
+
+  handlePermissionRequest: (request) => {
+    if (!request?.id) return;
+    const state = get();
+    if (state.permissionRequests.some((item) => item.id === request.id)) return;
+    const queued = state.permissionRequests.length > 0;
+    set({ permissionRequests: [...state.permissionRequests, request] });
+    if (queued) state.pushToast(`Permission request queued: ${request.toolName}`, "warning");
+  },
+
+  handlePermissionResolved: (event) => {
+    if (!event?.id) return;
+    set((state) => ({ permissionRequests: state.permissionRequests.filter((item) => item.id !== event.id) }));
+  },
+
+  respondPermission: async (response) => {
+    const api = window.piDesktop?.permissions;
+    if (!api?.respond) {
+      get().pushToast("Permissions backend is unavailable in this build.", "error");
+      return false;
+    }
+    try {
+      const accepted = await api.respond(response);
+      if (accepted) {
+        set((state) => ({ permissionRequests: state.permissionRequests.filter((item) => item.id !== response.id) }));
+        return true;
+      }
+      get().pushToast("Permission response was not accepted.", "error");
+      return false;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Permission response failed: ${message}`, "error");
+      return false;
+    }
   },
 
   setComposerPatch: (text) =>

@@ -2,6 +2,29 @@ import { contextBridge, ipcRenderer } from "electron";
 
 const api = {
   appInfo: () => ipcRenderer.invoke("app:info"),
+  permissions: {
+    get: () => ipcRenderer.invoke("permissions:get"),
+    set: (config: any) => ipcRenderer.invoke("permissions:set", config),
+    test: (command: string, config?: any) => ipcRenderer.invoke("permissions:test", command, config),
+    respond: (response: any) => ipcRenderer.invoke("permissions:respond", response),
+    reset: () => ipcRenderer.invoke("permissions:reset"),
+    sandboxStatus: () => ipcRenderer.invoke("permissions:sandbox-status"),
+    onRequest: (callback: (request: any) => void) => {
+      const listener = (_event: unknown, request: any) => callback(request);
+      ipcRenderer.on("permissions:request", listener);
+      return () => ipcRenderer.removeListener("permissions:request", listener);
+    },
+    onResolved: (callback: (event: any) => void) => {
+      const listener = (_event: unknown, event: any) => callback(event);
+      ipcRenderer.on("permissions:resolved", listener);
+      return () => ipcRenderer.removeListener("permissions:resolved", listener);
+    },
+    onChange: (callback: (snapshot: any) => void) => {
+      const listener = (_event: unknown, snapshot: any) => callback(snapshot);
+      ipcRenderer.on("permissions:changed", listener);
+      return () => ipcRenderer.removeListener("permissions:changed", listener);
+    },
+  },
   rpc: {
     start: (options: { cwd: string; sessionPath?: string | null }) => ipcRenderer.invoke("rpc:start", options),
     command: (command: Record<string, unknown>) => ipcRenderer.invoke("rpc:command", command),

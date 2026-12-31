@@ -6,6 +6,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/signature.css";
+import "./styles/settings.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
 window.piDesktop.rpc.onExit((info) => useApp.getState().handleRpcExit(info));
@@ -38,6 +39,20 @@ window.piDesktop.swarm.onRecord((record) => {
 window.piDesktop.lsp?.onChanged?.(() => {
   void useApp.getState().refreshLsp(false);
 });
+try {
+  const permissions = window.piDesktop?.permissions;
+  permissions?.onRequest?.((request) => {
+    useApp.getState().handlePermissionRequest(request);
+  });
+  permissions?.onResolved?.((event) => {
+    useApp.getState().handlePermissionResolved(event);
+  });
+  permissions?.onChange?.((snapshot) => {
+    useApp.getState().applyPermissionsSnapshot(snapshot);
+  });
+} catch {
+  // Permissions bridge is optional in older preloads.
+}
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

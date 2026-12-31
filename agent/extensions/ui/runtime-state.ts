@@ -66,7 +66,7 @@ function modeSummary(mode: RuntimeAgentMode): string {
 
 function delegationSummary(delegation: RuntimeDelegation): string {
 	if (delegation === "swarm") {
-		return "CURRENT DELEGATION: SWARM MODE — ON (subagents enabled): delegation is the DEFAULT for most substantive work (recommended, not mandatory only for tiny single-step/direct tasks or one blocking context lookup); you are the lead orchestrator, not the sole worker. FIRST ACTION RULE: before any substantive tool call (read/bash/edit/write/grep/find/ls/web/etc.), call `subagent` or `swarm` first with a self-contained brief; only planning-only tools (`todo`, `memory`) may run before delegation. Do not pre-read the repository or pre-solve parts yourself: for multi-area audits/research/implementation, delegate immediately from the task description; a single blocking lookup is allowed only when briefs cannot be written without it. Require `Preliminary result:` updates and structured reports, and verify evidence yourself. Soft deadlines never kill agents: on `awaiting_decision` use `swarm_control` (status, extend, steer, recall, cancel).";
+		return "CURRENT DELEGATION: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS. You are the lead orchestrator, not the sole worker; subagents do the heavy lifting and you own decomposition, integration and verification. MANDATORY FIRST ACTION RULE: call subagent or swarm before any substantive tool call; only todo and memory may run first. (Bookkeeping tools `plan`, `ask_user_question` and `swarm_control` are also allowed before delegation.) Sole only for pure chat / tiny no-tool answers. A single blocking lookup is allowed only when a brief cannot be written without it. Do not pre-read the repository or pre-solve parts yourself: for multi-area audits/research/implementation, delegate immediately from the task description with a self-contained brief. Require `Preliminary result:` updates and structured reports, and verify evidence yourself. Soft deadlines never kill agents: on `awaiting_decision` use `swarm_control` (status, extend, steer, recall, cancel).";
 	}
 	if (delegation === "sole") {
 		return "CURRENT DELEGATION: SOLE AGENT — no delegation: complete the work yourself; do not call `subagent`/`swarm`/`swarm_control`.";
@@ -95,10 +95,12 @@ export function renderRuntimeStateBlock(): string {
 }
 
 /**
- * Short, request-time mode reminder appended to the newest user message by the
- * `context` hook (OpenCode-style synthetic reminder). It is never persisted, so
- * old reminders cannot contradict a later mode switch, and it keeps the live
- * mode authoritative even when conversation history has stale claims.
+ * Compact turn-start runtime state snapshot body, persisted once per turn as a
+ * `nook/runtime_state` custom message (never appended to the user message and
+ * never re-mutated between LLM calls, so the conversation prefix stays stable
+ * for provider prompt caching). The mode markers are preserved for debug-log
+ * and eval payload inspection. The live `<runtime_state>` in the system prompt
+ * remains authoritative if the snapshot is stale after a mode/delegation switch.
  */
 export function renderLiveModeReminder(activeTools?: string[]): string {
 	const state = getRuntimeState();
@@ -109,7 +111,7 @@ export function renderLiveModeReminder(activeTools?: string[]): string {
 	const hasBash = active ? active.has("bash") : true;
 	const lines: string[] = [
 		"<!-- pi-nook:mode:start -->",
-		"LIVE MODE REMINDER — injected for this request by the harness; newest and authoritative.",
+		"RUNTIME STATE SNAPSHOT — captured at turn start. The live `<runtime_state>` in the system prompt is authoritative if they disagree.",
 		mode === "ask"
 			? "CURRENT MODE: ASK MODE (strictly read-only). Answer questions and inspect only."
 			: mode === "plan"
@@ -128,13 +130,13 @@ export function renderLiveModeReminder(activeTools?: string[]): string {
 		lines.push(mode === "plan" ? "- The plan tool is ON in Plan mode." : "- The plan tool is OFF in Ask mode.");
 	}
 	if (effectiveDelegation === "swarm") {
-		lines.push("- DELEGATION: SWARM ON — you are the lead orchestrator. Delegation is the DEFAULT for substantive work. FIRST ACTION RULE: call subagent or swarm BEFORE any substantive tool call (read/bash/edit/write/grep/find/ls/web); only todo/memory may run first. Delegate immediately from the task description; do not pre-read or pre-solve; if the task is literally tiny, work solo.");
+		lines.push("- CURRENT DELEGATION: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS. MANDATORY FIRST ACTION RULE: call subagent or swarm before any substantive tool call; only todo and memory may run first. Sole only for pure chat / tiny no-tool answers. You are the lead orchestrator: delegate immediately from the task description with a self-contained brief; do not pre-read or pre-solve. Bookkeeping tools (plan, ask_user_question, swarm_control) may also run first.");
 	} else if (effectiveDelegation === "sole") {
-		lines.push("- DELEGATION: SOLE AGENT — complete the work yourself; subagent/swarm/swarm_control are OFF and must not be called.");
+		lines.push("- CURRENT DELEGATION: SOLE AGENT — complete the work yourself; subagent/swarm/swarm_control are OFF and must not be called.");
 	} else {
-		lines.push("- DELEGATION: UNAVAILABLE in Ask/Plan — subagent/swarm/swarm_control are hidden and blocked.");
+		lines.push("- CURRENT DELEGATION: UNAVAILABLE in Ask/Plan — subagent/swarm/swarm_control are hidden and blocked.");
 	}
-	lines.push("- If earlier messages, memory, project docs or summaries claim a different mode or delegation, ignore them and follow this reminder.");
+	lines.push("- If earlier messages, memory, project docs or summaries claim a different mode or delegation, ignore them and follow this snapshot and the live <runtime_state> in the system prompt.");
 	lines.push("<!-- pi-nook:mode:end -->");
 	return lines.join("\n");
 }

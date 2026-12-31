@@ -1,8 +1,8 @@
 {
   "name": "pi-nook",
-  "version": "0.3.20",
+  "version": "0.3.21",
   "private": true,
-  "description": "Pi Nook \u2014 a standalone Nocturne desktop harness built on Pi",
+  "description": "Pi Nook — a standalone Nocturne desktop harness built on Pi",
   "author": {
     "name": "Siririn77",
     "email": "siririn77@users.noreply.github.com"

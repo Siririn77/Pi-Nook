@@ -195,9 +195,10 @@ try {
     const swarmNote = ev1.systemPromptOptions.appendSystemPrompt || "";
     const toolText = [tools.subagent.description, tools.swarm.description, ...(tools.subagent.promptGuidelines || []), ...(tools.swarm.promptGuidelines || [])].join("\n");
     assert(!ev1.systemPromptOptions.sections.swarm_mode, "no duplicate swarm_mode section");
-    assert(swarmNote.includes("CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)"), "swarm runtime note on");
+    assert(swarmNote.includes("CURRENT DELEGATION: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS."), "swarm runtime note on");
     assert(toolText.includes("readonly") && toolText.includes("worktree") && toolText.includes("dependsOn"), "tool guidance for roles/isolation/DAG");
-    assert(/delegation is the DEFAULT/i.test(toolText) && /recommended, not mandatory/i.test(toolText), "delegation default with recommended-not-forced nuance");
+    assert(/YOU MUST USE THE SWARM TOOLS/i.test(toolText) && /MANDATORY FIRST ACTION RULE/i.test(toolText) && /Sole only for pure chat \/ tiny no-tool answers/i.test(toolText), "mandatory delegation wording with tiny exception");
+    assert(!/recommended, not mandatory/i.test(toolText), "no soft recommended-not-mandatory wording");
     assert(toolText.includes("Goal;") && toolText.includes("Why/Context") && toolText.includes("Outcome, Changes, Verification, Evidence, Risks / blockers") && toolText.includes("Zippy Archibald"), "brief/report/names contract in tool guidance");
     assert(toolText.includes("Preliminary result:") && toolText.includes("swarm_control"), "timeout/provisional guidance in tool guidance");
     assert(toolText.includes("900000") && toolText.includes("awaiting_decision"), "soft timeout defaults and decision protocol in tool guidance");

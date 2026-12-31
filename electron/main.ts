@@ -53,6 +53,15 @@ import { setProjectTrust } from "./project-trust.ts";
 import { listProviders, providerCatalog, refreshProviderModels, removeProvider, saveProviderConfig, testProvider } from "./providers.ts";
 import { redactDoctorReport, runDoctor } from "./doctor.ts";
 import { clipText, isVerboseLogEnabled, shortHash, summarizeText, vlog } from "./verbose-log.ts";
+import {
+  getPermissionsSnapshot,
+  resetPermissionsConfig,
+  savePermissionsConfig,
+  testBashCommand,
+} from "./permissions.ts";
+import type { PermissionResponse } from "./permissions.ts";
+import { detectSandboxStatus } from "./sandbox.ts";
+import { getPermissionBridge, setPermissionBridge, startPermissionBridge } from "./permissions-bridge.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -228,6 +237,12 @@ function sendToRenderer(channel: string, payload?: unknown): void {
   }
 }
 
+function broadcastToWindows(channel: string, payload?: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+}
+
 function rpcKeyFor(sessionPath: string | null, cwd: string): string {
   return sessionPath ? `session:${path.resolve(sessionPath)}` : `new:${path.resolve(cwd)}`;
 }
@@ -356,6 +371,44 @@ function createWindow(): void {
 }
 
 function registerIpc(): void {
+  ipcMain.handle("permissions:get", () => getPermissionsSnapshot(getAgentDir()));
+
+  ipcMain.handle("permissions:set", (_event, config: unknown) => {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("Invalid permissions config");
+    }
+    savePermissionsConfig(config, getAgentDir());
+    const snapshot = getPermissionsSnapshot(getAgentDir());
+    getPermissionBridge()?.notifyChanged(snapshot);
+    return snapshot;
+  });
+
+  ipcMain.handle("permissions:test", (_event, command: unknown, config?: unknown) => {
+    if (typeof command !== "string") throw new Error("Invalid permission test command");
+    const cfg = config && typeof config === "object" && !Array.isArray(config) ? (config as any) : undefined;
+    return testBashCommand(command, cfg, getAgentDir());
+  });
+
+  ipcMain.handle("permissions:respond", (_event, response: unknown) => {
+    const bridge = getPermissionBridge();
+    if (!bridge) return false;
+    if (!response || typeof response !== "object" || Array.isArray(response)) return false;
+    const payload = response as PermissionResponse;
+    if (typeof payload.id !== "string" || typeof payload.action !== "string") return false;
+    const result = bridge.respond(payload);
+    if (!result.ok) vlog("permissions_respond_failed", { error: result.error || "unknown" });
+    return Boolean(result.ok);
+  });
+
+  ipcMain.handle("permissions:reset", () => {
+    resetPermissionsConfig(getAgentDir());
+    const snapshot = getPermissionsSnapshot(getAgentDir());
+    getPermissionBridge()?.notifyChanged(snapshot);
+    return snapshot;
+  });
+
+  ipcMain.handle("permissions:sandbox-status", () => detectSandboxStatus());
+
   ipcMain.handle("app:info", () => {
     const prefs = loadPrefs();
     const agentDir = getAgentDir();
@@ -456,6 +509,10 @@ function registerIpc(): void {
       const lspEnv: Record<string, string> = lspBridge?.available
         ? { PI_NOOK_LSP_URL: lspBridge.bridgeUrl, PI_NOOK_LSP_TOKEN: lspBridge.bridgeToken }
         : {};
+      const permissionInfo = getPermissionBridge()?.getInfo();
+      const permissionsEnv: Record<string, string> = permissionInfo
+        ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
+        : {};
       const verboseEnv: Record<string, string> = isVerboseLogEnabled(agentDir)
         ? { PI_NOOK_VERBOSE_LOG: "1", PI_NOOK_AGENT_DIR: agentDir }
         : {};
@@ -481,6 +538,7 @@ function registerIpc(): void {
           ...browserEnv,
           ...checkpointEnv,
           ...lspEnv,
+          ...permissionsEnv,
         },
         cwd,
       });
@@ -1320,6 +1378,17 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start browser layer: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    const permissionInfo = await startPermissionBridge({
+      getAgentDir: () => getAgentDir(),
+      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+      hasRenderer: () => BrowserWindow.getAllWindows().length > 0,
+      isHeadless: () => HEADLESS_EVAL,
+    });
+    vlog("permissions_bridge_started", { url: permissionInfo.url });
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start permissions bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   registerIpc();
   createWindow();
   try {
@@ -1345,6 +1414,11 @@ app.on("before-quit", () => {
   if (recall) {
     recall.stop();
     recall = null;
+  }
+  const permissionBridge = getPermissionBridge();
+  if (permissionBridge) {
+    permissionBridge.stop();
+    setPermissionBridge(null);
   }
   if (checkpointBridge) {
     checkpointBridge.stop();

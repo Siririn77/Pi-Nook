@@ -78,6 +78,29 @@ async function shotNook(name) {
   writeFileSync(artifactPath(name), Buffer.from(shot.data, "base64"));
 }
 
+async function composerGeometry() {
+  return app.evaluate(`(() => {
+    const q = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height,
+        display: cs.display, paddingBottom: parseFloat(cs.paddingBottom),
+      };
+    };
+    const ta = document.querySelector('.composer-input');
+    return {
+      wrap: q('.composer-wrap'),
+      composer: q('.composer'),
+      nook: q('.nook-companion'),
+      queueBar: q('.queue-bar'),
+      textareaHeight: ta ? ta.getBoundingClientRect().height : 0,
+    };
+  })()`);
+}
+
 async function submit(text) {
   await typeIntoComposer(app, text);
   await app.key("Enter", "Enter", 13, "\r");
@@ -139,6 +162,66 @@ try {
   ok(rest.title === "Nook · Rest", "rest title is exposed for accessibility");
   ok(rest.animations === 0, "rest pose runs zero CSS animations at idle");
   await shotNook("nook-rest.png");
+
+  // Anchor regression: Nook is bottom-anchored to the composer baseline, so composer growth
+  // (multi-line textarea, attachments, queue-bar) must never move it vertically.
+  const geomEmpty = await composerGeometry();
+  console.log("ANCHOR_EMPTY", JSON.stringify(geomEmpty));
+  ok(Boolean(geomEmpty.nook && geomEmpty.nook.display !== "none" && geomEmpty.nook.width > 0), "Nook visible in the 1440x920 left gutter");
+  ok(Math.abs(geomEmpty.nook.bottom - geomEmpty.composer.bottom) <= 1, `Nook bottom sits on the composer baseline (empty): ${geomEmpty.nook.bottom} vs ${geomEmpty.composer.bottom}`);
+  ok(geomEmpty.nook.right <= geomEmpty.composer.left + 1, "Nook stays in the left gutter, clear of the composer");
+
+  await typeIntoComposer(app, Array.from({ length: 8 }, (_, i) => `anchor line ${i + 1}`).join("\n"));
+  await sleep(200);
+  const geomGrown = await composerGeometry();
+  console.log("ANCHOR_GROWN", JSON.stringify(geomGrown));
+  ok(geomGrown.composer.height > geomEmpty.composer.height + 60, "multi-line textarea grows the composer: " + geomEmpty.composer.height + " -> " + geomGrown.composer.height);
+  const nookDelta = {
+    top: Math.abs(geomGrown.nook.top - geomEmpty.nook.top),
+    bottom: Math.abs(geomGrown.nook.bottom - geomEmpty.nook.bottom),
+    width: Math.abs(geomGrown.nook.width - geomEmpty.nook.width),
+    height: Math.abs(geomGrown.nook.height - geomEmpty.nook.height),
+  };
+  ok(nookDelta.top <= 1 && nookDelta.bottom <= 1 && nookDelta.width <= 1 && nookDelta.height <= 1, "Nook does not move when the composer grows: " + JSON.stringify(nookDelta));
+  ok(Math.abs(geomGrown.nook.bottom - geomGrown.composer.bottom) <= 1, `Nook bottom stays on composer baseline (grown): ${geomGrown.nook.bottom} vs ${geomGrown.composer.bottom}`);
+
+  await typeIntoComposer(app, "");
+  await sleep(160);
+  const geomCleared = await composerGeometry();
+  ok(Math.abs(geomCleared.nook.top - geomEmpty.nook.top) <= 1 && Math.abs(geomCleared.nook.bottom - geomEmpty.nook.bottom) <= 1, "Nook returns to the same baseline when the composer shrinks");
+
+  // Queue-bar layout probe (synchronous insert/measure/remove so React never sees the probe node):
+  // the real .queue-bar CSS grows .composer-wrap upward and must not shift Nook.
+  const queueProbe = await app.evaluate(`(() => {
+    const wrap = document.querySelector('.composer-wrap');
+    const composer = document.querySelector('.composer');
+    const nook = document.querySelector('.nook-companion');
+    const box = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; };
+    const before = { wrap: box(wrap), composer: box(composer), nook: box(nook) };
+    const bar = document.createElement('div');
+    bar.className = 'queue-bar';
+    bar.innerHTML = '<div class="queue-group"><span class="queue-label">Queued</span><span class="queue-chip">anchor queue probe</span></div>';
+    wrap.insertBefore(bar, composer);
+    const after = { wrap: box(wrap), composer: box(composer), nook: box(nook), bar: box(bar) };
+    bar.remove();
+    return { before, after };
+  })()`);
+  console.log("ANCHOR_QUEUE_BAR", JSON.stringify(queueProbe));
+  ok(queueProbe.after.bar.height > 0 && queueProbe.after.wrap.height > queueProbe.before.wrap.height + 10, "queue-bar appearance grows the composer wrap upward");
+  ok(Math.abs(queueProbe.after.nook.top - queueProbe.before.nook.top) <= 1 && Math.abs(queueProbe.after.nook.bottom - queueProbe.before.nook.bottom) <= 1, "queue-bar appearance does not move Nook");
+  ok(Math.abs(queueProbe.after.nook.bottom - queueProbe.after.composer.bottom) <= 1, "Nook stays on the composer baseline with the queue-bar visible");
+
+  // Compact 1024x600: the container query hides Nook and the baseline pad matches the compact composer.
+  await app.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false });
+  await sleep(220);
+  const geomCompact = await composerGeometry();
+  console.log("ANCHOR_COMPACT", JSON.stringify(geomCompact));
+  ok(geomCompact.nook.display === "none", "Nook hides in the compact 1024x600 gutter");
+  ok(Math.abs(geomCompact.wrap.paddingBottom - 8) <= 0.5, "compact composer baseline padding stays 8px: " + geomCompact.wrap.paddingBottom);
+  await app.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 920, deviceScaleFactor: 1, mobile: false });
+  await sleep(220);
+  const geomRestored = await composerGeometry();
+  ok(geomRestored.nook.display !== "none" && Math.abs(geomRestored.nook.bottom - geomRestored.composer.bottom) <= 1, "Nook returns to the composer baseline after compact viewport");
 
   // Think: slow streaming keeps busy with no tool; stepped animations must run.
   await submit("SLOW_THINK");

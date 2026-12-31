@@ -142,14 +142,16 @@
 }
 
 /* ---------- Nook companion (v2 layered HTML character) ---------- */
-/* Lives in the open space between the sidebar and the composer, centered on the composer. */
+/* Lives in the open space between the sidebar and the composer, bottom-anchored to the composer
+   baseline so textarea/attachment/queue-bar growth never moves it. */
 .nook-companion {
   position: absolute;
-  top: calc(50% - 14px);
+  top: auto;
+  bottom: var(--composer-bottom-pad, 12px);
   left: calc((100% - var(--content-max)) / 4);
   width: clamp(80px, calc((100% - var(--content-max)) / 2 - 8px), 180px);
   aspect-ratio: 1 / 1;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, 0);
   pointer-events: none;
   user-select: none;
   z-index: 1;
@@ -12872,7 +12874,8 @@ html[data-reduced-motion="true"] .office-scene * {
 /* ---------- Composer: flat, calm surface ---------- */
 
 .composer-wrap {
-  padding: 0 24px 12px;
+  --composer-bottom-pad: 12px;
+  padding: 0 24px var(--composer-bottom-pad);
   background: linear-gradient(to top, var(--stage) 70%, rgba(8, 21, 46, 0));
 }
 
@@ -12996,7 +12999,7 @@ html[data-reduced-motion="true"] .office-scene * {
   box-shadow: none;
 }
 
-/* Nook stays centered in the gap between sidebar and the narrower thread column. */
+/* Nook stays in the gap between sidebar and the narrower thread column, anchored to the composer baseline. */
 .nook-companion {
   left: calc((100% - var(--thread-max)) / 4);
   width: clamp(80px, calc((100% - var(--thread-max)) / 2 - 8px), 180px);
@@ -13948,7 +13951,8 @@ html[data-reduced-motion="true"] .office-scene * {
     padding: 14px 16px 8px;
   }
   .composer-wrap {
-    padding: 0 14px 10px;
+    --composer-bottom-pad: 10px;
+    padding: 0 14px var(--composer-bottom-pad);
   }
 }
 
@@ -13957,7 +13961,8 @@ html[data-reduced-motion="true"] .office-scene * {
     gap: 12px;
   }
   .composer-wrap {
-    padding-bottom: 8px;
+    --composer-bottom-pad: 8px;
+    padding-bottom: var(--composer-bottom-pad);
   }
   .composer {
     padding: 7px 10px 5px;

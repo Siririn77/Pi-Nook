@@ -9,6 +9,7 @@ import { MessageList } from "./components/chat/MessageList";
 import { TodoStrip } from "./components/TodoStrip";
 import { Composer } from "./components/Composer";
 import { ModalHost } from "./components/ModalHost";
+import { PermissionPrompt } from "./components/PermissionPrompt";
 import { ExtensionDialogHost } from "./components/ExtensionDialogHost";
 import { Toasts } from "./components/Toasts";
 
@@ -81,6 +82,7 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const state = useApp.getState();
+      if (state.permissionRequests.length > 0) return;
       const target = event.target as HTMLElement | null;
       const inField = target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable);
 
@@ -203,6 +205,7 @@ export default function App() {
         )}
       </div>
       <ModalHost />
+      <PermissionPrompt />
       <ExtensionDialogHost />
       <Toasts />
     </div>

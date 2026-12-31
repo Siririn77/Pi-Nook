@@ -1109,7 +1109,7 @@ function gateFailures(metrics) {
   if ((metrics.overall.behavior.rate ?? 0) < 0.9) failures.push(`behavior rate below 0.90 (${metrics.overall.behavior.rate})`);
   if (metrics.overall.soleLeaks > 0) failures.push(`sole delegation leaks: ${metrics.overall.soleLeaks}`);
   if (metrics.overall.tinyFailures > 0) failures.push(`tiny-task delegation failures: ${metrics.overall.tinyFailures}`);
-  if ((metrics.overall.swarm.rate ?? 0) < 0.8) failures.push(`swarm first-action delegation below 0.80 (${metrics.overall.swarm.rate})`);
+  if ((metrics.overall.swarm.rate ?? 0) < 0.9) failures.push(`swarm first-action delegation below 0.90 (${metrics.overall.swarm.rate})`);
   return failures;
 }
 

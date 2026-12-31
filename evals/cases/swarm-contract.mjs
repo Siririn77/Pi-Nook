@@ -159,7 +159,12 @@ for (const [mode, delegation, label] of order) {
   assert(prompt.match[4] === effectiveDelegation, `${key}: delegation attr (${effectiveDelegation})`);
   assert(runtimeNote.includes(mode === "ask" ? "CURRENT MODE: ASK MODE" : mode === "plan" ? "CURRENT MODE: PLAN MODE" : "CURRENT MODE: BUILD MODE"), `${key}: runtime mode summary`);
   if (mode === "build") {
-    assert(runtimeNote.includes(delegation === "swarm" ? "CURRENT DELEGATION: SWARM MODE — ON (subagents enabled)" : "CURRENT DELEGATION: SOLE AGENT — no delegation"), `${key}: runtime delegation summary`);
+    assert(runtimeNote.includes(delegation === "swarm" ? "CURRENT DELEGATION: SWARM MODE — ON. YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS." : "CURRENT DELEGATION: SOLE AGENT — no delegation"), `${key}: runtime delegation summary`);
+    if (delegation === "swarm") {
+      assert(runtimeNote.includes("MANDATORY FIRST ACTION RULE: call subagent or swarm before any substantive tool call; only todo and memory may run first."), `${key}: mandatory first-action rule`);
+      assert(runtimeNote.includes("Sole only for pure chat / tiny no-tool answers."), `${key}: tiny pure-chat exception`);
+      assert(!/recommended, not mandatory/i.test(runtimeNote), `${key}: no soft delegation wording`);
+    }
   } else {
     assert(runtimeNote.includes("CURRENT DELEGATION: UNAVAILABLE"), `${key}: runtime delegation unavailable in read-only mode`);
   }
