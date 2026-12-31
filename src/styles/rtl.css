@@ -9,7 +9,14 @@
 [dir="rtl"] code,
 [dir="rtl"] .code-block,
 [dir="rtl"] .theme-studio-hex-input,
-[dir="rtl"] .language-pack-id {
+[dir="rtl"] .language-pack-id,
+[dir="rtl"] .language-editor-id,
+[dir="rtl"] .language-editor-locale,
+[dir="rtl"] .language-string-key,
+[dir="rtl"] .plugin-skill-path,
+[dir="rtl"] .plugin-skill-content,
+[dir="rtl"] .plugin-entry-path,
+[dir="rtl"] .plugin-entry-content {
   direction: ltr;
   text-align: left;
   unicode-bidi: embed;
@@ -19,4 +26,63 @@
 [dir="rtl"] .language-editor-head,
 [dir="rtl"] .language-pack-top {
   text-align: right;
+}
+
+/* Settings 3.0: mirror the nav divider and keep search/results readable. */
+[dir="rtl"] .settings-nav {
+  border-right: 0;
+  border-left: 1px solid var(--hairline);
+}
+[dir="rtl"] .settings-search-input {
+  text-align: right;
+}
+[dir="rtl"] .settings-search-input::placeholder {
+  text-align: right;
+}
+[dir="rtl"] .settings-tab,
+[dir="rtl"] .settings-search-result {
+  text-align: right;
+}
+[dir="rtl"] .settings-row,
+[dir="rtl"] .settings-section,
+[dir="rtl"] .settings-pane-head {
+  text-align: right;
+}
+
+/* Plugins, Launchpad, Context breakdown and Theme Studio. */
+[dir="rtl"] .plugins-section,
+[dir="rtl"] .plugin-editor,
+[dir="rtl"] .plugin-card,
+[dir="rtl"] .plugin-confirm-dialog,
+[dir="rtl"] .new-chat-sections,
+[dir="rtl"] .launchpad-tile,
+[dir="rtl"] .context-breakdown,
+[dir="rtl"] .theme-studio,
+[dir="rtl"] .language-section {
+  text-align: right;
+}
+[dir="rtl"] .toasts {
+  right: auto;
+  left: 16px;
+}
+[dir="rtl"] .harness-select-menu {
+  direction: rtl;
+  text-align: right;
+}
+[dir="rtl"] .harness-select-option {
+  text-align: right;
+}
+[dir="rtl"] .context-breakdown-seg {
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--stage-deep) 30%, transparent);
+}
+[dir="rtl"] .plugin-meta-id {
+  direction: ltr;
+  unicode-bidi: embed;
+}
+
+@media (max-width: 760px) {
+  [dir="rtl"] .settings-nav {
+    border-left: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
 }

@@ -256,7 +256,7 @@
   border-radius: 10px;
   border: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--stage) 42%, transparent);
-  text-align: left;
+  text-align: start;
   color: var(--muted);
   transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
 }
@@ -621,7 +621,7 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 .launchpad-head {
   display: flex;
@@ -659,7 +659,7 @@
   border: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--surface) 42%, transparent);
   color: var(--muted);
-  text-align: left;
+  text-align: start;
   transition: background 150ms var(--ease), border-color 150ms var(--ease), transform 150ms var(--ease);
 }
 .launchpad-tile:hover {

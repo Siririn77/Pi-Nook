@@ -34,6 +34,7 @@ import {
   IconArrowLeft,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { ModalShell } from "./ModalShell";
 import { LogoMark } from "./LogoMark";
 import { cleanLabel, homeShorten } from "../lib/format";
@@ -325,6 +326,7 @@ function AboutModal() {
 }
 
 function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) {
+  const { t } = useI18n();
   const setModal = useApp((s) => s.setModal);
   const planState = useApp((s) => s.planState);
   const todoItems = useApp((s) => s.todoItems);
@@ -344,7 +346,7 @@ function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) 
       size: "large" as const,
     },
     memory: { title: "Memory", subtitle: "Pi Nook agent memory", size: "large" as const },
-    context: { title: "Context", subtitle: "Detailed context breakdown, model usage and compaction", size: "large" as const },
+    context: { title: t("context.modalTitle"), subtitle: t("context.modalSubtitle"), size: "large" as const },
   }[kind];
   return (
     <ModalShell title={meta.title} subtitle={meta.subtitle} size={meta.size} onClose={() => setModal(null)}>

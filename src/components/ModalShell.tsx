@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from "react";
 import { IconArrowLeft, IconX } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 
 export function ModalShell({
   title,
@@ -16,6 +17,7 @@ export function ModalShell({
   children: React.ReactNode;
 }) {
   const titleId = useId();
+  const { t } = useI18n();
   const cardRef = useRef<HTMLDivElement>(null);
   const hasBack = useApp((s) => s.modalBack.length > 0);
   const backModal = useApp((s) => s.backModal);
@@ -80,8 +82,8 @@ export function ModalShell({
         <div className="modal-head">
           <div className="modal-head-main">
             {hasBack && (
-              <button type="button" className="icon-btn modal-back-btn" onClick={backModal} aria-label="Back" title="Back">
-                <IconArrowLeft size={16} />
+              <button type="button" className="icon-btn modal-back-btn" onClick={backModal} aria-label={t("modal.back")} title={t("modal.back")}>
+                <IconArrowLeft size={16} className="rtl-flip" />
               </button>
             )}
             <div>
@@ -89,7 +91,7 @@ export function ModalShell({
               {subtitle && <div className="modal-subtitle">{subtitle}</div>}
             </div>
           </div>
-          <button className="icon-btn modal-close" onClick={onClose} aria-label="Close modal">
+          <button className="icon-btn modal-close" onClick={onClose} aria-label={t("modal.close")}>
             <IconX size={17} />
           </button>
         </div>

@@ -74,61 +74,94 @@ const CATEGORY_ICONS: Record<SettingsCategoryId, React.ReactNode> = {
   about: <IconInfoCircle size={16} />,
 };
 
-// Existing i18n keys are reused where the localized value matches the registry
-// label; new Settings 3.0 categories keep their English registry labels until
-// localization step 10 adds keys for them.
-const CATEGORY_LABEL_KEYS: Partial<Record<SettingsCategoryId, string>> = {
-  general: "settings.category.general",
-  permissions: "settings.category.permissions",
-  models: "settings.category.models",
-  integrations: "settings.category.integrations",
-};
-
 const CATEGORY_IDS: readonly SettingsCategoryId[] = SETTINGS_CATEGORIES.map((category) => category.id);
 
-const DENSITIES: ReadonlyArray<{ value: "compact" | "comfortable" | "spacious"; label: string }> = [
-  { value: "compact", label: "Compact" },
-  { value: "comfortable", label: "Comfortable" },
-  { value: "spacious", label: "Spacious" },
+const DENSITIES: ReadonlyArray<{ value: "compact" | "comfortable" | "spacious"; label: string; labelKey: string }> = [
+  { value: "compact", label: "Compact", labelKey: "settings.v3.appearance.compact" },
+  { value: "comfortable", label: "Comfortable", labelKey: "settings.v3.appearance.comfortable" },
+  { value: "spacious", label: "Spacious", labelKey: "settings.v3.appearance.spacious" },
 ];
 
-const FOCUS_MODES: ReadonlyArray<{ value: "off" | "outline" | "dim"; label: string }> = [
-  { value: "off", label: "Off" },
-  { value: "outline", label: "Outline" },
-  { value: "dim", label: "Dim" },
+const FOCUS_MODES: ReadonlyArray<{ value: "off" | "outline" | "dim"; label: string; labelKey: string }> = [
+  { value: "off", label: "Off", labelKey: "settings.v3.focus.off" },
+  { value: "outline", label: "Outline", labelKey: "settings.v3.focus.outline" },
+  { value: "dim", label: "Dim", labelKey: "settings.v3.focus.dim" },
 ];
 
-const CONTRASTS: ReadonlyArray<{ value: "normal" | "high"; label: string }> = [
-  { value: "normal", label: "Normal" },
-  { value: "high", label: "High" },
+const CONTRASTS: ReadonlyArray<{ value: "normal" | "high"; label: string; labelKey: string }> = [
+  { value: "normal", label: "Normal", labelKey: "settings.v3.accessibility.normal" },
+  { value: "high", label: "High", labelKey: "settings.v3.accessibility.high" },
 ];
 
-const PERMISSION_MODE_LABELS: Record<string, string> = {
-  "always-ask": "Always ask",
-  smart: "Smart ask",
-  "never-ask": "Never ask",
+const PERMISSION_MODE_KEYS: Record<string, string> = {
+  "always-ask": "settings.v3.agent.alwaysAsk",
+  smart: "settings.v3.agent.smartAsk",
+  "never-ask": "settings.v3.agent.neverAsk",
 };
 
-const SANDBOX_MODE_LABELS: Record<string, string> = {
-  off: "Off",
-  "read-only": "Read-only",
-  "workspace-write": "Workspace write",
+const SANDBOX_MODE_KEYS: Record<string, string> = {
+  "read-only": "settings.v3.agent.readOnly",
+  "workspace-write": "settings.v3.agent.workspaceWrite",
 };
 
-function categoryLabel(def: SettingsCategoryDef, t: (key: string) => string): string {
-  const key = CATEGORY_LABEL_KEYS[def.id];
-  return key ? t(key) : def.label;
+function translatedOr(t: (key: string) => string, key: string, fallback: string): string {
+  const value = t(key);
+  return value && value !== key ? value : fallback;
 }
 
-function sectionDef(categoryId: SettingsCategoryId, sectionId: string): SettingsSectionDef {
+function categoryLabel(def: SettingsCategoryDef, t: (key: string) => string): string {
+  return translatedOr(t, `settings.v3.category.${def.id}`, def.label);
+}
+
+function categoryDescription(def: SettingsCategoryDef, t: (key: string) => string): string {
+  return translatedOr(t, `settings.v3.categoryDesc.${def.id}`, def.description);
+}
+
+const PLANNED_NOTES: Record<string, [string, string]> = {
+  "Coming in v0.5.0 · Focus Coach — focus strip and suggested next action.": ["settings.v3.comingSoon", "settings.v3.planned.focusCoach"],
+  "Planned · Regional date, time and number formats follow the interface language for now.": ["settings.v3.planned", "settings.v3.planned.formats"],
+  "Planned · Per-message display options.": ["settings.v3.planned", "settings.v3.planned.perMessage"],
+  "Planned · Configurable chat defaults and retry behavior.": ["settings.v3.planned", "settings.v3.planned.chatDefaults"],
+  "Planned · Delegation presets and budgets.": ["settings.v3.planned", "settings.v3.planned.delegation"],
+  "Planned · Configurable loop limits and retry budgets.": ["settings.v3.planned", "settings.v3.planned.loopLimits"],
+  "Coming in v0.5.0 · Routines & Automations — scheduled and automated routines.": ["settings.v3.comingSoon", "settings.v3.planned.routines"],
+  "Coming in v0.5.0 · Routines & Automations — event, cron and webhook triggers.": ["settings.v3.comingSoon", "settings.v3.planned.triggers"],
+  "Coming in v0.5.0 · Routines & Automations — run history and outcomes.": ["settings.v3.comingSoon", "settings.v3.planned.runHistory"],
+  "Coming in v0.5.0 · Task-based model routing and fallbacks.": ["settings.v3.comingSoon", "settings.v3.planned.routing"],
+  "Coming in v0.5.0 · Encrypted secrets vault for provider keys and tokens.": ["settings.v3.comingSoon", "settings.v3.planned.vault"],
+  "Coming in v0.5.0 · Vault-backed environment variables for the agent.": ["settings.v3.comingSoon", "settings.v3.planned.env"],
+  "Coming in v0.5.0 · Encrypted backup and restore.": ["settings.v3.comingSoon", "settings.v3.planned.backup"],
+  "Coming in v0.5.0 · Inline AI completions and editing actions.": ["settings.v3.comingSoon", "settings.v3.planned.inlineAi"],
+  "Coming in v0.5.0 · Voice dictation and speech input.": ["settings.v3.comingSoon", "settings.v3.planned.dictation"],
+  "Coming in v0.5.0 · Speech-to-text providers and models.": ["settings.v3.comingSoon", "settings.v3.planned.stt"],
+  "Coming in v0.5.0 · Text-to-speech and read aloud voices.": ["settings.v3.comingSoon", "settings.v3.planned.readAloud"],
+  "Planned · Dyslexia-friendly typography and spacing.": ["settings.v3.planned", "settings.v3.planned.dyslexia"],
+  "Planned · Focused reading layout and width.": ["settings.v3.planned", "settings.v3.planned.readingMode"],
+  "Coming later in v0.4.0 · Telegram · Matrix · Mattermost · WeCom": ["settings.v3.comingLater", "settings.v3.planned.remoteAccounts"],
+  "Coming later in v0.4.0 · Device pairing for remote companions.": ["settings.v3.comingLater", "settings.v3.planned.pairing"],
+  "Coming later in v0.4.0 · Audit log of remote access activity.": ["settings.v3.comingLater", "settings.v3.planned.audit"],
+};
+
+function plannedNoteText(note: string, t: (key: string) => string): string {
+  const entry = PLANNED_NOTES[note];
+  if (!entry) return note;
+  return t(entry[0]) + " · " + t(entry[1]);
+}
+
+function sectionDef(categoryId: SettingsCategoryId, sectionId: string, t: (key: string) => string): SettingsSectionDef {
   const def = getSettingsCategory(categoryId);
-  return (
-    def?.sections.find((section) => section.id === sectionId) || {
-      id: sectionId,
-      title: sectionId,
-      description: "",
-    }
-  );
+  const found = def?.sections.find((section) => section.id === sectionId) || {
+    id: sectionId,
+    title: sectionId,
+    description: "",
+  };
+  return {
+    ...found,
+    title: translatedOr(t, "settings.v3.section." + categoryId + "." + found.id, found.title),
+    description: found.description
+      ? translatedOr(t, "settings.v3.sectionDesc." + categoryId + "." + found.id, found.description)
+      : found.description,
+  };
 }
 
 function resolveDeepLink(raw: { category?: unknown; section?: unknown }): SettingsDeepLink | null {
@@ -194,6 +227,7 @@ function RegistrySection({
 }
 
 function PlannedSection({ section, note }: { section: SettingsSectionDef; note: string }) {
+  const { t } = useI18n();
   return (
     <section
       className="settings-section settings-shell settings-planned"
@@ -202,18 +236,18 @@ function PlannedSection({ section, note }: { section: SettingsSectionDef; note: 
     >
       <div className="settings-planned-head">
         <SectionHead title={section.title} description={section.description} />
-        <span className="settings-planned-pill">Planned</span>
+        <span className="settings-planned-pill">{t("settings.v3.planned")}</span>
       </div>
       <div className="settings-planned-note">
         <IconSparkles size={13} aria-hidden="true" />
-        <span>{note}</span>
+        <span>{plannedNoteText(note, t)}</span>
       </div>
     </section>
   );
 }
 
 export function SettingsModal() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const appInfo = useApp((s) => s.appInfo);
   const setModal = useApp((s) => s.setModal);
   const pushModal = useApp((s) => s.pushModal);
@@ -467,16 +501,22 @@ export function SettingsModal() {
     const def = getSettingsCategory(result.category);
     if (result.sectionId) {
       const section = def?.sections.find((item) => item.id === result.sectionId);
+      const title = section
+        ? translatedOr(t, `settings.v3.section.${result.category}.${section.id}`, section.title)
+        : result.sectionTitle || "";
+      const description = section?.description
+        ? translatedOr(t, `settings.v3.sectionDesc.${result.category}.${section.id}`, section.description)
+        : "";
       return {
         category: def ? categoryLabel(def, t) : result.categoryLabel,
-        title: result.sectionTitle || section?.title || "",
-        description: section?.description || "",
+        title,
+        description,
       };
     }
     return {
-      category: "Category",
+      category: t("settings.v3.categoryBadge"),
       title: def ? categoryLabel(def, t) : result.categoryLabel,
-      description: def?.description || "",
+      description: def ? categoryDescription(def, t) : "",
     };
   };
 
@@ -484,12 +524,12 @@ export function SettingsModal() {
     setFontSizeDraft(value);
     const trimmed = value.trim();
     if (!/^\d+$/.test(trimmed)) {
-      setFontSizeError("Enter a whole number between 10 and 24.");
+      setFontSizeError(t("settings.v3.editor.invalidFont"));
       return;
     }
     const parsed = Number(trimmed);
     if (!Number.isInteger(parsed) || parsed < 10 || parsed > 24) {
-      setFontSizeError("Enter a whole number between 10 and 24.");
+      setFontSizeError(t("settings.v3.editor.invalidFont"));
       return;
     }
     setFontSizeError("");
@@ -499,16 +539,16 @@ export function SettingsModal() {
   };
 
   const modelLabel = useMemo(() => {
-    if (!model?.id) return "No default model yet";
+    if (!model?.id) return t("settings.v3.models.noModel");
     return `${model.provider ? `${model.provider}/` : ""}${model.id}`;
-  }, [model]);
+  }, [model, language]);
 
   const runtimeLabel =
     appInfo?.piRuntime === "embedded"
-      ? `Embedded Pi Agent ${appInfo?.piVersion || ""}`.trim()
+      ? `${t("settings.v3.runtime.embedded")} ${appInfo?.piVersion || ""}`.trim()
       : appInfo?.piRuntime === "external"
-        ? "External pi binary"
-        : "Missing";
+        ? t("settings.v3.runtime.external")
+        : t("settings.v3.runtime.missing");
 
   const fontScaleLabel: Record<string, string> = {
     small: t("appearance.fontSmall"),
@@ -516,12 +556,18 @@ export function SettingsModal() {
     large: t("appearance.fontLarge"),
   };
 
-  const permissionModeLabel = permissionsSnapshot?.config?.mode
-    ? PERMISSION_MODE_LABELS[permissionsSnapshot.config.mode] || permissionsSnapshot.config.mode
-    : "Not loaded yet";
-  const sandboxModeLabel = permissionsSnapshot?.config?.sandbox?.mode
-    ? SANDBOX_MODE_LABELS[permissionsSnapshot.config.sandbox.mode] || permissionsSnapshot.config.sandbox.mode
-    : "Off";
+  const permissionMode = permissionsSnapshot?.config?.mode;
+  const permissionModeLabel = permissionMode
+    ? PERMISSION_MODE_KEYS[permissionMode]
+      ? t(PERMISSION_MODE_KEYS[permissionMode])
+      : permissionMode
+    : t("settings.v3.agent.notLoaded");
+  const sandboxMode = permissionsSnapshot?.config?.sandbox?.mode;
+  const sandboxModeLabel = sandboxMode
+    ? SANDBOX_MODE_KEYS[sandboxMode]
+      ? t(SANDBOX_MODE_KEYS[sandboxMode])
+      : sandboxMode
+    : t("settings.v3.focus.off");
 
   const toggleNotifications = () => {
     void updateUiPrefs({ notifications: !uiPrefs.notifications });
@@ -534,56 +580,52 @@ export function SettingsModal() {
   const renderCategory = (def: SettingsCategoryDef): React.ReactNode => {
     switch (def.id) {
       case "general": {
-        const startup = sectionDef("general", "startup");
-        const notifications = sectionDef("general", "notifications");
-        const updates = sectionDef("general", "updates");
+        const startup = sectionDef("general", "startup", t);
+        const notifications = sectionDef("general", "notifications", t);
+        const updates = sectionDef("general", "updates", t);
         return (
           <>
             <RegistrySection id={startup.id} title={startup.title} description={startup.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Application</div>
-                  <div className="settings-desc">Pi Nook desktop client built on the Pi agent runtime.</div>
+                  <div className="settings-label">{t("settings.v3.general.application")}</div>
+                  <div className="settings-desc">{t("settings.v3.general.appDesc")}</div>
                 </div>
                 <span className="settings-value-pill" data-app-version>
                   {appInfo?.version ? `v${appInfo.version}` : "Pi Nook"}
                 </span>
               </div>
               <div className="path-row">
-                <span className="settings-label">Workspace</span>
-                <code title={cwd}>{homeShorten(cwd, home) || cwd || "No workspace"}</code>
+                <span className="settings-label">{t("settings.v3.general.workspace")}</span>
+                <code title={cwd}>{homeShorten(cwd, home) || cwd || t("settings.v3.common.noWorkspace")}</code>
               </div>
               <div className="path-row">
-                <span className="settings-label">Session</span>
+                <span className="settings-label">{t("settings.v3.general.session")}</span>
                 <code title={activeSessionPath || undefined}>
-                  {activeSessionPath ? homeShorten(activeSessionPath, home) : "No active session"}
+                  {activeSessionPath ? homeShorten(activeSessionPath, home) : t("settings.v3.common.noActiveSession")}
                 </code>
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Session restore</div>
-                  <div className="settings-desc">
-                    Pi Nook reopens your last session and workspace automatically on launch.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.general.sessionRestore")}</div>
+                  <div className="settings-desc">{t("settings.v3.general.sessionRestoreDesc")}</div>
                 </div>
-                <span className="settings-value-pill">Automatic</span>
+                <span className="settings-value-pill">{t("settings.v3.general.automatic")}</span>
               </div>
             </RegistrySection>
 
             <RegistrySection id={notifications.id} title={notifications.title} description={notifications.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Native notifications</div>
-                  <div className="settings-desc">
-                    Notify when a run finishes while the window is in the background.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.general.nativeNotifications")}</div>
+                  <div className="settings-desc">{t("settings.v3.general.notificationsDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className={`toggle ${uiPrefs.notifications ? "is-on" : ""}`}
                   onClick={toggleNotifications}
                   aria-pressed={uiPrefs.notifications}
-                  aria-label="Native notifications"
+                  aria-label={t("settings.v3.general.nativeNotifications")}
                 >
                   <span />
                 </button>
@@ -593,18 +635,20 @@ export function SettingsModal() {
             <RegistrySection id={updates.id} title={updates.title} description={updates.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Application updates</div>
+                  <div className="settings-label">{t("settings.v3.general.appUpdates")}</div>
                   <div className="settings-desc">
-                    Current version {appInfo?.version ? `v${appInfo.version}` : "unknown"} · {runtimeLabel}.
-                    Updates are delivered with your package or AppImage build.
+                    {t("settings.v3.general.updatesDesc", {
+                      version: appInfo?.version ? `v${appInfo.version}` : t("settings.v3.general.versionUnknown"),
+                      runtime: runtimeLabel,
+                    })}
                   </div>
                 </div>
                 <span className="settings-value-pill">{appInfo?.version ? `v${appInfo.version}` : "Pi Nook"}</span>
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Pi repository</div>
-                  <div className="settings-desc">Upstream Pi agent source, releases and documentation.</div>
+                  <div className="settings-label">{t("settings.v3.general.piRepository")}</div>
+                  <div className="settings-desc">{t("settings.v3.general.piRepositoryDesc")}</div>
                 </div>
                 <div className="settings-actions">
                   <button
@@ -628,35 +672,33 @@ export function SettingsModal() {
         );
       }
       case "appearance": {
-        const nookStyle = sectionDef("appearance", "nook-style");
-        const density = sectionDef("appearance", "density");
+        const nookStyle = sectionDef("appearance", "nook-style", t);
+        const density = sectionDef("appearance", "density", t);
         return (
           <>
             <AppearanceSettings />
             <RegistrySection id={nookStyle.id} title={nookStyle.title} description={nookStyle.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Nook colors</div>
-                  <div className="settings-desc">
-                    Customize the companion and Nook Office palette per profile in Agent Profiles.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.appearance.nookColors")}</div>
+                  <div className="settings-desc">{t("settings.v3.appearance.nookDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "profiles" })}
                 >
-                  <IconPalette size={14} /> Nook colors…
+                  <IconPalette size={14} /> {t("settings.v3.appearance.nookColors")}…
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection id={density.id} title={density.title} description={density.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Interface density</div>
-                  <div className="settings-desc">Tighten or relax spacing across Settings and app chrome.</div>
+                  <div className="settings-label">{t("settings.v3.appearance.density")}</div>
+                  <div className="settings-desc">{t("settings.v3.appearance.densityDesc")}</div>
                 </div>
-                <div className="segmented" role="group" aria-label="Interface density">
+                <div className="segmented" role="group" aria-label={t("settings.v3.appearance.density")}>
                   {DENSITIES.map((option) => (
                     <button
                       key={option.value}
@@ -667,7 +709,7 @@ export function SettingsModal() {
                       data-density-value={option.value}
                       onClick={() => void updateUiPrefs({ density: option.value })}
                     >
-                      {option.label}
+                      {t(option.labelKey)}
                     </button>
                   ))}
                 </div>
@@ -677,9 +719,9 @@ export function SettingsModal() {
         );
       }
       case "focus": {
-        const nextAction = sectionDef("focus", "next-action");
-        const sessions = sectionDef("focus", "sessions");
-        const notifications = sectionDef("focus", "notifications");
+        const nextAction = sectionDef("focus", "next-action", t);
+        const sessions = sectionDef("focus", "sessions", t);
+        const notifications = sectionDef("focus", "notifications", t);
         return (
           <>
             <PlannedSection
@@ -689,13 +731,10 @@ export function SettingsModal() {
             <RegistrySection id={sessions.id} title={sessions.title} description={sessions.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Focus mode</div>
-                  <div className="settings-desc">
-                    Off keeps the full interface. Outline strengthens keyboard focus rings. Dim tones down
-                    non-essential chrome and restores it on hover or focus.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.focus.mode")}</div>
+                  <div className="settings-desc">{t("settings.v3.focus.modeDesc")}</div>
                 </div>
-                <div className="segmented" role="group" aria-label="Focus mode">
+                <div className="segmented" role="group" aria-label={t("settings.v3.focus.mode")}>
                   {FOCUS_MODES.map((option) => (
                     <button
                       key={option.value}
@@ -706,24 +745,22 @@ export function SettingsModal() {
                       data-focus-mode-value={option.value}
                       onClick={() => void updateUiPrefs({ focusMode: option.value })}
                     >
-                      {option.label}
+                      {t(option.labelKey)}
                     </button>
                   ))}
                 </div>
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Launchpad visibility</div>
-                  <div className="settings-desc">
-                    Show Skills, Plugins, MCP and LSP tiles on the empty new-chat screen.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.focus.launchpad")}</div>
+                  <div className="settings-desc">{t("settings.v3.focus.launchpadDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className={`toggle ${uiPrefs.showNewChatSections ? "is-on" : ""}`}
                   onClick={toggleLaunchpad}
                   aria-pressed={uiPrefs.showNewChatSections}
-                  aria-label="Launchpad visibility"
+                  aria-label={t("settings.v3.focus.launchpad")}
                 >
                   <span />
                 </button>
@@ -736,11 +773,9 @@ export function SettingsModal() {
                     void updateUiPrefs({ focusMode: "off", density: "comfortable", contrast: "normal" })
                   }
                 >
-                  Calm defaults
+                  {t("settings.v3.focus.calmDefaults")}
                 </button>
-                <span className="settings-desc settings-inline-desc">
-                  Resets focus mode, contrast and density to calm defaults.
-                </span>
+                <span className="settings-desc settings-inline-desc">{t("settings.v3.focus.calmDefaultsDesc")}</span>
               </div>
             </RegistrySection>
             <RegistrySection
@@ -750,17 +785,15 @@ export function SettingsModal() {
             >
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Quiet notifications</div>
-                  <div className="settings-desc">
-                    Silence native desktop notifications. Shared with General → Notifications.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.focus.quietNotifications")}</div>
+                  <div className="settings-desc">{t("settings.v3.focus.quietDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className={`toggle ${uiPrefs.notifications ? "is-on" : ""}`}
                   onClick={toggleNotifications}
                   aria-pressed={uiPrefs.notifications}
-                  aria-label="Quiet notifications"
+                  aria-label={t("settings.v3.focus.quietNotifications")}
                 >
                   <span />
                 </button>
@@ -770,7 +803,7 @@ export function SettingsModal() {
         );
       }
       case "language": {
-        const formats = sectionDef("language", "formats");
+        const formats = sectionDef("language", "formats", t);
         return (
           <>
             <LanguageSettings />
@@ -782,26 +815,24 @@ export function SettingsModal() {
         );
       }
       case "chat": {
-        const composer = sectionDef("chat", "composer");
-        const messages = sectionDef("chat", "messages");
-        const contextUsage = sectionDef("chat", "context-usage");
-        const behavior = sectionDef("chat", "behavior");
+        const composer = sectionDef("chat", "composer", t);
+        const messages = sectionDef("chat", "messages", t);
+        const contextUsage = sectionDef("chat", "context-usage", t);
+        const behavior = sectionDef("chat", "behavior", t);
         return (
           <>
             <RegistrySection id={composer.id} title={composer.title} description={composer.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Launchpad visibility</div>
-                  <div className="settings-desc">
-                    Show Skills, Plugins, MCP and LSP tiles on the empty new-chat screen.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.focus.launchpad")}</div>
+                  <div className="settings-desc">{t("settings.v3.focus.launchpadDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className={`toggle ${uiPrefs.showNewChatSections ? "is-on" : ""}`}
                   onClick={toggleLaunchpad}
                   aria-pressed={uiPrefs.showNewChatSections}
-                  aria-label="Launchpad visibility"
+                  aria-label={t("settings.v3.focus.launchpad")}
                 >
                   <span />
                 </button>
@@ -810,91 +841,78 @@ export function SettingsModal() {
             <RegistrySection id={messages.id} title={messages.title} description={messages.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Message rendering</div>
-                  <div className="settings-desc">
-                    Markdown, code highlighting, Mermaid diagrams and rich media render with the built-in message
-                    renderer.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.chat.messageRendering")}</div>
+                  <div className="settings-desc">{t("settings.v3.chat.messageRenderingDesc")}</div>
                 </div>
-                <span className="settings-value-pill">Built-in</span>
+                <span className="settings-value-pill">{t("settings.v3.common.builtIn")}</span>
               </div>
               <div className="settings-planned-note">
                 <IconSparkles size={13} aria-hidden="true" />
-                <span>Planned · Per-message display options.</span>
+                <span>{plannedNoteText("Planned · Per-message display options.", t)}</span>
               </div>
             </RegistrySection>
             <RegistrySection id={contextUsage.id} title={contextUsage.title} description={contextUsage.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Context breakdown</div>
-                  <div className="settings-desc">
-                    Inspect how the context window is used: system, tools, memory, messages, tool output and
-                    attachments.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.chat.contextBreakdown")}</div>
+                  <div className="settings-desc">{t("settings.v3.chat.contextBreakdownDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small settings-open-context"
                   onClick={() => pushModal({ kind: "context" })}
                 >
-                  <IconActivity size={14} /> Open Context Breakdown
+                  <IconActivity size={14} /> {t("settings.v3.chat.openContext")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection id={behavior.id} title={behavior.title} description={behavior.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Auto-scroll</div>
-                  <div className="settings-desc">
-                    Follows streaming output until you scroll up; upward scroll pins the view.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.chat.autoScroll")}</div>
+                  <div className="settings-desc">{t("settings.v3.chat.autoScrollDesc")}</div>
                 </div>
-                <span className="settings-value-pill">Built-in</span>
+                <span className="settings-value-pill">{t("settings.v3.common.builtIn")}</span>
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Queued prompts</div>
-                  <div className="settings-desc">
-                    Steer or queue follow-up prompts from the composer while a run is active.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.chat.queuedPrompts")}</div>
+                  <div className="settings-desc">{t("settings.v3.chat.queuedPromptsDesc")}</div>
                 </div>
-                <span className="settings-value-pill">Composer</span>
+                <span className="settings-value-pill">{t("settings.v3.common.composer")}</span>
               </div>
               <div className="settings-planned-note">
                 <IconSparkles size={13} aria-hidden="true" />
-                <span>Planned · Configurable chat defaults and retry behavior.</span>
+                <span>{plannedNoteText("Planned · Configurable chat defaults and retry behavior.", t)}</span>
               </div>
             </RegistrySection>
           </>
         );
       }
       case "agent": {
-        const delegation = sectionDef("agent", "delegation");
-        const permissionsSummary = sectionDef("agent", "permissions-summary");
-        const tools = sectionDef("agent", "tools");
-        const loop = sectionDef("agent", "loop");
+        const delegation = sectionDef("agent", "delegation", t);
+        const permissionsSummary = sectionDef("agent", "permissions-summary", t);
+        const tools = sectionDef("agent", "tools", t);
+        const loop = sectionDef("agent", "loop", t);
         return (
           <>
             <RegistrySection id={delegation.id} title={delegation.title} description={delegation.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Delegation modes</div>
-                  <div className="settings-desc">
-                    Run solo by default, or switch the composer agent to Swarm for parallel subagents with isolated
-                    worktrees.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.agent.delegationModes")}</div>
+                  <div className="settings-desc">{t("settings.v3.agent.delegationModesDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "swarm" })}
                 >
-                  <IconRobot size={14} /> Open Swarm panel
+                  <IconRobot size={14} /> {t("settings.v3.agent.openSwarm")}
                 </button>
               </div>
               <div className="settings-planned-note">
                 <IconSparkles size={13} aria-hidden="true" />
-                <span>Planned · Delegation presets and budgets.</span>
+                <span>{plannedNoteText("Planned · Delegation presets and budgets.", t)}</span>
               </div>
             </RegistrySection>
             <RegistrySection
@@ -904,8 +922,8 @@ export function SettingsModal() {
             >
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Permission mode</div>
-                  <div className="settings-desc">Current approval policy for tool calls.</div>
+                  <div className="settings-label">{t("settings.v3.agent.permissionMode")}</div>
+                  <div className="settings-desc">{t("settings.v3.agent.permissionModeDesc")}</div>
                 </div>
                 <span className="settings-value-pill" data-agent-permission-mode>
                   {permissionModeLabel}
@@ -913,8 +931,8 @@ export function SettingsModal() {
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Sandbox</div>
-                  <div className="settings-desc">Filesystem and network isolation for shell commands and writes.</div>
+                  <div className="settings-label">{t("settings.v3.agent.sandbox")}</div>
+                  <div className="settings-desc">{t("settings.v3.agent.sandboxDesc")}</div>
                 </div>
                 <span className="settings-value-pill" data-agent-sandbox-mode>
                   {sandboxModeLabel}
@@ -926,18 +944,15 @@ export function SettingsModal() {
                   className="btn btn-ghost btn-small settings-goto-permissions"
                   onClick={() => selectCategory("permissions")}
                 >
-                  <IconShieldLock size={14} /> Configure permissions
+                  <IconShieldLock size={14} /> {t("settings.v3.agent.configurePermissions")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection id={tools.id} title={tools.title} description={tools.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Tool catalog</div>
-                  <div className="settings-desc">
-                    Tool availability is governed by the active mode and permission rules; skills and MCP servers add
-                    capabilities.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.agent.toolCatalog")}</div>
+                  <div className="settings-desc">{t("settings.v3.agent.toolCatalogDesc")}</div>
                 </div>
               </div>
               <div className="settings-actions">
@@ -946,37 +961,35 @@ export function SettingsModal() {
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "skills" })}
                 >
-                  <IconBook2 size={14} /> Open skills
+                  <IconBook2 size={14} /> {t("settings.v3.agent.openSkills")}
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "mcp" })}
                 >
-                  <IconServer size={14} /> Open MCP
+                  <IconServer size={14} /> {t("settings.v3.agent.openMcp")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection id={loop.id} title={loop.title} description={loop.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Steering &amp; follow-up</div>
-                  <div className="settings-desc">
-                    Send steer or queued prompts from the composer while the agent runs.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.agent.steering")}</div>
+                  <div className="settings-desc">{t("settings.v3.agent.steeringDesc")}</div>
                 </div>
-                <span className="settings-value-pill">Composer</span>
+                <span className="settings-value-pill">{t("settings.v3.common.composer")}</span>
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Thinking</div>
-                  <div className="settings-desc">Choose the reasoning level from the composer Thinking control.</div>
+                  <div className="settings-label">{t("settings.v3.agent.thinking")}</div>
+                  <div className="settings-desc">{t("settings.v3.agent.thinkingDesc")}</div>
                 </div>
-                <span className="settings-value-pill">Composer</span>
+                <span className="settings-value-pill">{t("settings.v3.common.composer")}</span>
               </div>
               <div className="settings-planned-note">
                 <IconSparkles size={13} aria-hidden="true" />
-                <span>Planned · Configurable loop limits and retry budgets.</span>
+                <span>{plannedNoteText("Planned · Configurable loop limits and retry budgets.", t)}</span>
               </div>
             </RegistrySection>
           </>
@@ -986,33 +999,33 @@ export function SettingsModal() {
         return (
           <>
             <PlannedSection
-              section={sectionDef("routines", "list")}
+              section={sectionDef("routines", "list", t)}
               note="Coming in v0.5.0 · Routines & Automations — scheduled and automated routines."
             />
             <PlannedSection
-              section={sectionDef("routines", "triggers")}
+              section={sectionDef("routines", "triggers", t)}
               note="Coming in v0.5.0 · Routines & Automations — event, cron and webhook triggers."
             />
             <PlannedSection
-              section={sectionDef("routines", "run-history")}
+              section={sectionDef("routines", "run-history", t)}
               note="Coming in v0.5.0 · Routines & Automations — run history and outcomes."
             />
           </>
         );
       }
       case "models": {
-        const defaults = sectionDef("models", "defaults");
-        const providers = sectionDef("models", "providers");
-        const routing = sectionDef("models", "routing");
+        const defaults = sectionDef("models", "defaults", t);
+        const providers = sectionDef("models", "providers", t);
+        const routing = sectionDef("models", "routing", t);
         return (
           <>
             <RegistrySection id={defaults.id} title={defaults.title} description={defaults.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Active model</div>
+                  <div className="settings-label">{t("settings.v3.models.activeModel")}</div>
                   <div className="settings-desc">
                     {modelLabel}
-                    {availableModels.length > 0 ? ` · ${availableModels.length} available` : ""}
+                    {availableModels.length > 0 ? ` · ${t("settings.v3.models.available", { count: availableModels.length })}` : ""}
                   </div>
                 </div>
                 <button
@@ -1020,24 +1033,22 @@ export function SettingsModal() {
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "model" })}
                 >
-                  <IconCpu size={14} /> Switch model…
+                  <IconCpu size={14} /> {t("settings.v3.models.switch")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection id={providers.id} title={providers.title} description={providers.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">LLM providers</div>
-                  <div className="settings-desc">
-                    Connect a provider, test the connection and choose a default model.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.models.llmProviders")}</div>
+                  <div className="settings-desc">{t("settings.v3.models.llmProvidersDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "providers" })}
                 >
-                  <IconServer size={14} /> Providers
+                  <IconServer size={14} /> {t("settings.v3.models.providers")}
                 </button>
               </div>
             </RegistrySection>
@@ -1056,23 +1067,20 @@ export function SettingsModal() {
             <div className="settings-callout settings-security-note" role="note">
               <IconLock size={15} aria-hidden="true" />
               <div>
-                <strong>Security note</strong>
-                <span>
-                  Secrets &amp; Vault arrives in v0.5.0. Pi Nook never stores provider keys or tokens in plaintext in
-                  the renderer; credentials stay in the main process (auth.json, 0600).
-                </span>
+                <strong>{t("settings.v3.secrets.securityTitle")}</strong>
+                <span>{t("settings.v3.secrets.securityNote")}</span>
               </div>
             </div>
             <PlannedSection
-              section={sectionDef("secrets", "vault")}
+              section={sectionDef("secrets", "vault", t)}
               note="Coming in v0.5.0 · Encrypted secrets vault for provider keys and tokens."
             />
             <PlannedSection
-              section={sectionDef("secrets", "env")}
+              section={sectionDef("secrets", "env", t)}
               note="Coming in v0.5.0 · Vault-backed environment variables for the agent."
             />
             <PlannedSection
-              section={sectionDef("secrets", "backup")}
+              section={sectionDef("secrets", "backup", t)}
               note="Coming in v0.5.0 · Encrypted backup and restore."
             />
           </>
@@ -1082,81 +1090,71 @@ export function SettingsModal() {
         return (
           <>
             <RegistrySection
-              id={sectionDef("memory", "memory-docs").id}
-              title={sectionDef("memory", "memory-docs").title}
-              description={sectionDef("memory", "memory-docs").description}
+              id={sectionDef("memory", "memory-docs", t).id}
+              title={sectionDef("memory", "memory-docs", t).title}
+              description={sectionDef("memory", "memory-docs", t).description}
             >
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Protected docs</div>
-                  <div className="settings-desc">
-                    soul.md, 01-user.md and AGENTS.md live in the active profile and are never silently overwritten.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.memory.protectedDocs")}</div>
+                  <div className="settings-desc">{t("settings.v3.memory.protectedDocsDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small settings-open-memory"
                   onClick={() => pushModal({ kind: "memory" })}
                 >
-                  <IconBrain size={14} /> Open Memory
+                  <IconBrain size={14} /> {t("settings.v3.memory.openMemory")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection
-              id={sectionDef("memory", "facts").id}
-              title={sectionDef("memory", "facts").title}
-              description={sectionDef("memory", "facts").description}
+              id={sectionDef("memory", "facts", t).id}
+              title={sectionDef("memory", "facts", t).title}
+              description={sectionDef("memory", "facts", t).description}
             >
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Durable facts</div>
-                  <div className="settings-desc">
-                    Facts live in the profile memory database; search, inspect and curate them in the Memory modal.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.memory.durableFacts")}</div>
+                  <div className="settings-desc">{t("settings.v3.memory.durableFactsDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "memory" })}
                 >
-                  <IconBrain size={14} /> Open Memory
+                  <IconBrain size={14} /> {t("settings.v3.memory.openMemory")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection
-              id={sectionDef("memory", "project-map").id}
-              title={sectionDef("memory", "project-map").title}
-              description={sectionDef("memory", "project-map").description}
+              id={sectionDef("memory", "project-map", t).id}
+              title={sectionDef("memory", "project-map", t).title}
+              description={sectionDef("memory", "project-map", t).description}
             >
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">PROJECT-MAP.md &amp; AGENTS.md</div>
-                  <div className="settings-desc">
-                    PROJECT-MAP.md is generated deterministically by /init in the workspace; AGENTS.md holds project
-                    instructions. The full facts sidecar stays in the agent cache.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.memory.projectDocs")}</div>
+                  <div className="settings-desc">{t("settings.v3.memory.projectDocsDesc")}</div>
                 </div>
               </div>
             </RegistrySection>
             <RegistrySection
-              id={sectionDef("memory", "context").id}
-              title={sectionDef("memory", "context").title}
-              description={sectionDef("memory", "context").description}
+              id={sectionDef("memory", "context", t).id}
+              title={sectionDef("memory", "context", t).title}
+              description={sectionDef("memory", "context", t).description}
             >
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Context snapshots</div>
-                  <div className="settings-desc">
-                    Environment, project and memory snapshots are injected with change-only markers after compaction
-                    or branching.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.memory.contextSnapshots")}</div>
+                  <div className="settings-desc">{t("settings.v3.memory.contextSnapshotsDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small settings-open-context-memory"
                   onClick={() => pushModal({ kind: "context" })}
                 >
-                  <IconActivity size={14} /> Open Context Breakdown
+                  <IconActivity size={14} /> {t("settings.v3.chat.openContext")}
                 </button>
               </div>
             </RegistrySection>
@@ -1164,25 +1162,23 @@ export function SettingsModal() {
         );
       }
       case "extensions": {
-        const skills = sectionDef("extensions", "skills");
-        const mcp = sectionDef("extensions", "mcp");
-        const lsp = sectionDef("extensions", "lsp");
+        const skills = sectionDef("extensions", "skills", t);
+        const mcp = sectionDef("extensions", "mcp", t);
+        const lsp = sectionDef("extensions", "lsp", t);
         return (
           <>
             <RegistrySection id={skills.id} title={skills.title} description={skills.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Agent skills</div>
-                  <div className="settings-desc">
-                    Inspect skills from user, project, .agents and packages, and their trust status.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.extensions.agentSkills")}</div>
+                  <div className="settings-desc">{t("settings.v3.extensions.agentSkillsDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "skills" })}
                 >
-                  <IconBook2 size={14} /> Open skills
+                  <IconBook2 size={14} /> {t("settings.v3.agent.openSkills")}
                 </button>
               </div>
             </RegistrySection>
@@ -1190,30 +1186,30 @@ export function SettingsModal() {
             <RegistrySection id={mcp.id} title={mcp.title} description={mcp.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">MCP servers</div>
-                  <div className="settings-desc">Inspect stdio/HTTP servers, tools, trust and configuration.</div>
+                  <div className="settings-label">{t("settings.v3.extensions.mcpServers")}</div>
+                  <div className="settings-desc">{t("settings.v3.extensions.mcpServersDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "mcp" })}
                 >
-                  <IconServer size={14} /> Open MCP
+                  <IconServer size={14} /> {t("settings.v3.agent.openMcp")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection id={lsp.id} title={lsp.title} description={lsp.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">LSP diagnostics</div>
-                  <div className="settings-desc">Auto-detected language servers and read-only diagnostics.</div>
+                  <div className="settings-label">{t("settings.v3.extensions.lspDiagnostics")}</div>
+                  <div className="settings-desc">{t("settings.v3.extensions.lspDiagnosticsDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "diagnostics" })}
                 >
-                  <IconStethoscope size={14} /> Open diagnostics
+                  <IconStethoscope size={14} /> {t("settings.v3.extensions.openDiagnostics")}
                 </button>
               </div>
             </RegistrySection>
@@ -1221,23 +1217,21 @@ export function SettingsModal() {
         );
       }
       case "integrations": {
-        const providers = sectionDef("integrations", "providers");
+        const providers = sectionDef("integrations", "providers", t);
         return (
           <>
             <RegistrySection id={providers.id} title={providers.title} description={providers.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Provider hub</div>
-                  <div className="settings-desc">
-                    Connect providers, manage keys and model discovery in Provider Hub.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.integrations.providerHub")}</div>
+                  <div className="settings-desc">{t("settings.v3.integrations.providerHubDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "providers" })}
                 >
-                  <IconServer size={14} /> Open Provider Hub
+                  <IconServer size={14} /> {t("settings.v3.integrations.openProviderHub")}
                 </button>
               </div>
             </RegistrySection>
@@ -1246,40 +1240,38 @@ export function SettingsModal() {
         );
       }
       case "editor": {
-        const workspace = sectionDef("editor", "workspace");
-        const editorPrefs = sectionDef("editor", "editor-prefs");
-        const inlineAi = sectionDef("editor", "inline-ai");
+        const workspace = sectionDef("editor", "workspace", t);
+        const editorPrefs = sectionDef("editor", "editor-prefs", t);
+        const inlineAi = sectionDef("editor", "inline-ai", t);
         return (
           <>
             <RegistrySection id={workspace.id} title={workspace.title} description={workspace.description}>
               <div className="path-row">
-                <span className="settings-label">Current workspace</span>
-                <code title={cwd}>{homeShorten(cwd, home) || cwd || "No workspace"}</code>
+                <span className="settings-label">{t("settings.v3.editor.currentWorkspace")}</span>
+                <code title={cwd}>{homeShorten(cwd, home) || cwd || t("settings.v3.common.noWorkspace")}</code>
               </div>
-              <div className="settings-desc">
-                Workspace folders, trust and recent projects are managed from the sidebar workspace switcher.
-              </div>
+              <div className="settings-desc">{t("settings.v3.editor.workspaceDesc")}</div>
             </RegistrySection>
             <RegistrySection id={editorPrefs.id} title={editorPrefs.title} description={editorPrefs.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Word wrap</div>
-                  <div className="settings-desc">Wrap long lines in editor views.</div>
+                  <div className="settings-label">{t("settings.v3.editor.wordWrap")}</div>
+                  <div className="settings-desc">{t("settings.v3.editor.wordWrapDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className={`toggle ${uiPrefs.ide.wordWrap ? "is-on" : ""}`}
                   onClick={() => void updateUiPrefs({ ide: { wordWrap: !uiPrefs.ide.wordWrap } })}
                   aria-pressed={uiPrefs.ide.wordWrap}
-                  aria-label="Word wrap"
+                  aria-label={t("settings.v3.editor.wordWrap")}
                 >
                   <span />
                 </button>
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Font size</div>
-                  <div className="settings-desc">Editor text size in pixels (10–24).</div>
+                  <div className="settings-label">{t("settings.v3.editor.fontSize")}</div>
+                  <div className="settings-desc">{t("settings.v3.editor.fontSizeDesc")}</div>
                 </div>
                 <div className="settings-number-control">
                   <input
@@ -1289,7 +1281,7 @@ export function SettingsModal() {
                     max={24}
                     step={1}
                     value={fontSizeDraft}
-                    aria-label="Editor font size"
+                    aria-label={t("settings.v3.editor.fontSizeAria")}
                     aria-invalid={fontSizeError ? "true" : "false"}
                     onChange={(event) => onFontSizeChange(event.target.value)}
                   />
@@ -1303,10 +1295,10 @@ export function SettingsModal() {
               ) : null}
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Tab size</div>
-                  <div className="settings-desc">Number of spaces per tab.</div>
+                  <div className="settings-label">{t("settings.v3.editor.tabSize")}</div>
+                  <div className="settings-desc">{t("settings.v3.editor.tabSizeDesc")}</div>
                 </div>
-                <div className="segmented" role="group" aria-label="Tab size">
+                <div className="segmented" role="group" aria-label={t("settings.v3.editor.tabSize")}>
                   {[2, 4, 8].map((size) => (
                     <button
                       key={size}
@@ -1323,15 +1315,15 @@ export function SettingsModal() {
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Auto-save</div>
-                  <div className="settings-desc">Save editor changes automatically.</div>
+                  <div className="settings-label">{t("settings.v3.editor.autoSave")}</div>
+                  <div className="settings-desc">{t("settings.v3.editor.autoSaveDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className={`toggle ${uiPrefs.ide.autoSave ? "is-on" : ""}`}
                   onClick={() => void updateUiPrefs({ ide: { autoSave: !uiPrefs.ide.autoSave } })}
                   aria-pressed={uiPrefs.ide.autoSave}
-                  aria-label="Auto-save"
+                  aria-label={t("settings.v3.editor.autoSave")}
                 >
                   <span />
                 </button>
@@ -1348,25 +1340,25 @@ export function SettingsModal() {
         return (
           <>
             <PlannedSection
-              section={sectionDef("voice", "dictation")}
+              section={sectionDef("voice", "dictation", t)}
               note="Coming in v0.5.0 · Voice dictation and speech input."
             />
             <PlannedSection
-              section={sectionDef("voice", "stt")}
+              section={sectionDef("voice", "stt", t)}
               note="Coming in v0.5.0 · Speech-to-text providers and models."
             />
             <PlannedSection
-              section={sectionDef("voice", "read-aloud")}
+              section={sectionDef("voice", "read-aloud", t)}
               note="Coming in v0.5.0 · Text-to-speech and read aloud voices."
             />
           </>
         );
       }
       case "accessibility": {
-        const dyslexia = sectionDef("accessibility", "dyslexia");
-        const readingMode = sectionDef("accessibility", "reading-mode");
-        const motion = sectionDef("accessibility", "motion");
-        const contrast = sectionDef("accessibility", "contrast");
+        const dyslexia = sectionDef("accessibility", "dyslexia", t);
+        const readingMode = sectionDef("accessibility", "reading-mode", t);
+        const motion = sectionDef("accessibility", "motion", t);
+        const contrast = sectionDef("accessibility", "contrast", t);
         return (
           <>
             <PlannedSection
@@ -1397,12 +1389,10 @@ export function SettingsModal() {
             <RegistrySection id={contrast.id} title={contrast.title} description={contrast.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Contrast</div>
-                  <div className="settings-desc">
-                    High contrast strengthens secondary text and hairlines across the interface.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.accessibility.contrast")}</div>
+                  <div className="settings-desc">{t("settings.v3.accessibility.contrastDesc")}</div>
                 </div>
-                <div className="segmented" role="group" aria-label="Contrast">
+                <div className="segmented" role="group" aria-label={t("settings.v3.accessibility.contrast")}>
                   {CONTRASTS.map((option) => (
                     <button
                       key={option.value}
@@ -1413,7 +1403,7 @@ export function SettingsModal() {
                       data-contrast-value={option.value}
                       onClick={() => void updateUiPrefs({ contrast: option.value })}
                     >
-                      {option.label}
+                      {t(option.labelKey)}
                     </button>
                   ))}
                 </div>
@@ -1448,43 +1438,43 @@ export function SettingsModal() {
             <div className="settings-callout" role="note">
               <IconRadio size={15} aria-hidden="true" />
               <div>
-                <strong>Remote access is not available yet</strong>
-                <span>Telegram · Matrix · Mattermost · WeCom connectors are coming later in v0.4.0.</span>
+                <strong>{t("settings.v3.remote.calloutTitle")}</strong>
+                <span>{t("settings.v3.remote.calloutDesc")}</span>
               </div>
             </div>
             <PlannedSection
-              section={sectionDef("remote", "accounts")}
+              section={sectionDef("remote", "accounts", t)}
               note="Coming later in v0.4.0 · Telegram · Matrix · Mattermost · WeCom"
             />
             <PlannedSection
-              section={sectionDef("remote", "pairing")}
+              section={sectionDef("remote", "pairing", t)}
               note="Coming later in v0.4.0 · Device pairing for remote companions."
             />
             <PlannedSection
-              section={sectionDef("remote", "audit")}
+              section={sectionDef("remote", "audit", t)}
               note="Coming later in v0.4.0 · Audit log of remote access activity."
             />
           </>
         );
       }
       case "about": {
-        const data = sectionDef("about", "data");
-        const diagnostics = sectionDef("about", "diagnostics");
-        const migrationDef = sectionDef("about", "migration");
-        const version = sectionDef("about", "version");
+        const data = sectionDef("about", "data", t);
+        const diagnostics = sectionDef("about", "diagnostics", t);
+        const migrationDef = sectionDef("about", "migration", t);
+        const version = sectionDef("about", "version", t);
         return (
           <>
             <RegistrySection id={data.id} title={data.title} description={data.description}>
               <div className="path-row">
-                <span className="settings-label">Pi runtime</span>
+                <span className="settings-label">{t("settings.v3.about.piRuntime")}</span>
                 <code title={appInfo?.piEntry || appInfo?.piBinary}>{runtimeLabel}</code>
               </div>
               <div className="path-row">
-                <span className="settings-label">Agent directory</span>
+                <span className="settings-label">{t("settings.v3.about.agentDirectory")}</span>
                 <code title={appInfo?.agentDir}>{homeShorten(appInfo?.agentDir || "", home)}</code>
               </div>
               <div className="path-row">
-                <span className="settings-label">Sessions</span>
+                <span className="settings-label">{t("settings.v3.about.sessions")}</span>
                 <code title={appInfo?.sessionRoot}>{homeShorten(appInfo?.sessionRoot || "", home)}</code>
               </div>
               <div className="settings-actions">
@@ -1493,45 +1483,43 @@ export function SettingsModal() {
                   className="btn btn-ghost btn-small"
                   onClick={() => void window.piDesktop.openPath(appInfo?.agentDir || "")}
                 >
-                  <IconFolderOpen size={14} /> Open agent folder
+                  <IconFolderOpen size={14} /> {t("settings.v3.about.openAgentFolder")}
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => void window.piDesktop.openPath(appInfo?.sessionRoot || "")}
                 >
-                  <IconFolder size={14} /> Open sessions
+                  <IconFolder size={14} /> {t("settings.v3.about.openSessions")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection id={diagnostics.id} title={diagnostics.title} description={diagnostics.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Doctor</div>
-                  <div className="settings-desc">
-                    Check runtime, config permissions, provider, RPC, workspace and storage health.
-                  </div>
+                  <div className="settings-label">{t("settings.v3.about.doctor")}</div>
+                  <div className="settings-desc">{t("settings.v3.about.doctorDesc")}</div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => pushModal({ kind: "doctor" })}
                 >
-                  <IconStethoscope size={14} /> Open Doctor
+                  <IconStethoscope size={14} /> {t("settings.v3.about.openDoctor")}
                 </button>
               </div>
             </RegistrySection>
             <RegistrySection id={migrationDef.id} title={migrationDef.title} description={migrationDef.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Import sessions from Pi</div>
+                  <div className="settings-label">{t("settings.v3.about.importFromPi")}</div>
                   <div className="settings-desc">
-                    Copy sessions from Pi (
-                    {homeShorten(
-                      migration?.legacySessionRoot || appInfo?.legacySessionRoot || "~/.pi/agent/sessions",
-                      home,
-                    )}
-                    ) into Pi Nook&apos;s own storage. Existing Pi Nook sessions are kept; Pi files are not modified.
+                    {t("settings.v3.about.importDesc", {
+                      path: homeShorten(
+                        migration?.legacySessionRoot || appInfo?.legacySessionRoot || "~/.pi/agent/sessions",
+                        home,
+                      ),
+                    })}
                   </div>
                 </div>
                 <button
@@ -1540,28 +1528,35 @@ export function SettingsModal() {
                   disabled={importing}
                   onClick={() => void handleImport()}
                 >
-                  <IconDownload size={14} /> {importing ? "Importing…" : "Import sessions"}
+                  <IconDownload size={14} /> {importing ? t("settings.v3.about.importing") : t("settings.v3.about.importSessions")}
                 </button>
               </div>
               <div className="settings-desc settings-migration-note">
                 {importResult
-                  ? `Last import: ${importResult.copied} copied · ${importResult.skipped} skipped · ${importResult.total} total`
+                  ? t("settings.v3.about.lastImport", {
+                      copied: importResult.copied,
+                      skipped: importResult.skipped,
+                      total: importResult.total,
+                    })
                   : migration
-                    ? `Legacy sessions: ${migration.legacySessionCount} · Pi Nook sessions: ${migration.nookSessionCount}`
-                    : "Pi Nook uses its own agent directory; Pi data is only read when you import."}
+                    ? t("settings.v3.about.legacySessions", {
+                        legacy: migration.legacySessionCount,
+                        nook: migration.nookSessionCount,
+                      })
+                    : t("settings.v3.about.noImport")}
               </div>
             </RegistrySection>
             <RegistrySection id={version.id} title={version.title} description={version.description}>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Application version</div>
-                  <div className="settings-desc">Pi Nook desktop client.</div>
+                  <div className="settings-label">{t("settings.v3.about.applicationVersion")}</div>
+                  <div className="settings-desc">{t("settings.v3.about.appDesc")}</div>
                 </div>
-                <span className="settings-value-pill">{appInfo?.version ? `v${appInfo.version}` : "Unknown"}</span>
+                <span className="settings-value-pill">{appInfo?.version ? `v${appInfo.version}` : t("settings.v3.about.unknown")}</span>
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Runtime</div>
+                  <div className="settings-label">{t("settings.v3.about.runtime")}</div>
                   <div className="settings-desc">
                     {runtimeLabel}
                     {appInfo?.electron ? ` · Electron ${appInfo.electron}` : ""}
@@ -1571,8 +1566,8 @@ export function SettingsModal() {
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Pi</div>
-                  <div className="settings-desc">Upstream Pi agent documentation and release notes.</div>
+                  <div className="settings-label">{t("settings.v3.about.pi")}</div>
+                  <div className="settings-desc">{t("settings.v3.about.piDesc")}</div>
                 </div>
                 <button
                   type="button"
@@ -1584,8 +1579,8 @@ export function SettingsModal() {
               </div>
               <div className="settings-row">
                 <div>
-                  <div className="settings-label">Pi repository</div>
-                  <div className="settings-desc">Open-source Pi agent source and issues on GitHub.</div>
+                  <div className="settings-label">{t("settings.v3.general.piRepository")}</div>
+                  <div className="settings-desc">{t("settings.v3.about.piRepoDesc")}</div>
                 </div>
                 <button
                   type="button"
@@ -1595,9 +1590,7 @@ export function SettingsModal() {
                   <IconExternalLink size={14} /> GitHub
                 </button>
               </div>
-              <div className="settings-credit">
-                Built on Pi Agent — open-source harness by Mario Zechner and contributors.
-              </div>
+              <div className="settings-credit">{t("settings.v3.about.credit")}</div>
             </RegistrySection>
           </>
         );
@@ -1623,8 +1616,8 @@ export function SettingsModal() {
                 ref={searchInputRef}
                 type="search"
                 className="settings-search-input"
-                aria-label="Search settings"
-                placeholder="Search settings…"
+                aria-label={t("settings.v3.searchAria")}
+                placeholder={t("settings.v3.searchPlaceholder")}
                 autoComplete="off"
                 spellCheck={false}
                 value={query}
@@ -1635,7 +1628,7 @@ export function SettingsModal() {
                 <button
                   type="button"
                   className="settings-search-clear"
-                  aria-label="Clear search"
+                  aria-label={t("settings.v3.clearSearch")}
                   onClick={clearSearch}
                 >
                   <IconX size={12} />
@@ -1649,11 +1642,11 @@ export function SettingsModal() {
               className="settings-search-results"
               id="settings-search-results"
               role="listbox"
-              aria-label="Settings search results"
+              aria-label={t("settings.v3.searchResultsAria")}
             >
               {results.length === 0 ? (
                 <div className="settings-search-empty" role="status">
-                  No settings found
+                  {t("settings.v3.noResults")}
                 </div>
               ) : (
                 results.map((result, index) => {
@@ -1710,7 +1703,7 @@ export function SettingsModal() {
                     tabIndex={active ? 0 : -1}
                     className={`settings-tab ${active ? "is-active" : ""}`}
                     data-category={item.id}
-                    title={item.description}
+                    title={categoryDescription(item, t)}
                     onClick={() => selectCategory(item.id)}
                     onKeyDown={(event) => onTabKeyDown(event, item.id)}
                   >
@@ -1746,7 +1739,7 @@ export function SettingsModal() {
                 </span>
                 <div className="settings-pane-heading">
                   <h2 className="settings-pane-title">{categoryLabel(item, t)}</h2>
-                  <p className="settings-pane-desc">{item.description}</p>
+                  <p className="settings-pane-desc">{categoryDescription(item, t)}</p>
                 </div>
               </header>
               {renderCategory(item)}

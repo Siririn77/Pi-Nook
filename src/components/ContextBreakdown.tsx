@@ -10,6 +10,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { Spinner } from "./Spinner";
 import {
   CONTEXT_BUCKET_META,
@@ -20,16 +21,16 @@ import {
   type ContextBreakdownSource,
 } from "../lib/context-breakdown";
 
-const SOURCE_LABELS: Record<ContextBreakdownSource, string> = {
-  actual: "Actual",
-  estimated: "Estimated",
-  mixed: "Mixed",
+const SOURCE_KEYS: Record<ContextBreakdownSource, string> = {
+  actual: "context.actual",
+  estimated: "context.estimated",
+  mixed: "context.mixed",
 };
 
-const SOURCE_DESCRIPTIONS: Record<ContextBreakdownSource, string> = {
-  actual: "Usage total comes from Pi; bucket values are exact.",
-  estimated: "No provider usage yet — estimated from the active session and context files.",
-  mixed: "Pi reported the usage total; bucket values are estimated from the session and reconciled to match.",
+const SOURCE_DESC_KEYS: Record<ContextBreakdownSource, string> = {
+  actual: "context.sourceDesc.actual",
+  estimated: "context.sourceDesc.estimated",
+  mixed: "context.sourceDesc.mixed",
 };
 
 function formatUpdatedAt(iso?: string): string {
@@ -49,20 +50,24 @@ function bucketColor(bucket: ContextBreakdownBucket): string {
   return meta?.color || "var(--muted)";
 }
 
-function bucketLabel(bucket: ContextBreakdownBucket): string {
+function bucketLabel(bucket: ContextBreakdownBucket, t: (key: string) => string): string {
+  const key = `context.bucket.${bucket.id}`;
+  const translated = t(key);
+  if (translated && translated !== key) return translated;
   if (bucket.label) return bucket.label;
   const meta = CONTEXT_BUCKET_META[bucket.id as keyof typeof CONTEXT_BUCKET_META];
   return meta?.label || String(bucket.id);
 }
 
 function SourceBadge({ source }: { source: ContextBreakdownSource }) {
+  const { t } = useI18n();
   return (
     <span
       className={`context-breakdown-source is-${source}`}
       data-source={source}
-      title={SOURCE_DESCRIPTIONS[source]}
+      title={t(SOURCE_DESC_KEYS[source])}
     >
-      {SOURCE_LABELS[source] || source}
+      {t(SOURCE_KEYS[source]) || source}
     </span>
   );
 }
@@ -78,6 +83,7 @@ function Hero({
   onRefresh: () => void;
   onClose: () => void;
 }) {
+  const { t, tp } = useI18n();
   const percentText = breakdown ? formatPercent(breakdown.usedPercent, 1) : "—";
   const usedText = breakdown ? formatTokenCount(breakdown.usedTokens) : "—";
   const windowText = breakdown ? formatTokenCount(breakdown.contextWindow) : "—";
@@ -86,25 +92,27 @@ function Hero({
     <header className="context-breakdown-hero">
       <div className="context-breakdown-hero-main">
         <div className="context-breakdown-eyebrow">
-          <span>Context breakdown</span>
-          {breakdown ? <SourceBadge source={breakdown.source} /> : loading ? <span className="context-breakdown-source is-loading">Loading</span> : null}
+          <span>{t("context.title")}</span>
+          {breakdown ? (
+            <SourceBadge source={breakdown.source} />
+          ) : loading ? (
+            <span className="context-breakdown-source is-loading">{t("context.loadingBadge")}</span>
+          ) : null}
         </div>
         <div className="context-breakdown-percent-row">
           <span className="context-breakdown-percent">{percentText}</span>
           <span className="context-breakdown-percent-label">
-            of {windowText} token window
+            {t("context.ofWindow", { window: windowText })}
           </span>
         </div>
         <div className="context-breakdown-tokens">
-          <span>
-            <strong>{usedText}</strong> / {windowText} tokens
-          </span>
+          <span>{t("context.tokens", { used: usedText, window: windowText })}</span>
           {breakdown?.messagesCount != null && (
             <span className="context-breakdown-token-meta">
-              · {breakdown.messagesCount} message{breakdown.messagesCount === 1 ? "" : "s"}
+              · {tp("context.messagesCount", breakdown.messagesCount)}
             </span>
           )}
-          {updated && <span className="context-breakdown-token-meta">· Updated {updated}</span>}
+          {updated && <span className="context-breakdown-token-meta">· {t("context.updated", { time: updated })}</span>}
         </div>
       </div>
       <div className="context-breakdown-actions">
@@ -113,18 +121,18 @@ function Hero({
           className="btn btn-ghost btn-small context-breakdown-refresh"
           onClick={onRefresh}
           disabled={loading}
-          aria-label="Refresh context breakdown"
-          title="Refresh context breakdown"
+          aria-label={t("context.refreshAria")}
+          title={t("context.refreshAria")}
         >
           {loading ? <Spinner size={13} /> : <IconRefresh size={14} />}
-          <span>Refresh</span>
+          <span>{t("context.refresh")}</span>
         </button>
         <button
           type="button"
           className="icon-btn context-breakdown-close"
           onClick={onClose}
-          aria-label="Close context breakdown"
-          title="Close (Esc)"
+          aria-label={t("context.closeAria")}
+          title={t("context.closeTitle")}
         >
           <IconX size={16} />
         </button>
@@ -134,6 +142,7 @@ function Hero({
 }
 
 function CompositionBar({ breakdown }: { breakdown: ContextBreakdownResult }) {
+  const { t } = useI18n();
   const window = breakdown.contextWindow;
   const usedWidth = window > 0 ? Math.min(100, (breakdown.usedTokens / window) * 100) : 0;
   const freeWidth = window > 0 ? Math.min(Math.max(0, 100 - usedWidth), (breakdown.freeTokens / window) * 100) : 0;
@@ -147,38 +156,56 @@ function CompositionBar({ breakdown }: { breakdown: ContextBreakdownResult }) {
   const bufferPercent = window > 0 ? (breakdown.autocompactBuffer / window) * 100 : 0;
 
   return (
-    <section className="context-breakdown-bar-card" aria-label="Context window composition">
+    <section className="context-breakdown-bar-card" aria-label={t("context.windowCompositionAria")}>
       <div className="context-breakdown-bar-head">
-        <span className="context-breakdown-bar-title">Window composition</span>
+        <span className="context-breakdown-bar-title">{t("context.windowComposition")}</span>
         <span className="context-breakdown-bar-summary">
-          {formatTokenCount(breakdown.usedTokens)} used · {formatTokenCount(breakdown.freeTokens)} free
-          {breakdown.autocompactBuffer > 0 ? ` · ${formatTokenCount(breakdown.autocompactBuffer)} buffer` : ""}
+          {t("context.usedFree", {
+            used: formatTokenCount(breakdown.usedTokens),
+            free: formatTokenCount(breakdown.freeTokens),
+          })}
+          {breakdown.autocompactBuffer > 0 ? ` · ${formatTokenCount(breakdown.autocompactBuffer)} ${t("context.buffer")}` : ""}
         </span>
       </div>
       <div
         className="context-breakdown-bar"
         role="img"
-        aria-label={`Context breakdown: ${formatTokenCount(breakdown.usedTokens)} of ${formatTokenCount(window)} tokens used (${formatPercent(breakdown.usedPercent, 1)}). Free ${formatTokenCount(breakdown.freeTokens)} tokens; auto-compact buffer ${formatTokenCount(breakdown.autocompactBuffer)} tokens.`}
+        aria-label={t("context.barAria", {
+          used: formatTokenCount(breakdown.usedTokens),
+          window: formatTokenCount(window),
+          percent: formatPercent(breakdown.usedPercent, 1),
+          free: formatTokenCount(breakdown.freeTokens),
+          buffer: formatTokenCount(breakdown.autocompactBuffer),
+        })}
       >
         <div
           className="context-breakdown-bar-free"
-          style={{ left: `${usedWidth}%`, width: `${freeWidth}%` }}
-          title={`Free space: ${formatTokenCount(breakdown.freeTokens)} tokens (${formatPercent(freePercent, 1)})`}
+          style={{ insetInlineStart: `${usedWidth}%`, width: `${freeWidth}%` }}
+          title={t("context.freeTitle", {
+            tokens: formatTokenCount(breakdown.freeTokens),
+            percent: formatPercent(freePercent, 1),
+          })}
         />
         {breakdown.autocompactBuffer > 0 && (
           <div
             className="context-breakdown-bar-buffer"
-            style={{ left: `${limitPct}%`, width: `${bufferWidth}%` }}
-            title={`Auto-compact buffer: ${formatTokenCount(breakdown.autocompactBuffer)} tokens (${formatPercent(bufferPercent, 1)}) · compaction triggers at ${formatTokenCount(breakdown.compactionLimit ?? window)} tokens`}
+            style={{ insetInlineStart: `${limitPct}%`, width: `${bufferWidth}%` }}
+            title={t("context.bufferTitle", {
+              tokens: formatTokenCount(breakdown.autocompactBuffer),
+              percent: formatPercent(bufferPercent, 1),
+              limit: formatTokenCount(breakdown.compactionLimit ?? window),
+            })}
           >
-            {bufferWidth >= 11 && <span className="context-breakdown-bar-buffer-label">Buffer</span>}
+            {bufferWidth >= 11 && <span className="context-breakdown-bar-buffer-label">{t("context.buffer")}</span>}
           </div>
         )}
         {breakdown.autocompactBuffer > 0 && (
           <div
             className="context-breakdown-bar-threshold"
-            style={{ left: `${limitPct}%` }}
-            title={`Auto-compaction threshold: ${formatTokenCount(breakdown.compactionLimit ?? Math.max(0, window - breakdown.autocompactBuffer))} tokens`}
+            style={{ insetInlineStart: `${limitPct}%` }}
+            title={t("context.thresholdBarTitle", {
+              tokens: formatTokenCount(breakdown.compactionLimit ?? Math.max(0, window - breakdown.autocompactBuffer)),
+            })}
           />
         )}
         <div className="context-breakdown-bar-used" style={{ width: `${usedWidth}%` }}>
@@ -190,7 +217,11 @@ function CompositionBar({ breakdown }: { breakdown: ContextBreakdownResult }) {
                 className="context-breakdown-seg"
                 data-bucket={bucket.id}
                 style={{ width: `${width}%`, background: bucketColor(bucket) }}
-                title={`${bucketLabel(bucket)}: ${formatTokenCount(bucket.tokens)} tokens (${formatPercent(bucket.percent, 1)})`}
+                title={t("context.segmentTitle", {
+                  label: bucketLabel(bucket, t),
+                  tokens: formatTokenCount(bucket.tokens),
+                  percent: formatPercent(bucket.percent, 1),
+                })}
               />
             );
           })}
@@ -198,27 +229,29 @@ function CompositionBar({ breakdown }: { breakdown: ContextBreakdownResult }) {
       </div>
       <div className="context-breakdown-bar-scale" aria-hidden="true">
         <span>0</span>
-        <span>{formatTokenCount(window)} tokens</span>
+        <span>
+          {formatTokenCount(window)} {t("context.tokensUnit")}
+        </span>
       </div>
       <div className="context-breakdown-legend">
         {positiveBuckets.map((bucket) => (
           <div key={bucket.id} className="context-breakdown-legend-item" data-bucket={bucket.id}>
             <span className="context-breakdown-legend-dot" style={{ background: bucketColor(bucket) }} />
-            <span className="context-breakdown-legend-label">{bucketLabel(bucket)}</span>
+            <span className="context-breakdown-legend-label">{bucketLabel(bucket, t)}</span>
             <span className="context-breakdown-legend-value">{formatTokenCount(bucket.tokens)}</span>
             <span className="context-breakdown-legend-percent">{formatPercent(bucket.percent, 1)}</span>
           </div>
         ))}
         <div className="context-breakdown-legend-item is-free" data-bucket="free">
           <span className="context-breakdown-legend-dot is-free" />
-          <span className="context-breakdown-legend-label">Free space</span>
+          <span className="context-breakdown-legend-label">{t("context.freeSpace")}</span>
           <span className="context-breakdown-legend-value">{formatTokenCount(breakdown.freeTokens)}</span>
           <span className="context-breakdown-legend-percent">{formatPercent(freePercent, 1)}</span>
         </div>
         {breakdown.autocompactBuffer > 0 && (
           <div className="context-breakdown-legend-item is-buffer" data-bucket="autocompact_buffer">
             <span className="context-breakdown-legend-dot is-buffer" />
-            <span className="context-breakdown-legend-label">Auto-compact buffer</span>
+            <span className="context-breakdown-legend-label">{t("context.autoCompactBuffer")}</span>
             <span className="context-breakdown-legend-value">{formatTokenCount(breakdown.autocompactBuffer)}</span>
             <span className="context-breakdown-legend-percent">{formatPercent(bufferPercent, 1)}</span>
           </div>
@@ -239,8 +272,9 @@ function BucketCard({
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const { t, tp } = useI18n();
   const color = bucketColor(bucket);
-  const label = bucketLabel(bucket);
+  const label = bucketLabel(bucket, t);
   const barWidth = bucket.tokens > 0 && maxBucketTokens > 0 ? Math.max(1.5, (bucket.tokens / maxBucketTokens) * 100) : 0;
   const items = bucket.items || [];
   const itemsId = `context-breakdown-items-${bucket.id}`;
@@ -255,8 +289,8 @@ function BucketCard({
           <div className="context-breakdown-bucket-title">
             <span>{label}</span>
             {bucket.estimated && bucket.tokens > 0 && (
-              <span className="context-breakdown-badge is-estimated" title="Estimated from session content and reconciled to Pi usage">
-                Estimated
+              <span className="context-breakdown-badge is-estimated" title={t("context.estimatedTitle")}>
+                {t("context.estimated")}
               </span>
             )}
           </div>
@@ -278,12 +312,10 @@ function BucketCard({
             aria-expanded={expanded}
             aria-controls={itemsId}
             onClick={onToggle}
-            title={expanded ? `Hide ${label} details` : `Show ${label} details`}
+            title={expanded ? t("context.hideDetails", { label }) : t("context.showDetails", { label })}
           >
-            {expanded ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-            <span>
-              {items.length} item{items.length === 1 ? "" : "s"}
-            </span>
+            {expanded ? <IconChevronDown size={13} className="rtl-flip" /> : <IconChevronRight size={13} className="rtl-flip" />}
+            <span>{tp("context.itemsCount", items.length)}</span>
           </button>
           {expanded && (
             <ul className="context-breakdown-items" id={itemsId}>
@@ -307,6 +339,7 @@ function BucketCard({
 }
 
 export function ContextBreakdown() {
+  const { t, tp } = useI18n();
   const breakdown = useApp((s) => s.contextBreakdown);
   const loading = useApp((s) => s.contextBreakdownLoading);
   const error = useApp((s) => s.contextBreakdownError);
@@ -388,7 +421,9 @@ export function ContextBreakdown() {
       {error && (
         <div className="context-breakdown-error" role="alert">
           <IconAlertTriangle size={15} />
-          <span className="context-breakdown-error-text">{error}</span>
+          <span className="context-breakdown-error-text">
+            {error === "Context breakdown is unavailable in this build." ? t("context.errorUnavailable") : error}
+          </span>
           <button
             type="button"
             className="btn btn-ghost btn-small context-breakdown-retry"
@@ -396,7 +431,7 @@ export function ContextBreakdown() {
             disabled={loading}
           >
             {loading ? <Spinner size={12} /> : <IconRefresh size={13} />}
-            Retry
+            {t("context.retry")}
           </button>
         </div>
       )}
@@ -404,14 +439,14 @@ export function ContextBreakdown() {
       {loading && !breakdown ? (
         <div className="context-breakdown-loading" role="status" aria-live="polite">
           <Spinner size={22} />
-          <div className="context-breakdown-loading-title">Analyzing context window…</div>
-          <div className="context-breakdown-loading-copy">Reading the active session branch, context snapshots and Pi usage.</div>
+          <div className="context-breakdown-loading-title">{t("context.analyzing")}</div>
+          <div className="context-breakdown-loading-copy">{t("context.loadingCopy")}</div>
         </div>
       ) : !breakdown ? (
         <div className="context-breakdown-empty">
           <IconDatabase size={24} />
-          <div className="context-breakdown-empty-title">No context data yet</div>
-          <div className="context-breakdown-empty-copy">Open a chat or refresh to calculate the breakdown.</div>
+          <div className="context-breakdown-empty-title">{t("context.emptyTitle")}</div>
+          <div className="context-breakdown-empty-copy">{t("context.emptyCopy")}</div>
           <button
             type="button"
             className="btn btn-ghost btn-small context-breakdown-refresh"
@@ -419,14 +454,14 @@ export function ContextBreakdown() {
             disabled={loading}
           >
             <IconRefresh size={13} />
-            Refresh
+            {t("context.refresh")}
           </button>
         </div>
       ) : contextWindow <= 0 ? (
         <div className="context-breakdown-empty">
           <IconDatabase size={24} />
-          <div className="context-breakdown-empty-title">Context window unavailable</div>
-          <div className="context-breakdown-empty-copy">Choose a model with a known context window to see the detailed breakdown.</div>
+          <div className="context-breakdown-empty-title">{t("context.unavailableTitle")}</div>
+          <div className="context-breakdown-empty-copy">{t("context.unavailableCopy")}</div>
           <button
             type="button"
             className="btn btn-ghost btn-small context-breakdown-refresh"
@@ -434,7 +469,7 @@ export function ContextBreakdown() {
             disabled={loading}
           >
             <IconRefresh size={13} />
-            Refresh
+            {t("context.refresh")}
           </button>
         </div>
       ) : (
@@ -445,10 +480,8 @@ export function ContextBreakdown() {
             <div className={`context-breakdown-hint ${atThreshold ? "is-threshold" : ""}`} role="note">
               <IconAlertTriangle size={16} />
               <div className="context-breakdown-hint-text">
-                <strong>{atThreshold ? "Auto-compact threshold reached." : "Context is filling up."}</strong>{" "}
-                {atThreshold
-                  ? "Compaction will summarize earlier turns; you can also compact now or start a new chat."
-                  : "Compact earlier turns or start a new chat to keep responses accurate."}
+                <strong>{atThreshold ? t("context.thresholdTitle") : t("context.fillingTitle")}</strong>{" "}
+                {atThreshold ? t("context.thresholdCopy") : t("context.fillingCopy")}
               </div>
               <div className="context-breakdown-hint-actions">
                 <button
@@ -456,26 +489,32 @@ export function ContextBreakdown() {
                   className="btn btn-primary btn-small context-breakdown-compact"
                   onClick={() => void compactSession()}
                   disabled={!canCompact}
-                  title={canCompact ? "Summarize earlier turns" : compacting ? "Compaction is already running" : "Compaction is unavailable while Pi is busy"}
+                  title={
+                    canCompact
+                      ? t("context.compactTitleAvailable")
+                      : compacting
+                        ? t("context.compactTitleRunning")
+                        : t("context.compactTitleUnavailable")
+                  }
                 >
                   {compacting ? <Spinner size={13} /> : <IconSparkles size={13} />}
-                  {compacting ? "Compacting…" : "Compact now"}
+                  {compacting ? t("context.compacting") : t("context.compactNow")}
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small context-breakdown-new-chat"
                   onClick={() => void newChat()}
                   disabled={compacting}
-                  title="Start a new chat in this workspace"
+                  title={t("context.newChatTitle")}
                 >
                   <IconPlus size={13} />
-                  New chat
+                  {t("app.newChat")}
                 </button>
               </div>
             </div>
           )}
 
-          <section className="context-breakdown-buckets" aria-label="Context buckets">
+          <section className="context-breakdown-buckets" aria-label={t("context.bucketsAria")}>
             {breakdown.buckets.map((bucket) => (
               <BucketCard
                 key={bucket.id}
@@ -487,44 +526,50 @@ export function ContextBreakdown() {
             ))}
           </section>
 
-          <section className="context-breakdown-space" aria-label="Reserved space">
+          <section className="context-breakdown-space" aria-label={t("context.reservedAria")}>
             <div className="context-breakdown-card context-breakdown-free" data-card="free">
-              <div className="context-breakdown-card-label">Free space</div>
+              <div className="context-breakdown-card-label">{t("context.freeSpace")}</div>
               <div className="context-breakdown-card-value">
-                {formatTokenCount(freeTokens)} <span>tokens</span>
+                {formatTokenCount(freeTokens)} <span>{t("context.tokensUnit")}</span>
               </div>
-              <div className="context-breakdown-card-meta">{formatPercent(contextWindow > 0 ? (freeTokens / contextWindow) * 100 : 0, 1)} of window</div>
+              <div className="context-breakdown-card-meta">
+                {t("context.freeMeta", {
+                  percent: formatPercent(contextWindow > 0 ? (freeTokens / contextWindow) * 100 : 0, 1),
+                })}
+              </div>
               <div className="context-breakdown-card-note">
                 {!autoCompactOn
-                  ? "Auto-compaction is off — the full remaining window is usable."
+                  ? t("context.freeNoteOff")
                   : freeTokens > 0
-                    ? `Usable before auto-compaction triggers at ${formatTokenCount(limit)} tokens.`
-                    : "Auto-compaction threshold reached."}
+                    ? t("context.freeNoteUsable", { tokens: formatTokenCount(limit) })
+                    : t("context.freeNoteThreshold")}
               </div>
             </div>
             <div className="context-breakdown-card context-breakdown-buffer" data-card="buffer">
-              <div className="context-breakdown-card-label">Auto-compact buffer</div>
+              <div className="context-breakdown-card-label">{t("context.autoCompactBuffer")}</div>
               <div className="context-breakdown-card-value">
-                {formatTokenCount(bufferTokens)} <span>tokens</span>
+                {formatTokenCount(bufferTokens)} <span>{t("context.tokensUnit")}</span>
               </div>
               <div className="context-breakdown-card-meta">
-                {formatPercent(contextWindow > 0 ? (bufferTokens / contextWindow) * 100 : 0, 1)} of window · Reserved before compaction
+                {t("context.bufferMeta", {
+                  percent: formatPercent(contextWindow > 0 ? (bufferTokens / contextWindow) * 100 : 0, 1),
+                })}
               </div>
               <div className="context-breakdown-card-note">
                 {!autoCompactOn
-                  ? "Auto-compaction is off — no reserve is held."
+                  ? t("context.bufferNoteOff")
                   : bufferTokens > 0
-                    ? `Compaction triggers when used tokens exceed ${formatTokenCount(limit)}.`
-                    : "No compaction reserve configured."}
+                    ? t("context.bufferNoteTrigger", { tokens: formatTokenCount(limit) })
+                    : t("context.bufferNoteNone")}
               </div>
             </div>
           </section>
 
           {(topTools.length > 0 || largestMessages.length > 0) && (
-            <section className="context-breakdown-details" aria-label="Session activity">
+            <section className="context-breakdown-details" aria-label={t("context.sessionActivityAria")}>
               {topTools.length > 0 && (
                 <div className="context-breakdown-detail-card context-breakdown-top-tools">
-                  <div className="context-breakdown-detail-title">Top tools</div>
+                  <div className="context-breakdown-detail-title">{t("context.topTools")}</div>
                   <ul className="context-breakdown-detail-list">
                     {topTools.map((tool) => (
                       <li key={tool.name} className="context-breakdown-detail-row">
@@ -532,7 +577,7 @@ export function ContextBreakdown() {
                           {tool.name}
                         </span>
                         <span className="context-breakdown-detail-meta">
-                          {tool.calls} call{tool.calls === 1 ? "" : "s"}
+                          {tp("context.callsCount", tool.calls)}
                         </span>
                         <span className="context-breakdown-detail-tokens">{formatTokenCount(tool.tokens)}</span>
                       </li>
@@ -542,7 +587,7 @@ export function ContextBreakdown() {
               )}
               {largestMessages.length > 0 && (
                 <div className="context-breakdown-detail-card context-breakdown-largest">
-                  <div className="context-breakdown-detail-title">Largest context items</div>
+                  <div className="context-breakdown-detail-title">{t("context.largestItems")}</div>
                   <ul className="context-breakdown-detail-list">
                     {largestMessages.map((item, index) => (
                       <li key={`${item.label}-${index}`} className="context-breakdown-detail-row">
@@ -571,13 +616,12 @@ export function ContextBreakdown() {
           )}
 
           <div className="context-breakdown-footnote">
-            Percentages are relative to the {formatTokenCount(contextWindow)} token window and rounded to 0.1%; bar widths use exact
-            token ratios. Free space excludes the auto-compact buffer.{" "}
+            {t("context.footnote", { window: formatTokenCount(contextWindow) })}{" "}
             {breakdown.source === "mixed"
-              ? "Buckets are estimated from the active session and reconciled to Pi's reported usage."
+              ? t("context.footnoteMixed")
               : breakdown.source === "estimated"
-                ? "No provider usage is available yet; all figures are estimates."
-                : "Total usage comes from Pi."}
+                ? t("context.footnoteEstimated")
+                : t("context.footnoteActual")}
           </div>
         </>
       )}

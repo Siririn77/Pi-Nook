@@ -87,7 +87,7 @@
   width: 100%;
   min-width: 0;
   padding: 7px 9px;
-  text-align: left;
+  text-align: start;
   border-radius: 9px;
   border: 1px solid transparent;
   color: var(--dim);

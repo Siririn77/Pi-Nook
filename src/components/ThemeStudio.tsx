@@ -58,21 +58,21 @@ function specFromTheme(theme: ThemeRecord | null | undefined): ThemeSpec {
   };
 }
 
-function draftFromTheme(theme: ThemeRecord, asCopy: boolean): Draft {
+function draftFromTheme(theme: ThemeRecord, asCopy: boolean, copyName: (name: string) => string): Draft {
   const editable = theme.source !== "builtin" && !asCopy;
   return {
     ...(editable ? { themeId: theme.id } : {}),
     source: theme.source === "nook" ? "nook" : "custom",
-    name: editable ? theme.name : `${theme.name} Copy`,
+    name: editable ? theme.name : copyName(theme.name),
     description: theme.description || "",
     spec: specFromTheme(theme),
   };
 }
 
-function newDraft(): Draft {
+function newDraft(defaultName: string): Draft {
   return {
     source: "custom",
-    name: "My Theme",
+    name: defaultName,
     description: "",
     spec: {
       ...cloneSpec(NOCTURNE_THEME_SPEC),
@@ -108,6 +108,7 @@ function ColorField({
   onChange: (value: string) => void;
   hint?: string;
 }) {
+  const { t } = useI18n();
   return (
     <label className="theme-studio-color-field">
       <span className="theme-studio-field-label">
@@ -118,14 +119,15 @@ function ColorField({
         <input
           type="color"
           value={colorInputValue(value)}
-          aria-label={`${label} color`}
+          aria-label={t("studio.colorAria", { label })}
           onChange={(event) => onChange(event.target.value.toLowerCase())}
         />
         <input
           type="text"
           className="theme-studio-hex-input"
+          dir="ltr"
           value={value}
-          aria-label={`${label} hex`}
+          aria-label={t("studio.hexAria", { label })}
           spellCheck={false}
           maxLength={7}
           onChange={(event) => onChange(event.target.value.trim())}
@@ -183,7 +185,7 @@ function Swatch({ theme, size = "md" }: { theme: ThemeRecord; size?: "sm" | "md"
 }
 
 export function ThemeStudio() {
-  const { t } = useI18n();
+  const { t, tp, language } = useI18n();
   const themes = useApp((s) => s.themes);
   const activeThemeId = useApp((s) => s.activeThemeId);
   const setActiveTheme = useApp((s) => s.setActiveTheme);
@@ -199,7 +201,13 @@ export function ThemeStudio() {
   );
   const initialTheme = activeTheme || themes[0] || null;
   const [selectedId, setSelectedId] = useState<string>(initialTheme ? initialTheme.id : "__new__");
-  const [draft, setDraft] = useState<Draft>(() => (initialTheme ? draftFromTheme(initialTheme, initialTheme.source === "builtin") : newDraft()));
+  const [draft, setDraft] = useState<Draft>(() =>
+    initialTheme
+      ? draftFromTheme(initialTheme, initialTheme.source === "builtin", (name) =>
+          t("studio.copyName", { name }),
+        )
+      : newDraft(t("studio.defaultName")),
+  );
   const [fixedTokens, setFixedTokens] = useState<ThemeTokens | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -216,11 +224,11 @@ export function ThemeStudio() {
   const derived = useMemo(() => {
     if (!normalizedSpec || !draft) return null;
     return deriveThemeTokens(normalizedSpec, {
-      name: draft.name.trim() || "Untitled theme",
+      name: draft.name.trim() || t("studio.untitled"),
       description: draft.description.trim() || undefined,
       source: draft.source,
     });
-  }, [normalizedSpec, draft]);
+  }, [normalizedSpec, draft, language]);
   const effectiveTokens = fixedTokens || derived;
   const audit = useMemo(() => (effectiveTokens ? auditThemeContrast(effectiveTokens) : null), [effectiveTokens]);
   const previewTheme = useMemo<ThemeRecord | null>(() => {
@@ -228,7 +236,7 @@ export function ThemeStudio() {
     const now = Date.now();
     return {
       id: draft.themeId || "theme-studio-preview",
-      name: draft.name.trim() || "Untitled theme",
+      name: draft.name.trim() || t("studio.untitled"),
       description: draft.description.trim() || undefined,
       tokens: effectiveTokens,
       spec: normalizedSpec,
@@ -236,7 +244,7 @@ export function ThemeStudio() {
       createdAt: now,
       updatedAt: now,
     };
-  }, [draft, normalizedSpec, effectiveTokens]);
+  }, [draft, normalizedSpec, effectiveTokens, language]);
 
   useEffect(() => {
     if (previewTheme) applyThemeToDocument(previewTheme, { preview: true });
@@ -291,14 +299,14 @@ export function ThemeStudio() {
 
   const selectTheme = (theme: ThemeRecord) => {
     setSelectedId(theme.id);
-    setDraft(draftFromTheme(theme, theme.source === "builtin"));
+    setDraft(draftFromTheme(theme, theme.source === "builtin", (name) => t("studio.copyName", { name })));
     setFixedTokens(null);
     setSaveError("");
   };
 
   const beginNewTheme = () => {
     setSelectedId("__new__");
-    setDraft(newDraft());
+    setDraft(newDraft(t("studio.defaultName")));
     setFixedTokens(null);
     setSaveError("");
   };
@@ -309,7 +317,7 @@ export function ThemeStudio() {
     setDraft({
       ...draft,
       themeId: undefined,
-      name: `${draft.name.trim() || "Untitled"} Copy`.slice(0, 80),
+      name: t("studio.copyName", { name: draft.name.trim() || t("studio.untitled") }).slice(0, 80),
       source: "custom",
     });
     setFixedTokens(null);
@@ -352,7 +360,7 @@ export function ThemeStudio() {
     if (!draft || !normalizedSpec || !effectiveTokens || !audit?.pass) return;
     const name = draft.name.trim();
     if (!name) {
-      setSaveError("Theme name is required");
+      setSaveError(t("studio.errName"));
       return;
     }
     setSaving(true);
@@ -368,7 +376,7 @@ export function ThemeStudio() {
     const result = await saveTheme(payload);
     setSaving(false);
     if (!result) {
-      setSaveError("Could not save theme — check the contrast audit and fields.");
+      setSaveError(t("studio.errSave"));
       return;
     }
     setSelectedId(result.theme.id);
@@ -380,20 +388,20 @@ export function ThemeStudio() {
       spec: specFromTheme(result.theme),
     });
     setFixedTokens(null);
-    pushToast(`Theme "${result.theme.name}" saved`, "info");
+    pushToast(t("studio.toastSaved", { name: result.theme.name }), "info");
   };
 
   const handleApply = async (theme: ThemeRecord) => {
     const ok = await setActiveTheme(theme.id);
-    if (ok) pushToast(`Applied "${theme.name}"`, "info");
+    if (ok) pushToast(t("studio.toastApplied", { name: theme.name }), "info");
   };
 
   const handleDelete = async (theme: ThemeRecord) => {
     if (theme.source === "builtin") return;
-    if (!window.confirm(`Delete theme "${theme.name}"?`)) return;
+    if (!window.confirm(t("studio.confirmDelete", { name: theme.name }))) return;
     const result = await deleteTheme(theme.id);
     if (!result?.deleted) return;
-    pushToast(`Deleted "${theme.name}"`, "info");
+    pushToast(t("studio.toastDeleted", { name: theme.name }), "info");
     const next = result.themes.find((item) => item.id === result.activeThemeId) || result.themes[0] || null;
     if (selectedId === theme.id && next) selectTheme(next);
   };
@@ -414,9 +422,9 @@ export function ThemeStudio() {
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      pushToast(`Exported ${result.count} theme${result.count === 1 ? "" : "s"}`, "info");
+      pushToast(tp("studio.toastExported", result.count), "info");
     } catch (error) {
-      pushToast(`Export failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("studio.toastExportFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
     }
   };
 
@@ -432,13 +440,13 @@ export function ThemeStudio() {
       if (result.imported.length > 0) {
         const first = result.imported[0];
         setSelectedId(first.id);
-        setDraft(draftFromTheme(first, false));
+        setDraft(draftFromTheme(first, false, (name) => t("studio.copyName", { name })));
         setFixedTokens(null);
       }
-      const skipped = result.skipped.length > 0 ? ` · ${result.skipped.length} skipped` : "";
-      pushToast(`Imported ${result.imported.length} theme${result.imported.length === 1 ? "" : "s"}${skipped}`, result.imported.length > 0 ? "info" : "warning");
+      const skipped = result.skipped.length > 0 ? ` · ${tp("studio.toastSkipped", result.skipped.length)}` : "";
+      pushToast(`${tp("studio.toastImported", result.imported.length)}${skipped}`, result.imported.length > 0 ? "info" : "warning");
     } catch (error) {
-      pushToast(`Import failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("studio.toastImportFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
     } finally {
       setImporting(false);
     }
@@ -463,7 +471,7 @@ export function ThemeStudio() {
             <div>
               <div className="theme-studio-library-title">{t("studio.themes")}</div>
               <div className="theme-studio-library-meta">
-                {themes.length} total · {customCount}/48 custom
+                {t("studio.libraryMeta", { total: themes.length, custom: customCount })}
               </div>
             </div>
             <button type="button" className="btn btn-primary btn-small theme-studio-new" onClick={beginNewTheme}>
@@ -537,8 +545,8 @@ export function ThemeStudio() {
                       <button
                         type="button"
                         className="icon-btn theme-studio-delete"
-                        aria-label={`Delete theme ${theme.name}`}
-                        title="Delete theme"
+                        aria-label={t("studio.deleteAria", { name: theme.name })}
+                        title={t("studio.deleteTitle")}
                         onClick={() => void handleDelete(theme)}
                       >
                         <IconTrash size={13} />
@@ -577,10 +585,10 @@ export function ThemeStudio() {
               <div className="theme-studio-preview-top">
                 <div>
                   <div className="theme-studio-preview-eyebrow" style={{ color: effectiveTokens?.textDim || "#91aadc" }}>
-                    Live preview
+                    {t("studio.livePreview")}
                   </div>
                   <div className="theme-studio-preview-title" style={{ color: effectiveTokens?.text || "#eaf2ff" }}>
-                    {draft?.name.trim() || "Untitled theme"}
+                    {draft?.name.trim() || t("studio.untitled")}
                   </div>
                 </div>
                 <div className="theme-studio-preview-swatches" aria-hidden="true">
@@ -600,7 +608,7 @@ export function ThemeStudio() {
                 }}
               >
                 <div className="theme-studio-preview-panel-head" style={{ color: effectiveTokens?.textDim || "#91aadc" }}>
-                  Surface sample
+                  {t("studio.surfaceSample")}
                 </div>
                 <div style={{ color: effectiveTokens?.text || "#eaf2ff" }}>{t("studio.readablePrimary")}</div>
                 <div style={{ color: effectiveTokens?.textDim || "#91aadc" }}>{t("studio.secondaryText")}</div>
@@ -610,23 +618,23 @@ export function ThemeStudio() {
                     className="theme-studio-preview-btn"
                     style={{ background: effectiveTokens?.accent || "#8fb4ff", color: effectiveTokens?.accentContrast || "#08152e" }}
                   >
-                    Primary
+                    {t("studio.nookPrimary")}
                   </span>
                   <span
                     className="theme-studio-preview-btn is-ghost"
                     style={{ color: effectiveTokens?.accent || "#8fb4ff", borderColor: effectiveTokens?.borderStrong || "#334f7c" }}
                   >
-                    Secondary
+                    {t("studio.nookSecondary")}
                   </span>
                   <span
                     className="theme-studio-preview-btn is-alt"
                     style={{ background: effectiveTokens?.accentAlt || "#c4a7ff", color: effectiveTokens?.accentContrast || "#08152e" }}
                   >
-                    Accent
+                    {t("studio.accent")}
                   </span>
-                  <span style={{ color: effectiveTokens?.danger || "#ff96a9" }}>Danger</span>
-                  <span style={{ color: effectiveTokens?.warning || "#e8c98a" }}>Warning</span>
-                  <span style={{ color: effectiveTokens?.success || "#6fd3d0" }}>Success</span>
+                  <span style={{ color: effectiveTokens?.danger || "#ff96a9" }}>{t("studio.danger")}</span>
+                  <span style={{ color: effectiveTokens?.warning || "#e8c98a" }}>{t("studio.warning")}</span>
+                  <span style={{ color: effectiveTokens?.success || "#6fd3d0" }}>{t("studio.success")}</span>
                 </div>
               </div>
             </div>
@@ -728,12 +736,12 @@ export function ThemeStudio() {
                 <div className="theme-studio-block-title">{t("studio.nookPalette")}</div>
                 <div className="theme-studio-colors">
                   <ColorField
-                    label="Primary"
+                    label={t("studio.nookPrimary")}
                     value={draft?.spec.seeds.nook.primary || ""}
                     onChange={(value) => patchNook("primary", value)}
                   />
                   <ColorField
-                    label="Secondary"
+                    label={t("studio.nookSecondary")}
                     value={draft?.spec.seeds.nook.secondary || ""}
                     onChange={(value) => patchNook("secondary", value)}
                   />
@@ -743,7 +751,7 @@ export function ThemeStudio() {
                     onChange={(value) => patchNook("accent", value)}
                   />
                   <ColorField
-                    label="Eyes"
+                    label={t("studio.nookEyes")}
                     value={draft?.spec.seeds.nook.eyes || ""}
                     onChange={(value) => patchNook("eyes", value)}
                   />
@@ -764,8 +772,8 @@ export function ThemeStudio() {
                   </div>
                   <div className="theme-studio-audit-desc">
                     {audit?.pass
-                      ? "All text, accent and semantic checks meet the theme contrast contract."
-                      : "Fix contrast or use Auto-fix before saving. Unreadable themes are blocked."}
+                      ? t("studio.auditPassDesc")
+                      : t("studio.auditFailDesc")}
                   </div>
                 </div>
                 {audit && !audit.pass && effectiveTokens && (
@@ -785,14 +793,14 @@ export function ThemeStudio() {
                     </div>
                   ))}
                   {audit.failures.length > 6 && (
-                    <div className="theme-studio-audit-more">+{audit.failures.length - 6} more</div>
+                    <div className="theme-studio-audit-more">{t("studio.more", { count: audit.failures.length - 6 })}</div>
                   )}
                 </div>
               )}
             </div>
 
-            {!specValid && <div className="theme-studio-error" role="alert">Enter valid #rrggbb colors for every seed.</div>}
-            {!nameValid && <div className="theme-studio-error" role="alert">Theme name is required.</div>}
+            {!specValid && <div className="theme-studio-error" role="alert">{t("studio.errSeeds")}</div>}
+            {!nameValid && <div className="theme-studio-error" role="alert">{t("studio.errName")}</div>}
             {saveError && <div className="theme-studio-error" role="alert">{saveError}</div>}
           </div>
 
@@ -809,7 +817,13 @@ export function ThemeStudio() {
                 className="btn btn-primary theme-studio-save"
                 onClick={() => void handleSave()}
                 disabled={saveDisabled}
-                title={!contrastPass ? "Fix contrast issues before saving" : !nameValid ? "Enter a theme name" : undefined}
+                title={
+                  !contrastPass
+                    ? t("studio.saveDisabledContrast")
+                    : !nameValid
+                      ? t("studio.saveDisabledName")
+                      : undefined
+                }
               >
                 {saving ? t("common.save") + "…" : isExisting ? t("studio.save") : t("studio.saveNew")}
               </button>

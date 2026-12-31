@@ -177,7 +177,8 @@ export function HarnessSelect({
     const available = Math.max(48, direction === "down" ? spaceDown : spaceUp);
     const maxHeight = Math.max(48, Math.min(naturalHeight, available, maxHeightCap));
     const height = Math.min(naturalHeight, maxHeight);
-    let left = rect.left;
+    const rtl = typeof getComputedStyle === "function" && getComputedStyle(trigger).direction === "rtl";
+    let left = rtl ? rect.right - width : rect.left;
     if (left + width > viewportWidth - margin) left = viewportWidth - margin - width;
     if (left < margin) left = margin;
     let top = direction === "down" ? rect.bottom + gap : rect.top - gap - height;

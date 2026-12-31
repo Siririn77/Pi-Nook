@@ -185,7 +185,7 @@ try {
   }))()`);
   ok(russian.title === "Настройки" && /[А-Яа-я]/.test(russian.sectionTitle || ""), "Russian UI translates Settings modal and section title live");
   ok(russian.tabs[0] === "Общие" && russian.tabs[8] === "Права и песочница" && russian.tabs[7] === "Модели и провайдеры" && russian.tabs[12] === "Интеграции", "Settings category labels localize where existing i18n keys apply");
-  ok(russian.tabs.length === 18 && russian.tabs[1] === "Appearance & Themes" && russian.tabs[17] === "Data, Diagnostics & About", "New Settings 3.0 category labels stay English until localization step 10");
+  ok(russian.tabs.length === 18 && russian.tabs[1] === "Внешний вид и темы" && russian.tabs[17] === "Данные, диагностика и о программе", "Settings 3.0 category labels localize in step 10");
   ok(russian.lang === "ru" && russian.dir === "ltr" && russian.appDir === "ltr", "Russian sets html lang ru, ltr");
   ok(/Русский/.test(russian.pill || "") && russian.sampleDir === "ltr" && russian.hasCyrillic, "Russian active pill and preview render");
   ok(await waitDisk(() => readJson(prefsFile).ui?.uiLanguage === "ru"), "Russian preference persisted to prefs.json");
@@ -221,6 +221,27 @@ try {
   await sleep(100);
   await app.screenshot(shot3);
   console.log("ARTIFACT", shot3);
+  const arabicSettingsRtl = await app.evaluate(`(() => {
+    const nav = document.querySelector('.settings-nav');
+    const pane = document.querySelector('#settings-panel-language');
+    const card = document.querySelector('.modal-settings')?.getBoundingClientRect();
+    return {
+      navDir: getComputedStyle(nav).direction,
+      navBorderLeft: getComputedStyle(nav).borderLeftWidth,
+      navBorderRight: getComputedStyle(nav).borderRightWidth,
+      tabAlign: getComputedStyle(document.querySelector('.settings-tab')).textAlign,
+      paneOverflow: pane.scrollWidth - pane.clientWidth,
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      card: card ? { w: Math.round(card.width), h: Math.round(card.height), left: Math.round(card.left), top: Math.round(card.top) } : null,
+    };
+  })()`);
+  ok(arabicSettingsRtl.navDir === "rtl" && arabicSettingsRtl.tabAlign === "right" && arabicSettingsRtl.navBorderRight === "0px" && parseFloat(arabicSettingsRtl.navBorderLeft) >= 1, "Arabic Settings 3.0 mirrors nav direction and divider");
+  ok(arabicSettingsRtl.paneOverflow <= 1 && arabicSettingsRtl.docOverflow <= 0 && arabicSettingsRtl.card && arabicSettingsRtl.card.w <= 1440 && arabicSettingsRtl.card.h <= 920, "Arabic Settings 3.0 has no horizontal overflow at 1440x920");
+  const shotRtlSettingsEarly = artifactPath("i18n-rtl-settings-1440.png");
+  await app.evaluate(`document.querySelector('.settings-pane-head')?.scrollIntoView({ block: 'start' })`);
+  await sleep(100);
+  await app.screenshot(shotRtlSettingsEarly);
+  console.log("ARTIFACT", shotRtlSettingsEarly);
 
   // 4. Back to English, then create a custom locale pack.
   await pickLanguage("en");
@@ -252,7 +273,7 @@ try {
     cardName: document.querySelector('.language-pack-card[data-locale-id="${packId}"] .language-pack-native')?.textContent?.trim(),
   }))()`);
   ok(editorState.editorId === packId && editorState.stringValue === "Ship Settings", "editor shows saved pack id and value");
-  ok(editorState.cardName === "Pirate" && /146/.test(editorState.stringCount || ""), "pack card and string count render");
+  ok(editorState.cardName === "Pirate" && /733/.test(editorState.stringCount || ""), "pack card and string count render");
 
   // 5. Edit direction to RTL and apply custom pack live.
   await app.evaluate(`document.querySelector('.language-pack-card[data-locale-id="${packId}"] .language-pack-edit')?.click()`);
@@ -343,8 +364,375 @@ try {
     await app.evaluate(`(document.querySelector('.language-section .settings-section-title')?.textContent || '').trim() === 'Язык и регион'`),
     "Russian copy survives reload in Settings",
   );
+
+  // 9. Step 10: Russian surfaces localize live (Settings 3.0, Plugins, Launchpad, Context).
+  const ruChrome = await app.evaluate(`(() => ({
+    tabs: [...document.querySelectorAll('.settings-tab')].map((el) => el.textContent.replace(/\\s+/g, ' ').trim()),
+    placeholder: document.querySelector('.settings-search-input')?.getAttribute('placeholder') || '',
+    aria: document.querySelector('.settings-search-input')?.getAttribute('aria-label') || '',
+    paneTitle: document.querySelector('#settings-panel-language .settings-pane-title')?.textContent?.trim() || '',
+    paneDesc: document.querySelector('#settings-panel-language .settings-pane-desc')?.textContent?.trim() || '',
+  }))()`);
+  ok(ruChrome.tabs[1] === "Внешний вид и темы" && ruChrome.tabs[17] === "Данные, диагностика и о программе", "Russian Settings 3.0 category labels localized: " + ruChrome.tabs.slice(0, 3).join(" | "));
+  ok(ruChrome.placeholder === "Поиск настроек…" && ruChrome.aria === "Поиск настроек", "Russian Settings search placeholder/aria localized");
+  ok(ruChrome.paneTitle === "Язык и регион" && /[А-Яа-я]/.test(ruChrome.paneDesc), "Russian pane description localized: " + ruChrome.paneDesc);
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="focus"]')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('#settings-panel-focus')?.hidden`), 3000);
+  const ruFocus = await app.evaluate(`(() => ({
+    pill: document.querySelector('#settings-panel-focus .settings-planned-pill')?.textContent?.trim() || '',
+    note: document.querySelector('#settings-panel-focus .settings-planned-note')?.textContent?.trim() || '',
+    buttons: [...document.querySelectorAll('#settings-panel-focus .segmented button')].map((el) => el.textContent.trim()),
+    calm: document.querySelector('#settings-panel-focus .settings-calm-defaults')?.textContent?.trim() || '',
+    labels: [...document.querySelectorAll('#settings-panel-focus .settings-label')].map((el) => el.textContent.trim()),
+    sectionTitle: document.querySelector('#settings-panel-focus .settings-section-title')?.textContent?.trim() || '',
+    sectionDesc: document.querySelector('#settings-panel-focus .settings-section-subtitle')?.textContent?.trim() || '',
+  }))()`);
+  ok(ruFocus.pill === "Запланировано" && ruFocus.note.startsWith("Появится в v0.5.0"), "Russian planned shell localized: " + ruFocus.note.slice(0, 48));
+  ok(ruFocus.sectionTitle === "Следующее действие" && /[А-Яа-я]/.test(ruFocus.sectionDesc), "Russian Settings 3.0 section title/description localized: " + ruFocus.sectionTitle + " — " + ruFocus.sectionDesc.slice(0, 42));
+  ok(ruFocus.buttons.includes("Выкл.") && ruFocus.buttons.includes("Контур") && ruFocus.calm === "Спокойные настройки", "Russian focus controls localized: " + ruFocus.buttons.join("/"));
+  ok(ruFocus.labels.includes("Тихие уведомления"), "Russian quiet notifications control localized");
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="extensions"]')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('#settings-panel-extensions')?.hidden && Boolean(document.querySelector('.plugins-section'))`), 5000);
+  const ruPlugins = await app.evaluate(`(() => ({
+    title: document.querySelector('.plugins-title')?.textContent?.trim() || '',
+    subtitle: document.querySelector('.plugins-subtitle')?.textContent?.trim() || '',
+    buttons: [...document.querySelectorAll('.plugins-actions button')].map((el) => el.textContent.replace(/\\s+/g, ' ').trim()),
+    empty: document.querySelector('.plugins-empty-title')?.textContent?.trim() || '',
+    paneTitle: document.querySelector('#settings-panel-extensions .settings-pane-title')?.textContent?.trim() || '',
+  }))()`);
+  ok(ruPlugins.title === "Плагины" && /[А-Яа-я]/.test(ruPlugins.subtitle), "Russian Plugins header/subtitle localized: " + ruPlugins.title);
+  ok(ruPlugins.buttons.some((b) => b.includes("Новый плагин")) && ruPlugins.buttons.some((b) => b.includes("Импорт")) && ruPlugins.buttons.some((b) => b.includes("Обновить")), "Russian Plugins actions localized: " + JSON.stringify(ruPlugins.buttons));
+  ok(ruPlugins.empty === "Локальных плагинов пока нет", "Russian Plugins empty state localized: " + ruPlugins.empty);
+  ok(ruPlugins.paneTitle === "Расширения (навыки/плагины/MCP/LSP)", "Russian Extensions category label localized: " + ruPlugins.paneTitle);
+  await app.evaluate(`document.querySelector('.plugins-new-btn')?.click()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.plugin-template-card').length >= 4`), 4000);
+  const ruPluginEditor = await app.evaluate(`(() => ({
+    templateNames: [...document.querySelectorAll('.plugin-template-card .plugin-template-name')].map((el) => el.textContent.trim()),
+    templateDescs: [...document.querySelectorAll('.plugin-template-card .plugin-template-desc')].map((el) => el.textContent.trim()),
+    fields: [...document.querySelectorAll('.plugin-editor .plugin-field > span')].map((el) => el.textContent.trim()),
+    title: document.querySelector('.plugin-editor-title')?.textContent?.trim() || '',
+  }))()`);
+  ok(
+    ruPluginEditor.templateNames.join("|") === "Пустой плагин|Набор навыков|Слэш-команды|Инструмент-расширение" && ruPluginEditor.templateDescs.every((desc) => /[А-Яа-я]/.test(desc)) && ruPluginEditor.fields.includes("Название"),
+    "Russian Plugins template picker/editor fields localized: " + JSON.stringify(ruPluginEditor.templateNames),
+  );
+  await app.evaluate(`document.querySelector('.plugin-editor-cancel')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.plugin-editor')`), 3000);
+  await app.key("Escape", "Escape", 27);
+  await waitFor(() => app.evaluate(`!document.querySelector('.modal-overlay')`), 4000);
+  await sleep(120);
+  await app.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', ctrlKey: true, bubbles: true, cancelable: true }))`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.empty-state .new-chat-sections'))`), 8000);
+  await waitFor(
+    () => app.evaluate(`document.querySelectorAll('.launchpad-tile').length === 4 && !/Сканирование|Проверка|Не загружено/.test([...document.querySelectorAll('.launchpad-tile-status')].map((el) => el.textContent).join(' '))`),
+    15000,
+  );
+  const ruLaunchpad = await app.evaluate(`(() => ({
+    aria: document.querySelector('.new-chat-sections')?.getAttribute('aria-label') || '',
+    kicker: document.querySelector('.launchpad-kicker')?.textContent?.trim() || '',
+    sub: document.querySelector('.launchpad-sub')?.textContent?.trim() || '',
+    tiles: [...document.querySelectorAll('.launchpad-tile')].map((el) => ({
+      title: el.querySelector('.launchpad-tile-title')?.textContent?.trim() || '',
+      status: el.querySelector('.launchpad-tile-status')?.textContent?.trim() || '',
+    })),
+  }))()`);
+  ok(ruLaunchpad.aria === "Launchpad" && ruLaunchpad.kicker === "Launchpad" && /[А-Яа-я]/.test(ruLaunchpad.sub), "Russian Launchpad heading localized: " + ruLaunchpad.sub);
+  ok(ruLaunchpad.tiles[0]?.title === "Навыки" && ruLaunchpad.tiles[1]?.title === "Плагины" && ruLaunchpad.tiles[2]?.title === "Серверы MCP" && ruLaunchpad.tiles[3]?.title === "LSP", "Russian Launchpad tile titles localized: " + JSON.stringify(ruLaunchpad.tiles.map((t) => t.title)));
+  ok(/Навыки не найдены|активно/.test(ruLaunchpad.tiles[0]?.status || "") && /Плагины не установлены|включено/.test(ruLaunchpad.tiles[1]?.status || "") && /Серверы не настроены|подключено/.test(ruLaunchpad.tiles[2]?.status || ""), "Russian Launchpad statuses localized: " + JSON.stringify(ruLaunchpad.tiles.map((t) => t.status)));
+  await app.evaluate(`document.querySelector('.context-ring-btn')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-card .context-breakdown'))`), 5000);
+  await sleep(350);
+  const ruContext = await app.evaluate(`(() => ({
+    title: document.querySelector('.context-breakdown-eyebrow span')?.textContent?.trim() || '',
+    refresh: document.querySelector('.context-breakdown-refresh span')?.textContent?.trim() || '',
+    modalTitle: document.querySelector('.modal-title')?.textContent?.trim() || '',
+    modalSubtitle: document.querySelector('.modal-subtitle')?.textContent?.trim() || '',
+    text: document.querySelector('.context-breakdown')?.innerText || '',
+  }))()`);
+  ok(ruContext.title === "Разбор контекста" && ruContext.refresh === "Обновить", "Russian Context Breakdown hero/actions localized: " + ruContext.title + "/" + ruContext.refresh);
+  ok(ruContext.modalTitle === "Контекст" && /[А-Яа-я]/.test(ruContext.modalSubtitle), "Russian Context modal header localized: " + ruContext.modalTitle + " — " + ruContext.modalSubtitle);
+  ok(/[А-Яа-я]/.test(ruContext.text), "Russian Context Breakdown contains localized copy");
+  await app.key("Escape", "Escape", 27);
+  await waitFor(() => app.evaluate(`!document.querySelector('.modal-overlay')`), 4000);
+  await sleep(120);
+
+  // 10. Arabic RTL: Settings 3.0, Plugins, Context Breakdown, Launchpad at 1440x920 and 1024x600.
+  await openSettings(null);
+  await pickLanguage("ar");
+  await waitFor(() => app.evaluate(`document.documentElement.lang === 'ar' && document.documentElement.dir === 'rtl'`), 5000);
+  await sleep(150);
+  const rtlSettings = await app.evaluate(`(() => {
+    const card = document.querySelector('.modal-settings')?.getBoundingClientRect();
+    const nav = document.querySelector('.settings-nav');
+    const pane = document.querySelector('#settings-panel-language');
+    const icon = document.querySelector('#settings-panel-language .settings-pane-icon')?.getBoundingClientRect();
+    const heading = document.querySelector('#settings-panel-language .settings-pane-heading')?.getBoundingClientRect();
+    return {
+      htmlDir: document.documentElement.dir,
+      bodyDir: getComputedStyle(document.body).direction,
+      title: document.querySelector('.modal-title')?.textContent?.trim() || '',
+      navDir: getComputedStyle(nav).direction,
+      paneDir: getComputedStyle(document.querySelector('.settings-v3')).direction,
+      tabAlign: getComputedStyle(document.querySelector('.settings-tab')).textAlign,
+      navBorderLeft: getComputedStyle(nav).borderLeftWidth,
+      navBorderRight: getComputedStyle(nav).borderRightWidth,
+      iconRightOfHeading: icon && heading ? icon.left >= heading.left : null,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      paneOverflow: pane.scrollWidth - pane.clientWidth,
+      card: card ? { w: Math.round(card.width), h: Math.round(card.height), left: Math.round(card.left), top: Math.round(card.top) } : null,
+    };
+  })()`);
+  ok(rtlSettings.htmlDir === "rtl" && rtlSettings.bodyDir === "rtl" && rtlSettings.title === "الإعدادات", "Arabic Settings title and RTL direction: " + rtlSettings.title);
+  ok(rtlSettings.navDir === "rtl" && rtlSettings.paneDir === "rtl" && rtlSettings.tabAlign === "right", "Arabic Settings 3.0 nav/pane follow RTL");
+  ok(rtlSettings.navBorderRight === "0px" && parseFloat(rtlSettings.navBorderLeft) >= 1 && rtlSettings.iconRightOfHeading === true, "Arabic Settings 3.0 mirrors divider and icon/heading order");
+  ok(rtlSettings.overflow <= 0 && rtlSettings.paneOverflow <= 1 && rtlSettings.card && rtlSettings.card.w <= 1440 && rtlSettings.card.h <= 920 && rtlSettings.card.left >= 0 && rtlSettings.card.top >= 0, "RTL Settings 3.0 has no horizontal overflow at 1440x920: " + JSON.stringify(rtlSettings.card));
+  const shotRtlSettings = artifactPath("i18n-rtl-settings-1440.png");
+  await app.evaluate(`document.querySelector('#settings-panel-language .settings-pane-head')?.scrollIntoView({ block: 'start' })`);
+  await sleep(100);
+  await app.screenshot(shotRtlSettings);
+  console.log("ARTIFACT", shotRtlSettings);
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="extensions"]')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('#settings-panel-extensions')?.hidden && Boolean(document.querySelector('.plugins-section'))`), 5000);
+  await sleep(150);
+  const rtlPlugins = await app.evaluate(`(() => {
+    const section = document.querySelector('.plugins-section');
+    const pane = document.querySelector('#settings-panel-extensions');
+    const card = document.querySelector('.modal-settings')?.getBoundingClientRect();
+    return {
+      dir: getComputedStyle(section).direction,
+      textAlign: getComputedStyle(section).textAlign,
+      title: document.querySelector('.plugins-title')?.textContent?.trim() || '',
+      subtitle: document.querySelector('.plugins-subtitle')?.textContent?.trim() || '',
+      overflow: section.scrollWidth - section.clientWidth,
+      paneOverflow: pane.scrollWidth - pane.clientWidth,
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      card: card ? { w: Math.round(card.width), h: Math.round(card.height), left: Math.round(card.left), top: Math.round(card.top) } : null,
+    };
+  })()`);
+  ok(rtlPlugins.dir === "rtl" && rtlPlugins.textAlign === "right" && rtlPlugins.title === "الإضافات" && /[\u0600-\u06FF]/.test(rtlPlugins.subtitle), "Arabic Plugins section localized and RTL: " + rtlPlugins.title);
+  ok(rtlPlugins.overflow <= 1 && rtlPlugins.paneOverflow <= 1 && rtlPlugins.docOverflow <= 0 && rtlPlugins.card && rtlPlugins.card.w <= 1440 && rtlPlugins.card.h <= 920, "RTL Plugins pane has no horizontal overflow at 1440x920");
+  const shotRtlPlugins = artifactPath("i18n-rtl-plugins-1440.png");
+  await app.screenshot(shotRtlPlugins);
+  console.log("ARTIFACT", shotRtlPlugins);
+  await app.evaluate(`document.querySelector('.plugins-new-btn')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugin-editor'))`), 3000);
+  await app.evaluate(`document.querySelector('.plugin-add-skill')?.click(); document.querySelector('.plugin-add-entry')?.click();`);
+  await sleep(150);
+  const rtlPluginEditor = await app.evaluate(`(() => ({
+    templateNames: [...document.querySelectorAll('.plugin-template-card .plugin-template-name')].map((el) => el.textContent.trim()),
+    templateDescs: [...document.querySelectorAll('.plugin-template-card .plugin-template-desc')].map((el) => el.textContent.trim()),
+    templateAlign: getComputedStyle(document.querySelector('.plugin-template-card')).textAlign,
+    editorDir: getComputedStyle(document.querySelector('.plugin-editor')).direction,
+  }))()`);
+  ok(
+    rtlPluginEditor.templateNames.join("|") === "إضافة فارغة|حزمة مهارات|أوامر الشرطة المائلة|أداة امتداد",
+    "Arabic Plugins template picker localized: " + JSON.stringify(rtlPluginEditor.templateNames),
+  );
+  ok(rtlPluginEditor.editorDir === "rtl" && rtlPluginEditor.templateDescs.every((desc) => /[\u0600-\u06FF]/.test(desc)), "Arabic Plugins editor and template copy follow RTL");
+  const rtlCodeInputs = await app.evaluate(`(() => {
+    const read = (sel) => { const el = document.querySelector(sel); return el ? { dir: el.dir, direction: getComputedStyle(el).direction, attr: el.getAttribute('dir') } : null; };
+    const editor = document.querySelector('.plugin-editor');
+    return {
+      skillPath: read('.plugin-skill-path'),
+      skillContent: read('.plugin-skill-content'),
+      entryPath: read('.plugin-entry-path'),
+      entryContent: read('.plugin-entry-content'),
+      overflow: editor ? editor.scrollWidth - editor.clientWidth : -1,
+    };
+  })()`);
+  ok(rtlCodeInputs.skillPath?.direction === "ltr" && rtlCodeInputs.skillContent?.direction === "ltr" && rtlCodeInputs.entryPath?.direction === "ltr" && rtlCodeInputs.entryContent?.direction === "ltr" && rtlCodeInputs.overflow <= 1, "Plugin path/code inputs stay LTR in RTL and editor fits: " + JSON.stringify(rtlCodeInputs));
+  await app.evaluate(`document.querySelector('.plugin-editor-cancel')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.plugin-editor')`), 3000);
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="language"]')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('#settings-panel-language')?.hidden`), 3000);
+  await app.evaluate(`document.querySelector('.language-new-pack')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.language-editor-locale'))`), 3000);
+  const rtlLocaleInput = await app.evaluate(`(() => { const el = document.querySelector('.language-editor-locale'); return el ? { dir: el.dir, direction: getComputedStyle(el).direction } : null; })()`);
+  ok(rtlLocaleInput?.direction === "ltr" && rtlLocaleInput?.dir === "ltr", "Locale tag input stays LTR in RTL");
+  await app.evaluate(`document.querySelector('.language-editor-cancel')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.language-pack-editor')`), 3000);
+  await app.key("Escape", "Escape", 27);
+  await waitFor(() => app.evaluate(`!document.querySelector('.modal-overlay')`), 4000);
+  await sleep(120);
+  await app.evaluate(`document.querySelector('.context-ring-btn')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-card .context-breakdown'))`), 5000);
+  await sleep(400);
+  const rtlContext = await app.evaluate(`(() => {
+    const root = document.querySelector('.context-breakdown');
+    const modal = document.querySelector('.modal-card')?.getBoundingClientRect();
+    const bar = document.querySelector('.context-breakdown-bar')?.getBoundingClientRect();
+    const used = document.querySelector('.context-breakdown-bar-used')?.getBoundingClientRect();
+    const buffer = document.querySelector('.context-breakdown-bar-buffer')?.getBoundingClientRect();
+    const threshold = document.querySelector('.context-breakdown-bar-threshold')?.getBoundingClientRect();
+    return {
+      dir: getComputedStyle(root).direction,
+      textAlign: getComputedStyle(root).textAlign,
+      title: document.querySelector('.context-breakdown-eyebrow span')?.textContent?.trim() || '',
+      refresh: document.querySelector('.context-breakdown-refresh span')?.textContent?.trim() || '',
+      modalTitle: document.querySelector('.modal-title')?.textContent?.trim() || '',
+      modalSubtitle: document.querySelector('.modal-subtitle')?.textContent?.trim() || '',
+      barGeometry: bar ? {
+        left: bar.left,
+        width: bar.width,
+        usedLeft: used ? used.left : null,
+        bufferLeft: buffer ? buffer.left : null,
+        thresholdLeft: threshold ? threshold.left : null,
+      } : null,
+      overflow: root.scrollWidth - root.clientWidth,
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      modal: modal ? { w: Math.round(modal.width), h: Math.round(modal.height), left: Math.round(modal.left), top: Math.round(modal.top) } : null,
+    };
+  })()`);
+  ok(rtlContext.dir === "rtl" && rtlContext.textAlign === "right" && rtlContext.title === "تفصيل السياق" && rtlContext.refresh === "تحديث", "Arabic Context Breakdown localized and RTL: " + rtlContext.title);
+  ok(rtlContext.modalTitle === "السياق" && /[\u0600-\u06FF]/.test(rtlContext.modalSubtitle), "Arabic Context modal header localized: " + rtlContext.modalTitle);
+  const barG = rtlContext.barGeometry;
+  ok(barG && barG.usedLeft !== null && barG.usedLeft > barG.left + barG.width * 0.9 && barG.bufferLeft !== null && barG.bufferLeft < barG.left + barG.width * 0.1 && barG.thresholdLeft !== null && barG.thresholdLeft < barG.left + barG.width * 0.1, "Arabic Context bar mirrors used/free/buffer geometry in RTL: " + JSON.stringify(barG));
+  ok(rtlContext.overflow <= 1 && rtlContext.docOverflow <= 0 && rtlContext.modal && rtlContext.modal.w <= 1440 && rtlContext.modal.h <= 920, "RTL Context Breakdown has no horizontal overflow at 1440x920");
+  const shotRtlContext = artifactPath("i18n-rtl-context-1440.png");
+  await app.screenshot(shotRtlContext);
+  console.log("ARTIFACT", shotRtlContext);
+  await metrics(1024, 600);
+  await sleep(150);
+  const rtlContextSmall = await app.evaluate(`(() => {
+    const root = document.querySelector('.context-breakdown');
+    const modal = document.querySelector('.modal-card')?.getBoundingClientRect();
+    return {
+      overflow: root ? root.scrollWidth - root.clientWidth : -1,
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      modal: modal ? { w: Math.round(modal.width), h: Math.round(modal.height), left: Math.round(modal.left), top: Math.round(modal.top) } : null,
+    };
+  })()`);
+  ok(rtlContextSmall.overflow <= 1 && rtlContextSmall.docOverflow <= 0 && rtlContextSmall.modal && rtlContextSmall.modal.w <= 1024 && rtlContextSmall.modal.h <= 600 && rtlContextSmall.modal.left >= 0 && rtlContextSmall.modal.top >= 0, "RTL Context Breakdown has no horizontal overflow at 1024x600: " + JSON.stringify(rtlContextSmall.modal));
+  await metrics(1440, 920);
+  await sleep(120);
+  await app.evaluate(`document.querySelector('.context-breakdown-close')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.modal-overlay')`), 4000);
+  await sleep(120);
+  await app.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', ctrlKey: true, bubbles: true, cancelable: true }))`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.empty-state .new-chat-sections'))`), 8000);
+  await waitFor(
+    () => app.evaluate(`document.querySelectorAll('.launchpad-tile').length === 4 && !/جارٍ|غير محمّل/.test([...document.querySelectorAll('.launchpad-tile-status')].map((el) => el.textContent).join(' '))`),
+    15000,
+  );
+  await sleep(150);
+  const rtlLaunchpad = await app.evaluate(`(() => {
+    const section = document.querySelector('.new-chat-sections');
+    const tiles = [...document.querySelectorAll('.launchpad-tile')];
+    const arrow = tiles[0]?.querySelector('.launchpad-tile-arrow');
+    return {
+      dir: getComputedStyle(section).direction,
+      textAlign: getComputedStyle(tiles[0]).textAlign,
+      kicker: document.querySelector('.launchpad-kicker')?.textContent?.trim() || '',
+      titles: tiles.map((el) => el.querySelector('.launchpad-tile-title')?.textContent?.trim() || ''),
+      statuses: tiles.map((el) => el.querySelector('.launchpad-tile-status')?.textContent?.trim() || ''),
+      sameRow: tiles.every((el) => Math.abs(el.getBoundingClientRect().top - tiles[0].getBoundingClientRect().top) <= 2),
+      tileOverflow: tiles.reduce((max, el) => Math.max(max, el.scrollWidth - el.clientWidth), 0),
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      arrowTransform: arrow ? getComputedStyle(arrow).transform : '',
+    };
+  })()`);
+  ok(rtlLaunchpad.dir === "rtl" && rtlLaunchpad.textAlign === "right" && rtlLaunchpad.titles.join("|") === "المهارات|الإضافات|خوادم MCP|LSP", "Arabic Launchpad tiles localized and RTL: " + rtlLaunchpad.titles.join(" | "));
+  ok(/مهارات|نشطة/.test(rtlLaunchpad.statuses[0] || "") && /إضافات|مفعّلة/.test(rtlLaunchpad.statuses[1] || "") && /خوادم|متصل/.test(rtlLaunchpad.statuses[2] || ""), "Arabic Launchpad statuses localized: " + JSON.stringify(rtlLaunchpad.statuses));
+  ok(rtlLaunchpad.sameRow && rtlLaunchpad.tileOverflow <= 1 && rtlLaunchpad.docOverflow <= 0, "RTL Launchpad has no horizontal overflow at 1440x920");
+  const shotRtlLaunchpad = artifactPath("i18n-rtl-launchpad-1440.png");
+  await app.screenshot(shotRtlLaunchpad);
+  console.log("ARTIFACT", shotRtlLaunchpad);
+  await metrics(1024, 600);
+  await sleep(150);
+  const rtlLaunchpadSmall = await app.evaluate(`(() => {
+    const tiles = [...document.querySelectorAll('.launchpad-tile')];
+    return { overflow: tiles.reduce((max, el) => Math.max(max, el.scrollWidth - el.clientWidth), 0), docOverflow: document.documentElement.scrollWidth - window.innerWidth };
+  })()`);
+  ok(rtlLaunchpadSmall.overflow <= 1 && rtlLaunchpadSmall.docOverflow <= 0, "RTL Launchpad has no horizontal overflow at 1024x600");
+  await openSettings(null);
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="extensions"]')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('#settings-panel-extensions')?.hidden && Boolean(document.querySelector('.plugins-section'))`), 5000);
+  await sleep(150);
+  const rtlSmall = await app.evaluate(`(() => {
+    const card = document.querySelector('.modal-settings')?.getBoundingClientRect();
+    const pane = document.querySelector('#settings-panel-extensions');
+    return {
+      card: card ? { w: Math.round(card.width), h: Math.round(card.height), left: Math.round(card.left), top: Math.round(card.top) } : null,
+      paneOverflow: pane.scrollWidth - pane.clientWidth,
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      navVisible: (document.querySelector('.settings-nav')?.getClientRects().length || 0) > 0,
+      navDir: getComputedStyle(document.querySelector('.settings-nav')).direction,
+    };
+  })()`);
+  ok(rtlSmall.card && rtlSmall.card.w <= 1024 && rtlSmall.card.h <= 600 && rtlSmall.card.left >= 0 && rtlSmall.card.top >= 0 && rtlSmall.navVisible && rtlSmall.navDir === "rtl", "RTL Settings fits 1024x600: " + JSON.stringify(rtlSmall.card));
+  ok(rtlSmall.paneOverflow <= 1 && rtlSmall.docOverflow <= 0, "RTL Settings/Plugins has no horizontal overflow at 1024x600");
+  const shotRtl1024 = artifactPath("i18n-rtl-1024.png");
+  await app.screenshot(shotRtl1024);
+  console.log("ARTIFACT", shotRtl1024);
+  await metrics(1440, 920);
+  await sleep(150);
+  await app.evaluate(`document.querySelector('.settings-tab[data-category="appearance"]')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('#settings-panel-appearance')?.hidden`), 3000);
+  await app.evaluate(`document.querySelector('.appearance-open-studio')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.theme-studio'))`), 4000);
+  await sleep(200);
+  const rtlTheme = await app.evaluate(`(() => {
+    const hex = document.querySelector('.theme-studio-hex-input');
+    const root = document.querySelector('.theme-studio');
+    const library = document.querySelector('.theme-studio-library');
+    const cardMain = document.querySelector('.theme-studio-card-main');
+    const modal = document.querySelector('.modal-card')?.getBoundingClientRect();
+    const libStyle = library ? getComputedStyle(library) : null;
+    return {
+      hexDir: hex ? getComputedStyle(hex).direction : '',
+      hexAttr: hex ? hex.getAttribute('dir') : '',
+      libraryBorderLeft: libStyle?.borderLeftWidth || '',
+      libraryBorderRight: libStyle?.borderRightWidth || '',
+      libraryPadLeft: libStyle?.paddingLeft || '',
+      libraryPadRight: libStyle?.paddingRight || '',
+      cardAlign: cardMain ? getComputedStyle(cardMain).textAlign : '',
+      overflow: root ? root.scrollWidth - root.clientWidth : -1,
+      modal: modal ? { w: Math.round(modal.width), h: Math.round(modal.height), left: Math.round(modal.left), top: Math.round(modal.top) } : null,
+    };
+  })()`);
+  ok(
+    rtlTheme.hexDir === "ltr" && rtlTheme.hexAttr === "ltr" && rtlTheme.overflow <= 1 && rtlTheme.modal && rtlTheme.modal.w <= 1440 && rtlTheme.modal.h <= 920 && rtlTheme.libraryBorderLeft === "1px" && rtlTheme.libraryBorderRight === "0px" && rtlTheme.libraryPadLeft === "10px" && rtlTheme.libraryPadRight === "0px" && rtlTheme.cardAlign !== "left",
+    "Theme Studio hex inputs stay LTR and layout mirrors in RTL at 1440x920: " + JSON.stringify({ borders: [rtlTheme.libraryBorderLeft, rtlTheme.libraryBorderRight], pad: [rtlTheme.libraryPadLeft, rtlTheme.libraryPadRight], align: rtlTheme.cardAlign }),
+  );
+  await metrics(1024, 600);
+  await sleep(150);
+  const rtlThemeSmall = await app.evaluate(`(() => {
+    const root = document.querySelector('.theme-studio');
+    const modal = document.querySelector('.modal-card')?.getBoundingClientRect();
+    return {
+      overflow: root ? root.scrollWidth - root.clientWidth : -1,
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      modal: modal ? { w: Math.round(modal.width), h: Math.round(modal.height), left: Math.round(modal.left), top: Math.round(modal.top) } : null,
+    };
+  })()`);
+  ok(rtlThemeSmall.overflow <= 1 && rtlThemeSmall.docOverflow <= 0 && rtlThemeSmall.modal && rtlThemeSmall.modal.w <= 1024 && rtlThemeSmall.modal.h <= 600 && rtlThemeSmall.modal.left >= 0 && rtlThemeSmall.modal.top >= 0, "Theme Studio fits RTL at 1024x600: " + JSON.stringify(rtlThemeSmall.modal));
+  await metrics(1440, 920);
+  await sleep(120);
+  await app.key("Escape", "Escape", 27);
+  await waitFor(() => app.evaluate(`!document.querySelector('.theme-studio')`), 4000);
+  await sleep(120);
+
+  // 11. Urdu RTL sanity and final English reset.
+  await openSettings(null);
+  await pickLanguage("ur");
+  await waitFor(() => app.evaluate(`document.documentElement.lang === 'ur' && document.documentElement.dir === 'rtl'`), 5000);
+  await sleep(150);
+  const urdu = await app.evaluate(`(() => ({
+    lang: document.documentElement.lang,
+    dir: document.documentElement.dir,
+    appDir: document.querySelector('.app')?.dataset.uiDir || '',
+    title: document.querySelector('.modal-title')?.textContent?.trim() || '',
+    tabs: [...document.querySelectorAll('.settings-tab')].map((el) => el.textContent.trim()),
+    navDir: getComputedStyle(document.querySelector('.settings-nav')).direction,
+    tabAlign: getComputedStyle(document.querySelector('.settings-tab')).textAlign,
+    overflow: document.documentElement.scrollWidth - window.innerWidth,
+    paneOverflow: document.querySelector('#settings-panel-language').scrollWidth - document.querySelector('#settings-panel-language').clientWidth,
+  }))()`);
+  ok(urdu.lang === "ur" && urdu.dir === "rtl" && urdu.appDir === "rtl" && urdu.navDir === "rtl" && urdu.tabAlign === "right", "Urdu applies RTL layout to Settings 3.0");
+  ok(urdu.title === "ترتیبات" && /[\u0600-\u06FF]/.test(urdu.tabs[0] || ""), "Urdu Settings copy localized: " + urdu.title);
+  ok(urdu.overflow <= 0 && urdu.paneOverflow <= 1, "Urdu Settings 3.0 has no horizontal overflow");
   await pickLanguage("en");
-  await waitFor(() => app.evaluate(`document.documentElement.lang === 'en'`), 4000);
+  await waitFor(() => app.evaluate(`document.documentElement.lang === 'en' && document.documentElement.dir === 'ltr'`), 4000);
   ok(await waitDisk(() => readJson(prefsFile).ui?.uiLanguage === "en"), "final language reset to English");
 
   const badConsole = app.consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error");

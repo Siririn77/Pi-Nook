@@ -12,6 +12,7 @@ import {
   IconUpload,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import type {
   PluginGetResult,
   PluginRecord,
@@ -53,9 +54,9 @@ interface ImportSummary {
 
 const MAX_IMPORT_BYTES = 1024 * 1024;
 
-function blankDraft(): PluginDraft {
+function blankDraft(defaultName: string): PluginDraft {
   return {
-    name: "My plugin",
+    name: defaultName,
     version: "1.0.0",
     description: "",
     author: "",
@@ -160,6 +161,7 @@ function downloadJson(filename: string, json: string): void {
 }
 
 export function PluginsSettings() {
+  const { t, tp } = useI18n();
   const plugins = useApp((s) => s.plugins);
   const enabledPlugins = useApp((s) => s.enabledPlugins);
   const pluginTemplates = useApp((s) => s.pluginTemplates);
@@ -187,6 +189,15 @@ export function PluginsSettings() {
   const confirmReturnRef = useRef<HTMLElement | null>(null);
 
   const templates = useMemo(() => pluginTemplates || [], [pluginTemplates]);
+  const warningFor = (warning?: string) =>
+    warning && warning !== PLUGIN_WARNING_TEXT ? warning : t("plugins.warningText");
+  const templateText = (template: { id: string; name: string; description: string }, field: "name" | "desc") => {
+    const slug = template.id.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+    const key = `plugins.template.${slug}.${field}`;
+    const translated = t(key);
+    if (translated !== key) return translated;
+    return field === "name" ? template.name : template.description;
+  };
 
   useEffect(() => {
     void refreshPlugins();
@@ -221,7 +232,13 @@ export function PluginsSettings() {
     setEditorError("");
     setSectionError("");
     setImportSummary(null);
-    setDraft(template ? draftFromTemplate(template) : templates.length > 0 ? draftFromTemplate(templates[0]) : blankDraft());
+    setDraft(
+      template
+        ? draftFromTemplate(template)
+        : templates.length > 0
+          ? draftFromTemplate(templates[0])
+          : blankDraft(t("plugins.defaultName")),
+    );
   };
 
   const startNew = () => {
@@ -242,7 +259,7 @@ export function PluginsSettings() {
     setImportSummary(null);
     const result: PluginGetResult | null = await getPlugin(plugin.id);
     if (!result) {
-      setSectionError(useApp.getState().pluginError || `Could not load plugin "${plugin.name}".`);
+      setSectionError(useApp.getState().pluginError || t("plugins.errLoad", { name: plugin.name }));
       return;
     }
     setDraft(draftFromRecord(result.plugin, result.files));
@@ -325,7 +342,7 @@ export function PluginsSettings() {
   const saveEditor = async () => {
     if (!draft || busy) return;
     if (!draft.name.trim()) {
-      setEditorError("Plugin name is required.");
+      setEditorError(t("plugins.errNameRequired"));
       return;
     }
     setBusy(true);
@@ -358,15 +375,12 @@ export function PluginsSettings() {
     const result = await savePlugin(payload);
     setBusy(false);
     if (!result) {
-      setEditorError(useApp.getState().pluginError || "Could not save plugin.");
+      setEditorError(useApp.getState().pluginError || t("plugins.errSave"));
       return;
     }
     setDraft(draftFromRecord(result.plugin, files));
     if (result.restartRequired) setRestartNotice(true);
-    pushToast(
-      `Plugin "${result.plugin.name}" ${result.created ? "created" : "saved"} — changes load on the next Pi session or after Reload app`,
-      "info",
-    );
+    pushToast(t(result.created ? "plugins.toastCreated" : "plugins.toastSaved", { name: result.plugin.name }), "info");
   };
 
   const togglePlugin = async (plugin: PluginRecord) => {
@@ -378,11 +392,11 @@ export function PluginsSettings() {
       const result = await setPluginEnabled(plugin.id, false);
       setBusy(false);
       if (!result) {
-        setSectionError(useApp.getState().pluginError || `Could not disable plugin "${plugin.name}".`);
+        setSectionError(useApp.getState().pluginError || t("plugins.errDisable", { name: plugin.name }));
         return;
       }
       if (result.restartRequired) setRestartNotice(true);
-      pushToast(`Plugin "${plugin.name}" disabled — changes load on the next Pi session or after Reload app`, "info");
+      pushToast(t("plugins.toastDisabled", { name: plugin.name }), "info");
       return;
     }
     if (plugin.runsCode || plugin.hasEntry) {
@@ -394,11 +408,11 @@ export function PluginsSettings() {
     const result = await setPluginEnabled(plugin.id, true);
     setBusy(false);
     if (!result) {
-      setSectionError(useApp.getState().pluginError || `Could not enable plugin "${plugin.name}".`);
+      setSectionError(useApp.getState().pluginError || t("plugins.errEnable", { name: plugin.name }));
       return;
     }
     if (result.restartRequired) setRestartNotice(true);
-    pushToast(`Plugin "${plugin.name}" enabled — changes load on the next Pi session or after Reload app`, "info");
+    pushToast(t("plugins.toastEnabled", { name: plugin.name }), "info");
   };
 
   const cancelConfirm = () => {
@@ -418,11 +432,11 @@ export function PluginsSettings() {
     const target = confirmReturnRef.current;
     if (target && target.isConnected) target.focus();
     if (!result) {
-      setSectionError(useApp.getState().pluginError || `Could not enable plugin "${plugin.name}".`);
+      setSectionError(useApp.getState().pluginError || t("plugins.errEnable", { name: plugin.name }));
       return;
     }
     if (result.restartRequired) setRestartNotice(true);
-    pushToast(`Code plugin "${plugin.name}" enabled — changes load on the next Pi session or after Reload app`, "info");
+    pushToast(t("plugins.toastCodeEnabled", { name: plugin.name }), "info");
   };
 
   const onConfirmKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -456,9 +470,7 @@ export function PluginsSettings() {
     if (busy) return;
     const confirmed =
       typeof window.confirm === "function"
-        ? window.confirm(
-            `Delete plugin "${plugin.name}"? This removes its plugin.json, skill files and extension entry from disk. This cannot be undone.`,
-          )
+        ? window.confirm(t("plugins.confirmDelete", { name: plugin.name }))
         : true;
     if (!confirmed) return;
     setSectionError("");
@@ -466,12 +478,12 @@ export function PluginsSettings() {
     const result = await deletePlugin(plugin.id);
     setBusy(false);
     if (!result) {
-      setSectionError(useApp.getState().pluginError || `Could not delete plugin "${plugin.name}".`);
+      setSectionError(useApp.getState().pluginError || t("plugins.errDelete", { name: plugin.name }));
       return;
     }
     if (result.deleted) {
       if (result.restartRequired) setRestartNotice(true);
-      pushToast(`Plugin "${plugin.name}" deleted — restart Pi Nook or start a new session to unload it`, "info");
+      pushToast(t("plugins.toastDeleted", { name: plugin.name }), "info");
     }
     if (draft?.id === plugin.id) {
       setDraft(null);
@@ -484,12 +496,12 @@ export function PluginsSettings() {
     setSectionError("");
     const result = await exportPlugins(ids && ids.length > 0 ? { ids } : undefined);
     if (!result) {
-      setSectionError(useApp.getState().pluginError || "Could not export plugins.");
+      setSectionError(useApp.getState().pluginError || t("plugins.errExport"));
       return;
     }
     const filename = ids && ids.length === 1 ? `pi-nook-plugin-${ids[0]}.json` : "pi-nook-plugins.json";
     downloadJson(filename, result.json);
-    pushToast(`Exported ${result.count} plugin${result.count === 1 ? "" : "s"}`, "info");
+    pushToast(tp("plugins.toastExported", result.count), "info");
   };
 
   const importFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -499,7 +511,7 @@ export function PluginsSettings() {
     setSectionError("");
     setEditorError("");
     if (file.size > MAX_IMPORT_BYTES) {
-      const message = "Import file is too large (max 1 MB).";
+      const message = t("plugins.errTooLarge");
       setImportSummary({ imported: [], skipped: [], error: message });
       pushToast(message, "error");
       return;
@@ -508,14 +520,14 @@ export function PluginsSettings() {
     try {
       text = await file.text();
     } catch {
-      pushToast("Could not read the selected file", "error");
+      pushToast(t("plugins.errRead"), "error");
       return;
     }
     setBusy(true);
     const result = await importPlugins({ json: text, overwrite: false });
     setBusy(false);
     if (!result) {
-      setSectionError(useApp.getState().pluginError || "Could not import plugins.");
+      setSectionError(useApp.getState().pluginError || t("plugins.errImport"));
       return;
     }
     setImportSummary({
@@ -523,16 +535,15 @@ export function PluginsSettings() {
       skipped: result.skipped.map((item) => ({ id: item.id, name: item.name, reason: item.reason })),
     });
     if (result.imported.length === 0) {
-      pushToast(`No plugins imported${result.skipped.length > 0 ? ` · ${result.skipped.length} skipped` : ""}`, "warning");
+      const skipped =
+        result.skipped.length > 0 ? ` · ${tp("plugins.toastSkipped", result.skipped.length)}` : "";
+      pushToast(`${t("plugins.toastImportNone")}${skipped}`, "warning");
       return;
     }
     if (result.restartRequired) setRestartNotice(true);
-    pushToast(
-      `Imported ${result.imported.length} plugin${result.imported.length === 1 ? "" : "s"}${
-        result.skipped.length > 0 ? ` · ${result.skipped.length} skipped` : ""
-      } — disabled by default; restart Pi Nook or start a new session to load changes`,
-      result.skipped.length > 0 ? "warning" : "info",
-    );
+    const importedLabel = tp("plugins.toastImported", result.imported.length);
+    const skippedLabel = result.skipped.length > 0 ? ` · ${tp("plugins.toastSkipped", result.skipped.length)}` : "";
+    pushToast(`${importedLabel}${skippedLabel} — ${t("plugins.toastImportSuffix")}`, result.skipped.length > 0 ? "warning" : "info");
   };
 
   const renderEditor = () => {
@@ -542,11 +553,11 @@ export function PluginsSettings() {
       <div className="plugin-editor" data-testid="plugin-editor" data-plugin-editor-id={draft.id || ""}>
         <div className="plugin-editor-head">
           <div>
-            <div className="plugin-editor-title">{draft.id ? "Edit plugin" : "New plugin"}</div>
+            <div className="plugin-editor-title">{draft.id ? t("plugins.editorEdit") : t("plugins.new")}</div>
             <div className="plugin-editor-sub">
               {draft.id
-                ? `ID: ${draft.id} · Plugins stay disabled until you enable them.`
-                : "Choose a template, adjust the manifest and save. New plugins are disabled by default."}
+                ? t("plugins.editorSubEdit", { id: draft.id })
+                : t("plugins.editorSubNew")}
             </div>
           </div>
           <div className="plugin-editor-head-actions">
@@ -556,7 +567,7 @@ export function PluginsSettings() {
               onClick={closeEditor}
               disabled={busy}
             >
-              Close
+              {t("common.close")}
             </button>
             <button
               type="button"
@@ -564,7 +575,7 @@ export function PluginsSettings() {
               onClick={() => void saveEditor()}
               disabled={busy || !draft.name.trim()}
             >
-              {busy ? "Saving…" : draft.id ? "Save changes" : "Create plugin"}
+              {busy ? t("plugins.saving") : draft.id ? t("studio.save") : t("plugins.create")}
             </button>
           </div>
         </div>
@@ -577,9 +588,9 @@ export function PluginsSettings() {
 
         {!draft.id ? (
           <div className="plugin-template-picker">
-            <div className="plugin-subhead">Template</div>
+            <div className="plugin-subhead">{t("plugins.template")}</div>
             {templates.length > 0 ? (
-              <div className="plugin-template-grid" role="group" aria-label="Plugin templates">
+              <div className="plugin-template-grid" role="group" aria-label={t("plugins.templatesAria")}>
                 {templates.map((template) => {
                   const selected = draft.templateId === template.id;
                   return (
@@ -595,70 +606,70 @@ export function PluginsSettings() {
                       }}
                     >
                       <span className="plugin-template-top">
-                        <span className="plugin-template-name">{template.name}</span>
-                        {template.runsCode ? <span className="plugin-pill plugin-pill-code">Runs code</span> : null}
+                        <span className="plugin-template-name">{templateText(template, "name")}</span>
+                        {template.runsCode ? <span className="plugin-pill plugin-pill-code">{t("plugins.runsCode")}</span> : null}
                       </span>
-                      <span className="plugin-template-desc">{template.description}</span>
+                      <span className="plugin-template-desc">{templateText(template, "desc")}</span>
                     </button>
                   );
                 })}
               </div>
             ) : (
-              <div className="plugin-empty-small">Templates are loading…</div>
+              <div className="plugin-empty-small">{t("plugins.templatesLoading")}</div>
             )}
           </div>
         ) : null}
 
         <div className="plugin-form-grid">
           <label className="plugin-field">
-            <span>Name</span>
+            <span>{t("plugins.fieldName")}</span>
             <input
               className="text-input plugin-field-name"
               value={draft.name}
-              aria-label="Plugin name"
+              aria-label={t("plugins.ariaName")}
               maxLength={60}
               onChange={(event) => patchDraft({ name: event.target.value })}
             />
           </label>
           <label className="plugin-field">
-            <span>Version</span>
+            <span>{t("plugins.fieldVersion")}</span>
             <input
               className="text-input plugin-field-version"
               value={draft.version}
-              aria-label="Plugin version"
+              aria-label={t("plugins.ariaVersion")}
               maxLength={20}
               onChange={(event) => patchDraft({ version: event.target.value })}
             />
           </label>
           <label className="plugin-field plugin-field-wide">
-            <span>Description</span>
+            <span>{t("plugins.fieldDescription")}</span>
             <input
               className="text-input plugin-field-description"
               value={draft.description}
-              aria-label="Plugin description"
+              aria-label={t("plugins.ariaDescription")}
               maxLength={400}
-              placeholder="What does this plugin add?"
+              placeholder={t("plugins.fieldDescriptionPlaceholder")}
               onChange={(event) => patchDraft({ description: event.target.value })}
             />
           </label>
           <label className="plugin-field">
-            <span>Author</span>
+            <span>{t("plugins.fieldAuthor")}</span>
             <input
               className="text-input plugin-field-author"
               value={draft.author}
-              aria-label="Plugin author"
+              aria-label={t("plugins.ariaAuthor")}
               maxLength={80}
-              placeholder="Optional"
+              placeholder={t("plugins.fieldAuthorPlaceholder")}
               onChange={(event) => patchDraft({ author: event.target.value })}
             />
           </label>
           <label className="plugin-field">
-            <span>Tags</span>
+            <span>{t("plugins.fieldTags")}</span>
             <input
               className="text-input plugin-field-tags"
               value={draft.tags}
-              aria-label="Plugin tags"
-              placeholder="comma, separated"
+              aria-label={t("plugins.ariaTags")}
+              placeholder={t("plugins.tagsPlaceholder")}
               onChange={(event) => patchDraft({ tags: event.target.value })}
             />
           </label>
@@ -667,22 +678,23 @@ export function PluginsSettings() {
         <div className="plugin-editor-block">
           <div className="plugin-editor-block-head">
             <div>
-              <div className="plugin-subhead">Skills</div>
-              <div className="plugin-hint">Data-only Markdown files (relative .md paths).</div>
+              <div className="plugin-subhead">{t("plugins.skillsTitle")}</div>
+              <div className="plugin-hint">{t("plugins.skillsHint")}</div>
             </div>
             <button type="button" className="btn btn-ghost btn-small plugin-add-skill" onClick={addSkill}>
-              <IconPlus size={13} /> Add skill
+              <IconPlus size={13} /> {t("plugins.addSkill")}
             </button>
           </div>
           {draft.skills.length === 0 ? (
-            <div className="plugin-empty-small">No skills yet.</div>
+            <div className="plugin-empty-small">{t("plugins.noSkills")}</div>
           ) : (
             draft.skills.map((skill, index) => (
               <div className="plugin-skill-row" key={index}>
                 <div className="plugin-row-top">
                   <input
                     className="text-input plugin-skill-path"
-                    aria-label={`Skill path ${index + 1}`}
+                    dir="ltr"
+                    aria-label={t("plugins.skillPathAria", { index: index + 1 })}
                     placeholder="skills/example.md"
                     value={skill.path}
                     onChange={(event) => updateSkill(index, { path: event.target.value })}
@@ -690,8 +702,8 @@ export function PluginsSettings() {
                   <button
                     type="button"
                     className="icon-btn plugin-remove-row"
-                    aria-label={`Remove skill ${index + 1}`}
-                    title="Remove skill"
+                    aria-label={t("plugins.removeSkillAria", { index: index + 1 })}
+                    title={t("plugins.removeSkillTitle")}
                     onClick={() => removeSkill(index)}
                   >
                     <IconTrash size={14} />
@@ -699,7 +711,8 @@ export function PluginsSettings() {
                 </div>
                 <textarea
                   className="text-area plugin-skill-content"
-                  aria-label={`Skill content ${index + 1}`}
+                  dir="ltr"
+                  aria-label={t("plugins.skillContentAria", { index: index + 1 })}
                   rows={4}
                   placeholder="# Skill markdown"
                   value={skill.content}
@@ -713,22 +726,23 @@ export function PluginsSettings() {
         <div className="plugin-editor-block">
           <div className="plugin-editor-block-head">
             <div>
-              <div className="plugin-subhead">Slash commands</div>
-              <div className="plugin-hint">Prompt templates exposed as /plugin__command in Pi.</div>
+              <div className="plugin-subhead">{t("plugins.commandsTitle")}</div>
+              <div className="plugin-hint">{t("plugins.commandsHint")}</div>
             </div>
             <button type="button" className="btn btn-ghost btn-small plugin-add-command" onClick={addCommand}>
-              <IconPlus size={13} /> Add command
+              <IconPlus size={13} /> {t("plugins.addCommand")}
             </button>
           </div>
           {draft.commands.length === 0 ? (
-            <div className="plugin-empty-small">No commands yet.</div>
+            <div className="plugin-empty-small">{t("plugins.noCommands")}</div>
           ) : (
             draft.commands.map((command, index) => (
               <div className="plugin-command-row" key={index}>
                 <div className="plugin-row-top">
                   <input
                     className="text-input plugin-command-name"
-                    aria-label={`Command name ${index + 1}`}
+                    dir="ltr"
+                    aria-label={t("plugins.commandNameAria", { index: index + 1 })}
                     placeholder="hello"
                     value={command.name}
                     onChange={(event) => updateCommand(index, { name: event.target.value })}
@@ -736,8 +750,8 @@ export function PluginsSettings() {
                   <button
                     type="button"
                     className="icon-btn plugin-remove-row"
-                    aria-label={`Remove command ${index + 1}`}
-                    title="Remove command"
+                    aria-label={t("plugins.removeCommandAria", { index: index + 1 })}
+                    title={t("plugins.removeCommandTitle")}
                     onClick={() => removeCommand(index)}
                   >
                     <IconTrash size={14} />
@@ -745,16 +759,16 @@ export function PluginsSettings() {
                 </div>
                 <input
                   className="text-input plugin-command-description"
-                  aria-label={`Command description ${index + 1}`}
-                  placeholder="Description (optional)"
+                  aria-label={t("plugins.commandDescAria", { index: index + 1 })}
+                  placeholder={t("plugins.commandDescPlaceholder")}
                   value={command.description}
                   onChange={(event) => updateCommand(index, { description: event.target.value })}
                 />
                 <textarea
                   className="text-area plugin-command-prompt"
-                  aria-label={`Command prompt ${index + 1}`}
+                  aria-label={t("plugins.commandPromptAria", { index: index + 1 })}
                   rows={3}
-                  placeholder="Prompt template sent by the command"
+                  placeholder={t("plugins.commandPromptPlaceholder")}
                   value={command.prompt}
                   onChange={(event) => updateCommand(index, { prompt: event.target.value })}
                 />
@@ -766,16 +780,16 @@ export function PluginsSettings() {
         <div className="plugin-editor-block">
           <div className="plugin-editor-block-head">
             <div>
-              <div className="plugin-subhead">Extension entry (optional)</div>
-              <div className="plugin-hint">Relative .ts/.mjs/.js path. Extension code runs inside the Pi runtime.</div>
+              <div className="plugin-subhead">{t("plugins.entryTitle")}</div>
+              <div className="plugin-hint">{t("plugins.entryHint")}</div>
             </div>
             {hasEntry || draft.entryContent ? (
               <button type="button" className="btn btn-ghost btn-small plugin-remove-entry" onClick={removeEntry}>
-                Remove entry
+                {t("plugins.removeEntry")}
               </button>
             ) : (
               <button type="button" className="btn btn-ghost btn-small plugin-add-entry" onClick={addEntry}>
-                <IconPlus size={13} /> Add entry
+                <IconPlus size={13} /> {t("plugins.addEntry")}
               </button>
             )}
           </div>
@@ -783,14 +797,16 @@ export function PluginsSettings() {
             <>
               <input
                 className="text-input plugin-entry-path"
-                aria-label="Extension entry path"
+                dir="ltr"
+                aria-label={t("plugins.entryPathAria")}
                 placeholder="index.ts"
                 value={draft.entryPath}
                 onChange={(event) => patchDraft({ entryPath: event.target.value })}
               />
               <textarea
                 className="text-area plugin-entry-content"
-                aria-label="Extension entry content"
+                dir="ltr"
+                aria-label={t("plugins.entryContentAria")}
                 rows={6}
                 placeholder="// Extension entry code"
                 value={draft.entryContent}
@@ -800,15 +816,15 @@ export function PluginsSettings() {
                 <div className="plugin-code-warning" role="note">
                   <IconAlertTriangle size={15} />
                   <div>
-                    <strong>Runs local code</strong>
-                    <span>{PLUGIN_WARNING_TEXT}</span>
+                    <strong>{t("plugins.runsLocalCode")}</strong>
+                    <span>{t("plugins.warningText")}</span>
                   </div>
                 </div>
               ) : null}
             </>
           ) : (
             <div className="plugin-empty-small">
-              No extension entry. This plugin is data-only (skills and prompt commands).
+              {t("plugins.noEntry")}
             </div>
           )}
         </div>
@@ -827,21 +843,20 @@ export function PluginsSettings() {
       <div className="plugins-head">
         <div className="plugins-head-main">
           <div className="settings-section-title plugins-title" id="plugins-section-title">
-            Plugins
+            {t("plugins.title")}
           </div>
           <div className="plugins-subtitle">
-            Local add-ons stored globally under your Pi Nook config: data-only skills and slash commands, or trusted
-            extension code. Plugins stay disabled until you enable them.
+            {t("plugins.subtitle")}
           </div>
         </div>
-        <span className="plugin-pill plugin-count" data-plugins-count title="Enabled plugins / total plugins">
+        <span className="plugin-pill plugin-count" data-plugins-count title={t("plugins.countTitle")}>
           {enabledCount}/{plugins.length}
         </span>
       </div>
 
       <div className="plugins-actions">
         <button type="button" className="btn btn-ghost btn-small plugins-new-btn" onClick={startNew}>
-          <IconPlus size={14} /> New plugin
+          <IconPlus size={14} /> {t("plugins.new")}
         </button>
         <button
           type="button"
@@ -849,7 +864,7 @@ export function PluginsSettings() {
           onClick={() => fileRef.current?.click()}
           disabled={busy}
         >
-          <IconUpload size={14} /> Import
+          <IconUpload size={14} /> {t("language.import")}
         </button>
         <input
           ref={fileRef}
@@ -857,7 +872,7 @@ export function PluginsSettings() {
           accept=".json,application/json"
           className="plugins-file-input"
           onChange={importFile}
-          aria-label="Import plugins JSON"
+          aria-label={t("plugins.importAria")}
         />
         <button
           type="button"
@@ -865,7 +880,7 @@ export function PluginsSettings() {
           onClick={() => void exportSelection()}
           disabled={plugins.length === 0 || busy}
         >
-          <IconDownload size={14} /> Export
+          <IconDownload size={14} /> {t("language.export")}
         </button>
         <button
           type="button"
@@ -875,15 +890,15 @@ export function PluginsSettings() {
             void refreshPlugins();
           }}
         >
-          <IconRefresh size={14} /> Reload
+          <IconRefresh size={14} /> {t("plugins.reload")}
         </button>
       </div>
 
       {restartNotice ? (
         <div className="plugins-restart-notice" role="status">
-          <span>Changes apply on the next Pi session. Reload app to load them now.</span>
+          <span>{t("plugins.restartNotice")}</span>
           <button type="button" className="btn btn-ghost btn-small plugins-reload-app-btn" onClick={() => void reloadApp()}>
-            <IconRefresh size={13} /> Reload app
+            <IconRefresh size={13} /> {t("plugins.reloadApp")}
           </button>
         </div>
       ) : null}
@@ -901,12 +916,16 @@ export function PluginsSettings() {
           ) : (
             <>
               <strong>
-                Imported {importSummary.imported.length} · Skipped {importSummary.skipped.length}
+                {t("plugins.importSummary", {
+                  imported: importSummary.imported.length,
+                  skipped: importSummary.skipped.length,
+                })}
               </strong>
               {importSummary.imported.length > 0 ? (
                 <span>
                   {" "}
-                  · {importSummary.imported.map((plugin) => plugin.name || plugin.id).join(", ")} (disabled by default)
+                  · {importSummary.imported.map((plugin) => plugin.name || plugin.id).join(", ")}{" "}
+                  {t("plugins.disabledDefault")}
                 </span>
               ) : null}
               {importSummary.skipped.length > 0 ? (
@@ -930,14 +949,13 @@ export function PluginsSettings() {
             <div className="plugins-empty-icon">
               <IconPuzzle size={22} />
             </div>
-            <div className="plugins-empty-title">No local plugins yet</div>
+            <div className="plugins-empty-title">{t("plugins.emptyTitle")}</div>
             <div className="plugins-empty-desc">
-              Start from a template or import a JSON bundle. Plugins are stored globally and stay disabled until you
-              enable them.
+              {t("plugins.emptyDesc")}
             </div>
             <div className="plugins-empty-actions">
               <button type="button" className="btn btn-primary btn-small plugins-empty-new" onClick={startNew}>
-                <IconPlus size={14} /> New plugin
+                <IconPlus size={14} /> {t("plugins.new")}
               </button>
               {templates.map((template) => (
                 <button
@@ -947,15 +965,15 @@ export function PluginsSettings() {
                   data-template-id={template.id}
                   onClick={() => startNewWithTemplate(template)}
                 >
-                  {template.name}
-                  {template.runsCode ? " · runs code" : ""}
+                  {templateText(template, "name")}
+                  {template.runsCode ? " · " + t("plugins.runsCodeLower") : ""}
                 </button>
               ))}
             </div>
           </div>
         ) : null
       ) : (
-        <div className="plugins-list" role="list" aria-label="Installed plugins">
+        <div className="plugins-list" role="list" aria-label={t("plugins.listAria")}>
           {plugins.map((plugin) => {
             const enabled = Boolean(plugin.enabled) || enabledPlugins.includes(plugin.id);
             const skillCount = plugin.skills?.length || 0;
@@ -976,11 +994,11 @@ export function PluginsSettings() {
                     </div>
                     <div className="plugin-card-pills">
                       <span className={`plugin-pill ${enabled ? "plugin-pill-enabled" : "plugin-pill-disabled"}`}>
-                        {enabled ? "Enabled" : "Disabled"}
+                        {enabled ? t("plugins.enabled") : t("plugins.disabled")}
                       </span>
                       {plugin.runsCode ? (
-                        <span className="plugin-pill plugin-pill-code" title={plugin.warning || PLUGIN_WARNING_TEXT}>
-                          <IconAlertTriangle size={11} /> Runs code
+                        <span className="plugin-pill plugin-pill-code" title={warningFor(plugin.warning)}>
+                          <IconAlertTriangle size={11} /> {t("plugins.runsCode")}
                         </span>
                       ) : null}
                     </div>
@@ -988,12 +1006,12 @@ export function PluginsSettings() {
                   {plugin.description ? <p className="plugin-card-desc">{plugin.description}</p> : null}
                   <div className="plugin-card-meta">
                     <span className="plugin-meta-item plugin-meta-id">{plugin.id}</span>
-                    {plugin.author ? <span className="plugin-meta-item">by {plugin.author}</span> : null}
+                    {plugin.author ? <span className="plugin-meta-item">{t("plugins.by", { author: plugin.author })}</span> : null}
                     <span className="plugin-meta-item">
-                      {skillCount} skill{skillCount === 1 ? "" : "s"}
+                      {tp("plugins.skillCount", skillCount)}
                     </span>
                     <span className="plugin-meta-item">
-                      {commandCount} command{commandCount === 1 ? "" : "s"}
+                      {tp("plugins.commandCount", commandCount)}
                     </span>
                     {plugin.entry ? <span className="plugin-meta-item plugin-meta-entry">{plugin.entry}</span> : null}
                   </div>
@@ -1013,36 +1031,36 @@ export function PluginsSettings() {
                     className={`btn btn-small ${enabled ? "btn-ghost" : "btn-primary"} plugin-toggle-btn`}
                     onClick={() => void togglePlugin(plugin)}
                     disabled={busy}
-                    aria-label={`${enabled ? "Disable" : "Enable"} plugin ${plugin.name}`}
+                    aria-label={t(enabled ? "plugins.ariaDisable" : "plugins.ariaEnable", { name: plugin.name })}
                   >
-                    {enabled ? "Disable" : "Enable"}
+                    {enabled ? t("plugins.disable") : t("plugins.enable")}
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-small plugin-edit-btn"
                     onClick={() => void startEdit(plugin)}
                     disabled={busy}
-                    aria-label={`Edit plugin ${plugin.name}`}
+                    aria-label={t("plugins.ariaEdit", { name: plugin.name })}
                   >
-                    <IconEdit size={13} /> Edit
+                    <IconEdit size={13} /> {t("language.edit")}
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-small plugin-export-item-btn"
                     onClick={() => void exportSelection([plugin.id])}
                     disabled={busy}
-                    aria-label={`Export plugin ${plugin.name}`}
+                    aria-label={t("plugins.ariaExport", { name: plugin.name })}
                   >
-                    <IconDownload size={13} /> Export
+                    <IconDownload size={13} /> {t("language.export")}
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-small plugin-delete-btn"
                     onClick={() => void removePlugin(plugin)}
                     disabled={busy}
-                    aria-label={`Delete plugin ${plugin.name}`}
+                    aria-label={t("plugins.ariaDelete", { name: plugin.name })}
                   >
-                    <IconTrash size={13} /> Delete
+                    <IconTrash size={13} /> {t("language.delete")}
                   </button>
                 </div>
               </article>
@@ -1071,15 +1089,14 @@ export function PluginsSettings() {
                 <div className="plugin-confirm-head">
                   <IconShieldExclamation size={20} />
                   <div className="plugin-confirm-title" id="plugin-confirm-title">
-                    Enable code plugin “{confirmPlugin.name}”?
+                    {t("plugins.confirmTitle", { name: confirmPlugin.name })}
                   </div>
                 </div>
                 <p className="plugin-confirm-warning" id="plugin-confirm-desc">
-                  {confirmPlugin.warning || PLUGIN_WARNING_TEXT}
+                  {warningFor(confirmPlugin.warning)}
                 </p>
                 <p className="plugin-confirm-note">
-                  The plugin stays disabled unless you explicitly confirm. Changes load on the next Pi session or after
-                  Reload app.
+                  {t("plugins.confirmNote")}
                 </p>
                 <div className="plugin-confirm-actions">
                   <button
@@ -1089,7 +1106,7 @@ export function PluginsSettings() {
                     onClick={cancelConfirm}
                     disabled={busy}
                   >
-                    Cancel
+                    {t("common.cancel")}
                   </button>
                   <button
                     type="button"
@@ -1097,7 +1114,7 @@ export function PluginsSettings() {
                     onClick={() => void confirmEnableCode()}
                     disabled={busy}
                   >
-                    Enable local code plugin
+                    {t("plugins.confirmEnable")}
                   </button>
                 </div>
               </div>

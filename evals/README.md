@@ -25,6 +25,8 @@ node evals/run.mjs --report --json
 
 Every run writes `evals/reports/<timestamp>.json` and `.md` (plus `latest.json` / `latest.md`), and screenshots to `evals/reports/artifacts/<run-id>/`. The runner exits non-zero if any case fails or times out. Cases run sequentially and each gets a fresh temp XDG config/profile/workspace and a free CDP port, so vendor/build and Electron locks never race.
 
+Cleanup safety: never run broad `pkill`/`killall` (for example `pkill -f electron` or `pkill -f pi-nook`) — it kills the user's running Pi Nook desktop app. Each eval case isolates its own temp config and kills only its detached process group; if manual cleanup is ever needed, target only the specific eval temp profile/CDP port, never the user's `--user-data-dir` app.
+
 ## Layout
 
 - `manifest.mjs` — case list, suite tags (`unit`, `runtime`, `ui`), timeouts and per-case env.

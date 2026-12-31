@@ -89,10 +89,8 @@ import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/atta
 import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
 import {
   DEFAULT_UI_PREFS,
-  SETTINGS_CATEGORY_IDS,
   canonicalSettingsCategory,
   normalizeUiPrefs,
-  type SettingsCategoryId,
   type UiPrefs,
   type UiPrefsPatch,
 } from "../lib/settings-registry";
@@ -126,7 +124,6 @@ export interface AppSettings {
 const EMPTY_PLAN: PlanState = { active: false, mode: "build", plan: "", title: "", updatedAt: null };
 const SETTINGS_KEY = "pi-nook-settings-v1";
 export const SETTINGS_CATEGORY_KEY = "pi-nook-settings-category-v1";
-const SETTINGS_CATEGORIES: readonly SettingsCategoryId[] = SETTINGS_CATEGORY_IDS;
 const TERMINAL_HEIGHT_KEY = "pi-nook-terminal-height-v1";
 const DEFAULT_TERMINAL_HEIGHT = 280;
 const MIN_TERMINAL_HEIGHT = 160;
@@ -165,10 +162,6 @@ function saveLocalSettings(settings: AppSettings): void {
   } catch {
     // ignore storage failures
   }
-}
-
-function isSettingsCategory(value: unknown): value is SettingsCategory {
-  return typeof value === "string" && SETTINGS_CATEGORIES.includes(value as SettingsCategoryId);
 }
 
 function loadSettingsCategory(): SettingsCategory {

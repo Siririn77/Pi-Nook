@@ -5841,7 +5841,7 @@
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
   overflow: hidden;
   cursor: pointer;
@@ -6824,8 +6824,8 @@
   flex-direction: column;
   gap: 9px;
   min-height: 0;
-  padding-right: 10px;
-  border-right: 1px solid var(--hairline);
+  padding-inline-end: 10px;
+  border-inline-end: 1px solid var(--hairline);
 }
 .theme-studio-library-head {
   display: flex;
@@ -6858,7 +6858,7 @@
   gap: 6px;
   overflow-y: auto;
   min-height: 0;
-  padding-right: 4px;
+  padding-inline-end: 4px;
 }
 .theme-studio-card {
   display: flex;
@@ -6881,7 +6881,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  text-align: left;
+  text-align: start;
   min-width: 0;
   color: inherit;
   background: transparent;
@@ -6997,7 +6997,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-right: 4px;
+  padding-inline-end: 4px;
 }
 .theme-studio-preview-card {
   border: 1px solid var(--hairline-strong);

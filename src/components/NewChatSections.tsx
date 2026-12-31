@@ -7,6 +7,7 @@ import {
   IconStethoscope,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 
 interface LaunchpadTile {
   id: "skills" | "plugins" | "mcp" | "lsp";
@@ -16,11 +17,8 @@ interface LaunchpadTile {
   onClick: () => void;
 }
 
-function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
-  return count === 1 ? singular : pluralForm;
-}
-
 export function NewChatSections() {
+  const { t } = useI18n();
   const skillsState = useApp((s) => s.skillsState);
   const skillsLoading = useApp((s) => s.skillsLoading);
   const mcpState = useApp((s) => s.mcpState);
@@ -47,65 +45,65 @@ export function NewChatSections() {
   const activeSkills = skills.filter((skill) => skill.enabled && skill.status === "ok").length;
   const skillsStatus = skillsState
     ? skills.length === 0
-      ? "No skills found"
-      : `${activeSkills} active · ${skills.length} total`
+      ? t("launchpad.noSkills")
+      : t("launchpad.skillsStatus", { active: activeSkills, total: skills.length })
     : skillsLoading
-      ? "Scanning…"
-      : "Not loaded";
+      ? t("launchpad.scanning")
+      : t("launchpad.notLoaded");
 
   const enabledPluginCount = plugins.filter(
     (plugin) => plugin.enabled || enabledPlugins.includes(plugin.id),
   ).length;
   const pluginsStatus =
     plugins.length === 0
-      ? "No plugins installed"
-      : `${enabledPluginCount} enabled · ${plugins.length} installed`;
+      ? t("launchpad.noPlugins")
+      : t("launchpad.pluginsStatus", { enabled: enabledPluginCount, installed: plugins.length });
 
   const servers = mcpState?.servers || [];
   const connectedServers = servers.filter((server) => server.status === "connected").length;
   const mcpStatus = mcpState
     ? servers.length === 0
-      ? "No servers configured"
-      : `${connectedServers} connected · ${servers.length} ${plural(servers.length, "server")}`
+      ? t("launchpad.noServers")
+      : t("launchpad.mcpStatus", { connected: connectedServers, total: servers.length })
     : mcpLoading
-      ? "Checking…"
-      : "Not loaded";
+      ? t("launchpad.checking")
+      : t("launchpad.notLoaded");
 
   const lspServers = lspState?.servers || [];
   const availableLsp = lspServers.filter((server) => server.availability === "available").length;
   const lspStatus = lspState
     ? lspServers.length === 0
-      ? "No language servers"
-      : `${availableLsp} available · ${lspState.errors} ${plural(lspState.errors, "error")}`
+      ? t("launchpad.noLsp")
+      : t("launchpad.lspStatus", { available: availableLsp, errors: lspState.errors })
     : lspLoading
-      ? "Checking…"
-      : "Not loaded";
+      ? t("launchpad.checking")
+      : t("launchpad.notLoaded");
 
   const tiles: LaunchpadTile[] = [
     {
       id: "skills",
-      title: "Skills",
+      title: t("launchpad.skills"),
       status: skillsStatus,
       icon: <IconBook2 size={15} />,
       onClick: () => setModal({ kind: "skills" }),
     },
     {
       id: "plugins",
-      title: "Plugins",
+      title: t("launchpad.plugins"),
       status: pluginsStatus,
       icon: <IconPlug size={15} />,
       onClick: () => setModal({ kind: "settings", payload: { category: "extensions", section: "plugins" } }),
     },
     {
       id: "mcp",
-      title: "MCP servers",
+      title: t("launchpad.mcp"),
       status: mcpStatus,
       icon: <IconServer size={15} />,
       onClick: () => setModal({ kind: "mcp" }),
     },
     {
       id: "lsp",
-      title: "LSP",
+      title: t("launchpad.lsp"),
       status: lspStatus,
       icon: <IconStethoscope size={15} />,
       onClick: () => setModal({ kind: "diagnostics" }),
@@ -115,10 +113,10 @@ export function NewChatSections() {
   if (!showNewChatSections) return null;
 
   return (
-    <section className="new-chat-sections" aria-label="Launchpad">
+    <section className="new-chat-sections" aria-label={t("launchpad.title")}>
       <div className="launchpad-head">
-        <span className="launchpad-kicker">Launchpad</span>
-        <span className="launchpad-sub">Local capabilities at a glance</span>
+        <span className="launchpad-kicker">{t("launchpad.title")}</span>
+        <span className="launchpad-sub">{t("launchpad.subtitle")}</span>
       </div>
       <div className="launchpad-grid">
         {tiles.map((tile) => (
@@ -132,7 +130,7 @@ export function NewChatSections() {
           >
             <span className="launchpad-tile-top">
               <span className={`launchpad-tile-icon launchpad-tile-icon-${tile.id}`}>{tile.icon}</span>
-              <IconArrowUpRight size={13} className="launchpad-tile-arrow" />
+              <IconArrowUpRight size={13} className="launchpad-tile-arrow rtl-flip" />
             </span>
             <span className="launchpad-tile-title">{tile.title}</span>
             <span className="launchpad-tile-status">{tile.status}</span>

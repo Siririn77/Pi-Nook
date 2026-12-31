@@ -228,13 +228,14 @@ try {
       dotColor: getComputedStyle(el.querySelector('.context-breakdown-legend-dot')).backgroundColor,
     }));
     const usedWrap = document.querySelector('.context-breakdown-bar-used')?.getBoundingClientRect();
+    const startPct = (el) => parseFloat(el.style.insetInlineStart || el.style.left || '0');
     return {
       barWidth: barRect?.width || 0,
       barHeight: barRect?.height || 0,
       segments,
-      free: free ? { left: parseFloat(free.style.left || '0'), width: parseFloat(free.style.width || '0'), rectWidth: free.getBoundingClientRect().width } : null,
-      buffer: buffer ? { left: parseFloat(buffer.style.left || '0'), width: parseFloat(buffer.style.width || '0'), rectWidth: buffer.getBoundingClientRect().width, label: buffer.textContent.trim(), title: buffer.getAttribute('title') || '' } : null,
-      threshold: threshold ? { left: parseFloat(threshold.style.left || '0') } : null,
+      free: free ? { left: startPct(free), width: parseFloat(free.style.width || '0'), rectWidth: free.getBoundingClientRect().width } : null,
+      buffer: buffer ? { left: startPct(buffer), width: parseFloat(buffer.style.width || '0'), rectWidth: buffer.getBoundingClientRect().width, label: buffer.textContent.trim(), title: buffer.getAttribute('title') || '' } : null,
+      threshold: threshold ? { left: startPct(threshold) } : null,
       usedWidth: usedWrap?.width || 0,
       legend,
       legendSum: legend.reduce((sum, item) => {

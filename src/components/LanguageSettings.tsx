@@ -35,10 +35,10 @@ function draftFromPack(pack: LocalePack): LocaleDraft {
   };
 }
 
-function newDraft(): LocaleDraft {
+function newDraft(defaultName: string): LocaleDraft {
   return {
-    name: "Custom locale",
-    nativeName: "Custom locale",
+    name: defaultName,
+    nativeName: defaultName,
     locale: "xx",
     dir: "ltr",
     base: "en",
@@ -65,7 +65,7 @@ function downloadJson(filename: string, json: string): void {
 }
 
 export function LanguageSettings() {
-  const { t, languages } = useI18n();
+  const { t, tp, languages } = useI18n();
   const uiPrefs = useApp((s) => s.uiPrefs);
   const customLocales = useApp((s) => s.customLocales);
   const updateUiPrefs = useApp((s) => s.updateUiPrefs);
@@ -107,7 +107,7 @@ export function LanguageSettings() {
 
   const startNew = () => {
     setEditorError("");
-    setEditor(newDraft());
+    setEditor(newDraft(t("language.newCustomName")));
   };
 
   const startEdit = (pack: LocalePack) => {
@@ -129,7 +129,7 @@ export function LanguageSettings() {
     const nativeName = editor.nativeName.trim();
     const locale = editor.locale.trim();
     if (!name || !nativeName || !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/.test(locale)) {
-      setEditorError("Check name, native name and locale tag before saving.");
+      setEditorError(t("language.errCheck"));
       return;
     }
     setBusy(true);
@@ -148,7 +148,7 @@ export function LanguageSettings() {
     const result = await saveLocalePack(payload);
     setBusy(false);
     if (!result) {
-      setEditorError("Could not save locale pack. Check name, locale, base and direction.");
+      setEditorError(t("language.errSave"));
       return;
     }
     setEditor(draftFromPack(result.pack));
@@ -171,7 +171,7 @@ export function LanguageSettings() {
     if (!result) return;
     const filename = ids && ids.length === 1 ? `${ids[0]}.json` : "pi-nook-locales.json";
     downloadJson(filename, result.json);
-    pushToast(`Exported ${result.count} locale pack${result.count === 1 ? "" : "s"}`, "info");
+    pushToast(tp("language.exported", result.count), "info");
   };
 
   const importFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -179,14 +179,14 @@ export function LanguageSettings() {
     event.target.value = "";
     if (!file) return;
     if (file.size > 1024 * 1024) {
-      pushToast("Locale pack file is too large (max 1 MB)", "error");
+      pushToast(t("language.tooLarge"), "error");
       return;
     }
     let text = "";
     try {
       text = await file.text();
     } catch {
-      pushToast("Could not read the selected file", "error");
+      pushToast(t("language.readError"), "error");
       return;
     }
     const result = await importLocalePack({ json: text, overwrite: false });
@@ -224,7 +224,7 @@ export function LanguageSettings() {
         </div>
       </div>
 
-      <div className="language-sample" dir={activeLanguage?.dir || "ltr"} aria-label="Language preview">
+      <div className="language-sample" dir={activeLanguage?.dir || "ltr"} aria-label={t("language.previewAria")}>
         <div className="language-sample-title">{t("app.settings")}</div>
         <div className="language-sample-desc">{t("language.subtitle")}</div>
         <div className="language-sample-actions">
@@ -270,7 +270,7 @@ export function LanguageSettings() {
           <div className="language-editor-head">
             <div>
               <div className="language-editor-title">{t("language.editorTitle")}</div>
-              <div className="language-editor-id">{editor.id || "New locale-<slug> pack"}</div>
+              <div className="language-editor-id">{editor.id || t("language.newPackId")}</div>
             </div>
             <div className="language-editor-head-actions">
               <button
@@ -318,6 +318,7 @@ export function LanguageSettings() {
               <span>{t("language.locale")}</span>
               <input
                 className="text-input language-editor-locale"
+                dir="ltr"
                 value={editor.locale}
                 aria-label={t("language.locale")}
                 onChange={(event) => patchDraft({ locale: event.target.value })}
@@ -364,7 +365,7 @@ export function LanguageSettings() {
                 </span>
                 <input
                   className="text-input language-string-input"
-                  aria-label={`Translation for ${key}`}
+                  aria-label={t("language.translationAria", { key })}
                   value={editor.strings[key] ?? ""}
                   onChange={(event) => setStringValue(key, event.target.value)}
                 />
@@ -415,7 +416,7 @@ export function LanguageSettings() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-small language-pack-delete"
-                  aria-label={`Delete locale pack ${pack.nativeName}`}
+                  aria-label={t("language.deleteAria", { name: pack.nativeName })}
                   onClick={() => void removePack(pack)}
                 >
                   <IconTrash size={13} /> {t("language.delete")}
