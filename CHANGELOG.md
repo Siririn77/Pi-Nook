@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.20
+- README redesign: compact showcase (180 lines / ~12 KB) with hero, fresh v0.3.19 screenshots (empty state, chat/todo strip, Command Deck), What it is / is not table, 8 linked highlights, platform download table, Mermaid mode/delegation and architecture diagrams, storage table, testing status, docs grid, collapsible shortcuts.
+- Updated `docs/screenshots/{hero,chat,command-deck}.png`; removed stale `plan.png`.
+
 ## 0.3.19
 - macOS release job builds separate arm64 + x64 dmg/zip artifacts on macos-latest instead of universal merge (avoids @lydell/node-pty dual-arch prebuild collision).
 
