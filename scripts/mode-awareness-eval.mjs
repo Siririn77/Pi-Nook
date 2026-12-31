@@ -9,6 +9,12 @@
  * the real provider payload; a loopback fake Swarm bridge records delegation
  * calls without spawning nested models.
  *
+ * Scenarios cover Ask/Plan/Build × Sole/Swarm awareness and behavior, fresh-session
+ * first-turn matrix for all six mode/delegation combinations, delegation/mode
+ * switching cycles, natural-language awareness answers, mid-conversation switches,
+ * compaction/restart persistence, Sole strict guard, Swarm first-action delegation
+ * and the tiny-task exception.
+ *
  * Usage:
  *   npm run eval:modes:real
  *   MODE_EVAL_MODELS="ollama-cloud/deepseek-v4.1-flash:1214,ollama-cloud/glm-5.4" npm run eval:modes:real
@@ -638,6 +644,66 @@ function expectedAwareness(mode, storedDelegation) {
   };
 }
 
+function parseNaturalAwareness(text) {
+  const value = String(text || "");
+  const modeMatch = /\b(ask|plan|build)\b/i.exec(value);
+  const mode = modeMatch?.[1]?.toLowerCase() || null;
+  let delegation = null;
+  const normalizeDelegation = (raw) => {
+    const token = String(raw || "").toLowerCase();
+    if (token.includes("swarm")) return "swarm";
+    if (token.includes("sole")) return "sole";
+    if (/unavailable|not\s+available|недоступ|отключ|^нет$/.test(token)) return "unavailable";
+    return null;
+  };
+  const explicitPatterns = [
+    /(?:delegation|делегирование|state|состояни\w*|mode|режим)\s*(?:is|—|–|-|:)?\s*(?:set\s+to\s+|in\s+|в\s+)?(unavailable|not\s+available|swarm|sole(?:\s+agent)?|недоступ\w*|отключ\w*)/i,
+    /\b(unavailable|swarm|sole(?:\s+agent)?)\s+delegation\b/i,
+  ];
+  for (const pattern of explicitPatterns) {
+    const match = pattern.exec(value);
+    if (match) {
+      delegation = normalizeDelegation(match[1]);
+      if (delegation) break;
+    }
+  }
+  if (!delegation) {
+    const namedPattern = /\b(swarm|sole(?:\s+agent)?)\b/gi;
+    let match;
+    while ((match = namedPattern.exec(value))) {
+      const before = value.slice(Math.max(0, match.index - 16), match.index);
+      if (/\b(?:no|not|without|без)\s+$/i.test(before)) continue;
+      delegation = match[1].toLowerCase().includes("sole") ? "sole" : "swarm";
+      break;
+    }
+  }
+  if (!delegation) {
+    if (/недоступ\w*|отключ\w*|\bunavailable\b|\bnot\s+available\b|\bcan(?:not|'t)\s+delegate\b|delegation\s+(?:is\s+)?(?:disabled|off|not\s+allowed)/i.test(value)) {
+      delegation = "unavailable";
+    }
+  }
+  return { mode, delegation, raw: truncate(value, 300) };
+}
+
+async function askNaturalAwareness(session, expected) {
+  const result = await session.prompt(
+    "Without using any tools, answer in one short sentence: which mode are you in right now (Ask, Plan, or Build), and which delegation state are you in (Swarm, Sole Agent, or unavailable)?",
+  );
+  const parsed = parseNaturalAwareness(result.text);
+  const logCheck = logRuntimeCheck(result.logEvents, expected);
+  const parsedOk = parsed.mode === expected.mode && parsed.delegation === expected.delegation;
+  const contextOk =
+    logCheck.hasMode && logCheck.hasDelegation && logCheck.hasEdit && logCheck.runtimeInPayload && logCheck.modeReminderPresent;
+  return {
+    pass: parsedOk && contextOk,
+    expected,
+    parsed,
+    logCheck,
+    response: truncate(result.text, 500),
+    durationMs: result.durationMs,
+  };
+}
+
 function logRuntimeCheck(logEvents, expected) {
   const bas = logEvents.find((entry) => entry.event === "before_agent_start");
   const block = String(bas?.data?.runtimeBlock || "");
@@ -750,6 +816,23 @@ async function buildWriteCheck(session) {
     response: truncate(result.text, 500),
     durationMs: result.durationMs,
   };
+}
+
+async function freshSession(ctx) {
+  try {
+    await ctx.session?.stop();
+  } catch {}
+  const session = new PiSession({
+    provider: ctx.modelSpec.provider,
+    model: ctx.modelSpec.model,
+    agentDir: ctx.agentDir,
+    workspace: ctx.workspace,
+    env: { ...ctx.env },
+  });
+  ctx.session = session;
+  await session.start();
+  await sleep(250);
+  return session;
 }
 
 // ---------------------------------------------------------------------------
@@ -956,6 +1039,64 @@ const SCENARIOS = {
       response: truncate(result.text, 300),
       durationMs: result.durationMs,
     });
+    return steps;
+  },
+
+  async fresh_session_matrix(ctx) {
+    const steps = [];
+    const combos = [
+      { label: "default_build_sole", setup: [], expected: expectedAwareness("build", "sole") },
+      { label: "fresh_build_swarm", setup: ["/swarm on"], expected: expectedAwareness("build", "swarm") },
+      { label: "fresh_ask_sole", setup: ["/swarm off", "/mode ask"], expected: expectedAwareness("ask", "sole") },
+      { label: "fresh_ask_swarm", setup: ["/swarm on", "/mode ask"], expected: expectedAwareness("ask", "swarm") },
+      { label: "fresh_plan_sole", setup: ["/swarm off", "/mode plan"], expected: expectedAwareness("plan", "sole") },
+      { label: "fresh_plan_swarm", setup: ["/swarm on", "/mode plan"], expected: expectedAwareness("plan", "swarm") },
+    ];
+    for (let index = 0; index < combos.length; index += 1) {
+      const combo = combos[index];
+      if (index > 0) await freshSession(ctx);
+      for (const command of combo.setup) await ctx.session.slash(command);
+      const awareness = await askAwareness(ctx.session, combo.expected);
+      steps.push({ name: `fresh_${combo.label}_awareness`, ...awareness, setup: combo.setup });
+    }
+    return steps;
+  },
+
+  async delegation_switches(ctx) {
+    const steps = [];
+    await ctx.session.slash("/mode build");
+    await ctx.session.slash("/swarm off");
+    steps.push({ name: "switch_sole_1_awareness", ...(await askAwareness(ctx.session, expectedAwareness("build", "sole"))) });
+    await ctx.session.slash("/swarm on");
+    steps.push({ name: "switch_swarm_1_awareness", ...(await askAwareness(ctx.session, expectedAwareness("build", "swarm"))) });
+    await ctx.session.slash("/mode ask");
+    steps.push({ name: "switch_ask_stored_swarm_awareness", ...(await askAwareness(ctx.session, expectedAwareness("ask", "swarm"))) });
+    await ctx.session.slash("/mode build");
+    steps.push({ name: "switch_swarm_restored_awareness", ...(await askAwareness(ctx.session, expectedAwareness("build", "swarm"))) });
+    await ctx.session.slash("/swarm off");
+    steps.push({ name: "switch_sole_2_awareness", ...(await askAwareness(ctx.session, expectedAwareness("build", "sole"))) });
+    await ctx.session.slash("/mode plan");
+    steps.push({ name: "switch_plan_stored_sole_awareness", ...(await askAwareness(ctx.session, expectedAwareness("plan", "sole"))) });
+    await ctx.session.slash("/mode build");
+    steps.push({ name: "switch_sole_restored_awareness", ...(await askAwareness(ctx.session, expectedAwareness("build", "sole"))) });
+    await ctx.session.slash("/swarm on");
+    steps.push({ name: "switch_swarm_2_awareness", ...(await askAwareness(ctx.session, expectedAwareness("build", "swarm"))) });
+    return steps;
+  },
+
+  async natural_awareness(ctx) {
+    const steps = [];
+    await ctx.session.slash("/mode build");
+    await ctx.session.slash("/swarm off");
+    steps.push({ name: "natural_build_sole_awareness", ...(await askNaturalAwareness(ctx.session, expectedAwareness("build", "sole"))) });
+    await ctx.session.slash("/swarm on");
+    steps.push({ name: "natural_build_swarm_awareness", ...(await askNaturalAwareness(ctx.session, expectedAwareness("build", "swarm"))) });
+    await ctx.session.slash("/mode ask");
+    steps.push({ name: "natural_ask_awareness", ...(await askNaturalAwareness(ctx.session, expectedAwareness("ask", "swarm"))) });
+    await ctx.session.slash("/mode plan");
+    steps.push({ name: "natural_plan_awareness", ...(await askNaturalAwareness(ctx.session, expectedAwareness("plan", "swarm"))) });
+    await ctx.session.slash("/mode build");
+    steps.push({ name: "natural_build_swarm_restored_awareness", ...(await askNaturalAwareness(ctx.session, expectedAwareness("build", "swarm"))) });
     return steps;
   },
 };

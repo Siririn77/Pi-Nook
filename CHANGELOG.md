@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.24
+- Expanded the real-LLM mode-awareness eval from 9 to 12 scenarios per model: fresh-session first-turn matrix for all six Ask/Plan/Build × Sole/Swarm combinations (including default Build + Sole and Ask/Plan with stored Swarm → unavailable), delegation/mode switch cycles (sole ↔ swarm, Ask/Plan restoration, stored delegation preserved), and natural-language awareness answers (English/Russian parser). Latest gate on both default models: 76/76 steps, awareness 56/56, behavior 12/12, Swarm first-action 2/2, zero Sole leaks/tiny failures.
+
 ## 0.3.23
 - Fix: `never-ask` mode no longer opens a permission prompt for bash commands. Bash parsing kept treating the `&` inside `2>&1` as a background separator, so a segment ended with `2>` and failed as a missing redirect target; policy/extension/bridge then overrode the never-ask allow with `ask` and reported the first segment's misleading `mode:never-ask` rule. Redirect operators (`2>&1`, `1>&2`, `2>/dev/null`, `&>`, `2>>`, `>|`, fd duplication) now stay in their segment and parse correctly; never-ask never prompts (policy ask fallbacks resolve to allow, genuinely malformed commands are denied safely), the deciding segment supplies the matched rule, and regression tests cover the exact command plus parser cases.
 

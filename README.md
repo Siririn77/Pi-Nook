@@ -102,7 +102,7 @@ flowchart LR
   Review -->|"Promote<br/>conflict check + safety snapshot"| Build
 ```
 
-Real-LLM verification: `npm run eval:modes:real` runs 9 scenarios × 2 models (awareness, blocked writes, switches, compaction, restart persistence, Sole guard, Swarm first-action, tiny negative). Latest gate: **38/38 steps**, awareness 18/18, behavior 12/12, zero Sole leaks.
+Real-LLM verification: `npm run eval:modes:real` runs 12 scenarios × 2 models (awareness, blocked writes, switches, compaction, restart persistence, Sole guard, Swarm first-action, tiny negative, fresh-session Ask/Plan/Build × Sole/Swarm matrix, delegation switches, natural-language answers). Latest gate: **76/76 steps**, awareness 56/56, behavior 12/12, zero Sole leaks.
 
 ## Architecture
 
@@ -137,7 +137,7 @@ Full layer boundaries and storage notes: [docs/architecture.md](docs/architectur
 | `npm run eval:modes:real` | Opt-in live 2-model Ask/Plan/Build + Sole/Swarm awareness gate |
 | `npm run packaged:e2e` | Verifies real release artifacts, writes `SHA256SUMS.txt`, launches the Linux AppImage headless |
 
-**Current status:** unit 39/39, runtime 1/1 and all three platform builds are green in CI; the live mode-awareness gate passes 38/38; the Linux AppImage launch is verified by packaged E2E. `browser` and `rich-media` UI evals depend on Chromium compositing/lazy media in headless mode and should be verified on a visible display — see [evals/README.md](evals/README.md) and [docs/testing.md](docs/testing.md). Reports land in `evals/reports/` (git-ignored).
+**Current status:** unit 40/40, runtime 1/1 and all three platform builds are green in CI; the live mode-awareness gate passes 76/76; the Linux AppImage launch is verified by packaged E2E. `browser` and `rich-media` UI evals depend on Chromium compositing/lazy media in headless mode and should be verified on a visible display — see [evals/README.md](evals/README.md) and [docs/testing.md](docs/testing.md). Reports land in `evals/reports/` (git-ignored).
 
 ## Docs
 

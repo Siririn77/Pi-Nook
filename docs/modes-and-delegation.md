@@ -22,4 +22,4 @@ Switch with the Mode dropdown in the composer, `/mode [ask|plan|build|status]`, 
 - Worktree subagents keep changes for Review/Apply/Discard; Apply requires a conflict pre-check and mandatory safety checkpoint.
 - Switch with the Agent dropdown, `/swarm on|off`, or `F6` opens Mission Control.
 
-Real LLM verification: `npm run eval:modes:real` (2 models by default, gate checks awareness, behavior, Swarm first-action and zero Sole leaks).
+Real LLM verification: `npm run eval:modes:real` (2 models by default, 12 scenarios: Ask/Plan/Build × Sole/Swarm fresh-session first-turn matrix, delegation/mode switch cycles, natural-language awareness, behavior guards, compaction/restart, Swarm first-action and tiny exception; gate checks awareness, behavior, Swarm first-action and zero Sole leaks).
