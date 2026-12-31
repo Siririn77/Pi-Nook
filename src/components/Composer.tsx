@@ -39,7 +39,7 @@ import {
   readBrowserFileAsAttachment,
   type MentionContext,
 } from "../lib/attachments";
-import { ContextRing } from "./ContextRing";
+import { ContextMeterBar, ContextRing } from "./ContextRing";
 import { ChipSelect, type ChipSelectOption } from "./ChipSelect";
 import { ComposerContextMenu } from "./ComposerContextMenu";
 import { MoreMenu } from "./MoreMenu";
@@ -971,7 +971,7 @@ export function Composer() {
 
         <div className="composer-chips composer-toolbar-stack">
           <div className="composer-row composer-row-run">
-            <div className="composer-chip-group composer-run-group">
+            <div className="composer-chip-group composer-run-left">
               <ChipSelect<AgentMode>
                 value={mode}
                 options={MODE_OPTIONS}
@@ -1024,6 +1024,31 @@ export function Composer() {
                 menuLabel="Permissions"
                 disabled={disabled || !permissionsAvailable}
               />
+            </div>
+            <div className="composer-chip-group composer-run-right">
+              <button
+                type="button"
+                className="composer-chip composer-chip-model"
+                onClick={() => setModal({ kind: "model" })}
+                title={model ? `Switch model · ${model.provider}/${model.id}${compacting ? " · applies after compaction" : ""}` : "Switch model"}
+                disabled={disabled}
+              >
+                <IconCpu size={14} />
+                <span className="composer-chip-value">{model?.id || "No model"}</span>
+                <IconChevronDown size={12} />
+              </button>
+              <button
+                type="button"
+                className="composer-chip composer-chip-thinking"
+                onClick={() => setModal({ kind: "thinking" })}
+                title={`Reasoning level: ${thinkingLabel}${compacting ? " · applies after compaction" : ""}`}
+                aria-label={`Reasoning level: ${thinkingLabel}`}
+                disabled={disabled}
+              >
+                <IconBolt size={14} />
+                <span className="composer-chip-value">{thinkingLabel}</span>
+                <IconChevronDown size={12} />
+              </button>
               <button
                 type="button"
                 className="composer-chip composer-chip-view-plan composer-chip-icon-only is-ghost"
@@ -1038,7 +1063,7 @@ export function Composer() {
           </div>
 
           <div className="composer-row composer-row-session">
-            <div className="composer-chip-group composer-tools-left">
+            <div className="composer-chip-group composer-session-left">
               <input
                 ref={fileInputRef}
                 className="composer-file-input"
@@ -1061,41 +1086,20 @@ export function Composer() {
                 <IconPaperclip size={16} />
               </button>
               <ComposerContextMenu disabled={disabled} />
-              <span className="composer-chip-divider" aria-hidden="true" />
-              <button
-                type="button"
-                className={`composer-chip composer-chip-context ${compacting ? "is-compacting" : ""}`}
-                onClick={() => setModal({ kind: "context" })}
-                title="Context usage · open context (Ctrl+4)"
-                aria-label={compacting ? "Compacting context" : "Context usage"}
-                aria-busy={compacting || undefined}
-                disabled={disabled}
-              >
-                <ContextRing compact compacting={compacting} />
-              </button>
-              <button
-                type="button"
-                className="composer-chip composer-chip-model"
-                onClick={() => setModal({ kind: "model" })}
-                title={model ? `Switch model · ${model.provider}/${model.id}${compacting ? " · applies after compaction" : ""}` : "Switch model"}
-                disabled={disabled}
-              >
-                <IconCpu size={14} />
-                <span className="composer-chip-value">{model?.id || "No model"}</span>
-                <IconChevronDown size={12} />
-              </button>
-              <button
-                type="button"
-                className="composer-chip composer-chip-thinking"
-                onClick={() => setModal({ kind: "thinking" })}
-                title={`Reasoning level: ${thinkingLabel}${compacting ? " · applies after compaction" : ""}`}
-                aria-label={`Reasoning level: ${thinkingLabel}`}
-                disabled={disabled}
-              >
-                <IconBolt size={14} />
-                <span className="composer-chip-value">{thinkingLabel}</span>
-              </button>
-              <span className="composer-chip-divider" aria-hidden="true" />
+            </div>
+            <button
+              type="button"
+              className={`composer-chip composer-chip-context ${compacting ? "is-compacting" : ""}`}
+              onClick={() => setModal({ kind: "context" })}
+              title="Context usage · open context (Ctrl+4)"
+              aria-label={compacting ? "Compacting context" : "Context usage"}
+              aria-busy={compacting || undefined}
+              disabled={disabled}
+            >
+              <ContextRing compact compacting={compacting} />
+              <ContextMeterBar compacting={compacting} />
+            </button>
+            <div className="composer-chip-group composer-tools-right">
               <MoreMenu
                 placement="up"
                 buttonClassName="composer-chip composer-chip-icon composer-chip-icon-only"
@@ -1103,8 +1107,6 @@ export function Composer() {
                 ariaLabel="More actions"
                 disabled={disabled}
               />
-            </div>
-            <div className="composer-chip-group composer-tools-right">
               {busy && (
                 <button
                   type="button"

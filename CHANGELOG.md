@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.27
+- Composer row balance: option 1 layout. Top row now groups run settings semantically — `Mode · Agent · Permissions` on the left and `Model · Reasoning · View plan` on the right; bottom row is a transport rail — `Attach · Workspace` on the left, an expanding Context rail (ring + % + thin `ContextMeterBar`) across the middle, and `More · Send` on the right. Removed the full-width divider between rows; the meter mirrors ring percentage/tone (cobalt, amber ≥85%, estimated/compacting opacity) and the Context rail is the click target for the Context modal. Updated `composer-ui` fixture/assertions (34% fill, placement, overflow, 1440/1280/1024) and docs.
+
 ## 0.3.26
 - Composer two-row layout: the single toolbar became two borderless ghost rows. Top row holds run settings — Mode with a compact edits-off lock indicator replacing the old separate `Edits off` badge, Agent with a short `Sole`/`Swarm` chip label (full names in menu/aria/title), Permissions, and a quiet View-plan icon. Bottom row holds session/send — attach, Session menu, Context ring + % with a quiet compacting spinner, Model basename with ellipsis/tooltip, Reasoning label, More menu with `Compact context` busy state, and Send as the only filled accent. Removed the standalone compact button and `.composer-plan-badge`; `.is-warn` Never ask stays amber with readable text.
 - Updated `composer-ui`, `mode-dropdowns`, `compaction-settings`, `swarm-delegation` and the delegation eval harness for the two-row layout, lock indicator, More-menu compaction and short Agent label; responsive checks cover 1440×920, 1280×800 and 1024×600 with zero overflow.

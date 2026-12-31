@@ -62,7 +62,7 @@ const lines = [
   { type: "model_change", id: "e1", parentId: null, timestamp: "2026-02-01T00:00:00.001Z", provider: "mock", modelId: "mock-model" },
   { type: "thinking_level_change", id: "e2", parentId: "e1", timestamp: "2026-02-01T00:00:00.002Z", thinkingLevel: "off" },
   { type: "message", id: "e3", parentId: "e2", timestamp: "2026-02-01T00:00:00.003Z", message: { role: "user", content: [{ type: "text", text: "hello" }], timestamp: 1769904000003 } },
-  { type: "message", id: "e4", parentId: "e3", timestamp: "2026-02-01T00:00:00.004Z", message: { role: "assistant", model: "mock-model", provider: "mock", api: "openai-completions", stopReason: "stop", timestamp: 1769904000004, usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, content: [{ type: "text", text: "hi" }] } },
+  { type: "message", id: "e4", parentId: "e3", timestamp: "2026-02-01T00:00:00.004Z", message: { role: "assistant", model: "mock-model", provider: "mock", api: "openai-completions", stopReason: "stop", timestamp: 1769904000004, usage: { input: 350000, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 350005, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, content: [{ type: "text", text: "hi" }] } },
 ];
 writeFileSync(sessionPath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
 writeFileSync(path.join(xdg, "pi-nook", "prefs.json"), JSON.stringify({ windowBounds: { x: 20, y: 20, width: 1440, height: 920, maximized: false }, lastSessionPath: sessionPath, lastWorkspace: workspace, recentWorkspaces: [workspace] }, null, 2));
@@ -193,19 +193,35 @@ async function layoutAt(width, height) {
         send: Boolean(q('.composer-send-btn')),
       },
       standaloneCompact: Boolean(q('.composer-chip-compact')),
+      meter: (() => {
+        const el = q('.composer-context-meter');
+        const fill = q('.composer-context-meter-fill');
+        if (!el || !fill) return null;
+        const er = el.getBoundingClientRect();
+        const fr = fill.getBoundingClientRect();
+        return {
+          width: er.width,
+          height: er.height,
+          fillWidth: fr.width,
+          styleWidth: fill.style.width,
+          background: getComputedStyle(fill).backgroundColor,
+          percent: el.getAttribute('data-percent'),
+        };
+      })(),
+      contextWidth: q('.composer-chip-context')?.getBoundingClientRect().width,
       placement: {
         top: {
           mode: Boolean(q('.composer-row-run .composer-chip-mode')),
           agent: Boolean(q('.composer-row-run .composer-chip-agent')),
           permissions: Boolean(q('.composer-row-run .composer-chip-permissions')),
+          model: Boolean(q('.composer-row-run .composer-chip-model')),
+          thinking: Boolean(q('.composer-row-run .composer-chip-thinking')),
           viewPlan: Boolean(q('.composer-row-run .composer-chip-view-plan')),
         },
         bottom: {
           attach: Boolean(q('.composer-row-session .composer-attach-btn')),
           workspace: Boolean(q('.composer-row-session .composer-chip-workspace')),
           context: Boolean(q('.composer-row-session .composer-chip-context')),
-          model: Boolean(q('.composer-row-session .composer-chip-model')),
-          thinking: Boolean(q('.composer-row-session .composer-chip-thinking')),
           more: Boolean(q('.composer-row-session .composer-chip-icon')),
           send: Boolean(q('.composer-row-session .composer-send-btn')),
         },
@@ -237,8 +253,12 @@ try {
   ok(l1440.rowCount === 2 && l1440.rows.every((row) => row.spread <= 1.5), "1440: composer uses two aligned rows");
   ok(l1440.rowGap !== null && l1440.rowGap >= 0, "1440: run row sits above session row");
   ok(l1440.composer.h <= 170, "1440: composer stays compact (" + l1440.composer.h + "px)");
-  ok(Object.values(l1440.placement.top).every(Boolean), "1440: top row has Mode, Agent, Permissions, View plan");
-  ok(Object.values(l1440.placement.bottom).every(Boolean), "1440: bottom row has attach, Session, Context, Model, Reasoning, More, Send");
+  ok(Object.values(l1440.placement.top).every(Boolean), "1440: top row has Mode, Agent, Permissions, Model, Reasoning, View plan");
+  ok(Object.values(l1440.placement.bottom).every(Boolean), "1440: bottom row has attach, Session, Context rail, More, Send");
+  ok(Boolean(l1440.meter) && l1440.meter.width >= 120 && l1440.meter.height >= 2, "1440: context meter fills the session row (" + l1440.meter?.width + "px)");
+  ok(Boolean(l1440.meter) && l1440.meter.styleWidth.endsWith("%") && l1440.meter.fillWidth <= l1440.meter.width && l1440.meter.background !== "rgba(0, 0, 0, 0)", "1440: context meter reflects usage percent and tone");
+  ok(Boolean(l1440.meter) && l1440.meter.fillWidth >= l1440.meter.width * 0.25 && l1440.meter.fillWidth <= l1440.meter.width * 0.45, "1440: context meter fill matches ~33% usage");
+  ok(l1440.contextWidth >= 200, "1440: context rail expands across the middle");
   ok(!l1440.hint, "hint row removed");
   ok(l1440.placeholder === "Ask anything…", "short placeholder");
   ok(Object.values(l1440.actions).every(Boolean), "all composer actions present");
@@ -488,6 +508,7 @@ try {
   ok(l1024.actions.permissions, "1024: permissions chip present");
   ok(l1024.permissionsLabelDisplay !== "none" && l1024.permissionsLabelWidth >= 36, "1024: permissions label remains readable (" + l1024.permissionsLabelWidth + "px)");
   ok((l1024.permissionsAria || "") === "Permissions: Smart ask", "1024: permissions aria label exposes current mode");
+  ok(Boolean(l1024.meter) && l1024.meter.width >= 60 && l1024.contextWidth >= 120, "1024: context meter keeps filling leftover space");
   await shot("/tmp/pinook-composer-1024.png");
   await evaluate(`document.querySelector('.composer-chip-permissions').click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);

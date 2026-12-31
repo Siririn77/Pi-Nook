@@ -4,7 +4,7 @@ import { formatCost, formatNumber } from "../lib/format";
 import { effectiveContextBudget } from "../lib/context";
 import { Spinner } from "./Spinner";
 
-export function ContextRing({ compact = false, compacting = false }: { compact?: boolean; compacting?: boolean }) {
+function useContextRingState() {
   const stats = useApp((s) => s.stats);
   const model = useApp((s) => s.model);
   const compactionSettings = useApp((s) => s.compactionSettings);
@@ -21,11 +21,17 @@ export function ContextRing({ compact = false, compacting = false }: { compact?:
         : null;
   const percent = rawPercent != null ? Math.max(0, Math.min(100, rawPercent)) : 0;
   const estimated = Boolean(usage?.estimated);
+  const tone = rawPercent != null && rawPercent >= 85 ? "var(--amber)" : "var(--cobalt)";
+  const tokensText = tokens != null ? `${estimated ? "≈" : ""}${formatNumber(tokens)}` : "—";
+  return { stats, autoCompactionEnabled, budget, limit, tokens, rawPercent, percent, estimated, tone, tokensText };
+}
+
+export function ContextRing({ compact = false, compacting = false }: { compact?: boolean; compacting?: boolean }) {
+  const { stats, autoCompactionEnabled, budget, limit, tokens, rawPercent, percent, estimated, tone, tokensText } =
+    useContextRingState();
   const radius = 9;
   const circumference = 2 * Math.PI * radius;
   const dash = (percent / 100) * circumference;
-  const tone = rawPercent != null && rawPercent >= 85 ? "var(--amber)" : "var(--cobalt)";
-  const tokensText = tokens != null ? `${estimated ? "≈" : ""}${formatNumber(tokens)}` : "—";
   const parts: string[] = [];
   if (limit > 0) {
     const percentText = rawPercent != null ? `${rawPercent.toFixed(1)}%` : "—";
@@ -69,5 +75,18 @@ export function ContextRing({ compact = false, compacting = false }: { compact?:
       </svg>
       {compacting ? <Spinner size={compact ? 11 : 13} /> : <span>{rawPercent != null ? `${Math.round(rawPercent)}%` : "—"}</span>}
     </div>
+  );
+}
+
+export function ContextMeterBar({ compacting = false }: { compacting?: boolean }) {
+  const { rawPercent, percent, estimated, tone } = useContextRingState();
+  return (
+    <span
+      className={`composer-context-meter ${estimated ? "is-estimated" : ""} ${compacting ? "is-compacting" : ""}`.trim()}
+      aria-hidden="true"
+      data-percent={rawPercent != null ? rawPercent.toFixed(1) : ""}
+    >
+      <span className="composer-context-meter-fill" style={{ width: `${percent}%`, background: tone }} />
+    </span>
   );
 }

@@ -12942,8 +12942,8 @@ html[data-reduced-motion="true"] .office-scene * {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 3px;
-  padding: 4px 0 2px;
+  gap: 4px;
+  padding: 5px 0 2px;
   min-width: 0;
 }
 
@@ -12957,14 +12957,20 @@ html[data-reduced-motion="true"] .office-scene * {
 }
 
 .composer-row-run {
-  padding-bottom: 3px;
-  border-bottom: 1px solid rgba(143, 180, 255, 0.06);
+  padding-bottom: 1px;
+  border-bottom: 0;
 }
 
-.composer-run-group {
-  flex: 1 1 auto;
+.composer-run-left,
+.composer-run-right {
+  flex: 0 1 auto;
   gap: 3px;
+  min-width: 0;
   overflow: visible;
+}
+
+.composer-run-right {
+  margin-left: auto;
 }
 
 .composer-chip-group {
@@ -12975,8 +12981,8 @@ html[data-reduced-motion="true"] .office-scene * {
   min-width: 0;
 }
 
-.composer-tools-left {
-  flex: 1 1 auto;
+.composer-session-left {
+  flex: 0 0 auto;
   gap: 3px;
   overflow: visible;
 }
@@ -13009,6 +13015,7 @@ html[data-reduced-motion="true"] .office-scene * {
   white-space: nowrap;
 }
 
+.composer-row-run .composer-chip,
 .composer-row-session .composer-chip {
   height: 28px;
 }
@@ -13152,12 +13159,18 @@ html[data-reduced-motion="true"] .office-scene * {
 }
 
 .composer-chip-context {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 64px;
   padding: 0 6px 0 4px;
-  gap: 0;
+  gap: 7px;
+}
+
+.composer-chip-context:hover:not(:disabled) {
+  background: rgba(143, 180, 255, 0.04);
 }
 
 .composer-chip-context .context-ring {
+  flex: 0 0 auto;
   gap: 4px;
   font-size: 0.63rem;
   opacity: 0.88;
@@ -13179,6 +13192,32 @@ html[data-reduced-motion="true"] .office-scene * {
 .composer-chip-context .context-ring.is-compacting {
   color: var(--accent-strong);
   opacity: 1;
+}
+
+.composer-context-meter {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 24px;
+  height: 3px;
+  margin-right: 2px;
+  border-radius: 999px;
+  background: rgba(143, 180, 255, 0.1);
+  overflow: hidden;
+}
+
+.composer-context-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.composer-context-meter.is-estimated .composer-context-meter-fill {
+  opacity: 0.72;
+}
+
+.composer-context-meter.is-compacting .composer-context-meter-fill,
+.composer-chip-context.is-compacting .composer-context-meter-fill {
+  opacity: 0.45;
 }
 
 .composer-chip-model {
@@ -13213,7 +13252,6 @@ html[data-reduced-motion="true"] .office-scene * {
   font-size: 0.67rem;
 }
 
-.composer-tools-left .more-menu-wrap,
 .composer-tools-right .more-menu-wrap {
   display: inline-flex;
   align-items: center;
