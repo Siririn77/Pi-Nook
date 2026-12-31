@@ -100,6 +100,19 @@
   justify-content: flex-start;
 }
 
+/* Git panel: layout mirrors via logical properties; +/- stats stay readable LTR. */
+[dir="rtl"] .git-file-stats,
+[dir="rtl"] .git-total-stats {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+[dir="rtl"] .git-file-row,
+[dir="rtl"] .git-preview-file,
+[dir="rtl"] .git-repo-line,
+[dir="rtl"] .git-branch-line {
+  text-align: start;
+}
+
 @media (max-width: 760px) {
   [dir="rtl"] .settings-nav {
     border-left: 0;

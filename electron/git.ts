@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readlinkSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 
 export interface GitFileChange {
@@ -46,6 +46,12 @@ export interface GitStash {
   message: string;
 }
 
+export interface GitStats {
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
 export interface GitInfo {
   available: boolean;
   isRepo: boolean;
@@ -65,6 +71,7 @@ export interface GitInfo {
   changedCount: number;
   insertions: number;
   deletions: number;
+  stats: GitStats;
   commits: GitCommit[];
   remotes: GitRemote[];
   branches: GitBranch[];
@@ -120,6 +127,14 @@ const MAX_OUTPUT = 8 * 1024 * 1024;
 const MAX_DIFF_CHARS = 240_000;
 const GIT_TIMEOUT_MS = 10_000;
 
+// Untracked files are read-only and bounded: the Git modal refreshes every 5s,
+// so huge untracked trees must never stall the main process.
+const MAX_UNTRACKED_FILES = 250;
+const MAX_UNTRACKED_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_UNTRACKED_TOTAL_BYTES = 8 * 1024 * 1024;
+const UNTRACKED_CHUNK_BYTES = 64 * 1024;
+const BINARY_SNIFF_BYTES = 8000;
+
 function runGit(cwd: string, args: string[]): Promise<GitResult> {
   return new Promise((resolve) => {
     execFile(
@@ -172,6 +187,7 @@ function emptyInfo(overrides: Partial<GitInfo>): GitInfo {
     changedCount: 0,
     insertions: 0,
     deletions: 0,
+    stats: { files: 0, additions: 0, deletions: 0 },
     commits: [],
     remotes: [],
     branches: [],
@@ -274,6 +290,84 @@ function parseStatusZ(stdout: string): GitFileChange[] {
   return files;
 }
 
+interface UntrackedStat {
+  additions: number | null;
+  deletions: number | null;
+  binary: boolean;
+}
+
+function resolveRepoFilePath(root: string, relativePath: string): string | null {
+  if (!relativePath || relativePath.includes("\0")) return null;
+  const normalized = relativePath.replace(/\\/g, "/");
+  if (normalized === ".git" || normalized.startsWith(".git/")) return null;
+  const abs = path.resolve(root, relativePath);
+  const relative = path.relative(root, abs);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  return abs;
+}
+
+function readUntrackedStat(root: string, relativePath: string, budget: { files: number; bytes: number }): UntrackedStat | null {
+  if (budget.files >= MAX_UNTRACKED_FILES || budget.bytes <= 0) return null;
+  const abs = resolveRepoFilePath(root, relativePath);
+  if (!abs) return null;
+  budget.files += 1;
+  let info;
+  try {
+    info = lstatSync(abs);
+  } catch {
+    return null;
+  }
+  if (info.isSymbolicLink()) {
+    try {
+      return { additions: readlinkSync(abs).length > 0 ? 1 : 0, deletions: 0, binary: false };
+    } catch {
+      return null;
+    }
+  }
+  if (!info.isFile()) return null;
+  const limit = Math.min(info.size, MAX_UNTRACKED_FILE_BYTES, budget.bytes);
+  let fd = -1;
+  try {
+    fd = openSync(abs, "r");
+    const buffer = Buffer.allocUnsafe(Math.max(1, Math.min(UNTRACKED_CHUNK_BYTES, limit || 1)));
+    let totalRead = 0;
+    let newlines = 0;
+    let lastByte = -1;
+    let binary = false;
+    while (totalRead < limit) {
+      const want = Math.min(buffer.length, limit - totalRead);
+      const n = readSync(fd, buffer, 0, want, null);
+      if (n <= 0) break;
+      const sniffEnd = Math.min(n, Math.max(0, BINARY_SNIFF_BYTES - totalRead));
+      for (let i = 0; i < sniffEnd; i++) {
+        if (buffer[i] === 0) {
+          binary = true;
+          break;
+        }
+      }
+      budget.bytes -= n;
+      if (binary) break;
+      for (let i = 0; i < n; i++) {
+        if (buffer[i] === 10) newlines += 1;
+      }
+      lastByte = buffer[n - 1];
+      totalRead += n;
+    }
+    if (binary) return { additions: null, deletions: null, binary: true };
+    const truncated = info.size > totalRead;
+    const additions = newlines + (!truncated && totalRead > 0 && lastByte !== 10 ? 1 : 0);
+    return { additions, deletions: 0, binary: false };
+  } catch {
+    return null;
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
 function parseCommits(stdout: string): GitCommit[] {
   const commits: GitCommit[] = [];
   for (const raw of stdout.split("\x1e")) {
@@ -352,14 +446,15 @@ export async function getGitInfo(cwd: string): Promise<GitInfo> {
     });
   }
   const root = resolved.root;
-  const [branchRes, headRes, upstreamRes, statusRes, stagedStatRes, worktreeStatRes, logRes, remotesRes, branchesRes, tagsRes, stashesRes] =
+  const [branchRes, headRes, upstreamRes, statusRes, stagedStatRes, worktreeStatRes, combinedStatRes, logRes, remotesRes, branchesRes, tagsRes, stashesRes] =
     await Promise.all([
       runGit(root, ["symbolic-ref", "--short", "-q", "HEAD"]),
       runGit(root, ["rev-parse", "--short", "HEAD"]),
       runGit(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
       runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
-      runGit(root, ["diff", "--cached", "--numstat", "-z"]),
-      runGit(root, ["diff", "--numstat", "-z"]),
+      runGit(root, ["diff", "--cached", "-M", "--numstat", "-z"]),
+      runGit(root, ["diff", "-M", "--numstat", "-z"]),
+      runGit(root, ["diff", "HEAD", "-M", "--numstat", "-z"]),
       runGit(root, ["log", "-n", "20", "--date=iso-strict", "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1e"]),
       runGit(root, ["remote", "-v"]),
       runGit(root, ["for-each-ref", "--format=%(refname:short)%09%(HEAD)%09%(upstream:short)%09%(objectname:short)", "refs/heads"]),
@@ -385,28 +480,47 @@ export async function getGitInfo(cwd: string): Promise<GitInfo> {
   const files = statusRes.ok ? parseStatusZ(statusRes.stdout) : [];
   const stagedStats = stagedStatRes.ok ? parseNumstatZ(stagedStatRes.stdout) : new Map();
   const worktreeStats = worktreeStatRes.ok ? parseNumstatZ(worktreeStatRes.stdout) : new Map();
+  // Combined HEAD -> working tree numstat merges staged + unstaged changes
+  // without double counting a line that was staged and then edited again.
+  // It is unavailable on unborn branches; fall back to stage + worktree sums.
+  const combinedStats = combinedStatRes.ok ? parseNumstatZ(combinedStatRes.stdout) : new Map();
+  const untrackedBudget = { files: 0, bytes: MAX_UNTRACKED_TOTAL_BYTES };
+
+  for (const file of files) {
+    if (file.untracked) {
+      const stat = readUntrackedStat(root, file.path, untrackedBudget);
+      if (!stat) continue;
+      file.binary = stat.binary;
+      file.additions = stat.additions;
+      file.deletions = stat.deletions;
+      continue;
+    }
+    const staged = stagedStats.get(file.path);
+    const worktree = worktreeStats.get(file.path);
+    const combined = combinedStats.get(file.path);
+    if (!staged && !worktree && !combined) continue;
+    const binary = Boolean(staged?.binary || worktree?.binary || combined?.binary);
+    const stagedAdds = staged ? staged.additions : 0;
+    const stagedDels = staged ? staged.deletions : 0;
+    const worktreeAdds = worktree ? worktree.additions : 0;
+    const worktreeDels = worktree ? worktree.deletions : 0;
+    const adds = combined ? combined.additions : stagedAdds + worktreeAdds;
+    const dels = combined ? combined.deletions : stagedDels + worktreeDels;
+    file.binary = binary;
+    file.additions = binary ? null : adds;
+    file.deletions = binary ? null : dels;
+    file.stagedAdditions = staged ? (staged.binary ? null : staged.additions) : null;
+    file.stagedDeletions = staged ? (staged.binary ? null : staged.deletions) : null;
+    file.worktreeAdditions = worktree ? (worktree.binary ? null : worktree.additions) : null;
+    file.worktreeDeletions = worktree ? (worktree.binary ? null : worktree.deletions) : null;
+  }
 
   let insertions = 0;
   let deletions = 0;
   for (const file of files) {
-    const staged = stagedStats.get(file.path);
-    const worktree = worktreeStats.get(file.path);
-    if (staged || worktree) {
-      const binary = Boolean(staged?.binary || worktree?.binary);
-      const adds = (staged?.additions ?? 0) + (worktree?.additions ?? 0);
-      const dels = (staged?.deletions ?? 0) + (worktree?.deletions ?? 0);
-      file.binary = binary;
-      file.additions = binary ? null : adds;
-      file.deletions = binary ? null : dels;
-      file.stagedAdditions = staged ? (staged.binary ? null : staged.additions) : null;
-      file.stagedDeletions = staged ? (staged.binary ? null : staged.deletions) : null;
-      file.worktreeAdditions = worktree ? (worktree.binary ? null : worktree.additions) : null;
-      file.worktreeDeletions = worktree ? (worktree.binary ? null : worktree.deletions) : null;
-      if (!binary) {
-        insertions += adds;
-        deletions += dels;
-      }
-    }
+    if (file.binary) continue;
+    if (file.additions != null) insertions += file.additions;
+    if (file.deletions != null) deletions += file.deletions;
   }
 
   const filesSorted = [...files].sort((a, b) => {
@@ -433,6 +547,7 @@ export async function getGitInfo(cwd: string): Promise<GitInfo> {
     changedCount: filesSorted.length,
     insertions,
     deletions,
+    stats: { files: filesSorted.length, additions: insertions, deletions },
     commits: logRes.ok ? parseCommits(logRes.stdout) : [],
     remotes: remotesRes.ok ? parseRemotes(remotesRes.stdout) : [],
     branches: branchesRes.ok ? parseBranches(branchesRes.stdout) : [],

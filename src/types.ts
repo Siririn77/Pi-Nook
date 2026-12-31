@@ -645,6 +645,12 @@ export interface GitStash {
   message: string;
 }
 
+export interface GitStats {
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
 export interface GitInfo {
   available: boolean;
   isRepo: boolean;
@@ -664,6 +670,7 @@ export interface GitInfo {
   changedCount: number;
   insertions: number;
   deletions: number;
+  stats: GitStats;
   commits: GitCommit[];
   remotes: GitRemote[];
   branches: GitBranch[];

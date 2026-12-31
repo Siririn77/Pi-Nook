@@ -16,6 +16,7 @@ export const cases = [
   { name: "attachments-lib", file: "cases/attachments-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "rich-media-lib", file: "cases/rich-media-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "files", file: "cases/files.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "git-stats", file: "cases/git-stats.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "compaction-lib", file: "cases/compaction-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "context-breakdown", file: "cases/context-breakdown.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "nook-lib", file: "cases/nook-lib.mjs", suite: "unit", timeoutMs: 60_000 },
@@ -94,6 +95,7 @@ export const cases = [
   { name: "i18n-ui", file: "cases/i18n-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "plugins-ui", file: "cases/plugins-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "permission-prompt-ui", file: "cases/permission-prompt-ui.mjs", suite: "ui", timeoutMs: 240_000 },
+  { name: "git-stats-ui", file: "cases/git-stats-ui.mjs", suite: "ui", timeoutMs: 180_000 },
 ];
 
 export const suites = ["unit", "runtime", "ui"];

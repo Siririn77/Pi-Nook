@@ -195,6 +195,14 @@ function ChangedFileRow({
   const badge = statusBadge(file, group);
   const groupAdds = group === "staged" ? file.stagedAdditions : group === "worktree" ? file.worktreeAdditions : file.additions;
   const groupDels = group === "staged" ? file.stagedDeletions : group === "worktree" ? file.worktreeDeletions : file.deletions;
+  const hasStats = !file.binary && (groupAdds != null || groupDels != null);
+  const adds = groupAdds ?? 0;
+  const dels = groupDels ?? 0;
+  const statsLabel = file.binary
+    ? "Binary file"
+    : hasStats
+      ? `${adds} line${adds === 1 ? "" : "s"} added, ${dels} line${dels === 1 ? "" : "s"} deleted`
+      : undefined;
   const parts = splitPath(file.origPath && file.index === "R" ? `${file.origPath} → ${file.path}` : file.path);
   return (
     <button
@@ -210,13 +218,13 @@ function ChangedFileRow({
         <span className="git-file-name">{parts.name}</span>
         {parts.dir && <span className="git-file-dir">{parts.dir}</span>}
       </span>
-      <span className="git-file-stats">
+      <span className="git-file-stats" aria-label={statsLabel} title={statsLabel}>
         {file.binary ? (
-          <span className="git-stat-bin">bin</span>
-        ) : groupAdds != null || groupDels != null ? (
+          <span className="git-stat-bin" title="Binary file">-</span>
+        ) : hasStats ? (
           <>
-            {groupAdds ? <span className="git-stat-add">+{groupAdds}</span> : null}
-            {groupDels ? <span className="git-stat-del">−{groupDels}</span> : null}
+            <span className="git-stat-add">+{adds}</span>
+            <span className="git-stat-del">-{dels}</span>
           </>
         ) : file.untracked ? (
           <span className="git-stat-new">new</span>
@@ -434,6 +442,9 @@ export function GitPanel({ initialPath }: { initialPath?: string } = {}) {
 
   const root = info.root || cwd;
   const changedText = info.changedCount === 0 ? "Working tree clean" : `${info.changedCount} changed file${info.changedCount === 1 ? "" : "s"}`;
+  const totalAdditions = info.stats?.additions ?? info.insertions ?? 0;
+  const totalDeletions = info.stats?.deletions ?? info.deletions ?? 0;
+  const hasLineTotals = info.changedCount > 0 && (totalAdditions > 0 || totalDeletions > 0);
   const commitDiffRowsReady = Boolean(commitDiff?.diff);
   const selectedCommitInfo = (info.commits || []).find((commit) => commit.hash === selectedCommit) || null;
 
@@ -479,8 +490,20 @@ export function GitPanel({ initialPath }: { initialPath?: string } = {}) {
                 <>
                   <span className="git-dirty-dot" />
                   {changedText}
-                  <span className="git-stat-add">+{info.insertions}</span>
-                  <span className="git-stat-del">−{info.deletions}</span>
+                  {hasLineTotals && (
+                    <span
+                      className="git-total-stats"
+                      role="group"
+                      aria-label={`Total diff: ${totalAdditions} additions, ${totalDeletions} deletions`}
+                    >
+                      <span className="git-stat-add" title={`${totalAdditions} lines added`}>
+                        +{totalAdditions}
+                      </span>
+                      <span className="git-stat-del" title={`${totalDeletions} lines deleted`}>
+                        -{totalDeletions}
+                      </span>
+                    </span>
+                  )}
                 </>
               ) : (
                 <>
