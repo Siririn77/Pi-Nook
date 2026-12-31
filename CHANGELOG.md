@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.16
+- `rpc-smoke` clean mode now creates an isolated temp agent dir with a mock provider model, so CI works without credentials.
+
 ## 0.3.15
 - CI: ensure Electron binary is installed before RPC smoke in evals workflow.
 - Release workflow split into linux/windows/macos jobs so draft release is not blocked by macOS runner queue; macOS artifact attaches when its job completes.

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,9 +27,20 @@ if (cleanSmoke) {
   args.push("--extension", path.join(root, "vendor", "packages", "pi-ollama-cloud"));
 }
 
+let smokeAgentDir = "";
+if (cleanSmoke) {
+  smokeAgentDir = mkdtempSync(path.join(os.tmpdir(), "nook-rpc-smoke-"));
+  writeFileSync(path.join(smokeAgentDir, "settings.json"), JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model", defaultThinkingLevel: "off", packages: [] }));
+  writeFileSync(
+    path.join(smokeAgentDir, "models.json"),
+    JSON.stringify({ providers: { mock: { baseUrl: "http://127.0.0.1:9/v1", apiKey: "mock-key", api: "openai-completions", models: [{ id: "mock-model", name: "Mock Model", contextWindow: 128000, maxTokens: 8192 }] } } }),
+  );
+  writeFileSync(path.join(smokeAgentDir, "auth.json"), "{}", { mode: 0o600 });
+}
+
 const child = spawn(electron, args, {
   cwd,
-  env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NO_COLOR: "1" },
+  env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NO_COLOR: "1", ...(cleanSmoke ? { PI_CODING_AGENT_DIR: smokeAgentDir } : {}) },
   stdio: ["pipe", "pipe", "pipe"],
 });
 const decoder = new StringDecoder("utf8");
@@ -172,4 +184,7 @@ try {
       r();
     }, 2500);
   });
+  if (smokeAgentDir) {
+    try { rmSync(smokeAgentDir, { recursive: true, force: true }); } catch {}
+  }
 }
