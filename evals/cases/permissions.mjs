@@ -82,8 +82,9 @@ try {
   eq(missingDefaults.mode, "smart", "null config -> defaults");
   ok(missingDefaults.bash.presets.length === 3, "null config keeps builtin presets");
   ok(policy.TOOL_RISK_CATALOG.length > 15, "tool risk catalog populated");
-  const catalog = policy.buildToolCatalog(["web_search", "browser_custom", "mcp__github__list"]);
-  ok(catalog.some((e) => e.name === "web_search" && e.group === "Other"), "extra tool classified as Other");
+  const catalog = policy.buildToolCatalog(["web_search", "mystery_extra", "browser_custom", "mcp__github__list"]);
+  ok(catalog.some((e) => e.name === "web_search" && e.group === "Browser & Web" && e.risk === "read"), "web_search catalogued as read-only web tool");
+  ok(catalog.some((e) => e.name === "mystery_extra" && e.group === "Other"), "unknown extra tool classified as Other");
   ok(catalog.some((e) => e.name === "browser_custom" && e.group === "Browser & Web"), "extra browser tool classified");
   ok(catalog.some((e) => e.name === "mcp__github__list" && e.group === "MCP & Codemode"), "extra mcp tool classified");
   ok(new Set(catalog.map((e) => e.name)).size === catalog.length, "catalog entries unique");
@@ -100,6 +101,13 @@ try {
   eq(policy.resolveToolDecision("mystery_tool", smart).decision, "ask", "smart unknown asks");
   eq(policy.resolveToolDecision("edit", smart, { phase: "plan" }).decision, "deny", "plan phase denies edit");
   eq(policy.resolveToolDecision("read", smart, { phase: "plan" }).decision, "allow", "plan phase allows read");
+  for (const name of ["web_search", "web_fetch", "fetch_content", "source_check", "get_search_content", "ollama_web_search", "ollama_web_fetch", "browser_search", "browser_snapshot", "browser_extract", "browser_screenshot"]) {
+    eq(policy.resolveToolDecision(name, smart, { phase: "plan" }).decision, "allow", `plan phase allows read-only web tool ${name}`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "ask" }).decision, "allow", `ask phase allows read-only web tool ${name}`);
+  }
+  eq(policy.resolveToolDecision("browser_open", smart, { phase: "plan" }).decision, "ask", "plan phase allows browser_open with smart prompt");
+  eq(policy.resolveToolDecision("browser_click", smart, { phase: "plan" }).decision, "deny", "plan phase denies mutating browser_click");
+  eq(policy.resolveToolDecision("browser_type", smart, { phase: "ask" }).decision, "deny", "ask phase denies mutating browser_type");
   eq(policy.resolveToolDecision("bash", smart, { phase: "ask" }).decision, "deny", "ask phase denies bash");
   eq(policy.resolveToolDecision("subagent", smart, { delegation: "unavailable" }).decision, "deny", "delegation unavailable denies subagent");
   eq(policy.resolveToolDecision("read", smart, { delegation: "unavailable" }).decision, "allow", "delegation unavailable still allows read");

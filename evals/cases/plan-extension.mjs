@@ -71,7 +71,7 @@ for (const cmd of ["cd /home/siririn/projects/pi-nook && npm test", "git status 
 }
 
 // Read-only tools allowed; every mutating tool blocked in plan mode
-for (const name of ["todo", "memory", "read", "grep", "find", "ls"]) {
+for (const name of ["todo", "memory", "read", "grep", "find", "ls", "web_search", "web_fetch", "fetch_content", "source_check", "get_search_content", "ollama_web_search", "ollama_web_fetch", "browser_search", "browser_snapshot", "browser_extract", "browser_screenshot"]) {
   const verdict = await emit("tool_call", { toolName: name, input: {} });
   assert(verdict === undefined, `read-only tool blocked in plan mode: ${name}`);
 }

@@ -1,4 +1,7 @@
 
+import type { UiPrefs } from "./lib/settings-registry";
+export type { UiPrefs } from "./lib/settings-registry";
+
 export type WorkbenchTab = "overview" | "files" | "changes" | "diagnostics" | "memory" | "history";
 
 export interface WorkbenchTarget {
@@ -18,7 +21,28 @@ export interface WorkbenchState {
 
 type Loose<T> = T & Record<string, any>;
 
-export type SettingsCategory = "general" | "permissions" | "models" | "integrations" | "diagnostics" | "advanced";
+export type SettingsCategory =
+  | "general"
+  | "appearance"
+  | "focus"
+  | "language"
+  | "chat"
+  | "agent"
+  | "routines"
+  | "models"
+  | "permissions"
+  | "secrets"
+  | "memory"
+  | "extensions"
+  | "integrations"
+  | "editor"
+  | "voice"
+  | "accessibility"
+  | "remote"
+  | "about"
+  // Legacy Settings 2.0 ids until step 9; canonical registry in src/lib/settings-registry.ts.
+  | "diagnostics"
+  | "advanced";
 
 export type ToolDecision = "allow" | "ask" | "deny";
 export type PermissionMode = "always-ask" | "smart" | "never-ask";
@@ -909,9 +933,15 @@ export interface Prefs {
   recentWorkspaces?: string[];
   piBinary?: string;
   agentDir?: string;
+  ui?: Partial<UiPrefs>;
   profiles?: Record<
     string,
-    { lastSessionPath?: string | null; lastWorkspace?: string | null; recentWorkspaces?: string[] }
+    {
+      lastSessionPath?: string | null;
+      lastWorkspace?: string | null;
+      recentWorkspaces?: string[];
+      themeId?: string;
+    }
   >;
 }
 
@@ -1431,6 +1461,32 @@ export interface CompactionSettingsResult {
   };
 }
 
+export type PiThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface PiSettingsSnapshot {
+  path: string;
+  exists: boolean;
+  defaultProvider: string | null;
+  defaultModel: string | null;
+  defaultThinkingLevel: PiThinkingLevel;
+  hideThinkingBlock: boolean;
+  steeringMode: "all" | "one-at-a-time";
+  followUpMode: "all" | "one-at-a-time";
+  cacheWarming: "off" | "streaming" | "idle";
+  enabledModels: string[] | null;
+}
+
+export interface PiSettingsPatch {
+  defaultProvider?: string | null;
+  defaultModel?: string | null;
+  defaultThinkingLevel?: PiThinkingLevel;
+  hideThinkingBlock?: boolean;
+  steeringMode?: "all" | "one-at-a-time";
+  followUpMode?: "all" | "one-at-a-time";
+  cacheWarming?: "off" | "streaming" | "idle";
+  enabledModels?: string[] | null;
+}
+
 export type McpScope = "user" | "project";
 export type McpTransportKind = "stdio" | "http";
 export type McpServerStatus = "connected" | "error" | "disabled" | "needs-trust";
@@ -1662,6 +1718,10 @@ declare global {
             reset?: boolean;
           }) => Promise<CompactionSettingsResult>;
         };
+        pi: {
+          get: () => Promise<PiSettingsSnapshot>;
+          set: (patch: PiSettingsPatch) => Promise<PiSettingsSnapshot>;
+        };
       };
       memory: {
         list: () => Promise<MemoryFileInfo[]>;
@@ -1801,6 +1861,10 @@ declare global {
       prefs: {
         get: () => Promise<Prefs>;
         update: (patch: Record<string, unknown>) => Promise<Prefs>;
+        ui: {
+          get: () => Promise<UiPrefs>;
+          set: (patch: Partial<UiPrefs>) => Promise<UiPrefs>;
+        };
       };
       window: {
         minimize: () => Promise<void>;

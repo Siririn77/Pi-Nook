@@ -19,6 +19,8 @@ export const cases = [
   { name: "compaction-lib", file: "cases/compaction-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "nook-lib", file: "cases/nook-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "nook-theme", file: "cases/nook-theme.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "theme-spec", file: "cases/theme-spec.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "settings-registry", file: "cases/settings-registry.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "stream-lib", file: "cases/stream-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "frame-lib", file: "cases/frame-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "command-deck-lib", file: "cases/command-deck-lib.mjs", suite: "unit", timeoutMs: 60_000 },

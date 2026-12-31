@@ -61,6 +61,7 @@ import {
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
+import { DEFAULT_UI_PREFS, normalizeUiPrefs, type UiPrefs, type UiPrefsPatch } from "../lib/settings-registry";
 
 export type ModalKind = "settings" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
 export type ModalState = {
@@ -364,6 +365,7 @@ export interface AppState {
   appInfo: AppInfo | null;
   prefs: Prefs | null;
   settings: AppSettings;
+  uiPrefs: UiPrefs;
   settingsCategory: SettingsCategory;
   permissionsSnapshot: PermissionsSnapshot | null;
   permissionsLoading: boolean;
@@ -506,6 +508,7 @@ export interface AppState {
   toggleTerminal: () => void;
   setTerminalHeight: (height: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
+  updateUiPrefs: (patch: UiPrefsPatch) => Promise<UiPrefs | null>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -649,6 +652,7 @@ export const useApp = create<AppState>((set, get) => ({
   appInfo: null,
   prefs: null,
   settings: loadLocalSettings(),
+  uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   settingsCategory: loadSettingsCategory(),
   permissionsSnapshot: null,
   permissionsLoading: false,
@@ -716,13 +720,20 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().booted) return;
     set({ booted: true, rpcStatus: "starting" });
     try {
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList] = await Promise.all([
+      const prefsUiPromise =
+        window.piDesktop?.prefs?.ui?.get
+          ? Promise.resolve()
+              .then(() => window.piDesktop.prefs.ui.get())
+              .catch(() => null)
+          : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
         window.piDesktop.sessions.busy().catch(() => [] as string[]),
         window.piDesktop.swarm.list().catch(() => [] as SwarmGroupState[]),
         fetchProfilesListSafe(),
+        prefsUiPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -731,7 +742,26 @@ export const useApp = create<AppState>((set, get) => ({
         profilePatch.profiles = normalizeProfiles(profileList.profiles, activeId);
         profilePatch.activeProfileId = activeId;
       }
-      set({ appInfo, sessions, prefs, sessionsLoaded: true, workingSessions, swarmGroups, ...profilePatch });
+      const uiPrefs = prefsUi ? normalizeUiPrefs(prefsUi) : null;
+      const settings = uiPrefs
+        ? {
+            ...get().settings,
+            notifications: uiPrefs.notifications,
+            reducedMotion: uiPrefs.reducedMotion,
+            fontScale: uiPrefs.fontScale,
+          }
+        : get().settings;
+      if (uiPrefs) saveLocalSettings(settings);
+      set({
+        appInfo,
+        sessions,
+        prefs,
+        sessionsLoaded: true,
+        workingSessions,
+        swarmGroups,
+        ...profilePatch,
+        ...(uiPrefs ? { uiPrefs, settings } : {}),
+      });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (target) {
         await get().openSession(target);
@@ -760,6 +790,7 @@ export const useApp = create<AppState>((set, get) => ({
       appReady: false,
       appInfo: null,
       prefs: null,
+      uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
       permissionsSnapshot: null,
       permissionsLoading: false,
       permissionsError: null,
@@ -2260,6 +2291,42 @@ export const useApp = create<AppState>((set, get) => ({
     const next = { ...get().settings, ...patch };
     saveLocalSettings(next);
     set({ settings: next });
+    const uiPatch: UiPrefsPatch = {};
+    if (patch.notifications !== undefined) uiPatch.notifications = next.notifications;
+    if (patch.reducedMotion !== undefined) uiPatch.reducedMotion = next.reducedMotion;
+    if (patch.fontScale !== undefined) uiPatch.fontScale = next.fontScale;
+    if (Object.keys(uiPatch).length > 0) {
+      void get()
+        .updateUiPrefs(uiPatch)
+        .catch(() => {});
+    }
+  },
+
+  updateUiPrefs: async (patch) => {
+    const previous = get().uiPrefs;
+    const safePatch = patch && typeof patch === "object" ? patch : {};
+    const optimistic = normalizeUiPrefs({
+      ...previous,
+      ...safePatch,
+      ide: {
+        ...previous.ide,
+        ...(safePatch.ide && typeof safePatch.ide === "object" ? safePatch.ide : {}),
+      },
+    });
+    set({ uiPrefs: optimistic });
+    const api = window.piDesktop?.prefs?.ui;
+    if (!api?.set) return optimistic;
+    try {
+      const saved = await api.set(safePatch as Partial<UiPrefs>);
+      const next = saved && typeof saved === "object" ? normalizeUiPrefs(saved) : optimistic;
+      set({ uiPrefs: next });
+      return next;
+    } catch (error) {
+      set({ uiPrefs: previous });
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to save UI preferences: ${message}`, "error");
+      return null;
+    }
   },
 
   setSettingsCategory: (category) => {

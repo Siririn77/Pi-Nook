@@ -1,6 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import {
+  isValidUiThemeId,
+  normalizeUiPrefs,
+  parseUiPrefsPatch,
+  type UiPrefs,
+} from "../src/lib/settings-registry.ts";
 
 export interface WindowBounds {
   x?: number;
@@ -14,6 +20,7 @@ export interface ProfilePrefs {
   lastSessionPath?: string | null;
   lastWorkspace?: string | null;
   recentWorkspaces?: string[];
+  themeId?: string;
 }
 
 export interface Prefs {
@@ -23,11 +30,12 @@ export interface Prefs {
   recentWorkspaces?: string[];
   piBinary?: string;
   agentDir?: string;
+  ui?: Partial<UiPrefs>;
   profiles?: Record<string, ProfilePrefs>;
 }
 
 function parseProfilePrefs(raw: unknown): ProfilePrefs | null {
-  if (!raw || typeof raw !== "object") return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
   const entry: ProfilePrefs = {};
   if (typeof value.lastSessionPath === "string" || value.lastSessionPath === null) {
@@ -39,6 +47,9 @@ function parseProfilePrefs(raw: unknown): ProfilePrefs | null {
   if (Array.isArray(value.recentWorkspaces)) {
     entry.recentWorkspaces = value.recentWorkspaces.filter((v: unknown): v is string => typeof v === "string").slice(0, 12);
   }
+  if (isValidUiThemeId(value.themeId)) {
+    entry.themeId = value.themeId;
+  }
   return entry;
 }
 
@@ -47,9 +58,31 @@ function readRawPrefs(): Record<string, unknown> {
     const file = prefsFile();
     if (!existsSync(file)) return {};
     const raw = JSON.parse(readFileSync(file, "utf8"));
-    return raw && typeof raw === "object" ? raw : {};
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   } catch {
     return {};
+  }
+}
+
+function writePrefsAtomic(data: Record<string, unknown>): void {
+  const file = prefsFile();
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(tmp, 0o600);
+    } catch {
+      // best effort chmod
+    }
+    renameSync(tmp, file);
+  } catch (error) {
+    try {
+      if (existsSync(tmp)) unlinkSync(tmp);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw error;
   }
 }
 
@@ -63,7 +96,7 @@ export function loadPrefs(): Prefs {
     const file = prefsFile();
     if (!existsSync(file)) return {};
     const raw = JSON.parse(readFileSync(file, "utf8"));
-    if (!raw || typeof raw !== "object") return {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
     const prefs: Prefs = {};
     if (raw.windowBounds && typeof raw.windowBounds === "object") {
       const b = raw.windowBounds;
@@ -88,6 +121,9 @@ export function loadPrefs(): Prefs {
     }
     if (typeof raw.piBinary === "string") prefs.piBinary = raw.piBinary;
     if (typeof raw.agentDir === "string") prefs.agentDir = raw.agentDir;
+    if (raw.ui && typeof raw.ui === "object" && !Array.isArray(raw.ui)) {
+      prefs.ui = normalizeUiPrefs(raw.ui);
+    }
     if (raw.profiles && typeof raw.profiles === "object" && !Array.isArray(raw.profiles)) {
       const profiles: Record<string, ProfilePrefs> = {};
       for (const [id, entryRaw] of Object.entries(raw.profiles)) {
@@ -105,12 +141,11 @@ export function loadPrefs(): Prefs {
 
 export function savePrefs(prefs: Prefs): Prefs {
   const merged = { ...loadPrefs(), ...prefs };
+  if (merged.ui && typeof merged.ui === "object" && !Array.isArray(merged.ui)) {
+    merged.ui = normalizeUiPrefs(merged.ui);
+  }
   try {
-    const file = prefsFile();
-    mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp-${process.pid}`;
-    writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
-    renameSync(tmp, file);
+    writePrefsAtomic(merged as Record<string, unknown>);
   } catch (error) {
     process.stderr.write(`[prefs] save failed: ${error instanceof Error ? error.message : String(error)}\n`);
   }
@@ -142,37 +177,94 @@ export function loadProfilePrefs(profileId: string): Prefs {
     if (overlay.lastWorkspace !== undefined) result.lastWorkspace = overlay.lastWorkspace;
     if (overlay.recentWorkspaces !== undefined) result.recentWorkspaces = overlay.recentWorkspaces;
   }
+  if (global.ui !== undefined || overlay?.themeId !== undefined) {
+    const ui = normalizeUiPrefs(global.ui);
+    if (overlay?.themeId) ui.themeId = overlay.themeId;
+    result.ui = ui;
+  }
   return result;
+}
+
+export function loadUiPrefs(profileId: string): UiPrefs {
+  const id = String(profileId || "default") || "default";
+  const prefs = loadPrefs();
+  const ui = normalizeUiPrefs(prefs.ui);
+  const themeId = prefs.profiles?.[id]?.themeId;
+  if (themeId) ui.themeId = themeId;
+  return ui;
+}
+
+export function updateUiPrefs(profileId: string, patchUnknown: unknown): UiPrefs {
+  const id = String(profileId || "default") || "default";
+  const patch = parseUiPrefsPatch(patchUnknown);
+  const raw = readRawPrefs();
+  const next: Record<string, unknown> = { ...raw };
+  const { themeId, ide, ...rest } = patch;
+  const restKeys = Object.keys(rest);
+  if (restKeys.length > 0 || ide !== undefined) {
+    const currentUi = normalizeUiPrefs(raw.ui);
+    const nextUi: UiPrefs = { ...currentUi, ...rest };
+    if (ide !== undefined) nextUi.ide = { ...currentUi.ide, ...ide };
+    // themeId is per-profile; never persist it in the shared global ui block.
+    const globalUi: Partial<UiPrefs> = { ...nextUi };
+    delete globalUi.themeId;
+    next.ui = globalUi;
+  }
+  if (themeId !== undefined) {
+    const currentProfiles =
+      next.profiles && typeof next.profiles === "object" && !Array.isArray(next.profiles)
+        ? (next.profiles as Record<string, unknown>)
+        : {};
+    const profiles: Record<string, unknown> = { ...currentProfiles };
+    const existing = profiles[id];
+    const entry: Record<string, unknown> =
+      existing && typeof existing === "object" && !Array.isArray(existing)
+        ? { ...(existing as Record<string, unknown>) }
+        : {};
+    entry.themeId = themeId;
+    profiles[id] = entry;
+    next.profiles = profiles;
+  }
+  if (restKeys.length > 0 || ide !== undefined || themeId !== undefined) {
+    writePrefsAtomic(next);
+  }
+  return loadUiPrefs(id);
 }
 
 export function updateProfilePrefs(
   profileId: string,
-  patch: Partial<Pick<Prefs, "lastSessionPath" | "lastWorkspace" | "recentWorkspaces">>,
+  patch: Partial<Pick<Prefs, "lastSessionPath" | "lastWorkspace" | "recentWorkspaces">> & { themeId?: string },
 ): Prefs {
   const id = String(profileId || "default") || "default";
-  const current = loadPrefs();
-  const profiles: Record<string, ProfilePrefs> = { ...(current.profiles || {}) };
-  const entry: ProfilePrefs = { ...(profiles[id] || {}) };
-  if (patch.lastSessionPath !== undefined) entry.lastSessionPath = patch.lastSessionPath;
-  if (patch.lastWorkspace !== undefined) entry.lastWorkspace = patch.lastWorkspace;
-  if (patch.recentWorkspaces !== undefined) entry.recentWorkspaces = patch.recentWorkspaces.slice(0, 12);
-  profiles[id] = entry;
-  const next: Partial<Prefs> = { profiles };
-  // Keep the legacy top-level default profile fields in sync so global readers
-  // (window bounds, doctor cwd) still see the default profile's last state.
-  if (id === "default") {
-    if (patch.lastSessionPath !== undefined) next.lastSessionPath = patch.lastSessionPath;
-    if (patch.lastWorkspace !== undefined) next.lastWorkspace = patch.lastWorkspace;
-    if (patch.recentWorkspaces !== undefined) next.recentWorkspaces = patch.recentWorkspaces.slice(0, 12);
+  if (patch?.themeId !== undefined && !isValidUiThemeId(patch.themeId)) {
+    throw new Error(`Invalid themeId: ${String(patch.themeId)}`);
   }
   try {
     const raw = readRawPrefs();
-    const merged = { ...current, ...raw, ...next, profiles };
-    const file = prefsFile();
-    mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp-${process.pid}`;
-    writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
-    renameSync(tmp, file);
+    const currentProfiles =
+      raw.profiles && typeof raw.profiles === "object" && !Array.isArray(raw.profiles)
+        ? (raw.profiles as Record<string, unknown>)
+        : {};
+    const profiles: Record<string, unknown> = { ...currentProfiles };
+    const existing = profiles[id];
+    const entry: Record<string, unknown> =
+      existing && typeof existing === "object" && !Array.isArray(existing)
+        ? { ...(existing as Record<string, unknown>) }
+        : {};
+    if (patch.lastSessionPath !== undefined) entry.lastSessionPath = patch.lastSessionPath;
+    if (patch.lastWorkspace !== undefined) entry.lastWorkspace = patch.lastWorkspace;
+    if (patch.recentWorkspaces !== undefined) entry.recentWorkspaces = patch.recentWorkspaces.slice(0, 12);
+    if (patch.themeId !== undefined) entry.themeId = patch.themeId;
+    profiles[id] = entry;
+    const merged: Record<string, unknown> = { ...raw, profiles };
+    // Keep the legacy top-level default profile fields in sync so global readers
+    // (window bounds, doctor cwd) still see the default profile's last state.
+    if (id === "default") {
+      if (patch.lastSessionPath !== undefined) merged.lastSessionPath = patch.lastSessionPath;
+      if (patch.lastWorkspace !== undefined) merged.lastWorkspace = patch.lastWorkspace;
+      if (patch.recentWorkspaces !== undefined) merged.recentWorkspaces = patch.recentWorkspaces.slice(0, 12);
+    }
+    writePrefsAtomic(merged);
   } catch (error) {
     process.stderr.write(`[prefs] save failed: ${error instanceof Error ? error.message : String(error)}\n`);
   }

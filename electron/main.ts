@@ -16,7 +16,8 @@ import { PiRpc } from "./pi-rpc.ts";
 import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, getSessionBranchState, listSessions, watchSessions } from "./sessions.ts";
-import { loadPrefs, loadProfilePrefs, updatePrefs, updateProfilePrefs, type Prefs, type WindowBounds } from "./prefs.ts";
+import { loadPrefs, loadProfilePrefs, loadUiPrefs, updatePrefs, updateProfilePrefs, updateUiPrefs, type Prefs, type WindowBounds } from "./prefs.ts";
+import { applyPiSettings, getPiSettings } from "./pi-settings.ts";
 import {
   addMemoryFact,
   closeMemoryStore,
@@ -1302,6 +1303,28 @@ function registerIpc(): void {
       },
     ) => applyCompactionSettings(getAgentDir(), payload || {}),
   );
+  ipcMain.handle("settings:pi:get", () => getPiSettings(getAgentDir()));
+  ipcMain.handle("settings:pi:set", async (_event, patch: unknown) => {
+    const agentDir = getAgentDir();
+    const before = getPiSettings(agentDir);
+    const providerIds = new Set(listProviders({ agentDir }).providers.map((provider) => provider.id));
+    const snapshot = applyPiSettings(agentDir, patch, {
+      validateProvider: (provider) => providerIds.has(provider),
+    });
+    const defaultsChanged =
+      before.defaultProvider !== snapshot.defaultProvider ||
+      before.defaultModel !== snapshot.defaultModel ||
+      before.defaultThinkingLevel !== snapshot.defaultThinkingLevel;
+    if (defaultsChanged) await stopIdleRpcAfterProviderChange();
+    vlog("settings_pi_set", {
+      fields:
+        patch && typeof patch === "object" && !Array.isArray(patch)
+          ? Object.keys(patch as Record<string, unknown>)
+          : [],
+      defaultsChanged,
+    });
+    return snapshot;
+  });
 
   ipcMain.handle("memory:list", () => listMemory(getAgentDir()));
   ipcMain.handle("memory:read", (_event, name: string) => readMemory(getAgentDir(), String(name)));
@@ -1572,6 +1595,12 @@ function registerIpc(): void {
     if (Object.keys(profilePatch).length > 0) updateProfilePrefs(activeId, profilePatch);
     if (Object.keys(globalPatch).length > 0) updatePrefs(globalPatch as Partial<Prefs>);
     return loadProfilePrefs(activeId);
+  });
+
+  ipcMain.handle("prefs:ui:get", () => loadUiPrefs(getActiveProfileId(getBaseAgentDir())));
+  ipcMain.handle("prefs:ui:set", (_event, patch: unknown) => {
+    const activeId = getActiveProfileId(getBaseAgentDir());
+    return updateUiPrefs(activeId, patch);
   });
 
   ipcMain.handle("window:minimize", () => {

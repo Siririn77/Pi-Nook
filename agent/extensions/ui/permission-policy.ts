@@ -524,19 +524,36 @@ export const TOOL_RISK_CATALOG: ToolCatalogEntry[] = [
 	catalogEntry("subagent", "Swarm", "Delegate work to a subagent", "read", "allow"),
 	catalogEntry("swarm", "Swarm", "Start a swarm group", "read", "allow"),
 	catalogEntry("swarm_control", "Swarm", "Steer, recall or cancel swarm agents", "read", "allow"),
+	catalogEntry("web_search", "Browser & Web", "Search the web (read-only)", "read", "allow"),
+	catalogEntry("web_fetch", "Browser & Web", "Fetch a web page as text (read-only)", "read", "allow"),
+	catalogEntry("fetch_content", "Browser & Web", "Fetch web pages, PDFs or repositories (read-only)", "read", "allow"),
+	catalogEntry("source_check", "Browser & Web", "Gather cited passages for a claim (read-only)", "read", "allow"),
+	catalogEntry("get_search_content", "Browser & Web", "Read stored search or page content (read-only)", "read", "allow"),
+	catalogEntry("ollama_web_search", "Browser & Web", "Search the web via Ollama Cloud (read-only)", "read", "allow"),
+	catalogEntry("ollama_web_fetch", "Browser & Web", "Fetch a web page via Ollama Cloud (read-only)", "read", "allow"),
 	catalogEntry("browser", "Browser & Web", "Control the embedded browser", "network", "ask"),
+	catalogEntry("browser_open", "Browser & Web", "Open a URL in the embedded browser (read-only page)", "read", "ask"),
+	catalogEntry("browser_search", "Browser & Web", "Search the web from embedded browser (read-only)", "read", "allow"),
 	catalogEntry("browser_navigate", "Browser & Web", "Open a URL in the browser", "network", "ask"),
 	catalogEntry("browser_click", "Browser & Web", "Click an element in the page", "network", "ask"),
 	catalogEntry("browser_type", "Browser & Web", "Type into a page field", "network", "ask"),
-	catalogEntry("browser_snapshot", "Browser & Web", "Read a page accessibility snapshot", "network", "ask"),
+	catalogEntry("browser_snapshot", "Browser & Web", "Read a page accessibility snapshot (read-only)", "read", "allow"),
+	catalogEntry("browser_extract", "Browser & Web", "Extract page content as markdown (read-only)", "read", "allow"),
 	catalogEntry("browser_evaluate", "Browser & Web", "Run JavaScript in the page", "network", "ask"),
 	catalogEntry("browser_tabs", "Browser & Web", "Manage browser tabs", "network", "ask"),
-	catalogEntry("browser_screenshot", "Browser & Web", "Capture a page screenshot", "network", "ask"),
+	catalogEntry("browser_screenshot", "Browser & Web", "Capture a page screenshot (read-only)", "read", "allow"),
+	catalogEntry("browser_console", "Browser & Web", "Read page console output (read-only)", "read", "allow"),
+	catalogEntry("browser_network", "Browser & Web", "Read page network activity (read-only)", "read", "allow"),
 	catalogEntry("mcp__*", "MCP & Codemode", "MCP server tools (pattern)", "unknown", "ask"),
 	catalogEntry("codemode", "MCP & Codemode", "Run a codemode script", "unknown", "ask"),
 ];
 
+const READ_ONLY_WEB_TOOL_PATTERN = /^(?:web_search|web_fetch|fetch_content|source_check|get_search_content|ollama_web_search|ollama_web_fetch|browser_(?:search|snapshot|extract|screenshot|console|network))$/;
+
 function classifyToolName(name: string): ToolCatalogEntry {
+	if (READ_ONLY_WEB_TOOL_PATTERN.test(name)) {
+		return catalogEntry(name, "Browser & Web", "Read-only web tool", "read", "allow");
+	}
 	if (name.startsWith("browser_") || name === "browser") {
 		return catalogEntry(name, "Browser & Web", "Browser automation tool", "network", "ask");
 	}

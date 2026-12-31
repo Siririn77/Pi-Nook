@@ -106,6 +106,10 @@ const api = {
         reset?: boolean;
       }) => ipcRenderer.invoke("settings:compaction:set", payload),
     },
+    pi: {
+      get: () => ipcRenderer.invoke("settings:pi:get"),
+      set: (patch: Record<string, unknown>) => ipcRenderer.invoke("settings:pi:set", patch),
+    },
   },
   memory: {
     list: () => ipcRenderer.invoke("memory:list"),
@@ -321,6 +325,10 @@ const api = {
   prefs: {
     get: () => ipcRenderer.invoke("prefs:get"),
     update: (patch: Record<string, unknown>) => ipcRenderer.invoke("prefs:update", patch),
+    ui: {
+      get: () => ipcRenderer.invoke("prefs:ui:get"),
+      set: (patch: Record<string, unknown>) => ipcRenderer.invoke("prefs:ui:set", patch),
+    },
   },
   window: {
     minimize: () => ipcRenderer.invoke("window:minimize"),

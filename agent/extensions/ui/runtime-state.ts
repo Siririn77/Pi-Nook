@@ -126,6 +126,7 @@ export function renderLiveModeReminder(activeTools?: string[]): string {
 		lines.push(`- Edits and shell are allowed in Build mode (${toolBits.join(", ")}). Use only tools actually active.`);
 	} else {
 		lines.push("- Edit, write, bash, background_process, multi_edit, apply_patch, notebook_edit and delegation are OFF: do not call them; they are hidden and blocked. Use read-only inspection tools.");
+		lines.push("- Read-only web research is allowed in Ask/Plan: web_search, web_fetch, fetch_content, source_check, get_search_content, ollama_web_search, ollama_web_fetch and read-only browser_search/browser_snapshot/browser_extract/browser_screenshot/browser_console/browser_network; mutating browser actions stay off.");
 		lines.push("- If the user asks you to modify files, run shell commands or delegate, refuse and explain that Ask/Plan mode is strictly read-only; suggest switching to Build mode.");
 		lines.push(mode === "plan" ? "- The plan tool is ON in Plan mode." : "- The plan tool is OFF in Ask mode.");
 	}
