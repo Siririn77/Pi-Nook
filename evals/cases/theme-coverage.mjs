@@ -46,6 +46,7 @@ try {
   const settingsV3Css = readFileSync("src/styles/settings-v3.css", "utf8");
   const contextBreakdownCss = readFileSync("src/styles/context-breakdown.css", "utf8");
   const pluginsCss = readFileSync("src/styles/plugins.css", "utf8");
+  const remoteCss = readFileSync("src/styles/remote.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
 
@@ -55,11 +56,13 @@ try {
   const idxPlugins = mainTsx.indexOf('import "./styles/plugins.css";');
   const idxContextBreakdown = mainTsx.indexOf('import "./styles/context-breakdown.css";');
   const idxSettingsV3 = mainTsx.indexOf('import "./styles/settings-v3.css";');
+  const idxRemote = mainTsx.indexOf('import "./styles/remote.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
   ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
   ok(idxSettingsV3 > idxPlugins && idxSettingsV3 > idxContextBreakdown && idxSettingsV3 < idxCoverage, "settings-v3.css is imported after context-breakdown.css and before theme-coverage.css");
   ok(idxCoverage > idxSignature && idxCoverage > idxRtl, "theme-coverage.css is imported after signature.css and rtl.css");
+  ok(idxRemote > idxSettingsV3 && idxRemote < idxCoverage, "remote.css is imported after settings-v3.css and before theme-coverage.css");
 
   // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
   const vars = themeCss.themeToCssVars(spec.NOCTURNE_TOKEN_DEFAULTS);
@@ -212,6 +215,7 @@ try {
     ["settings-v3.css", settingsV3Css],
     ["context-breakdown.css", contextBreakdownCss],
     ["plugins.css", pluginsCss],
+    ["remote.css", remoteCss],
     ["base.css", baseCss],
   ]) {
     const hits = paletteLiterals(css);
@@ -229,6 +233,11 @@ try {
   }
   ok(/color-mix\(in srgb, var\(--/.test(pluginsCss), "plugins.css derives tints with color-mix() over theme vars");
   ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(pluginsCss), "plugins.css has no native thin scrollbar overrides");
+  for (const selector of [".remote-hero", ".remote-adapter-card", ".remote-pairing-code", ".remote-audit-row", ".remote-confirm-dialog"]) {
+    ok(remoteCss.includes(selector), `remote.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(remoteCss), "remote.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(remoteCss), "remote.css has no native thin scrollbar overrides");
   for (const selector of [".titlebar", ".composer", ".todo-strip", ".modal-overlay", ".composer-chip"]) {
     ok(coverageCss.includes(selector), `coverage layer covers ${selector}`);
   }

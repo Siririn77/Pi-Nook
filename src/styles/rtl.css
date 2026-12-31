@@ -80,6 +80,26 @@
   unicode-bidi: embed;
 }
 
+/* Remote Access: mirror cards/rows/forms, keep codes, paths, IDs and URLs LTR. */
+[dir="rtl"] .remote-settings,
+[dir="rtl"] .remote-hero,
+[dir="rtl"] .remote-card,
+[dir="rtl"] .remote-confirm-dialog {
+  text-align: right;
+}
+[dir="rtl"] .remote-pairing-code,
+[dir="rtl"] .remote-mono,
+[dir="rtl"] .remote-root-input,
+[dir="rtl"] .remote-secret-input,
+[dir="rtl"] .remote-pairing-countdown {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+[dir="rtl"] .remote-confirm-actions {
+  justify-content: flex-start;
+}
+
 @media (max-width: 760px) {
   [dir="rtl"] .settings-nav {
     border-left: 0;

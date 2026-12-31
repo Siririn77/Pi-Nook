@@ -641,16 +641,28 @@ try {
   ok(["vault", "env", "backup"].every((id) => secrets.planned.includes(id)) && secrets.controls === 0, "Secrets renders planned vault/env/backup shells with no fake controls");
   ok(await plannedCheck("voice", ["dictation", "stt", "read-aloud"], /v0\.5\.0/), "Voice renders planned shells (v0.5.0) with no fake controls");
   await clickCategory("remote");
+  await waitFor(() => app.evaluate(`document.querySelectorAll('#settings-panel-remote .remote-adapter-card').length === 4`), 4000).catch(() => {});
   const remote = await app.evaluate(`(() => {
     const pane = document.querySelector('#settings-panel-remote');
     return {
       text: pane?.innerText || '',
       planned: [...(pane?.querySelectorAll('.settings-planned') || [])].map((el) => el.dataset.settingsSection),
-      controls: pane?.querySelectorAll('button, input, .toggle').length || 0,
+      sections: [...(pane?.querySelectorAll('[data-settings-section]') || [])].map((el) => el.dataset.settingsSection),
+      hero: Boolean(pane?.querySelector('.remote-hero')),
+      cards: pane?.querySelectorAll('.remote-card').length || 0,
+      adapters: [...(pane?.querySelectorAll('.remote-adapter-card') || [])].map((el) => el.dataset.platform),
+      master: pane?.querySelector('[data-remote-master-toggle]')?.getAttribute('aria-checked'),
+      approvals: pane?.querySelector('[data-remote-approvals-toggle]')?.getAttribute('aria-checked'),
+      warning: pane?.querySelector('[data-remote-approvals-warning]')?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+      nativeSelects: pane?.querySelectorAll('select').length || 0,
+      controls: pane?.querySelectorAll('button, input').length || 0,
     };
   })()`);
-  ok(/Telegram · Matrix · Mattermost · WeCom/.test(remote.text) && /v0\.4\.0/.test(remote.text), "Remote shows Telegram · Matrix · Mattermost · WeCom coming later in v0.4.0");
-  ok(["accounts", "pairing", "audit"].every((id) => remote.planned.includes(id)) && remote.controls === 0, "Remote renders planned accounts/pairing/audit shells");
+  ok(remote.hero && remote.cards >= 5 && remote.planned.length === 0, `Remote renders the real security UI, not planned shells (cards=${remote.cards})`);
+  ok(remote.adapters.join(",") === "telegram,matrix,mattermost,wecom", "Remote shows Telegram, Matrix, Mattermost and WeCom adapter cards: " + remote.adapters.join(","));
+  ok(remote.master === "false" && remote.approvals === "false" && /keep off unless you trust every paired chat/.test(remote.warning), "Remote defaults off and approvals off with strong warning");
+  ok(["accounts", "pairing", "audit"].every((id) => remote.sections.includes(id)), "Remote keeps accounts/pairing/audit registry anchors");
+  ok(remote.controls > 10 && remote.nativeSelects === 0, "Remote has live controls and zero native selects");
 
   // 11. Models & Providers keeps default model + Provider hub.
   await clickCategory("models");

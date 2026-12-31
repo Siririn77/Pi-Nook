@@ -1,0 +1,1074 @@
+/* ============ Remote Access settings (v0.4.0 step 13) ============ */
+/* Theme variables / color-mix only. Logical properties for RTL mirroring. */
+
+.remote-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.remote-section {
+  gap: 11px;
+  min-width: 0;
+}
+.remote-section:focus {
+  outline: none;
+}
+
+/* ---------- Security hero / status ---------- */
+
+.remote-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 15px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--hairline));
+  background:
+    radial-gradient(420px 180px at 0% 0%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 70%),
+    linear-gradient(160deg, color-mix(in srgb, var(--panel) 72%, transparent), color-mix(in srgb, var(--stage) 66%, transparent));
+  box-shadow: var(--highlight-top);
+  min-width: 0;
+}
+.remote-hero.is-on,
+.remote-hero[data-remote-enabled="true"] {
+  border-color: color-mix(in srgb, var(--teal) 34%, var(--hairline));
+}
+.remote-hero-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.remote-hero-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--cobalt);
+}
+.remote-hero-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.remote-hero-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+}
+.remote-hero-desc {
+  margin: 0;
+  font-size: 0.71rem;
+  line-height: 1.5;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.remote-hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.remote-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 42%, transparent);
+  color: var(--dim);
+  font-size: 0.63rem;
+  line-height: 1.5;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.remote-stat svg {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+.remote-vault-pill.is-ok {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 36%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+.remote-vault-pill.is-ok svg {
+  color: var(--success);
+}
+.remote-vault-pill.is-warning {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+.remote-vault-pill.is-warning svg {
+  color: var(--warning);
+}
+
+/* ---------- Pills / badges ---------- */
+
+.remote-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 40%, transparent);
+  color: var(--dim);
+  font-size: 0.61rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.remote-status-pill.is-ok {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 38%, transparent);
+  background: color-mix(in srgb, var(--success) 11%, transparent);
+}
+.remote-status-pill.is-error {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
+  background: color-mix(in srgb, var(--error) 11%, transparent);
+}
+.remote-status-pill.is-warning {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  background: color-mix(in srgb, var(--warning) 11%, transparent);
+}
+.remote-status-pill.is-info {
+  color: var(--cobalt);
+  border-color: color-mix(in srgb, var(--cobalt) 38%, transparent);
+  background: color-mix(in srgb, var(--cobalt) 11%, transparent);
+}
+.remote-status-pill.is-muted {
+  color: var(--dim);
+}
+.remote-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--cobalt);
+  font-size: 0.6rem;
+  font-weight: 600;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+
+/* ---------- Warnings / notes ---------- */
+
+.remote-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 36%, var(--hairline));
+  background: color-mix(in srgb, var(--warning) 9%, transparent);
+  color: var(--text);
+  font-size: 0.69rem;
+  line-height: 1.45;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remote-warning > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--warning);
+}
+.remote-warning > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.remote-warning strong {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.remote-warning span {
+  color: var(--dim);
+  display: block;
+  overflow-wrap: anywhere;
+}
+.remote-warning.is-danger,
+.remote-approvals-warning.is-danger {
+  border-color: color-mix(in srgb, var(--error) 42%, var(--hairline));
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+.remote-warning.is-danger > svg,
+.remote-approvals-warning.is-danger > svg {
+  color: var(--error);
+}
+.remote-approvals-warning.is-danger span {
+  color: var(--error);
+}
+.remote-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 34%, transparent);
+  color: var(--dim);
+  font-size: 0.65rem;
+  line-height: 1.45;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remote-note > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--cobalt);
+}
+.remote-note.is-warning {
+  border-color: color-mix(in srgb, var(--warning) 38%, var(--hairline));
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  color: var(--text);
+}
+.remote-note.is-warning > svg {
+  color: var(--warning);
+}
+
+/* ---------- Hero toggles ---------- */
+
+.remote-hero-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.remote-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 32%, transparent);
+  min-width: 0;
+}
+.remote-approvals-row.is-danger {
+  border-color: color-mix(in srgb, var(--error) 38%, var(--hairline));
+  background: color-mix(in srgb, var(--error) 7%, transparent);
+}
+.remote-toggle-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.remote-toggle-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+.remote-toggle-desc {
+  font-size: 0.67rem;
+  line-height: 1.45;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.remote-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.remote-toggle.is-on.is-danger {
+  background: color-mix(in srgb, var(--error) 20%, transparent);
+  border-color: color-mix(in srgb, var(--error) 48%, transparent);
+}
+.remote-toggle.is-on.is-danger span {
+  background: var(--error);
+}
+
+/* ---------- Cards ---------- */
+
+.remote-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--panel) 46%, transparent);
+  min-width: 0;
+}
+.remote-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-card-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.remote-card-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--soft-tint);
+  color: var(--cobalt);
+}
+.remote-card-title {
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+.remote-card-desc {
+  font-size: 0.67rem;
+  line-height: 1.45;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.remote-subhead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-top: 2px;
+}
+.remote-subhead-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+.remote-empty {
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px dashed var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 26%, transparent);
+  color: var(--dim);
+  font-size: 0.69rem;
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.remote-field-error {
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--error) 42%, var(--hairline));
+  background: var(--error-tint);
+  color: var(--error);
+  font-size: 0.68rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* ---------- Workspace roots ---------- */
+
+.remote-roots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.remote-root-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 36%, transparent);
+  min-width: 0;
+}
+.remote-root-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: var(--cobalt);
+}
+.remote-root-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--text);
+}
+.remote-root-remove {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--dim);
+}
+.remote-root-remove:hover:not(:disabled) {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 42%, transparent);
+}
+.remote-root-form {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-root-input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.remote-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 62%, var(--stage));
+  color: var(--text);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  min-width: 0;
+  transition: border-color 140ms var(--ease), background 140ms var(--ease);
+}
+.remote-input::placeholder {
+  color: var(--faint);
+}
+.remote-input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--deep-input-bg) 74%, var(--stage));
+}
+.remote-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.remote-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-actions .btn {
+  flex: 0 0 auto;
+}
+
+/* ---------- Adapters ---------- */
+
+.remote-adapters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.remote-adapter-card {
+  gap: 8px;
+  scroll-margin-top: 10px;
+}
+.remote-adapter-card.is-enabled {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--hairline));
+}
+.remote-adapter-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-adapter-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 170px;
+}
+.remote-adapter-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--cobalt);
+}
+.remote-adapter-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.remote-adapter-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+}
+.remote-adapter-sub {
+  font-size: 0.62rem;
+  line-height: 1.35;
+  color: var(--faint);
+}
+.remote-adapter-head-side {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.remote-adapter-detail {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, var(--hairline));
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 0.63rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  max-height: 90px;
+  overflow-y: auto;
+}
+.remote-adapter-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.remote-adapter-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.remote-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.remote-field-label {
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--dim);
+  line-height: 1.3;
+}
+.remote-select {
+  width: 100%;
+}
+.remote-select.harness-select-trigger {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 62%, var(--stage));
+  color: var(--text);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  transition: border-color 140ms var(--ease), background 140ms var(--ease);
+}
+.remote-select.harness-select-trigger:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--hairline));
+}
+.remote-select.harness-select-trigger:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.remote-select.harness-select-trigger .harness-select-value {
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.3;
+}
+.remote-select.harness-select-trigger .harness-select-chevron {
+  width: 13px;
+  height: 13px;
+}
+
+/* ---------- Write-only secrets ---------- */
+
+.remote-secret-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 24%, var(--hairline));
+  background: color-mix(in srgb, var(--deep-input-bg) 36%, transparent);
+  min-width: 0;
+}
+.remote-secret-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.remote-secret-title {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 0.62rem;
+  line-height: 1.4;
+  color: var(--dim);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remote-secret-title svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--cobalt);
+}
+.remote-secret-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.remote-secret-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.remote-secret-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.remote-secret-input {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+.remote-secret-presence {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 44%, transparent);
+  color: var(--faint);
+  font-size: 0.59rem;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.remote-secret-presence.is-present {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 36%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+.remote-secret-actions {
+  margin-top: 1px;
+}
+.remote-secret-actions .btn {
+  height: 27px;
+  padding: 0 8px;
+  font-size: 0.68rem;
+}
+.remote-adapter-actions {
+  padding-top: 2px;
+}
+.remote-adapter-actions .btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 0.69rem;
+}
+
+/* ---------- Pairing ---------- */
+
+.remote-pairing-card {
+  gap: 9px;
+}
+.remote-pairing-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-pairing-platform-field {
+  flex: 1 1 180px;
+  max-width: 280px;
+}
+.remote-pairing-create {
+  flex: 0 0 auto;
+}
+.remote-pairing-reason {
+  margin: 0;
+}
+.remote-pairing-result {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  min-width: 0;
+}
+.remote-pairing-code-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-pairing-code {
+  display: inline-block;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--hairline));
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-family: var(--font-mono);
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  line-height: 1.2;
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+  white-space: nowrap;
+  user-select: all;
+  max-width: 100%;
+}
+.remote-pairing-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-pairing-countdown {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--cobalt);
+  font-variant-numeric: tabular-nums;
+}
+.remote-pairing-countdown.is-expired {
+  color: var(--error);
+}
+.remote-pairing-instructions {
+  margin: 0;
+}
+.remote-pairing-pending {
+  flex: 0 0 auto;
+}
+
+/* ---------- Devices ---------- */
+
+.remote-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.remote-device-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 32%, transparent);
+  min-width: 0;
+}
+.remote-device-row.is-revoked {
+  opacity: 0.72;
+}
+.remote-device-main {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.remote-device-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-device-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.remote-device-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  font-size: 0.64rem;
+  line-height: 1.45;
+  color: var(--dim);
+  min-width: 0;
+}
+.remote-device-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remote-device-meta code {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--text);
+}
+.remote-device-revoke {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 0.69rem;
+}
+.remote-device-revoke:hover:not(:disabled) {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 42%, transparent);
+}
+
+/* ---------- Audit ---------- */
+
+.remote-audit-card {
+  gap: 8px;
+}
+.remote-audit-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-audit-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.remote-audit-filter-field {
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 240px;
+}
+.remote-audit-toolbar-side {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-audit-stats {
+  flex: 0 1 auto;
+}
+.remote-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.remote-audit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 28%, transparent);
+  min-width: 0;
+}
+.remote-audit-row.is-failed {
+  border-color: color-mix(in srgb, var(--error) 26%, var(--hairline));
+  background: color-mix(in srgb, var(--error) 5%, transparent);
+}
+.remote-audit-main {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.remote-audit-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-audit-action {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.remote-audit-platform {
+  font-size: 0.58rem;
+}
+.remote-audit-device,
+.remote-audit-error-code {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  color: var(--dim);
+  padding: 1px 5px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--deep-input-bg) 40%, transparent);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.remote-audit-error-code {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 34%, transparent);
+}
+.remote-audit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  min-width: 0;
+}
+.remote-audit-meta-item {
+  font-size: 0.62rem;
+  line-height: 1.45;
+  color: var(--dim);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remote-audit-meta-key {
+  color: var(--faint);
+}
+.remote-audit-meta-item code {
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+  color: var(--text);
+}
+.remote-audit-time {
+  flex: 0 0 auto;
+  font-size: 0.61rem;
+  line-height: 1.5;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.remote-audit-footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+/* ---------- Confirm dialog (alertdialog) ---------- */
+
+.remote-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: color-mix(in srgb, var(--stage-deep) 74%, transparent);
+  backdrop-filter: blur(2px);
+}
+.remote-confirm-dialog {
+  width: min(430px, calc(100vw - 32px));
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--error) 36%, var(--hairline));
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  min-width: 0;
+}
+.remote-confirm-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--error) 40%, transparent);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  color: var(--error);
+}
+.remote-confirm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.remote-confirm-title {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+.remote-confirm-desc {
+  margin: 0;
+  font-size: 0.71rem;
+  line-height: 1.5;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.remote-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 760px) {
+  .remote-adapters-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .remote-pairing-platform-field {
+    max-width: none;
+  }
+  .remote-audit-filter-field {
+    max-width: none;
+  }
+  .remote-audit-time {
+    margin-inline-start: 0;
+  }
+}

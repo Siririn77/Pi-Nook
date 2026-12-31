@@ -591,6 +591,7 @@ export interface AppState {
   createRemotePairingCode: (platform: RemotePlatform, ttlMs?: number) => Promise<RemotePairingCreateResult | null>;
   revokeRemoteDevice: (deviceId: string) => Promise<boolean>;
   loadRemoteAudit: (query?: RemoteAuditQuery) => Promise<RemoteAuditQueryResult | null>;
+  loadMoreRemoteAudit: (query?: RemoteAuditQuery) => Promise<RemoteAuditQueryResult | null>;
   refreshRemoteAdapters: (silent?: boolean) => Promise<RemoteAdapterStatus[] | null>;
   updateRemoteAdapterConfig: (platform: RemotePlatform, config: Record<string, unknown>) => Promise<boolean>;
   setRemoteAdapterSecret: (platform: RemotePlatform, key: string, value: string) => Promise<boolean>;
@@ -3041,6 +3042,33 @@ export const useApp = create<AppState>((set, get) => ({
       const message = ipcErrorText(error);
       set({ remoteError: message });
       get().pushToast(`Failed to load Remote Access audit: ${message}`, "error");
+      return null;
+    }
+  },
+
+  loadMoreRemoteAudit: async (query) => {
+    const api = window.piDesktop?.remote;
+    if (!api?.listAudit) return null;
+    const current = get().remoteAudit;
+    if (!current || !current.hasMore || !current.nextBefore) return current || { entries: [], nextBefore: null, hasMore: false };
+    try {
+      const result = await api.listAudit({ ...(query || {}), before: current.nextBefore });
+      const seen = new Set(current.entries.map((entry) => entry.id));
+      const merged = [
+        ...current.entries,
+        ...((result?.entries || []).filter((entry) => !seen.has(entry.id))),
+      ];
+      const next: RemoteAuditQueryResult = {
+        entries: merged,
+        nextBefore: result?.nextBefore ?? null,
+        hasMore: Boolean(result?.hasMore),
+      };
+      set({ remoteAudit: next, remoteError: null });
+      return next;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Failed to load more Remote Access audit: ${message}`, "error");
       return null;
     }
   },

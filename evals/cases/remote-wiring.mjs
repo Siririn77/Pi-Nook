@@ -97,8 +97,15 @@ try {
   // No token getter crosses IPC/preload/renderer.
   ok(!/getDeviceToken/.test(files.preload) && !/getDeviceToken/.test(files.types) && !/getDeviceToken/.test(files.store), "device token getter never exposed to preload/types/store");
   ok(!/ipcMain\.handle\("remote:[^"]*token/.test(files.main), "no IPC channel exposes tokens");
-  // Planned Remote Settings shell stays untouched in step 11.
-  ok(/case "remote":/.test(files.settingsModal) && /settings\.v3\.remote\.calloutTitle/.test(files.settingsModal), "Settings Remote planned shell untouched");
+  // Step 13: Settings Remote renders the real Remote Access component.
+  const remoteUi = read("src/components/RemoteAccessSettings.tsx");
+  const remoteCss = read("src/styles/remote.css");
+  ok(/case "remote":/.test(files.settingsModal) && /RemoteAccessSettings/.test(files.settingsModal), "Settings Remote renders RemoteAccessSettings");
+  ok(/remote-hero/.test(remoteUi) && /type="password"/.test(remoteUi) && /alertdialog/.test(remoteUi), "Remote UI has security hero, write-only secret inputs and confirmation alertdialog");
+  ok(/remote-pairing-code/.test(remoteUi) && /remote-audit-row/.test(remoteUi) && /remote-adapter-card/.test(remoteUi), "Remote UI exposes stable pairing, audit and adapter classes");
+  ok(!/getAdapterSecret|getDeviceToken/.test(remoteUi), "Remote UI never calls main-only secret/token getters");
+  ok(/\.remote-hero/.test(remoteCss) && /\.remote-pairing-code/.test(remoteCss) && /\.remote-audit-row/.test(remoteCss), "remote.css styles the stable Remote UI classes");
+  ok(/import "\.\/styles\/remote\.css";/.test(files.entry) && files.entry.indexOf("remote.css") < files.entry.indexOf("theme-coverage.css"), "main.tsx imports remote.css before theme-coverage.css");
   // AGENTS.md documents Remote core + keeps broad-pkill safety rule.
   ok(/Remote Access core|Remote core/i.test(files.agents), "AGENTS.md documents Remote core");
   ok(/pkill/.test(files.agents) && /user's running Pi Nook/.test(files.agents), "AGENTS.md keeps no-broad-pkill safety rule");

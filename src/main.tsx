@@ -12,6 +12,7 @@ import "./styles/rtl.css";
 import "./styles/plugins.css";
 import "./styles/context-breakdown.css";
 import "./styles/settings-v3.css";
+import "./styles/remote.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));

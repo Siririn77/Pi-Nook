@@ -65,6 +65,14 @@ export type RemoteErrorCode =
   | "REMOTE_DISABLED"
   | "ADAPTER_DISABLED"
   | "ADAPTER_ALREADY_REGISTERED"
+  | "ADAPTER_NOT_REGISTERED"
+  | "ADAPTER_UNCONFIGURED"
+  | "ADAPTER_SECRET_MISSING"
+  | "ADAPTER_CONFIG_INVALID"
+  | "MISSING_DEPENDENCY"
+  | "E2EE_REQUIRED"
+  | "WECOM_CRYPTO_ERROR"
+  | "UNOFFICIAL_WECHAT_UNSUPPORTED"
   | "ADAPTER_ERROR"
   | "INVALID_PLATFORM"
   | "INVALID_CONFIG"
@@ -137,10 +145,77 @@ export function isRemotePlatform(value: unknown): value is RemotePlatform {
   return typeof value === "string" && (REMOTE_PLATFORM_IDS as readonly string[]).includes(value);
 }
 
+export interface RemoteTelegramOptions {
+  botUsername?: string;
+  pollTimeoutSec?: number;
+}
+
+export interface RemoteMatrixOptions {
+  homeserverUrl?: string;
+  userId?: string;
+  roomAllowlist?: string[];
+}
+
+export interface RemoteMattermostOptions {
+  baseUrl?: string;
+  teamId?: string;
+  channelAllowlist?: string[];
+}
+
+export type RemoteWecomMode = "wecom" | "official-account";
+
+export interface RemoteWecomOptions {
+  mode?: RemoteWecomMode;
+  corpId?: string;
+  agentId?: string;
+  appId?: string;
+  callbackPort?: number;
+  callbackPath?: string;
+}
+
+export interface RemoteAdapterOptionsByPlatform {
+  telegram: RemoteTelegramOptions;
+  matrix: RemoteMatrixOptions;
+  mattermost: RemoteMattermostOptions;
+  wecom: RemoteWecomOptions;
+}
+
+/**
+ * Non-secret per-platform metadata stored in config.json. Secrets are NEVER
+ * accepted here — they live write-only in the encrypted vault keyed by
+ * `adapter:<platform>:<key>`.
+ */
+export const REMOTE_ADAPTER_OPTION_KEYS: Record<RemotePlatform, readonly string[]> = {
+  telegram: ["botUsername", "pollTimeoutSec"],
+  matrix: ["homeserverUrl", "userId", "roomAllowlist"],
+  mattermost: ["baseUrl", "teamId", "channelAllowlist"],
+  wecom: ["mode", "corpId", "agentId", "appId", "callbackPort", "callbackPath"],
+};
+
+/** Allowed write-only secret keys per platform (vault names only). */
+export const REMOTE_ADAPTER_SECRET_KEYS: Record<RemotePlatform, readonly string[]> = {
+  telegram: ["bot-token"],
+  matrix: ["access-token"],
+  mattermost: ["access-token"],
+  wecom: ["corp-secret", "callback-token", "encoding-aes-key", "app-secret"],
+};
+
+export const REMOTE_ADAPTER_SECRET_MAX_LENGTH = 8192;
+
+export function adapterSecretName(platform: RemotePlatform, key: string): string {
+  return `adapter:${platform}:${key}`;
+}
+
+export function isAllowedAdapterSecretKey(platform: RemotePlatform, key: unknown): key is string {
+  return typeof key === "string" && (REMOTE_ADAPTER_SECRET_KEYS[platform] || []).includes(key);
+}
+
 export interface RemoteAdapterConfig {
   enabled: boolean;
   allowedUserIds: string[];
   allowedChatIds: string[];
+  /** Strictly validated non-secret platform metadata (see validateAdapterOptions). */
+  options?: Record<string, unknown>;
 }
 
 export type RemoteAdaptersConfig = Record<RemotePlatform, RemoteAdapterConfig>;
@@ -231,6 +306,262 @@ export function isAllowedIdentity(allowlist: string[] | undefined, id: string): 
   return allowlist.includes(id);
 }
 
+/* ------------------------------------------------------------------ */
+/* Per-platform non-secret adapter options (strict validation)          */
+/* ------------------------------------------------------------------ */
+
+export interface AdapterOptionsValidation {
+  ok: boolean;
+  options: Record<string, unknown>;
+  error?: string;
+  errorCode?: RemoteErrorCode;
+}
+
+const UNOFFICIAL_WECOM_KEY_RE = /(?:personal|unofficial|wechaty|ipad|padlocal|webprotocol|^(?:hooks?|wechat|weixin|personalaccount)$)/i;
+const UNOFFICIAL_WECOM_MODE_RE = /personal|unofficial|wechat|weixin|ipad|hook|web|pad/i;
+const MATRIX_USER_RE = /^@[^\s:]{1,128}:[^\s:]{1,128}$/;
+const ROOM_ID_RE = /^[!#][^\s]{1,127}$/;
+const GENERIC_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+const TEAM_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const CORP_ID_RE = /^[A-Za-z0-9_-]{2,64}$/;
+const AGENT_ID_RE = /^\d{1,20}$/;
+const APP_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
+const CALLBACK_PATH_RE = /^\/[A-Za-z0-9._~\/-]{0,127}$/;
+
+function optionString(value: unknown, label: string, maxLength: number): { ok: boolean; value?: string; error?: string } {
+  if (value === null || value === "") return { ok: true, value: undefined };
+  if (typeof value !== "string") return { ok: false, error: `${label} must be a string` };
+  const trimmed = value.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+  if (trimmed.length > maxLength) return { ok: false, error: `${label} is too long` };
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return { ok: false, error: `${label} contains control characters` };
+  return { ok: true, value: trimmed };
+}
+
+function optionUrl(value: unknown, label: string): { ok: boolean; value?: string; error?: string } {
+  const raw = optionString(value, label, 2048);
+  if (!raw.ok || raw.value === undefined) return raw;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.value);
+  } catch {
+    return { ok: false, error: `${label} must be an http(s) URL` };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, error: `${label} must use http or https` };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: `${label} must not include credentials` };
+  }
+  if (parsed.search || parsed.hash) {
+    return { ok: false, error: `${label} must not include a query string or fragment` };
+  }
+  const clean = `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+  if (clean.length > 2048) return { ok: false, error: `${label} is too long` };
+  return { ok: true, value: clean };
+}
+
+function optionAllowlist(value: unknown, label: string, pattern: RegExp): { ok: boolean; value?: string[]; error?: string } {
+  if (value === null) return { ok: true, value: [] };
+  if (!Array.isArray(value)) return { ok: false, error: `${label} must be an array` };
+  if (value.length > MAX_ADAPTER_ALLOWLIST_ITEMS) {
+    return { ok: false, error: `${label} allows at most ${MAX_ADAPTER_ALLOWLIST_ITEMS} entries` };
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return { ok: false, error: `${label} entries must be strings` };
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > MAX_ADAPTER_ALLOWLIST_ID_LENGTH) {
+      return { ok: false, error: `${label} entries must be short non-empty strings` };
+    }
+    if (!pattern.test(trimmed)) return { ok: false, error: `${label} contains an invalid entry` };
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return { ok: true, value: out };
+}
+
+function validateTelegramOptions(raw: Record<string, unknown>): AdapterOptionsValidation {
+  const out: Record<string, unknown> = {};
+  if ("botUsername" in raw) {
+    const username = optionString(raw.botUsername, "botUsername", 64);
+    if (!username.ok) return { ok: false, options: {}, error: username.error, errorCode: "INVALID_CONFIG" };
+    if (username.value !== undefined) {
+      const clean = username.value.replace(/^@/, "");
+      if (!/^[A-Za-z0-9_]{3,64}$/.test(clean)) {
+        return { ok: false, options: {}, error: "botUsername must be a Telegram username", errorCode: "INVALID_CONFIG" };
+      }
+      out.botUsername = clean;
+    }
+  }
+  if ("pollTimeoutSec" in raw) {
+    if (raw.pollTimeoutSec === null) {
+      // reset to default
+    } else if (typeof raw.pollTimeoutSec !== "number" || !Number.isFinite(raw.pollTimeoutSec)) {
+      return { ok: false, options: {}, error: "pollTimeoutSec must be a number", errorCode: "INVALID_CONFIG" };
+    } else {
+      const value = Math.floor(raw.pollTimeoutSec);
+      if (value < 1 || value > 60) return { ok: false, options: {}, error: "pollTimeoutSec must be between 1 and 60", errorCode: "INVALID_CONFIG" };
+      out.pollTimeoutSec = value;
+    }
+  }
+  return { ok: true, options: out };
+}
+
+function validateMatrixOptions(raw: Record<string, unknown>): AdapterOptionsValidation {
+  const out: Record<string, unknown> = {};
+  if ("homeserverUrl" in raw) {
+    const url = optionUrl(raw.homeserverUrl, "homeserverUrl");
+    if (!url.ok) return { ok: false, options: {}, error: url.error, errorCode: "INVALID_CONFIG" };
+    if (url.value !== undefined) out.homeserverUrl = url.value;
+  }
+  if ("userId" in raw) {
+    const userId = optionString(raw.userId, "userId", 256);
+    if (!userId.ok) return { ok: false, options: {}, error: userId.error, errorCode: "INVALID_CONFIG" };
+    if (userId.value !== undefined) {
+      if (!MATRIX_USER_RE.test(userId.value)) {
+        return { ok: false, options: {}, error: "userId must be a Matrix user id like @bot:example.org", errorCode: "INVALID_CONFIG" };
+      }
+      out.userId = userId.value;
+    }
+  }
+  if ("roomAllowlist" in raw) {
+    const rooms = optionAllowlist(raw.roomAllowlist, "roomAllowlist", ROOM_ID_RE);
+    if (!rooms.ok) return { ok: false, options: {}, error: rooms.error, errorCode: "INVALID_CONFIG" };
+    out.roomAllowlist = rooms.value || [];
+  }
+  return { ok: true, options: out };
+}
+
+function validateMattermostOptions(raw: Record<string, unknown>): AdapterOptionsValidation {
+  const out: Record<string, unknown> = {};
+  if ("baseUrl" in raw) {
+    const url = optionUrl(raw.baseUrl, "baseUrl");
+    if (!url.ok) return { ok: false, options: {}, error: url.error, errorCode: "INVALID_CONFIG" };
+    if (url.value !== undefined) out.baseUrl = url.value;
+  }
+  if ("teamId" in raw) {
+    const teamId = optionString(raw.teamId, "teamId", 64);
+    if (!teamId.ok) return { ok: false, options: {}, error: teamId.error, errorCode: "INVALID_CONFIG" };
+    if (teamId.value !== undefined) {
+      if (!TEAM_ID_RE.test(teamId.value)) {
+        return { ok: false, options: {}, error: "teamId contains invalid characters", errorCode: "INVALID_CONFIG" };
+      }
+      out.teamId = teamId.value;
+    }
+  }
+  if ("channelAllowlist" in raw) {
+    const channels = optionAllowlist(raw.channelAllowlist, "channelAllowlist", GENERIC_ID_RE);
+    if (!channels.ok) return { ok: false, options: {}, error: channels.error, errorCode: "INVALID_CONFIG" };
+    out.channelAllowlist = channels.value || [];
+  }
+  return { ok: true, options: out };
+}
+
+function validateWecomOptions(raw: Record<string, unknown>): AdapterOptionsValidation {
+  for (const key of Object.keys(raw)) {
+    if ((REMOTE_ADAPTER_OPTION_KEYS.wecom as readonly string[]).includes(key)) continue;
+    if (UNOFFICIAL_WECOM_KEY_RE.test(key)) {
+      return {
+        ok: false,
+        options: {},
+        error: "Unofficial personal WeChat integration is not supported; use an official WeCom self-built app or WeChat Official Account webhook",
+        errorCode: "UNOFFICIAL_WECHAT_UNSUPPORTED",
+      };
+    }
+    return { ok: false, options: {}, error: `Unsupported adapter option \"${key.slice(0, 60)}\"`, errorCode: "INVALID_CONFIG" };
+  }
+  const out: Record<string, unknown> = {};
+  if ("mode" in raw) {
+    const mode = optionString(raw.mode, "mode", 40);
+    if (!mode.ok) return { ok: false, options: {}, error: mode.error, errorCode: "INVALID_CONFIG" };
+    if (mode.value !== undefined) {
+      if (mode.value !== "wecom" && mode.value !== "official-account") {
+        if (UNOFFICIAL_WECOM_MODE_RE.test(mode.value)) {
+          return {
+            ok: false,
+            options: {},
+            error: "Unofficial personal WeChat mode is not supported; only official WeCom self-built apps and WeChat Official Account webhooks are available",
+            errorCode: "UNOFFICIAL_WECHAT_UNSUPPORTED",
+          };
+        }
+        return { ok: false, options: {}, error: 'mode must be "wecom" or "official-account"', errorCode: "INVALID_CONFIG" };
+      }
+      out.mode = mode.value;
+    }
+  }
+  if ("corpId" in raw) {
+    const corpId = optionString(raw.corpId, "corpId", 64);
+    if (!corpId.ok) return { ok: false, options: {}, error: corpId.error, errorCode: "INVALID_CONFIG" };
+    if (corpId.value !== undefined) {
+      if (!CORP_ID_RE.test(corpId.value)) return { ok: false, options: {}, error: "corpId contains invalid characters", errorCode: "INVALID_CONFIG" };
+      out.corpId = corpId.value;
+    }
+  }
+  if ("agentId" in raw) {
+    const rawAgent = raw.agentId;
+    if (rawAgent === null || rawAgent === "") {
+      // cleared
+    } else if (typeof rawAgent === "number" && Number.isInteger(rawAgent) && rawAgent > 0 && rawAgent <= Number.MAX_SAFE_INTEGER) {
+      out.agentId = String(rawAgent);
+    } else {
+      const agentId = optionString(rawAgent, "agentId", 20);
+      if (!agentId.ok) return { ok: false, options: {}, error: agentId.error, errorCode: "INVALID_CONFIG" };
+      if (agentId.value !== undefined) {
+        if (!AGENT_ID_RE.test(agentId.value)) return { ok: false, options: {}, error: "agentId must be a numeric WeCom agent id", errorCode: "INVALID_CONFIG" };
+        out.agentId = agentId.value;
+      }
+    }
+  }
+  if ("appId" in raw) {
+    const appId = optionString(raw.appId, "appId", 64);
+    if (!appId.ok) return { ok: false, options: {}, error: appId.error, errorCode: "INVALID_CONFIG" };
+    if (appId.value !== undefined) {
+      if (!APP_ID_RE.test(appId.value)) return { ok: false, options: {}, error: "appId contains invalid characters", errorCode: "INVALID_CONFIG" };
+      out.appId = appId.value;
+    }
+  }
+  if ("callbackPort" in raw) {
+    if (raw.callbackPort === null) {
+      // cleared
+    } else if (typeof raw.callbackPort !== "number" || !Number.isInteger(raw.callbackPort) || raw.callbackPort < 1 || raw.callbackPort > 65535) {
+      return { ok: false, options: {}, error: "callbackPort must be an integer between 1 and 65535", errorCode: "INVALID_CONFIG" };
+    } else {
+      out.callbackPort = raw.callbackPort;
+    }
+  }
+  if ("callbackPath" in raw) {
+    const callbackPath = optionString(raw.callbackPath, "callbackPath", 128);
+    if (!callbackPath.ok) return { ok: false, options: {}, error: callbackPath.error, errorCode: "INVALID_CONFIG" };
+    if (callbackPath.value !== undefined) {
+      if (!CALLBACK_PATH_RE.test(callbackPath.value) || callbackPath.value.includes("//") || callbackPath.value.includes("..")) {
+        return { ok: false, options: {}, error: "callbackPath must be an absolute path without .. segments", errorCode: "INVALID_CONFIG" };
+      }
+      out.callbackPath = callbackPath.value;
+    }
+  }
+  return { ok: true, options: out };
+}
+
+/** Strict validation of non-secret adapter options for a platform. */
+export function validateAdapterOptions(platform: RemotePlatform, raw: unknown): AdapterOptionsValidation {
+  if (!isRemotePlatform(platform)) return { ok: false, options: {}, error: "Unknown remote platform", errorCode: "INVALID_PLATFORM" };
+  if (raw === undefined || raw === null) return { ok: true, options: {} };
+  if (!isPlainObject(raw)) return { ok: false, options: {}, error: "Adapter options must be an object", errorCode: "INVALID_CONFIG" };
+  const allowed = REMOTE_ADAPTER_OPTION_KEYS[platform];
+  if (platform === "wecom") return validateWecomOptions(raw);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.includes(key)) {
+      return { ok: false, options: {}, error: `Unsupported adapter option \"${key.slice(0, 60)}\"`, errorCode: "INVALID_CONFIG" };
+    }
+  }
+  if (platform === "telegram") return validateTelegramOptions(raw);
+  if (platform === "matrix") return validateMatrixOptions(raw);
+  return validateMattermostOptions(raw);
+}
+
 export function normalizeAllowlist(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -251,21 +582,24 @@ function isPlainObject(value: unknown): value is Record<string, any> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function normalizeAdapterConfigTolerant(raw: unknown): RemoteAdapterConfig {
+function normalizeAdapterConfigTolerant(platform: RemotePlatform, raw: unknown): RemoteAdapterConfig {
   const base = defaultRemoteAdapterConfig();
   if (!isPlainObject(raw)) return base;
-  return {
+  const config: RemoteAdapterConfig = {
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : false,
     allowedUserIds: normalizeAllowlist(raw.allowedUserIds),
     allowedChatIds: normalizeAllowlist(raw.allowedChatIds),
   };
+  const options = validateAdapterOptions(platform, raw.options);
+  if (options.ok && Object.keys(options.options).length > 0) config.options = options.options;
+  return config;
 }
 
 function normalizeAdaptersTolerant(raw: unknown): RemoteAdaptersConfig {
   const out = defaultRemoteAdapters();
   if (!isPlainObject(raw)) return out;
   for (const platform of REMOTE_PLATFORM_IDS) {
-    out[platform] = normalizeAdapterConfigTolerant(raw[platform]);
+    out[platform] = normalizeAdapterConfigTolerant(platform, raw[platform]);
   }
   return out;
 }
@@ -418,12 +752,13 @@ export function normalizeLoadedRemoteConfig(
 }
 
 const CONFIG_PATCH_KEYS = new Set(["enabled", "workspaceRoots", "remoteApprovals", "adapters"]);
-const ADAPTER_CONFIG_KEYS = new Set(["enabled", "allowedUserIds", "allowedChatIds"]);
+const ADAPTER_CONFIG_KEYS = new Set(["enabled", "allowedUserIds", "allowedChatIds", "options"]);
 
 export interface ConfigPatchResult {
   ok: boolean;
   config?: RemotePublicConfig;
   error?: string;
+  errorCode?: RemoteErrorCode;
 }
 
 export function applyRemoteConfigPatch(
@@ -431,9 +766,9 @@ export function applyRemoteConfigPatch(
   patch: unknown,
   normalizeRoot?: (value: unknown) => string | null,
 ): ConfigPatchResult {
-  if (!isPlainObject(patch)) return { ok: false, error: "Remote config patch must be an object" };
+  if (!isPlainObject(patch)) return { ok: false, error: "Remote config patch must be an object", errorCode: "INVALID_CONFIG" };
   for (const key of Object.keys(patch)) {
-    if (!CONFIG_PATCH_KEYS.has(key)) return { ok: false, error: `Unsupported field "${key}"` };
+    if (!CONFIG_PATCH_KEYS.has(key)) return { ok: false, error: `Unsupported field "${key}"`, errorCode: "INVALID_CONFIG" };
   }
   const next: RemotePublicConfig = {
     version: REMOTE_SCHEMA_VERSION,
@@ -443,26 +778,26 @@ export function applyRemoteConfigPatch(
     adapters: normalizeAdaptersTolerant(current.adapters),
   };
   if ("enabled" in patch) {
-    if (typeof patch.enabled !== "boolean") return { ok: false, error: 'Field "enabled" must be a boolean' };
+    if (typeof patch.enabled !== "boolean") return { ok: false, error: 'Field "enabled" must be a boolean', errorCode: "INVALID_CONFIG" };
     next.enabled = patch.enabled;
   }
   if ("remoteApprovals" in patch) {
-    if (typeof patch.remoteApprovals !== "boolean") return { ok: false, error: 'Field "remoteApprovals" must be a boolean' };
+    if (typeof patch.remoteApprovals !== "boolean") return { ok: false, error: 'Field "remoteApprovals" must be a boolean', errorCode: "INVALID_CONFIG" };
     next.remoteApprovals = patch.remoteApprovals;
   }
   if ("workspaceRoots" in patch) {
-    if (!Array.isArray(patch.workspaceRoots)) return { ok: false, error: 'Field "workspaceRoots" must be an array' };
+    if (!Array.isArray(patch.workspaceRoots)) return { ok: false, error: 'Field "workspaceRoots" must be an array', errorCode: "INVALID_CONFIG" };
     if (patch.workspaceRoots.length > MAX_WORKSPACE_ROOTS) {
-      return { ok: false, error: `At most ${MAX_WORKSPACE_ROOTS} workspace roots are allowed` };
+      return { ok: false, error: `At most ${MAX_WORKSPACE_ROOTS} workspace roots are allowed`, errorCode: "INVALID_CONFIG" };
     }
     const normalize = normalizeRoot || normalizeWorkspaceRootPath;
     const seen = new Set<string>();
     const roots: string[] = [];
     for (const item of patch.workspaceRoots) {
-      if (typeof item !== "string") return { ok: false, error: "Workspace roots must be absolute paths" };
-      if (item.length > MAX_WORKSPACE_ROOT_LENGTH) return { ok: false, error: "Workspace root is too long" };
+      if (typeof item !== "string") return { ok: false, error: "Workspace roots must be absolute paths", errorCode: "INVALID_CONFIG" };
+      if (item.length > MAX_WORKSPACE_ROOT_LENGTH) return { ok: false, error: "Workspace root is too long", errorCode: "INVALID_CONFIG" };
       const normalized = normalize(item);
-      if (!normalized) return { ok: false, error: `Invalid workspace root "${item.slice(0, 120)}": must be an existing absolute directory without ".." segments` };
+      if (!normalized) return { ok: false, error: `Invalid workspace root "${item.slice(0, 120)}": must be an existing absolute directory without ".." segments`, errorCode: "INVALID_CONFIG" };
       if (seen.has(normalized)) continue;
       seen.add(normalized);
       roots.push(normalized);
@@ -470,32 +805,47 @@ export function applyRemoteConfigPatch(
     next.workspaceRoots = roots;
   }
   if ("adapters" in patch) {
-    if (!isPlainObject(patch.adapters)) return { ok: false, error: 'Field "adapters" must be an object' };
+    if (!isPlainObject(patch.adapters)) return { ok: false, error: 'Field "adapters" must be an object', errorCode: "INVALID_CONFIG" };
     for (const platformKey of Object.keys(patch.adapters)) {
-      if (!isRemotePlatform(platformKey)) return { ok: false, error: `Unknown remote platform "${platformKey}"` };
+      if (!isRemotePlatform(platformKey)) return { ok: false, error: `Unknown remote platform "${platformKey}"`, errorCode: "INVALID_CONFIG" };
       const rawAdapter = patch.adapters[platformKey];
-      if (!isPlainObject(rawAdapter)) return { ok: false, error: `Adapter config for "${platformKey}" must be an object` };
+      if (!isPlainObject(rawAdapter)) return { ok: false, error: `Adapter config for "${platformKey}" must be an object`, errorCode: "INVALID_CONFIG" };
       for (const key of Object.keys(rawAdapter)) {
-        if (!ADAPTER_CONFIG_KEYS.has(key)) return { ok: false, error: `Unsupported adapter field "${key}"` };
+        if (!ADAPTER_CONFIG_KEYS.has(key)) return { ok: false, error: `Unsupported adapter field "${key}"`, errorCode: "INVALID_CONFIG" };
       }
-      const target = { ...next.adapters[platformKey], allowedUserIds: [...next.adapters[platformKey].allowedUserIds], allowedChatIds: [...next.adapters[platformKey].allowedChatIds] };
+      const target: RemoteAdapterConfig = {
+        enabled: next.adapters[platformKey].enabled,
+        allowedUserIds: [...next.adapters[platformKey].allowedUserIds],
+        allowedChatIds: [...next.adapters[platformKey].allowedChatIds],
+      };
+      if (next.adapters[platformKey].options && Object.keys(next.adapters[platformKey].options!).length > 0) {
+        target.options = { ...next.adapters[platformKey].options };
+      }
       if ("enabled" in rawAdapter) {
-        if (typeof rawAdapter.enabled !== "boolean") return { ok: false, error: `Adapter "${platformKey}" enabled must be a boolean` };
+        if (typeof rawAdapter.enabled !== "boolean") return { ok: false, error: `Adapter "${platformKey}" enabled must be a boolean`, errorCode: "INVALID_CONFIG" };
         target.enabled = rawAdapter.enabled;
       }
       for (const listKey of ["allowedUserIds", "allowedChatIds"] as const) {
         if (!(listKey in rawAdapter)) continue;
         const value = rawAdapter[listKey];
-        if (!Array.isArray(value)) return { ok: false, error: `Adapter "${platformKey}" ${listKey} must be an array` };
+        if (!Array.isArray(value)) return { ok: false, error: `Adapter "${platformKey}" ${listKey} must be an array`, errorCode: "INVALID_CONFIG" };
         if (value.length > MAX_ADAPTER_ALLOWLIST_ITEMS) {
-          return { ok: false, error: `Adapter "${platformKey}" ${listKey} allows at most ${MAX_ADAPTER_ALLOWLIST_ITEMS} entries` };
+          return { ok: false, error: `Adapter "${platformKey}" ${listKey} allows at most ${MAX_ADAPTER_ALLOWLIST_ITEMS} entries`, errorCode: "INVALID_CONFIG" };
         }
         for (const item of value) {
           if (typeof item !== "string" || !item.trim() || item.trim().length > MAX_ADAPTER_ALLOWLIST_ID_LENGTH) {
-            return { ok: false, error: `Adapter "${platformKey}" ${listKey} entries must be short non-empty strings` };
+            return { ok: false, error: `Adapter "${platformKey}" ${listKey} entries must be short non-empty strings`, errorCode: "INVALID_CONFIG" };
           }
         }
         target[listKey] = normalizeAllowlist(value);
+      }
+      if ("options" in rawAdapter) {
+        const validated = validateAdapterOptions(platformKey, rawAdapter.options);
+        if (!validated.ok) {
+          return { ok: false, error: validated.error || "Invalid adapter options", errorCode: validated.errorCode || "INVALID_CONFIG" };
+        }
+        if (Object.keys(validated.options).length > 0) target.options = validated.options;
+        else delete target.options;
       }
       next.adapters[platformKey] = target;
     }
@@ -881,7 +1231,8 @@ export function isContentKey(key: string): boolean {
 export function redactSecretString(input: string): string {
   let value = String(input ?? "");
   value = value.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]");
-  value = value.replace(/\b((?:access[_-]?|refresh[_-]?|device[_-]?|api[_-]?|auth[_-]?)?token|secret|password|passwd|passphrase|api[_-]?key|pairing[_-]?code)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]");
+  value = value.replace(/\b((?:access[_-]?|refresh[_-]?|device[_-]?|api[_-]?|auth[_-]?)?token|secret|corpsecret|appsecret|password|passwd|passphrase|api[_-]?key|pairing[_-]?code)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]");
+  value = value.replace(/\b\d{6,12}:[A-Za-z0-9_-]{20,}\b/g, "[redacted]");
   value = value.replace(/\brt_[a-f0-9]{16,}\b/gi, "rt_[redacted]");
   value = value.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[redacted]");
   value = value.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g, "[redacted]");
@@ -1056,10 +1407,16 @@ export interface RemoteAdapterStatus {
   id: RemotePlatform;
   label: string;
   registered: boolean;
-  state: "unregistered" | "stopped" | "running" | "error";
+  enabled: boolean;
+  state: RemoteAdapterRuntimeState;
   error?: string;
+  errorCode?: string;
+  lastError?: string;
+  lastEventAt?: number;
   detail?: string;
   config: RemoteAdapterConfig;
+  /** Presence flags only (true/false) — never secret values. */
+  secrets?: Record<string, boolean>;
 }
 
 export interface RemoteManagerStatus {
@@ -1080,6 +1437,11 @@ export interface RemoteAdapterContext {
   dispatch: (inbound: RemoteInbound) => Promise<RemoteDispatchResult>;
   getStatus: () => RemoteManagerStatus;
   log?: (message: string) => void;
+  /** Main-process only helpers; adapters never expose these over IPC. */
+  getAdapterConfig?: () => RemoteAdapterConfig;
+  getSecret?: (key: string) => string | null;
+  getDeviceToken?: (remoteUserId: string, chatId: string) => string | null;
+  notifyChanged?: () => void;
 }
 
 export interface RemoteAdapter {
@@ -1087,11 +1449,36 @@ export interface RemoteAdapter {
   label: string;
   start(ctx: RemoteAdapterContext): Promise<void> | void;
   stop(): Promise<void> | void;
-  status?(): { detail?: string } | string | null;
+  status?(): RemoteAdapterStatusDetail | string | null;
+  test?(ctx: RemoteAdapterContext): Promise<RemoteAdapterTestResult> | RemoteAdapterTestResult;
 }
 
 export const REMOTE_PAIRING_HINT =
   "This sender is not paired with Pi Nook. Open Pi Nook → Settings → Remote Access to create a one-time pairing code, then send: pair <code>.";
+
+export type RemoteAdapterRuntimeState =
+  | "unregistered"
+  | "stopped"
+  | "starting"
+  | "running"
+  | "connected"
+  | "error"
+  | "missing_dependency"
+  | "unconfigured";
+
+export interface RemoteAdapterStatusDetail {
+  state?: RemoteAdapterRuntimeState;
+  detail?: string;
+  lastError?: string;
+  lastEventAt?: number;
+}
+
+export interface RemoteAdapterTestResult {
+  ok: boolean;
+  detail?: string;
+  errorCode?: RemoteErrorCode;
+  error?: string;
+}
 
 export const REMOTE_HELP_COMMANDS: Array<{ type: RemoteCommandType; usage: string; description: string }> = [
   { type: "pair", usage: "pair <code>", description: "Redeem a one-time pairing code from Pi Nook (the only command unpaired senders may use)." },

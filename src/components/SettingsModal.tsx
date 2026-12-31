@@ -38,6 +38,7 @@ import { PermissionsSettings } from "./PermissionsSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { LanguageSettings } from "./LanguageSettings";
 import { PluginsSettings } from "./PluginsSettings";
+import { RemoteAccessSettings } from "./RemoteAccessSettings";
 import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
 import {
@@ -1434,27 +1435,14 @@ export function SettingsModal() {
       }
       case "remote": {
         return (
-          <>
-            <div className="settings-callout" role="note">
-              <IconRadio size={15} aria-hidden="true" />
-              <div>
-                <strong>{t("settings.v3.remote.calloutTitle")}</strong>
-                <span>{t("settings.v3.remote.calloutDesc")}</span>
-              </div>
-            </div>
-            <PlannedSection
-              section={sectionDef("remote", "accounts", t)}
-              note="Coming later in v0.4.0 · Telegram · Matrix · Mattermost · WeCom"
-            />
-            <PlannedSection
-              section={sectionDef("remote", "pairing", t)}
-              note="Coming later in v0.4.0 · Device pairing for remote companions."
-            />
-            <PlannedSection
-              section={sectionDef("remote", "audit", t)}
-              note="Coming later in v0.4.0 · Audit log of remote access activity."
-            />
-          </>
+          <RemoteAccessSettings
+            active={category === "remote"}
+            sections={{
+              accounts: sectionDef("remote", "accounts", t),
+              pairing: sectionDef("remote", "pairing", t),
+              audit: sectionDef("remote", "audit", t),
+            }}
+          />
         );
       }
       case "about": {
