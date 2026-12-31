@@ -34,6 +34,7 @@ const requests = [];
 let active = 0;
 let maxActive = 0;
 const toolMode = new Map();
+const retryFailures = new Map();
 
 function chunk(payload, delta, finish = null, usage = null) {
   return `data: ${JSON.stringify({ id: "chatcmpl-mock", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: payload.model || "mock-model", choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
@@ -117,6 +118,26 @@ const server = http.createServer((req, res) => {
     const hasTool = messages.some((m) => m.role === "tool");
     const systemText = messages.filter((m) => m.role === "system").map((m) => typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")).join("\n");
     requests.push({ text: userText, systemText, tools, hasTool });
+    const failKey = /RETRY_INNER_500/.test(text) ? "inner" : /RETRY_OUTER_400/.test(text) ? "outer" : /RETRY_AUTH_401/.test(text) ? "auth" : "";
+    if (failKey) {
+      const count = (retryFailures.get(failKey) || 0) + 1;
+      retryFailures.set(failKey, count);
+      if (failKey === "auth") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Invalid API key", type: "authentication_error" } }));
+        return;
+      }
+      if (failKey === "inner" && count === 1) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "The provider is temporarily overloaded, please retry", type: "server_error" } }));
+        return;
+      }
+      if (failKey === "outer" && count === 1) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "upstream provider hiccup", type: "upstream_tantrum" } }));
+        return;
+      }
+    }
     active += 1;
     maxActive = Math.max(maxActive, active);
     if (/PARTIAL/.test(text)) {
@@ -191,7 +212,13 @@ writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({
     },
   },
 }, null, 2));
-writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model", defaultThinkingLevel: "off", packages: [] }, null, 2));
+writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({
+  defaultProvider: "mock",
+  defaultModel: "mock-model",
+  defaultThinkingLevel: "off",
+  packages: [],
+  retry: { enabled: true, maxRetries: 3, baseDelayMs: 20, maxAgentDelayMs: 100, provider: { maxRetries: 0 } },
+}, null, 2));
 writeFileSync(path.join(agentDir, "auth.json"), "{}");
 
 let stateEvents = 0;
@@ -377,6 +404,55 @@ try {
     missingError: missingTranscript.error || null,
     eventsRouteOk: evRouteRes.status === 200 && evRoute.ok === true,
     eventsRouteCount: Array.isArray(evRoute.events) ? evRoute.events.length : -1,
+  };
+
+  // 3d) subagent provider retries: Pi auto-retry and swarm-level re-run
+  retryFailures.clear();
+  requests.length = 0;
+  const retryInner = await runtime.run({ ...base, title: "retry-inner", tasks: [{ id: "r", task: "RETRY_INNER_500", role: "researcher" }] });
+  const retryInnerAgent = retryInner.agents[0];
+  const retryInnerEvents = runtime.getGroupEvents(retryInner.id).map((e) => e.recordType);
+  results.retryInner = {
+    status: retryInner.status,
+    agentStatus: retryInnerAgent.status,
+    output: retryInnerAgent.output,
+    retryCount: retryInnerAgent.retryCount,
+    maxRetries: retryInnerAgent.maxRetries,
+    requests: requests.filter((r) => /RETRY_INNER_500/.test(r.text)).length,
+    hasAutoRetry: retryInnerEvents.includes("auto_retry"),
+    hasAgentRetry: retryInnerEvents.includes("agent_retry"),
+  };
+
+  retryFailures.clear();
+  requests.length = 0;
+  const retryOuter = await runtime.run({ ...base, title: "retry-outer", tasks: [{ id: "r", task: "RETRY_OUTER_400", role: "researcher" }] });
+  const retryOuterAgent = retryOuter.agents[0];
+  const retryOuterEvents = runtime.getGroupEvents(retryOuter.id);
+  const retryOuterAttempts = requests.filter((r) => /RETRY_OUTER_400/.test(r.text));
+  results.retryOuter = {
+    status: retryOuter.status,
+    agentStatus: retryOuterAgent.status,
+    output: retryOuterAgent.output,
+    error: retryOuterAgent.error,
+    retryCount: retryOuterAgent.retryCount,
+    maxRetries: retryOuterAgent.maxRetries,
+    requests: retryOuterAttempts.length,
+    agentRetry: retryOuterEvents.find((e) => e.recordType === "agent_retry") || null,
+    promptHasRetryNote: /Retry note: this is attempt 2/.test(retryOuterAttempts[1]?.text || ""),
+    finalStopReason: retryOuterAgent.stopReason,
+  };
+
+  retryFailures.clear();
+  requests.length = 0;
+  const retryAuth = await runtime.run({ ...base, title: "retry-auth", tasks: [{ id: "r", task: "RETRY_AUTH_401", role: "researcher" }] });
+  const retryAuthAgent = retryAuth.agents[0];
+  results.retryAuth = {
+    status: retryAuth.status,
+    agentStatus: retryAuthAgent.status,
+    retryCount: retryAuthAgent.retryCount,
+    error: retryAuthAgent.error,
+    requests: requests.filter((r) => /RETRY_AUTH_401/.test(r.text)).length,
+    hasAgentRetry: runtime.getGroupEvents(retryAuth.id).some((e) => e.recordType === "agent_retry"),
   };
 
   // 4) budget exceeded
@@ -570,6 +646,12 @@ try {
   assert(JSON.stringify(results.history.dagNamesPreserved) === JSON.stringify(contract.names.dag), "display names persist in swarm-history.json");
   assert(nameRe.test(results.history.legacyName || ""), "legacy history record gets deterministic fallback displayName: " + results.history.legacyName);
   assert(results.history.legacyStable === true, "legacy fallback name is stable across reads");
+  assert(results.retryInner.status === "completed" && results.retryInner.agentStatus === "completed" && results.retryInner.output === "OK_OUTPUT", "subagent survives a transient provider error via Pi auto-retry: " + JSON.stringify(results.retryInner));
+  assert(results.retryInner.requests === 2 && results.retryInner.retryCount === 0 && results.retryInner.hasAutoRetry && !results.retryInner.hasAgentRetry, "Pi auto-retry handles transient errors inside the child and emits auto_retry timeline: " + JSON.stringify(results.retryInner));
+  assert(results.retryOuter.status === "completed" && results.retryOuter.agentStatus === "completed" && results.retryOuter.output === "OK_OUTPUT" && results.retryOuter.finalStopReason === "stop", "swarm-level retry restarts a failed subagent and succeeds: " + JSON.stringify(results.retryOuter));
+  assert(results.retryOuter.requests === 2 && results.retryOuter.retryCount === 1 && results.retryOuter.maxRetries >= 2, "swarm-level retry makes one fresh attempt for an unrecognized provider error: " + JSON.stringify(results.retryOuter));
+  assert(results.retryOuter.agentRetry && results.retryOuter.agentRetry.attempt === 1 && results.retryOuter.agentRetry.errorMessage && results.retryOuter.promptHasRetryNote, "agent_retry timeline and retry note on the fresh attempt: " + JSON.stringify(results.retryOuter.agentRetry));
+  assert(results.retryAuth.status === "failed" && results.retryAuth.agentStatus === "failed" && results.retryAuth.retryCount === 0 && results.retryAuth.requests === 1 && !results.retryAuth.hasAgentRetry && /Invalid API key/i.test(results.retryAuth.error || ""), "deterministic auth errors fail fast without retrying: " + JSON.stringify(results.retryAuth));
   assert(results.budget.status === "failed" && results.budget.agentStatus === "cancelled", "budget exceeded stops agent");
   assert(results.cancel.cancelOk === true && results.cancel.status === "cancelled", "cancel group");
   const soft = results.softTimeout;
@@ -612,6 +694,7 @@ try {
   assert(/not found/i.test(ext.missingError || ""), "missing agent transcript returns an error");
   assert(ext.eventsRouteOk && ext.eventsRouteCount === ext.writeEvents, "bridge /events replays group timeline");
   assert(results.history.persistedEvents > 0 && results.history.restoredEvents > 0 && results.history.restoredSeqOk, "timeline events persist and replay after restart: " + JSON.stringify(results.history));
+  console.log("RETRY:", JSON.stringify({ inner: results.retryInner, outer: results.retryOuter, auth: results.retryAuth }));
   console.log("SWARM_RUNTIME_OK");
 } finally {
   try { await runtime2?.stop(); } catch {}

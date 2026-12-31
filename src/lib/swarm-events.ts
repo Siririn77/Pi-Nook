@@ -110,6 +110,16 @@ export function swarmEventSummary(event: SwarmTimelineEvent): string {
   if (type === "tool_start") return `tool ${event.toolName || "tool"} started`;
   if (type === "tool_end") return `tool ${event.toolName || "tool"} ${event.isError ? "failed" : "finished"}`;
   if (type === "message_end") return `message · ${event.stopReason || "turn"}${event.toolCalls ? ` · ${event.toolCalls} tool call${event.toolCalls === 1 ? "" : "s"}` : ""}`;
+  if (type === "auto_retry") {
+    const attempt = event.attempt ? ` ${event.attempt}${event.maxAttempts ? `/${event.maxAttempts}` : ""}` : "";
+    const delay = event.delayMs ? ` in ${Math.max(1, Math.round(event.delayMs / 1000))}s` : "";
+    return `provider retry${attempt}${delay}`;
+  }
+  if (type === "agent_retry") {
+    const attempt = event.attempt ? ` ${event.attempt}${event.maxAttempts ? `/${event.maxAttempts}` : ""}` : "";
+    const delay = event.delayMs ? ` in ${Math.max(1, Math.round(event.delayMs / 1000))}s` : "";
+    return `retrying subagent${attempt}${delay}${event.errorMessage ? ` · ${String(event.errorMessage).slice(0, 120)}` : ""}`;
+  }
   if (type === "timeout") return `soft deadline · awaiting decision${event.extensionCount ? ` · extended ${event.extensionCount}x` : ""}`;
   if (type === "extend") return `extended${event.extensionMs ? ` by ${Math.round(event.extensionMs / 60000)}m` : ""}`;
   if (type === "steer") return `steer: ${event.message || ""}`;

@@ -121,6 +121,9 @@ export interface SwarmTimelineEvent {
   status?: string;
   reason?: string;
   partial?: boolean;
+  attempt?: number;
+  maxAttempts?: number;
+  delayMs?: number;
 }
 
 export interface SwarmAgentState {
@@ -162,6 +165,8 @@ export interface SwarmAgentState {
   stopReason?: string;
   errorMessage?: string;
   recallReason?: string;
+  retryCount?: number;
+  maxRetries?: number;
   sessionPath?: string;
   changedFiles: string[];
   activity?: string;
@@ -218,6 +223,7 @@ interface InternalAgent extends SwarmAgentState {
   _partialText?: string;
   _handle?: RunningHandle;
   _timeoutMs?: number;
+  _retryReason?: string;
 }
 
 interface InternalGroup extends SwarmGroupState {
@@ -246,6 +252,9 @@ interface RunningHandle {
   promptDir?: string;
   worktreeRepoRoot?: string;
   aborting?: boolean;
+  runtime: ResolvedPiRuntime;
+  effectiveCwd: string;
+  retrying?: boolean;
 }
 
 export interface SwarmRuntimeOptions {
@@ -263,6 +272,9 @@ const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_MAX_DEPTH = 2;
 const DEFAULT_TASK_TIMEOUT_MS = 900_000;
 const MAX_TASK_TIMEOUT_MS = 3_600_000;
+const SWARM_MAX_PROVIDER_RETRIES = 3;
+const SWARM_PROVIDER_RETRY_BASE_DELAY_MS = 2_000;
+const SWARM_PROVIDER_RETRY_MAX_DELAY_MS = 10_000;
 const MAX_OUTPUT_CHARS = 50_000;
 const SNAPSHOT_OUTPUT_CHARS = 12_000;
 const STATE_OUTPUT_PREVIEW_CHARS = 2_000;
@@ -287,6 +299,54 @@ const VALID_TOOLS = new Set([
   "memory",
 ]);
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+const sleep = (ms: number): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
+
+// Provider failures in subagents are retried at two layers:
+//  - Pi's agent-session auto-retry (default 3 attempts, inside one child process)
+//  - this SwarmRuntime outer loop, which restarts the task in a fresh Pi child
+//    when the first layer gives up, does not classify the error as retryable,
+//    or the child process exits unexpectedly.
+// Only clearly deterministic failures are excluded; unknown provider errors
+// are treated as transient so a subagent never loses a task to one.
+const NON_RETRYABLE_SUBAGENT_ERROR = new RegExp(
+  [
+    "insufficient[_ ]quota",
+    "quota exceeded",
+    "out of budget",
+    "billing",
+    "payment required",
+    "unauthori[sz]ed",
+    "forbidden",
+    "invalid api key",
+    "api key (?:is )?(?:missing|invalid|not set|not configured)",
+    "no api key",
+    "authentication (?:failed|error)",
+    "permission denied",
+    "model[_ ]not[_ ]found",
+    "model .{0,120}not found",
+    "does not exist",
+    "context (?:length|window)",
+    "maximum context",
+    "prompt is too long",
+    "too many tokens",
+    "request too large",
+    "context[_ ]overflow",
+    "context overflow",
+    "invalid[_ ]request",
+    "bad request",
+    "malformed request",
+    "unsupported model",
+    "(?<![a-z0-9])(?:401|403|404)(?![a-z0-9])",
+  ].join("|"),
+  "i",
+);
+
+function isRetryableSubagentProviderError(errorMessage: string | undefined): boolean {
+  const text = String(errorMessage || "").trim();
+  if (!text) return true;
+  return !NON_RETRYABLE_SUBAGENT_ERROR.test(text);
+}
 
 interface RolePolicy {
   tools: string[];
@@ -599,6 +659,11 @@ function buildTaskPrompt(group: InternalGroup, agent: InternalAgent): string {
     parts.push("Brief warnings (non-blocking — the brief is missing some details; make reasonable assumptions, state them, and still deliver the full contract):");
     for (const warning of agent.briefWarnings) parts.push(`- ${warning}`);
   }
+  if ((agent.retryCount ?? 0) > 0 && agent._retryReason) {
+    const reason = agent._retryReason.length > 300 ? `${agent._retryReason.slice(0, 300)}…` : agent._retryReason;
+    parts.push("");
+    parts.push(`Retry note: this is attempt ${(agent.retryCount ?? 0) + 1} after a transient provider failure (${reason}). A previous attempt may have left partial changes in the worktree or workspace; inspect the current state before editing, then complete the full task and final report contract.`);
+  }
   parts.push("");
   parts.push("Execution contract:");
   parts.push("- Work autonomously; do not ask the user questions.");
@@ -762,6 +827,8 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean, preview = 
     stopReason: agent.stopReason,
     errorMessage: agent.errorMessage,
     recallReason: agent.recallReason,
+    retryCount: agent.retryCount ?? 0,
+    maxRetries: agent.maxRetries ?? SWARM_MAX_PROVIDER_RETRIES,
     sessionPath: agent.sessionPath,
     changedFiles: [...agent.changedFiles],
     activity: agent.activity,
@@ -1709,7 +1776,6 @@ export class SwarmRuntime {
         this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
         return;
       }
-      const rolePolicy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
       let effectiveCwd = agent.cwd;
       let worktreeRepoRoot: string | undefined;
 
@@ -1756,116 +1822,19 @@ export class SwarmRuntime {
       const promptPath = path.join(promptDir, "role.md");
       writeFileSync(promptPath, roleSystemPrompt(agent), { encoding: "utf8", mode: 0o600 });
 
-      const args = [...runtime.baseArgs];
-      args.push("--session-dir", path.join(agentDir, "sessions", "swarm"));
-      args.push("--name", `swarm · ${agent.role}`);
-      args.push("--append-system-prompt", promptPath);
-      let provider = agent.provider;
-      let model = agent.model;
-      if (!provider && model && model.includes("/")) {
-        const parsed = parseModelSpec(model);
-        provider = parsed.provider;
-        model = parsed.model;
-      }
-      if (provider) args.push("--provider", provider);
-      if (model) args.push("--model", model);
-      if (agent.thinking) args.push("--thinking", agent.thinking);
-      if (agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
-      if (agent.isolation === "readonly" || rolePolicy.isolation === "readonly") {
-        args.push("--no-mcp");
-      }
-
-      const child = new PiRpc();
-      const permissionInfo = getPermissionBridge()?.getInfo();
-      const permissionEnv: Record<string, string> = permissionInfo
-        ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
-        : {
-            PI_NOOK_PERMISSION_URL: process.env.PI_NOOK_PERMISSION_URL || "",
-            PI_NOOK_PERMISSION_TOKEN: process.env.PI_NOOK_PERMISSION_TOKEN || "",
-          };
-      const env: Record<string, string> = {
-        ...runtime.env,
-        PI_CODING_AGENT_DIR: agentDir,
-        // Nested spawning is disabled: child processes never receive the bridge.
-        PI_NOOK_SWARM_URL: "",
-        PI_NOOK_SWARM_TOKEN: "",
-        PI_NOOK_SWARM_DEPTH: "",
-        PI_NOOK_SWARM_PARENT: agent.id,
-        PI_NOOK_BROWSER_URL: "",
-        PI_NOOK_BROWSER_TOKEN: "",
-        PI_NOOK_CHECKPOINT_URL: "",
-        PI_NOOK_CHECKPOINT_TOKEN: "",
-        PI_NOOK_MCP_CONTROL: "",
-        PI_NOOK_LSP_URL: "",
-        PI_NOOK_LSP_TOKEN: "",
-        ...permissionEnv,
-        PI_NOOK_PERMISSION_GROUP_ID: group.id,
-        PI_NOOK_PERMISSION_AGENT_ID: agent.id,
-        PI_NOOK_PERMISSION_AGENT_NAME: agent.displayName || stableSwarmName(`${group.id}:${agent.id}`),
-        PI_NOOK_PERMISSION_ROLE: "subagent",
-        PI_NOOK_PERMISSION_SESSION_ID: group.sessionId || "",
-        PI_NOOK_PERMISSION_CWD: effectiveCwd,
-      };
       handle = {
-        child,
+        child: new PiRpc(),
         agent,
         group,
         startedAt: Date.now(),
         promptDir,
         worktreeRepoRoot,
+        runtime,
+        effectiveCwd,
       };
       agent._handle = handle;
       this.running.set(agent.id, handle);
-
-      child.on("record", (record: any) => this.onChildRecord(handle!, record));
-      child.on("exit", (info: any) => {
-        if (agent._finished || agent._finishing) return;
-        if (agent._cancel) {
-          this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
-          return;
-        }
-        const code = info?.code ?? info?.signal ?? "unknown";
-        this.completeAgent(group, agent, "failed", `Pi RPC exited (${code})`);
-      });
-
-      mkdirSync(path.join(agentDir, "sessions", "swarm"), { recursive: true });
-      await child.start({
-        executable: runtime.executable,
-        args,
-        env,
-        cwd: effectiveCwd,
-      });
-      const stateResult = await child.command<any>({ type: "get_state" }, 20_000).catch(() => null);
-      if (stateResult) {
-        const sessionFile =
-          typeof stateResult.sessionFile === "string"
-            ? stateResult.sessionFile
-            : typeof stateResult.session === "string"
-              ? stateResult.session
-              : undefined;
-        if (sessionFile) agent.sessionPath = sessionFile;
-        if (stateResult.model?.id && !agent.model) agent.model = stateResult.model.id;
-        if (stateResult.model?.provider && !agent.provider) agent.provider = stateResult.model.provider;
-        if (stateResult.thinkingLevel && !agent.thinking) agent.thinking = stateResult.thinkingLevel;
-      }
-      if (agent._cancel) {
-        this.cancelRunningHandle(handle, agent._cancel.reason);
-        return;
-      }
-      const taskTimeout = clamp(
-        Math.floor(num(agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
-        1000,
-        MAX_TASK_TIMEOUT_MS,
-      );
-      agent._timeoutMs = taskTimeout;
-      agent.timeoutMs = taskTimeout;
-      this.armTimeoutTimer(handle, taskTimeout);
-      const prompt = buildTaskPrompt(group, agent);
-      const promptResult = await child.command<any>({ type: "prompt", message: prompt }, 60_000);
-      if (promptResult?.disposition === "handled") {
-        // Extension command consumed the prompt without starting a run; settle.
-        this.completeAgent(group, agent, "completed", undefined);
-      }
+      await this.launchHandleChild(handle);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (agent._cancel) {
@@ -1888,14 +1857,212 @@ export class SwarmRuntime {
     }
   }
 
+  private buildHandleSpawn(handle: RunningHandle): { args: string[]; env: Record<string, string> } {
+    const { agent, group, runtime, effectiveCwd, promptDir } = handle;
+    if (!promptDir) throw new Error("Missing subagent prompt directory");
+    const agentDir = this.options.getAgentDir();
+    const rolePolicy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
+    const promptPath = path.join(promptDir, "role.md");
+    const args = [...runtime.baseArgs];
+    args.push("--session-dir", path.join(agentDir, "sessions", "swarm"));
+    args.push("--name", `swarm · ${agent.role}`);
+    args.push("--append-system-prompt", promptPath);
+    let provider = agent.provider;
+    let model = agent.model;
+    if (!provider && model && model.includes("/")) {
+      const parsed = parseModelSpec(model);
+      provider = parsed.provider;
+      model = parsed.model;
+    }
+    if (provider) args.push("--provider", provider);
+    if (model) args.push("--model", model);
+    if (agent.thinking) args.push("--thinking", agent.thinking);
+    if (agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
+    if (agent.isolation === "readonly" || rolePolicy.isolation === "readonly") {
+      args.push("--no-mcp");
+    }
+    const permissionInfo = getPermissionBridge()?.getInfo();
+    const permissionEnv: Record<string, string> = permissionInfo
+      ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
+      : {
+          PI_NOOK_PERMISSION_URL: process.env.PI_NOOK_PERMISSION_URL || "",
+          PI_NOOK_PERMISSION_TOKEN: process.env.PI_NOOK_PERMISSION_TOKEN || "",
+        };
+    const env: Record<string, string> = {
+      ...runtime.env,
+      PI_CODING_AGENT_DIR: agentDir,
+      // Nested spawning is disabled: child processes never receive the bridge.
+      PI_NOOK_SWARM_URL: "",
+      PI_NOOK_SWARM_TOKEN: "",
+      PI_NOOK_SWARM_DEPTH: "",
+      PI_NOOK_SWARM_PARENT: agent.id,
+      PI_NOOK_BROWSER_URL: "",
+      PI_NOOK_BROWSER_TOKEN: "",
+      PI_NOOK_CHECKPOINT_URL: "",
+      PI_NOOK_CHECKPOINT_TOKEN: "",
+      PI_NOOK_MCP_CONTROL: "",
+      PI_NOOK_LSP_URL: "",
+      PI_NOOK_LSP_TOKEN: "",
+      ...permissionEnv,
+      PI_NOOK_PERMISSION_GROUP_ID: group.id,
+      PI_NOOK_PERMISSION_AGENT_ID: agent.id,
+      PI_NOOK_PERMISSION_AGENT_NAME: agent.displayName || stableSwarmName(`${group.id}:${agent.id}`),
+      PI_NOOK_PERMISSION_ROLE: "subagent",
+      PI_NOOK_PERMISSION_SESSION_ID: group.sessionId || "",
+      PI_NOOK_PERMISSION_CWD: effectiveCwd,
+    };
+    return { args, env };
+  }
+
+  private async launchHandleChild(handle: RunningHandle): Promise<void> {
+    const { agent, group, child, runtime, effectiveCwd } = handle;
+    const { args, env } = this.buildHandleSpawn(handle);
+    child.on("record", (record: any) => {
+      if (handle.child !== child) return;
+      this.onChildRecord(handle, record);
+    });
+    child.on("exit", (info: any) => {
+      if (handle.child !== child) return;
+      if (agent._finished || agent._finishing) return;
+      if (agent._cancel) {
+        this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
+        return;
+      }
+      const code = info?.code ?? info?.signal ?? "unknown";
+      const reason = `Pi RPC exited (${code})`;
+      if (this.scheduleSubagentRetry(handle, reason)) return;
+      this.completeAgent(group, agent, "failed", reason);
+    });
+    const agentDir = this.options.getAgentDir();
+    mkdirSync(path.join(agentDir, "sessions", "swarm"), { recursive: true });
+    await child.start({
+      executable: runtime.executable,
+      args,
+      env,
+      cwd: effectiveCwd,
+    });
+    const stateResult = await child.command<any>({ type: "get_state" }, 20_000).catch(() => null);
+    if (stateResult) {
+      const sessionFile =
+        typeof stateResult.sessionFile === "string"
+          ? stateResult.sessionFile
+          : typeof stateResult.session === "string"
+            ? stateResult.session
+            : undefined;
+      if (sessionFile) agent.sessionPath = sessionFile;
+      if (stateResult.model?.id && !agent.model) agent.model = stateResult.model.id;
+      if (stateResult.model?.provider && !agent.provider) agent.provider = stateResult.model.provider;
+      if (stateResult.thinkingLevel && !agent.thinking) agent.thinking = stateResult.thinkingLevel;
+    }
+    if (agent._cancel) {
+      this.cancelRunningHandle(handle, agent._cancel.reason);
+      return;
+    }
+    const taskTimeout = clamp(
+      Math.floor(num(agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
+      1000,
+      MAX_TASK_TIMEOUT_MS,
+    );
+    agent._timeoutMs = taskTimeout;
+    agent.timeoutMs = taskTimeout;
+    const previousDeadline = agent.deadlineAt;
+    if ((agent.retryCount ?? 0) > 0 && typeof previousDeadline === "number" && Number.isFinite(previousDeadline)) {
+      this.armTimeoutTimer(handle, taskTimeout, previousDeadline);
+    } else {
+      this.armTimeoutTimer(handle, taskTimeout);
+    }
+    const prompt = buildTaskPrompt(group, agent);
+    const promptResult = await child.command<any>({ type: "prompt", message: prompt }, 60_000);
+    if (promptResult?.disposition === "handled") {
+      // Extension command consumed the prompt without starting a run; settle.
+      if (!agent._finished && !agent._finishing) this.completeAgent(group, agent, "completed", undefined);
+    }
+  }
+
+  private scheduleSubagentRetry(handle: RunningHandle, reason: string): boolean {
+    const { group, agent } = handle;
+    if (agent._finished || agent._finishing) return false;
+    if (handle.retrying) return true;
+    if (agent._cancel || group._cancelled || group._budgetError) return false;
+    if (!isRetryableSubagentProviderError(reason)) return false;
+    const retriesUsed = agent.retryCount ?? 0;
+    if (retriesUsed >= SWARM_MAX_PROVIDER_RETRIES) return false;
+    handle.retrying = true;
+    const attempt = retriesUsed + 1;
+    const maxAttempts = SWARM_MAX_PROVIDER_RETRIES;
+    const delayMs = Math.min(
+      SWARM_PROVIDER_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1),
+      SWARM_PROVIDER_RETRY_MAX_DELAY_MS,
+    );
+    agent.retryCount = attempt;
+    agent.maxRetries = maxAttempts;
+    agent._retryReason = reason;
+    agent.error = undefined;
+    agent.activity = `retrying ${attempt}/${maxAttempts}`;
+    if (handle.timeoutTimer) {
+      clearTimeout(handle.timeoutTimer);
+      handle.timeoutTimer = undefined;
+    }
+    group.updatedAt = Date.now();
+    this.recordEvent(group, {
+      recordType: "agent_retry",
+      agentId: agent.id,
+      attempt,
+      maxAttempts,
+      delayMs,
+      errorMessage: reason,
+      message: `provider failure · retrying ${attempt}/${maxAttempts} in ${Math.round(delayMs / 1000)}s`,
+    });
+    this.emitState(group, true);
+    this.log(`group ${group.id}: subagent ${agent.id} retrying after provider failure (${attempt}/${maxAttempts}): ${reason}`);
+    void this.runSubagentRetry(handle, delayMs);
+    return true;
+  }
+
+  private async runSubagentRetry(handle: RunningHandle, delayMs: number): Promise<void> {
+    const { group, agent } = handle;
+    try {
+      if (handle.child.isRunning) {
+        try {
+          await handle.child.stop();
+        } catch {}
+      }
+      const waitUntil = Date.now() + delayMs;
+      while (Date.now() < waitUntil) {
+        if (agent._finished || agent._finishing) return;
+        if (agent._cancel) {
+          this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
+          return;
+        }
+        if (group._cancelled || group._budgetError) return;
+        await sleep(Math.min(100, waitUntil - Date.now()));
+      }
+      if (agent._finished || agent._finishing) return;
+      if (agent._cancel) {
+        this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
+        return;
+      }
+      if (group._cancelled || group._budgetError) return;
+      if (agent._handle !== handle) return;
+      handle.retrying = false;
+      handle.child = new PiRpc();
+      await this.launchHandleChild(handle);
+    } catch (error) {
+      handle.retrying = false;
+      if (agent._finished || agent._finishing) return;
+      const message = error instanceof Error ? error.message : String(error);
+      this.completeAgent(group, agent, "failed", message || agent._retryReason || "Subagent retry failed");
+    }
+  }
+
   private onChildRecord(handle: RunningHandle, record: any): void {
-    const { group, agent, child } = handle;
+    const { group, agent } = handle;
     if (!record || typeof record !== "object") return;
     if (record.type === "extension_ui_request") {
       const method = String(record.method || "");
       if (["select", "confirm", "input", "editor"].includes(method) && typeof record.id === "string") {
         try {
-          child.writeRaw({ type: "extension_ui_response", id: record.id, cancelled: true });
+          handle.child.writeRaw({ type: "extension_ui_response", id: record.id, cancelled: true });
         } catch {}
       }
       return;
@@ -1951,6 +2118,7 @@ export class SwarmRuntime {
           if (message.provider) agent.provider = message.provider;
           if (message.stopReason) agent.stopReason = message.stopReason;
           if (message.errorMessage) agent.errorMessage = message.errorMessage;
+          else if (message.stopReason && message.stopReason !== "error") agent.errorMessage = undefined;
           const text = extractText(message.content);
           if (text) {
             agent.output = text.slice(0, MAX_OUTPUT_CHARS);
@@ -2005,6 +2173,35 @@ export class SwarmRuntime {
           isError: Boolean(record.isError),
         });
         break;
+      case "auto_retry_start": {
+        const attempt = Math.max(1, Math.floor(num(record.attempt)) || 1);
+        const maxAttempts = Math.max(0, Math.floor(num(record.maxAttempts)) || 0);
+        const delayMs = Math.max(0, Math.floor(num(record.delayMs)) || 0);
+        agent.activity = maxAttempts ? `retrying ${attempt}/${maxAttempts}` : "retrying";
+        this.scheduleEmit(group);
+        this.recordEvent(group, {
+          recordType: "auto_retry",
+          agentId: agent.id,
+          attempt,
+          maxAttempts,
+          delayMs,
+          errorMessage: typeof record.errorMessage === "string" ? capEventString(record.errorMessage) : undefined,
+          message: `provider retry ${attempt}${maxAttempts ? `/${maxAttempts}` : ""}`,
+        });
+        break;
+      }
+      case "auto_retry_end": {
+        if (record.success === false) {
+          if (typeof record.finalError === "string" && record.finalError) agent.errorMessage = record.finalError;
+        } else {
+          agent.errorMessage = undefined;
+        }
+        if (!agent._finished && !agent._finishing) {
+          agent.activity = agent.awaitingDecision ? "awaiting decision" : "thinking";
+          this.scheduleEmit(group);
+        }
+        break;
+      }
       case "agent_end":
         agent.activity = "finishing";
         this.scheduleEmit(group);
@@ -2019,7 +2216,9 @@ export class SwarmRuntime {
         if (stopReason === "aborted") {
           this.completeAgent(group, agent, "aborted", agent.errorMessage || "Subagent aborted");
         } else if (stopReason === "error") {
-          this.completeAgent(group, agent, "failed", agent.errorMessage || "Subagent reported an error");
+          const reason = agent.errorMessage || "Subagent reported an error";
+          if (this.scheduleSubagentRetry(handle, reason)) break;
+          this.completeAgent(group, agent, "failed", reason);
         } else {
           this.completeAgent(group, agent, "completed", undefined);
         }
@@ -2080,18 +2279,20 @@ export class SwarmRuntime {
   // Completion and cancellation
   // -------------------------------------------------------------------------
 
-  private armTimeoutTimer(handle: RunningHandle, timeoutMs: number): void {
+  private armTimeoutTimer(handle: RunningHandle, timeoutMs: number, deadlineAt?: number): void {
     if (handle.timeoutTimer) {
       clearTimeout(handle.timeoutTimer);
       handle.timeoutTimer = undefined;
     }
     const bounded = clamp(Math.floor(num(timeoutMs)), 1000, MAX_TASK_TIMEOUT_MS);
     handle.agent.timeoutMs = bounded;
-    handle.agent.deadlineAt = Date.now() + bounded;
+    const deadline = typeof deadlineAt === "number" && Number.isFinite(deadlineAt) ? deadlineAt : Date.now() + bounded;
+    handle.agent.deadlineAt = deadline;
+    const delay = Math.max(50, deadline - Date.now());
     handle.timeoutTimer = setTimeout(() => {
       if (handle.agent._finished || handle.agent._finishing) return;
       this.handleSoftTimeout(handle);
-    }, bounded);
+    }, delay);
     handle.timeoutTimer.unref?.();
   }
 

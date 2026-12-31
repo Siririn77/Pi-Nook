@@ -628,6 +628,9 @@ export interface SwarmTimelineEvent {
   status?: string;
   reason?: string;
   partial?: boolean;
+  attempt?: number;
+  maxAttempts?: number;
+  delayMs?: number;
 }
 
 export interface SwarmTranscriptEvent {
@@ -698,6 +701,8 @@ export interface SwarmAgentState {
   stopReason?: string;
   errorMessage?: string;
   recallReason?: string;
+  retryCount?: number;
+  maxRetries?: number;
   sessionPath?: string;
   changedFiles: string[];
   activity?: string;

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.25
+- Swarm subagent provider-failure resilience: subagents no longer die on a transient provider error. Pi's child-session auto-retry (`auto_retry_start`/`auto_retry_end`) is surfaced as `auto_retry` timeline events with `retrying n/m` activity; `SwarmRuntime` adds an outer retry loop that restarts the task in a fresh Pi child when Pi's retries are exhausted/disabled/unclassified or the child exits unexpectedly (same worktree/workspace, retry note in prompt, original soft deadline preserved, up to 3 retries with 2s→10s exponential backoff, `agent_retry` timeline events, `retryCount`/`maxRetries` in agent state). Deterministic failures (auth, quota/billing, context overflow, model not found, bad/invalid request) fail fast; cancel, budget, recall and soft-deadline paths bypass retries. Regression coverage: `swarm-runtime` (Pi inner retry, swarm outer restart, auth fail-fast) and `swarm-events` (retry summaries); docs updated.
+
 ## 0.3.24
 - Expanded the real-LLM mode-awareness eval from 9 to 12 scenarios per model: fresh-session first-turn matrix for all six Ask/Plan/Build × Sole/Swarm combinations (including default Build + Sole and Ask/Plan with stored Swarm → unavailable), delegation/mode switch cycles (sole ↔ swarm, Ask/Plan restoration, stored delegation preserved), and natural-language awareness answers (English/Russian parser). Latest gate on both default models: 76/76 steps, awareness 56/56, behavior 12/12, Swarm first-action 2/2, zero Sole leaks/tiny failures.
 

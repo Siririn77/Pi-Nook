@@ -97,6 +97,8 @@ try {
   assert(eventsLib.swarmEventsForAgent([ev(1, { agentId: "b" })], "g1", "a").length === 0, "agent event filter excludes other agents");
   assert(/tool edit started/.test(eventsLib.swarmEventSummary(ev(1, { recordType: "tool_start", toolName: "edit" }))), "event summary describes tool start");
   assert(/soft deadline/.test(eventsLib.swarmEventSummary(ev(2, { recordType: "timeout" }))), "event summary describes timeout");
+  assert(/provider retry 1\/3 in 2s/.test(eventsLib.swarmEventSummary(ev(3, { recordType: "auto_retry", attempt: 1, maxAttempts: 3, delayMs: 2000 }))), "event summary describes Pi auto retry");
+  assert(/retrying subagent 2\/3 in 4s/.test(eventsLib.swarmEventSummary(ev(4, { recordType: "agent_retry", attempt: 2, maxAttempts: 3, delayMs: 4000, errorMessage: "upstream hiccup" }))), "event summary describes swarm-level retry");
   const idleGroup = group([agent({ status: "completed" })], { id: "g3", status: "completed" });
   assert(eventsLib.activeSwarmAgents([idleGroup, g2]).length === 0, "only running groups expose active agents");
   const activeGroups = eventsLib.activeSwarmAgents([group([agent({ status: "running" }), agent({ id: "q", status: "queued" }), agent({ id: "d", status: "completed" })], { status: "running" })]);
