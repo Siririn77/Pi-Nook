@@ -386,6 +386,22 @@ const api = {
       return () => ipcRenderer.removeListener("plugins:changed", listener);
     },
   },
+  remote: {
+    status: () => ipcRenderer.invoke("remote:status"),
+    getConfig: () => ipcRenderer.invoke("remote:config:get"),
+    setConfig: (patch: Record<string, unknown>) => ipcRenderer.invoke("remote:config:set", patch),
+    createPairingCode: (payload: { platform: string; ttlMs?: number }) => ipcRenderer.invoke("remote:pairing:create", payload),
+    listDevices: () => ipcRenderer.invoke("remote:devices:list"),
+    revokeDevice: (deviceId: string) => ipcRenderer.invoke("remote:devices:revoke", { id: deviceId }),
+    listAudit: (query?: { limit?: number; before?: string | null; action?: string | null }) =>
+      ipcRenderer.invoke("remote:audit:list", query || {}),
+    vaultStatus: () => ipcRenderer.invoke("remote:vault:status"),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("remote:changed", listener);
+      return () => ipcRenderer.removeListener("remote:changed", listener);
+    },
+  },
   window: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
     maximize: () => ipcRenderer.invoke("window:maximize"),

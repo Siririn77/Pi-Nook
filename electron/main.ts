@@ -5,6 +5,7 @@ import {
   ipcMain,
   Menu,
   Notification,
+  safeStorage,
   shell,
   session,
 } from "electron";
@@ -104,6 +105,10 @@ import {
 import type { PermissionResponse } from "./permissions.ts";
 import { detectSandboxStatus } from "./sandbox.ts";
 import { getPermissionBridge, setPermissionBridge, startPermissionBridge } from "./permissions-bridge.ts";
+import { RemoteManager } from "./remote-manager.ts";
+import { createSafeStorageSecretBox } from "./remote-vault.ts";
+import { createRemoteHostBridge } from "./remote-host.ts";
+import { RemoteError } from "../src/lib/remote-spec.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -128,6 +133,7 @@ let browserBridge: BrowserBridge | null = null;
 let checkpointBridge: CheckpointBridge | null = null;
 let themeBridge: ThemeBridge | null = null;
 let pluginsBridge: PluginsBridge | null = null;
+let remoteManager: RemoteManager | null = null;
 let mcpService: McpService | null = null;
 let lspService: LspService | null = null;
 let lspBridge: LspBridge | null = null;
@@ -224,6 +230,73 @@ if (!gotSingleInstanceLock) {
 
 function getBaseAgentDir(): string {
   return resolveAgentDir(loadPrefs());
+}
+
+function isSessionBusyInPool(sessionPath: string): boolean {
+  const resolved = path.resolve(sessionPath);
+  for (const [key, entry] of rpcPool.entries()) {
+    const parsed = parseRpcKey(key);
+    if (!parsed || parsed.kind !== "session" || parsed.target !== resolved) continue;
+    if (entry.busy || entry.compacting) return true;
+  }
+  return false;
+}
+
+function getPooledRpcForSession(sessionPath: string): PiRpc | null {
+  const resolved = path.resolve(sessionPath);
+  for (const [key, entry] of rpcPool.entries()) {
+    const parsed = parseRpcKey(key);
+    if (!parsed || parsed.kind !== "session" || parsed.target !== resolved) continue;
+    if (entry.rpc.isRunning) return entry.rpc;
+  }
+  return null;
+}
+
+function findPermissionRequest(requestId: string) {
+  const bridge = getPermissionBridge();
+  if (!bridge) return null;
+  return bridge.getPending().find((request) => request.id === requestId) || null;
+}
+
+function createRemoteManager(): RemoteManager {
+  return new RemoteManager({
+    baseAgentDir: getBaseAgentDir(),
+    vaultBox: createSafeStorageSecretBox(safeStorage),
+    host: createRemoteHostBridge({
+      getBaseAgentDir: () => getBaseAgentDir(),
+      getAgentDir: () => getAgentDir(),
+      listSessions: () => listSessions(getAgentDir()),
+      isSessionBusy: isSessionBusyInPool,
+      ensureRpc: async ({ workspace, sessionPath, activate }) => {
+        const baseAgentDir = getBaseAgentDir();
+        const activeProfileId = getActiveProfileId(baseAgentDir);
+        const prefs = loadProfilePrefs(activeProfileId);
+        const ensured = await ensurePooledRpc({
+          activeProfileId,
+          agentDir: getAgentDir(),
+          baseAgentDir,
+          prefs,
+          cwd: workspace,
+          sessionPath,
+          activate,
+        });
+        return { rpc: ensured.rpc };
+      },
+      getPooledRpc: getPooledRpcForSession,
+      getPendingPermission: (requestId) => {
+        const request = findPermissionRequest(requestId);
+        if (!request) return null;
+        return { id: request.id, toolName: request.toolName, requester: request.requester };
+      },
+      respondPermission: (response) => {
+        const bridge = getPermissionBridge();
+        if (!bridge) return { ok: false, error: "Permission bridge is not available" };
+        return bridge.respond(response);
+      },
+    }),
+    log: (message) => process.stderr.write(`[remote] ${message}\n`),
+    onChanged: () => broadcastToWindows("remote:changed", { changedAt: Date.now() }),
+  });
 }
 
 function getAgentDir(): string {
@@ -353,10 +426,10 @@ async function stopIdlePooledRpcs(): Promise<void> {
   notifyWorkingChanged();
 }
 
-function evictIdleRpc(): void {
+function evictIdleRpc(protectedRpc?: PiRpc): void {
   if (rpcPool.size <= MAX_RPC_PROCESSES) return;
   const candidates = [...rpcPool.entries()]
-    .filter(([, entry]) => entry.rpc !== rpc && !entry.busy && !entry.compacting)
+    .filter(([, entry]) => entry.rpc !== rpc && entry.rpc !== protectedRpc && !entry.busy && !entry.compacting)
     .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
   let evicted = false;
   for (const [key, entry] of candidates) {
@@ -366,6 +439,145 @@ function evictIdleRpc(): void {
     void entry.rpc.stop();
   }
   if (evicted) notifyWorkingChanged();
+}
+
+interface EnsurePooledRpcOptions {
+  activeProfileId: string;
+  agentDir: string;
+  baseAgentDir: string;
+  prefs: Prefs;
+  cwd: string;
+  sessionPath: string | null;
+  activate: boolean;
+}
+
+/**
+ * Ensure a pooled PiRpc exists for a profile/session/workspace. Used by the
+ * `rpc:start` IPC handler (activate: true) and by the Remote Access host bridge
+ * (activate: false so remote prompts run in the background without stealing the
+ * active chat). Same runtime args, env bridges and permission bridge as UI runs.
+ */
+async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: PiRpc; key: string; runtime: ReturnType<typeof getPiRuntime>; reused: boolean }> {
+  const { activeProfileId, agentDir, baseAgentDir, prefs, cwd, sessionPath } = options;
+  const runtime = getPiRuntime(prefs, agentDir, cwd);
+  const key = rpcKeyFor(activeProfileId, sessionPath, cwd);
+  let reused = false;
+  const existing = rpcPool.get(key);
+  if (existing && existing.rpc.isRunning) {
+    reused = true;
+    existing.lastUsed = Date.now();
+    if (options.activate) {
+      rpc = existing.rpc;
+      activeRpcKey = key;
+    }
+    vlog("rpc_start", { key, reused, cwd, sessionPath: sessionPath ?? null, profileId: activeProfileId });
+    return { rpc: existing.rpc, key, runtime, reused };
+  }
+  if (existing) rpcPool.delete(key);
+  const instance = new PiRpc();
+  const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false, profileId: activeProfileId, agentDir, sessionPath, cwd };
+  if (options.activate) {
+    rpc = instance;
+    activeRpcKey = key;
+  }
+  rpcPool.set(key, poolEntry);
+  instance.on("record", (record: any) => {
+    const wasWorking = poolEntry.busy || poolEntry.compacting;
+    if (record?.type === "agent_start") poolEntry.busy = true;
+    else if (record?.type === "agent_end" || record?.type === "agent_settled") poolEntry.busy = false;
+    else if (record?.type === "compaction_start") poolEntry.compacting = true;
+    else if (record?.type === "compaction_end") poolEntry.compacting = false;
+    if (wasWorking !== (poolEntry.busy || poolEntry.compacting)) notifyWorkingChanged();
+    const summary = summarizeRpcRecord(record);
+    if (summary) vlog("rpc_record", { key, ...summary });
+    if (rpc === instance) sendToRenderer("rpc:record", record);
+  });
+  instance.on("exit", (info: any) => {
+    if (rpcPool.get(key)?.rpc === instance) rpcPool.delete(key);
+    notifyWorkingChanged();
+    vlog("rpc_exit", {
+      key,
+      code: info?.code,
+      signal: info?.signal,
+      uptimeMs: info?.uptimeMs,
+      stderrTail: clipText(info?.stderrTail ?? "", 800),
+    });
+    if (rpc === instance) {
+      rpc = null;
+      activeRpcKey = null;
+      sendToRenderer("rpc:exit", info);
+    }
+  });
+  const args = [...runtime.baseArgs];
+  if (sessionPath) args.push("--session", sessionPath);
+  const swarmEnv: Record<string, string> = swarm.available
+    ? { PI_NOOK_SWARM_URL: swarm.bridgeUrl, PI_NOOK_SWARM_TOKEN: swarm.bridgeToken }
+    : {};
+  const browserEnv: Record<string, string> = browserBridge?.available
+    ? { PI_NOOK_BROWSER_URL: browserBridge.bridgeUrl, PI_NOOK_BROWSER_TOKEN: browserBridge.bridgeToken }
+    : {};
+  const checkpointEnv: Record<string, string> = checkpointBridge?.available
+    ? { PI_NOOK_CHECKPOINT_URL: checkpointBridge.bridgeUrl, PI_NOOK_CHECKPOINT_TOKEN: checkpointBridge.bridgeToken }
+    : {};
+  const lspEnv: Record<string, string> = lspBridge?.available
+    ? { PI_NOOK_LSP_URL: lspBridge.bridgeUrl, PI_NOOK_LSP_TOKEN: lspBridge.bridgeToken }
+    : {};
+  const themeEnv: Record<string, string> = themeBridge?.available
+    ? { PI_NOOK_THEME_URL: themeBridge.bridgeUrl, PI_NOOK_THEME_TOKEN: themeBridge.bridgeToken }
+    : {};
+  const pluginsEnv: Record<string, string> = pluginsBridge?.available
+    ? { PI_NOOK_PLUGINS_URL: pluginsBridge.bridgeUrl, PI_NOOK_PLUGINS_TOKEN: pluginsBridge.bridgeToken }
+    : {};
+  const permissionInfo = getPermissionBridge()?.getInfo();
+  const permissionsEnv: Record<string, string> = permissionInfo
+    ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
+    : {};
+  const verboseEnv: Record<string, string> = isVerboseLogEnabled(agentDir)
+    ? { PI_NOOK_VERBOSE_LOG: "1", PI_NOOK_AGENT_DIR: agentDir }
+    : {};
+  let profileName = activeProfileId;
+  let profilesEnv = "[]";
+  try {
+    const listing = listProfiles(baseAgentDir);
+    profileName = listing.profiles.find((profile) => profile.id === activeProfileId)?.name || activeProfileId;
+    profilesEnv = JSON.stringify(listing.profiles.map((profile) => ({ id: profile.id, name: profile.name, description: profile.description })));
+  } catch {}
+  vlog("rpc_start", {
+    key,
+    reused,
+    cwd,
+    sessionPath: sessionPath ?? null,
+    profileId: activeProfileId,
+    runtimeKind: runtime.kind,
+    runtimeVersion: runtime.version,
+    extensions: runtime.extensions.map((file) => path.basename(file)),
+    busy: false,
+  });
+  await instance.start({
+    executable: runtime.executable,
+    args,
+    env: {
+      ...runtime.env,
+      PI_CODING_AGENT_DIR: agentDir,
+      PI_NOOK_PROFILE_ID: activeProfileId,
+      PI_NOOK_PROFILE_NAME: profileName,
+      PI_NOOK_PROFILES: profilesEnv,
+      PI_NOOK_MCP_CONTROL: "1",
+      ...verboseEnv,
+      ...swarmEnv,
+      ...browserEnv,
+      ...checkpointEnv,
+      ...lspEnv,
+      ...themeEnv,
+      ...pluginsEnv,
+      ...permissionsEnv,
+    },
+    cwd,
+  });
+  vlog("rpc_spawned", { key, runtimeKind: runtime.kind, runtimeVersion: runtime.version, argCount: args.length });
+  evictIdleRpc(options.activate ? undefined : instance);
+  notifyWorkingChanged();
+  return { rpc: instance, key, runtime, reused };
 }
 
 function createWindow(): void {
@@ -677,122 +889,7 @@ function registerIpc(): void {
     }
     if (sessionPath && !existsSync(sessionPath)) sessionPath = null;
 
-    const runtime = getPiRuntime(prefs, agentDir, cwd);
-    const key = rpcKeyFor(activeProfileId, sessionPath, cwd);
-    let reused = false;
-
-    const existing = rpcPool.get(key);
-    if (existing && existing.rpc.isRunning) {
-      reused = true;
-      existing.lastUsed = Date.now();
-      rpc = existing.rpc;
-      activeRpcKey = key;
-      vlog("rpc_start", { key, reused, cwd, sessionPath: sessionPath ?? null, profileId: activeProfileId });
-    } else {
-      if (existing) rpcPool.delete(key);
-      const instance = new PiRpc();
-      const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false, profileId: activeProfileId, agentDir, sessionPath, cwd };
-      rpc = instance;
-      activeRpcKey = key;
-      rpcPool.set(key, poolEntry);
-      instance.on("record", (record: any) => {
-        const wasWorking = poolEntry.busy || poolEntry.compacting;
-        if (record?.type === "agent_start") poolEntry.busy = true;
-        else if (record?.type === "agent_end" || record?.type === "agent_settled") poolEntry.busy = false;
-        else if (record?.type === "compaction_start") poolEntry.compacting = true;
-        else if (record?.type === "compaction_end") poolEntry.compacting = false;
-        if (wasWorking !== (poolEntry.busy || poolEntry.compacting)) notifyWorkingChanged();
-        const summary = summarizeRpcRecord(record);
-        if (summary) vlog("rpc_record", { key, ...summary });
-        if (rpc === instance) sendToRenderer("rpc:record", record);
-      });
-      instance.on("exit", (info: any) => {
-        if (rpcPool.get(key)?.rpc === instance) rpcPool.delete(key);
-        notifyWorkingChanged();
-        vlog("rpc_exit", {
-          key,
-          code: info?.code,
-          signal: info?.signal,
-          uptimeMs: info?.uptimeMs,
-          stderrTail: clipText(info?.stderrTail ?? "", 800),
-        });
-        if (rpc === instance) {
-          rpc = null;
-          activeRpcKey = null;
-          sendToRenderer("rpc:exit", info);
-        }
-      });
-      const args = [...runtime.baseArgs];
-      if (sessionPath) args.push("--session", sessionPath);
-      const swarmEnv: Record<string, string> = swarm.available
-        ? { PI_NOOK_SWARM_URL: swarm.bridgeUrl, PI_NOOK_SWARM_TOKEN: swarm.bridgeToken }
-        : {};
-      const browserEnv: Record<string, string> = browserBridge?.available
-        ? { PI_NOOK_BROWSER_URL: browserBridge.bridgeUrl, PI_NOOK_BROWSER_TOKEN: browserBridge.bridgeToken }
-        : {};
-      const checkpointEnv: Record<string, string> = checkpointBridge?.available
-        ? { PI_NOOK_CHECKPOINT_URL: checkpointBridge.bridgeUrl, PI_NOOK_CHECKPOINT_TOKEN: checkpointBridge.bridgeToken }
-        : {};
-      const lspEnv: Record<string, string> = lspBridge?.available
-        ? { PI_NOOK_LSP_URL: lspBridge.bridgeUrl, PI_NOOK_LSP_TOKEN: lspBridge.bridgeToken }
-        : {};
-      const themeEnv: Record<string, string> = themeBridge?.available
-        ? { PI_NOOK_THEME_URL: themeBridge.bridgeUrl, PI_NOOK_THEME_TOKEN: themeBridge.bridgeToken }
-        : {};
-      const pluginsEnv: Record<string, string> = pluginsBridge?.available
-        ? { PI_NOOK_PLUGINS_URL: pluginsBridge.bridgeUrl, PI_NOOK_PLUGINS_TOKEN: pluginsBridge.bridgeToken }
-        : {};
-      const permissionInfo = getPermissionBridge()?.getInfo();
-      const permissionsEnv: Record<string, string> = permissionInfo
-        ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
-        : {};
-      const verboseEnv: Record<string, string> = isVerboseLogEnabled(agentDir)
-        ? { PI_NOOK_VERBOSE_LOG: "1", PI_NOOK_AGENT_DIR: agentDir }
-        : {};
-      let profileName = activeProfileId;
-      let profilesEnv = "[]";
-      try {
-        const listing = listProfiles(baseAgentDir);
-        profileName = listing.profiles.find((profile) => profile.id === activeProfileId)?.name || activeProfileId;
-        profilesEnv = JSON.stringify(listing.profiles.map((profile) => ({ id: profile.id, name: profile.name, description: profile.description })));
-      } catch {}
-      vlog("rpc_start", {
-        key,
-        reused,
-        cwd,
-        sessionPath: sessionPath ?? null,
-        profileId: activeProfileId,
-        runtimeKind: runtime.kind,
-        runtimeVersion: runtime.version,
-        extensions: runtime.extensions.map((file) => path.basename(file)),
-        busy: false,
-      });
-      await instance.start({
-        executable: runtime.executable,
-        args,
-        env: {
-          ...runtime.env,
-          PI_CODING_AGENT_DIR: agentDir,
-          PI_NOOK_PROFILE_ID: activeProfileId,
-          PI_NOOK_PROFILE_NAME: profileName,
-          PI_NOOK_PROFILES: profilesEnv,
-          PI_NOOK_MCP_CONTROL: "1",
-          ...verboseEnv,
-          ...swarmEnv,
-          ...browserEnv,
-          ...checkpointEnv,
-          ...lspEnv,
-          ...themeEnv,
-          ...pluginsEnv,
-          ...permissionsEnv,
-        },
-        cwd,
-      });
-      vlog("rpc_spawned", { key, runtimeKind: runtime.kind, runtimeVersion: runtime.version, argCount: args.length });
-      evictIdleRpc();
-      notifyWorkingChanged();
-    }
-    notifyWorkingChanged();
+    const ensured = await ensurePooledRpc({ activeProfileId, agentDir, baseAgentDir, prefs, cwd, sessionPath, activate: true });
     // Subagent sessions live under <sessionRoot>/swarm and are viewable from
     // Mission Control; never persist them as the app's last chat.
     const swarmRootPath = path.join(resolveSessionRoot(agentDir), "swarm");
@@ -809,7 +906,7 @@ function registerIpc(): void {
     updateProfilePrefs(activeProfileId, { recentWorkspaces: recent });
     // Ensure session directory exists so watchers can observe new sessions.
     mkdirSync(resolveSessionRoot(agentDir), { recursive: true });
-    return { cwd, sessionPath, binary: runtime.entry, runtime: runtime.kind, piVersion: runtime.version, reused };
+    return { cwd, sessionPath, binary: ensured.runtime.entry, runtime: ensured.runtime.kind, piVersion: ensured.runtime.version, reused: ensured.reused };
   });
 
   const ALLOWED_COMMANDS = new Set([
@@ -1827,6 +1924,50 @@ function registerIpc(): void {
   });
   ipcMain.handle("plugins:export", (_event, payload?: unknown) => exportPlugins(getBaseAgentDir(), payload as any));
 
+  const remoteErrorResponse = (error: unknown) => ({
+    ok: false,
+    errorCode: error instanceof RemoteError ? error.code : "COMMAND_INVALID",
+    error: error instanceof Error ? error.message : String(error),
+  });
+  ipcMain.handle("remote:status", () => (remoteManager ? remoteManager.getStatus() : null));
+  ipcMain.handle("remote:config:get", () => (remoteManager ? remoteManager.getConfig() : null));
+  ipcMain.handle("remote:config:set", (_event, payload: unknown) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    try {
+      return remoteManager.updateConfig(payload ?? {});
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
+  ipcMain.handle("remote:pairing:create", (_event, payload: { platform?: string; ttlMs?: number } = {}) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    try {
+      const info = remoteManager.createPairingCode({ platform: payload?.platform as any, ttlMs: payload?.ttlMs });
+      return { ok: true, ...info };
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
+  ipcMain.handle("remote:devices:list", () => ({ devices: remoteManager ? remoteManager.listDevices() : [] }));
+  ipcMain.handle("remote:devices:revoke", (_event, payload: { id?: string } | string = {}) => {
+    if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };
+    const id = typeof payload === "string" ? payload : payload?.id;
+    try {
+      const device = remoteManager.revokeDevice(id);
+      return { ok: true, device, status: remoteManager.getStatus() };
+    } catch (error) {
+      return remoteErrorResponse(error);
+    }
+  });
+  ipcMain.handle("remote:audit:list", (_event, query: { limit?: number; before?: string | null; action?: string | null } = {}) =>
+    remoteManager ? remoteManager.queryAudit(query || {}) : { entries: [], nextBefore: null, hasMore: false },
+  );
+  ipcMain.handle("remote:vault:status", () =>
+    remoteManager
+      ? remoteManager.getVaultStatus()
+      : { available: false, backend: "electron-safeStorage", entries: 0, path: "" },
+  );
+
   ipcMain.handle("window:minimize", () => {
     (BrowserWindow.getFocusedWindow() || mainWindow)?.minimize();
   });
@@ -1949,6 +2090,19 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start permissions bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    remoteManager = createRemoteManager();
+    await remoteManager.start();
+    const vaultInfo = remoteManager.getVaultStatus();
+    vlog("remote_manager_started", {
+      enabled: remoteManager.getConfig().enabled,
+      vaultAvailable: vaultInfo.available,
+      vaultBackend: vaultInfo.backend,
+    });
+  } catch (error) {
+    remoteManager = null;
+    process.stderr.write(`[pi-nook] failed to start Remote Access manager: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   registerIpc();
   createWindow();
 
@@ -1986,6 +2140,10 @@ app.on("before-quit", () => {
   if (pluginsBridge) {
     pluginsBridge.stop();
     pluginsBridge = null;
+  }
+  if (remoteManager) {
+    void remoteManager.stop();
+    remoteManager = null;
   }
   if (lspBridge) {
     lspBridge.stop();

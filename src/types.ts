@@ -40,6 +40,27 @@ import type {
   PluginExportResult,
   PluginTemplateListResult,
 } from "./lib/plugin-spec";
+import type {
+  RemoteAuditQuery,
+  RemoteAuditQueryResult,
+  RemoteConfigPatch,
+  RemoteDevicePublic,
+  RemoteManagerStatus,
+  RemotePlatform,
+  RemotePublicConfig,
+  RemoteVaultStatus,
+} from "./lib/remote-spec";
+export type {
+  RemoteAuditQuery,
+  RemoteAuditQueryResult,
+  RemoteAuditStats,
+  RemoteConfigPatch,
+  RemoteDevicePublic,
+  RemoteManagerStatus,
+  RemotePlatform,
+  RemotePublicConfig,
+  RemoteVaultStatus,
+} from "./lib/remote-spec";
 export type { UiPrefs } from "./lib/settings-registry";
 export type {
   LocaleListResult,
@@ -1729,6 +1750,38 @@ export interface SkillSetEnabledResult {
   error?: string;
 }
 
+export interface RemotePairingCreateResult {
+  ok: boolean;
+  code?: string;
+  platform?: RemotePlatform;
+  expiresAt?: number;
+  ttlMs?: number;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface RemoteConfigUpdateResult {
+  ok: boolean;
+  config?: RemotePublicConfig;
+  status?: RemoteManagerStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface RemoteDeviceListResult {
+  devices: RemoteDevicePublic[];
+}
+
+export interface RemoteDeviceRevokeResult {
+  ok: boolean;
+  device?: RemoteDevicePublic;
+  status?: RemoteManagerStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export type RemoteAuditListResult = RemoteAuditQueryResult;
+
 declare global {
   interface Window {
     piDesktop: {
@@ -1983,6 +2036,17 @@ declare global {
         import: (payload: PluginImportPayload | string) => Promise<PluginImportResult>;
         export: (payload?: PluginExportPayload) => Promise<PluginExportResult>;
         onChanged: (callback: (payload: { restartRequired?: boolean; id?: string; enabled?: boolean; imported?: string[] } | undefined) => void) => () => void;
+      };
+      remote?: {
+        status: () => Promise<RemoteManagerStatus | null>;
+        getConfig: () => Promise<RemotePublicConfig | null>;
+        setConfig: (patch: RemoteConfigPatch) => Promise<RemoteConfigUpdateResult>;
+        createPairingCode: (payload: { platform: RemotePlatform; ttlMs?: number }) => Promise<RemotePairingCreateResult>;
+        listDevices: () => Promise<RemoteDeviceListResult>;
+        revokeDevice: (deviceId: string) => Promise<RemoteDeviceRevokeResult>;
+        listAudit: (query?: RemoteAuditQuery) => Promise<RemoteAuditQueryResult>;
+        vaultStatus: () => Promise<RemoteVaultStatus>;
+        onChanged: (callback: (payload: { changedAt?: number } | undefined) => void) => () => void;
       };
       window: {
         minimize: () => Promise<void>;

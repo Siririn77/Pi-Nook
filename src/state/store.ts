@@ -41,6 +41,14 @@ import type {
   PluginSetEnabledResult,
   PluginTemplate,
   PluginTemplateListResult,
+  RemoteAuditQuery,
+  RemoteAuditQueryResult,
+  RemoteConfigPatch,
+  RemoteManagerStatus,
+  RemotePairingCreateResult,
+  RemotePlatform,
+  RemotePublicConfig,
+  RemoteVaultStatus,
   PermissionMode,
   PermissionRequest,
   PermissionResponse,
@@ -403,6 +411,11 @@ export interface AppState {
   enabledPlugins: string[];
   pluginTemplates: PluginTemplate[];
   pluginError: string | null;
+  remoteStatus: RemoteManagerStatus | null;
+  remoteConfig: RemotePublicConfig | null;
+  remoteVault: RemoteVaultStatus | null;
+  remoteAudit: RemoteAuditQueryResult | null;
+  remoteError: string | null;
   settings: AppSettings;
   uiPrefs: UiPrefs;
   settingsCategory: SettingsCategory;
@@ -570,6 +583,12 @@ export interface AppState {
   importPlugins: (payload: PluginImportPayload | string) => Promise<PluginImportResult | null>;
   exportPlugins: (payload?: PluginExportPayload) => Promise<PluginExportResult | null>;
   loadPluginTemplates: () => Promise<PluginTemplateListResult | null>;
+  refreshRemote: (silent?: boolean) => Promise<RemoteManagerStatus | null>;
+  loadRemoteConfig: () => Promise<RemotePublicConfig | null>;
+  updateRemoteConfig: (patch: RemoteConfigPatch) => Promise<boolean>;
+  createRemotePairingCode: (platform: RemotePlatform, ttlMs?: number) => Promise<RemotePairingCreateResult | null>;
+  revokeRemoteDevice: (deviceId: string) => Promise<boolean>;
+  loadRemoteAudit: (query?: RemoteAuditQuery) => Promise<RemoteAuditQueryResult | null>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -719,6 +738,11 @@ export const useApp = create<AppState>((set, get) => ({
   enabledPlugins: [],
   pluginTemplates: [],
   pluginError: null,
+  remoteStatus: null,
+  remoteConfig: null,
+  remoteVault: null,
+  remoteAudit: null,
+  remoteError: null,
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   settingsCategory: loadSettingsCategory(),
@@ -819,7 +843,16 @@ export const useApp = create<AppState>((set, get) => ({
             .then(() => window.piDesktop.plugins!.templates())
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates] = await Promise.all([
+      const remotePromise = window.piDesktop?.remote?.status
+        ? Promise.resolve()
+            .then(async () => {
+              const status = await window.piDesktop.remote!.status();
+              const config = await Promise.resolve(window.piDesktop.remote!.getConfig?.()).catch(() => null);
+              return { status, config };
+            })
+            .catch(() => null)
+        : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -831,6 +864,7 @@ export const useApp = create<AppState>((set, get) => ({
         localesPromise,
         pluginsPromise,
         pluginTemplatesPromise,
+        remotePromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -878,6 +912,13 @@ export const useApp = create<AppState>((set, get) => ({
           : {}),
         ...(pluginTemplates && Array.isArray(pluginTemplates.templates)
           ? { pluginTemplates: pluginTemplates.templates }
+          : {}),
+        ...(remoteHydration
+          ? {
+              remoteStatus: remoteHydration.status || null,
+              remoteConfig: remoteHydration.config || null,
+              remoteVault: remoteHydration.status?.vault || null,
+            }
           : {}),
       });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
@@ -2846,6 +2887,148 @@ export const useApp = create<AppState>((set, get) => ({
       const message = error instanceof Error ? error.message : String(error);
       set({ pluginError: message });
       get().pushToast(`Failed to load plugin templates: ${message}`, "error");
+      return null;
+    }
+  },
+
+  refreshRemote: async (silent = false) => {
+    const api = window.piDesktop?.remote;
+    if (!api?.status) return null;
+    try {
+      const status = await api.status();
+      let config = get().remoteConfig;
+      if (api.getConfig) {
+        try {
+          config = await api.getConfig();
+        } catch {
+          // Keep the previous config snapshot on a transient read failure.
+        }
+      }
+      set({
+        remoteStatus: status || null,
+        remoteConfig: config || null,
+        remoteVault: status?.vault || get().remoteVault,
+        remoteError: null,
+      });
+      return status || null;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      if (!silent) get().pushToast(`Failed to load Remote Access status: ${message}`, "error");
+      return null;
+    }
+  },
+
+  loadRemoteConfig: async () => {
+    const api = window.piDesktop?.remote;
+    if (!api?.getConfig) return null;
+    try {
+      const config = await api.getConfig();
+      set({ remoteConfig: config || null, remoteError: null });
+      return config || null;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Failed to load Remote Access settings: ${message}`, "error");
+      return null;
+    }
+  },
+
+  updateRemoteConfig: async (patch) => {
+    const api = window.piDesktop?.remote;
+    if (!api?.setConfig) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.setConfig(patch);
+      if (!result?.ok) {
+        const message = result?.error || result?.errorCode || "Remote Access settings were rejected";
+        set({ remoteError: message });
+        get().pushToast(`Remote Access settings failed: ${message}`, "error");
+        return false;
+      }
+      set({
+        remoteConfig: result.config || get().remoteConfig,
+        remoteStatus: result.status || get().remoteStatus,
+        remoteVault: result.status?.vault || get().remoteVault,
+        remoteError: null,
+      });
+      get().pushToast("Remote Access settings saved", "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Remote Access settings failed: ${message}`, "error");
+      return false;
+    }
+  },
+
+  createRemotePairingCode: async (platform, ttlMs) => {
+    const api = window.piDesktop?.remote;
+    if (!api?.createPairingCode) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return null;
+    }
+    try {
+      const result = await api.createPairingCode({ platform, ...(ttlMs !== undefined ? { ttlMs } : {}) });
+      if (!result?.ok || !result.code) {
+        const message = result?.error || result?.errorCode || "Pairing code could not be created";
+        set({ remoteError: message });
+        get().pushToast(`Pairing code failed: ${message}`, "error");
+        return result || null;
+      }
+      get().pushToast(`Pairing code created for ${platform} (expires in ${Math.round((result.ttlMs || 0) / 60000) || 10} min)`, "info");
+      void get().refreshRemote(true);
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Pairing code failed: ${message}`, "error");
+      return null;
+    }
+  },
+
+  revokeRemoteDevice: async (deviceId) => {
+    const api = window.piDesktop?.remote;
+    if (!api?.revokeDevice) {
+      get().pushToast("Remote Access is unavailable in this build", "error");
+      return false;
+    }
+    try {
+      const result = await api.revokeDevice(deviceId);
+      if (!result?.ok) {
+        const message = result?.error || result?.errorCode || "Device could not be revoked";
+        set({ remoteError: message });
+        get().pushToast(`Revoke failed: ${message}`, "error");
+        return false;
+      }
+      set({
+        remoteStatus: result.status || get().remoteStatus,
+        remoteVault: result.status?.vault || get().remoteVault,
+        remoteError: null,
+      });
+      get().pushToast("Remote device revoked", "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Revoke failed: ${message}`, "error");
+      return false;
+    }
+  },
+
+  loadRemoteAudit: async (query) => {
+    const api = window.piDesktop?.remote;
+    if (!api?.listAudit) return null;
+    try {
+      const result = await api.listAudit(query || {});
+      set({ remoteAudit: result || { entries: [], nextBefore: null, hasMore: false }, remoteError: null });
+      return result || null;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ remoteError: message });
+      get().pushToast(`Failed to load Remote Access audit: ${message}`, "error");
       return null;
     }
   },

@@ -93,6 +93,13 @@ try {
 } catch {
   // Plugin bridge is optional in older preloads.
 }
+try {
+  window.piDesktop?.remote?.onChanged?.(() => {
+    void useApp.getState().refreshRemote(true);
+  });
+} catch {
+  // Remote Access bridge is optional in older preloads.
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {

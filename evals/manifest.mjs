@@ -51,6 +51,8 @@ export const cases = [
   { name: "providers", file: "cases/providers.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "doctor", file: "cases/doctor.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "permissions", file: "cases/permissions.mjs", suite: "unit", timeoutMs: 90_000 },
+  { name: "remote-core", file: "cases/remote-core.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "remote-wiring", file: "cases/remote-wiring.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "checkpoints", file: "cases/checkpoints.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "swarm-apply", file: "cases/swarm-apply.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "mcp", file: "cases/mcp.mjs", suite: "unit", timeoutMs: 120_000 },
