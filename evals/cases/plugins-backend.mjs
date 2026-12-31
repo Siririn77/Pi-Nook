@@ -647,16 +647,16 @@ try {
   const runtimeSrc = src("electron/pi-runtime.ts");
   ok(runtimeSrc.includes("resolvePluginRuntimeLoadout") && runtimeSrc.includes("pluginRuntimeArgs") && runtimeSrc.includes('"plugins.ts"'), "pi-runtime.ts wires plugin loadout + bundled plugins.ts");
   const mainSrc = src("electron/main.ts");
-  for (const channel of ["plugins:list", "plugins:save", "plugins:delete", "plugins:set-enabled", "plugins:import", "plugins:export", "plugins:templates"]) {
+  for (const channel of ["plugins:list", "plugins:get", "plugins:save", "plugins:delete", "plugins:set-enabled", "plugins:import", "plugins:export", "plugins:templates"]) {
     ok(mainSrc.includes(`ipcMain.handle("${channel}"`), "main IPC registered: " + channel);
   }
   ok(mainSrc.includes('broadcastToWindows("plugins:changed"') && mainSrc.includes("PI_NOOK_PLUGINS_URL") && mainSrc.includes("new PluginsBridge"), "main bridges plugins env/broadcast");
   const preloadSrc = src("electron/preload.ts");
-  ok(preloadSrc.includes("plugins: {") && preloadSrc.includes('"plugins:changed"') && preloadSrc.includes("setEnabled"), "preload exposes plugins API + onChanged");
+  ok(preloadSrc.includes("plugins: {") && preloadSrc.includes('"plugins:changed"') && preloadSrc.includes("setEnabled") && preloadSrc.includes('invoke("plugins:get"'), "preload exposes plugins API + get + onChanged");
   const typesSrc = src("src/types.ts");
-  ok(typesSrc.includes("plugins?: {") && typesSrc.includes("PluginListResult"), "types expose plugins API");
+  ok(typesSrc.includes("plugins?: {") && typesSrc.includes("PluginListResult") && typesSrc.includes("get: (id: string) => Promise<PluginGetResult | null>"), "types expose plugins API + get");
   const storeSrc = src("src/state/store.ts");
-  for (const action of ["refreshPlugins", "savePlugin", "deletePlugin", "setPluginEnabled", "importPlugins", "exportPlugins", "loadPluginTemplates"]) {
+  for (const action of ["refreshPlugins", "getPlugin", "savePlugin", "deletePlugin", "setPluginEnabled", "importPlugins", "exportPlugins", "loadPluginTemplates"]) {
     ok(storeSrc.includes(`${action}: async`) || storeSrc.includes(`${action}: (`), "store action present: " + action);
   }
   ok(src("src/main.tsx").includes("plugins?.onChanged"), "renderer listens to plugins:changed");

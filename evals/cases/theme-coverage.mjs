@@ -43,14 +43,17 @@ try {
   const coverageCss = readFileSync("src/styles/theme-coverage.css", "utf8");
   const appCss = readFileSync("src/styles/app.css", "utf8");
   const settingsCss = readFileSync("src/styles/settings.css", "utf8");
+  const pluginsCss = readFileSync("src/styles/plugins.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
 
   // 1. Import order: coverage layer loads last, after signature.css and rtl.css.
   const idxSignature = mainTsx.indexOf('import "./styles/signature.css";');
   const idxRtl = mainTsx.indexOf('import "./styles/rtl.css";');
+  const idxPlugins = mainTsx.indexOf('import "./styles/plugins.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
+  ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
   ok(idxCoverage > idxSignature && idxCoverage > idxRtl, "theme-coverage.css is imported after signature.css and rtl.css");
 
   // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
@@ -201,11 +204,17 @@ try {
   for (const [label, css] of [
     ["app.css", appCss],
     ["settings.css", settingsCss],
+    ["plugins.css", pluginsCss],
     ["base.css", baseCss],
   ]) {
     const hits = paletteLiterals(css);
     ok(hits.length === 0, `${label} has no hardcoded palette color literals left (${hits.slice(0, 3).join(", ")})`);
   }
+  for (const selector of [".plugins-section", ".plugin-card", ".plugin-confirm-dialog", ".new-chat-sections", ".launchpad-tile"]) {
+    ok(pluginsCss.includes(selector), `plugins.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(pluginsCss), "plugins.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(pluginsCss), "plugins.css has no native thin scrollbar overrides");
   for (const selector of [".titlebar", ".composer", ".todo-strip", ".modal-overlay", ".composer-chip"]) {
     ok(coverageCss.includes(selector), `coverage layer covers ${selector}`);
   }

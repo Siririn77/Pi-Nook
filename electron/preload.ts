@@ -369,6 +369,7 @@ const api = {
   },
   plugins: {
     list: () => ipcRenderer.invoke("plugins:list"),
+    get: (id: string) => ipcRenderer.invoke("plugins:get", id),
     templates: () => ipcRenderer.invoke("plugins:templates"),
     save: (payload: Record<string, unknown>) => ipcRenderer.invoke("plugins:save", payload),
     delete: (id: string) => ipcRenderer.invoke("plugins:delete", id),

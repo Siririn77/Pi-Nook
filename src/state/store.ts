@@ -31,6 +31,7 @@ import type {
   PluginDeleteResult,
   PluginExportPayload,
   PluginExportResult,
+  PluginGetResult,
   PluginImportPayload,
   PluginImportResult,
   PluginListResult,
@@ -397,6 +398,7 @@ export interface AppState {
   plugins: PluginRecord[];
   enabledPlugins: string[];
   pluginTemplates: PluginTemplate[];
+  pluginError: string | null;
   settings: AppSettings;
   uiPrefs: UiPrefs;
   settingsCategory: SettingsCategory;
@@ -552,6 +554,7 @@ export interface AppState {
   importLocalePack: (payload: LocaleImportPayload) => Promise<LocaleImportResult | null>;
   exportLocalePack: (payload?: LocaleExportPayload) => Promise<LocaleExportResult | null>;
   refreshPlugins: () => Promise<PluginListResult | null>;
+  getPlugin: (id: string) => Promise<PluginGetResult | null>;
   savePlugin: (input: PluginSaveInput) => Promise<PluginSaveResult | null>;
   deletePlugin: (id: string) => Promise<PluginDeleteResult | null>;
   setPluginEnabled: (id: string, enabled: boolean, confirmExtension?: boolean) => Promise<PluginSetEnabledResult | null>;
@@ -706,6 +709,7 @@ export const useApp = create<AppState>((set, get) => ({
   plugins: [],
   enabledPlugins: [],
   pluginTemplates: [],
+  pluginError: null,
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   settingsCategory: loadSettingsCategory(),
@@ -2607,11 +2611,34 @@ export const useApp = create<AppState>((set, get) => ({
       const result = await api.list();
       const plugins = Array.isArray(result?.plugins) ? result.plugins : [];
       const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : [];
-      set({ plugins, enabledPlugins });
+      set({ plugins, enabledPlugins, pluginError: null });
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      set({ pluginError: message });
       get().pushToast(`Failed to load plugins: ${message}`, "error");
+      return null;
+    }
+  },
+
+  getPlugin: async (id) => {
+    const api = window.piDesktop?.plugins;
+    if (!api?.get) {
+      const message = "Plugin file contents are unavailable in this build.";
+      set({ pluginError: message });
+      return null;
+    }
+    try {
+      const result = await api.get(id);
+      if (!result) {
+        set({ pluginError: `Plugin "${id}" was not found on disk.` });
+        return null;
+      }
+      set({ pluginError: null });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ pluginError: message });
       return null;
     }
   },
@@ -2620,13 +2647,15 @@ export const useApp = create<AppState>((set, get) => ({
     const api = window.piDesktop?.plugins;
     if (!api?.save) return null;
     try {
+      set({ pluginError: null });
       const result = await api.save(input);
       const plugins = Array.isArray(result?.plugins) ? result.plugins : get().plugins;
       const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : get().enabledPlugins;
-      set({ plugins, enabledPlugins });
+      set({ plugins, enabledPlugins, pluginError: null });
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      set({ pluginError: message });
       get().pushToast(`Failed to save plugin: ${message}`, "error");
       return null;
     }
@@ -2636,13 +2665,15 @@ export const useApp = create<AppState>((set, get) => ({
     const api = window.piDesktop?.plugins;
     if (!api?.delete) return null;
     try {
+      set({ pluginError: null });
       const result = await api.delete(id);
       const plugins = Array.isArray(result?.plugins) ? result.plugins : get().plugins;
       const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : get().enabledPlugins;
-      set({ plugins, enabledPlugins });
+      set({ plugins, enabledPlugins, pluginError: null });
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      set({ pluginError: message });
       get().pushToast(`Failed to delete plugin: ${message}`, "error");
       return null;
     }
@@ -2652,13 +2683,15 @@ export const useApp = create<AppState>((set, get) => ({
     const api = window.piDesktop?.plugins;
     if (!api?.setEnabled) return null;
     try {
+      set({ pluginError: null });
       const result = await api.setEnabled({ id, enabled, ...(confirmExtension ? { confirmExtension: true } : {}) });
       const plugins = Array.isArray(result?.plugins) ? result.plugins : get().plugins;
       const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : get().enabledPlugins;
-      set({ plugins, enabledPlugins });
+      set({ plugins, enabledPlugins, pluginError: null });
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      set({ pluginError: message });
       get().pushToast(`Failed to ${enabled ? "enable" : "disable"} plugin: ${message}`, "error");
       return null;
     }
@@ -2668,13 +2701,15 @@ export const useApp = create<AppState>((set, get) => ({
     const api = window.piDesktop?.plugins;
     if (!api?.import) return null;
     try {
+      set({ pluginError: null });
       const result = await api.import(payload);
       const plugins = Array.isArray(result?.plugins) ? result.plugins : get().plugins;
       const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : get().enabledPlugins;
-      set({ plugins, enabledPlugins });
+      set({ plugins, enabledPlugins, pluginError: null });
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      set({ pluginError: message });
       get().pushToast(`Failed to import plugins: ${message}`, "error");
       return null;
     }
@@ -2684,9 +2719,11 @@ export const useApp = create<AppState>((set, get) => ({
     const api = window.piDesktop?.plugins;
     if (!api?.export) return null;
     try {
+      set({ pluginError: null });
       return await api.export(payload);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      set({ pluginError: message });
       get().pushToast(`Failed to export plugins: ${message}`, "error");
       return null;
     }
@@ -2702,6 +2739,7 @@ export const useApp = create<AppState>((set, get) => ({
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      set({ pluginError: message });
       get().pushToast(`Failed to load plugin templates: ${message}`, "error");
       return null;
     }

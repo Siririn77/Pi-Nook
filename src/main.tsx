@@ -9,6 +9,7 @@ import "./styles/app.css";
 import "./styles/signature.css";
 import "./styles/settings.css";
 import "./styles/rtl.css";
+import "./styles/plugins.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));

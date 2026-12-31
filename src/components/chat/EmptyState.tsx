@@ -3,6 +3,7 @@ import { IconArrowUpRight, IconFolder, IconMap, IconSettings, IconSparkles } fro
 import { useApp } from "../../state/store";
 import { basenameOf, homeShorten } from "../../lib/format";
 import { LogoMark } from "../LogoMark";
+import { NewChatSections } from "../NewChatSections";
 
 const SUGGESTIONS = [
   { title: "Explain this workspace", prompt: "Explain the structure of this workspace and where the main entry points are." },
@@ -41,6 +42,7 @@ export function EmptyState() {
         <span>{basenameOf(cwd)}</span>
         <small>{homeShorten(cwd, home)}</small>
       </div>
+      <NewChatSections />
       <div className="suggestion-grid">
         {SUGGESTIONS.map((item) => (
           <button

@@ -21,6 +21,7 @@ import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { PermissionsSettings } from "./PermissionsSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { LanguageSettings } from "./LanguageSettings";
+import { PluginsSettings } from "./PluginsSettings";
 import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
 
@@ -55,6 +56,7 @@ export function SettingsModal() {
 
   const payload = modal?.kind === "settings" ? modal.payload || {} : {};
   const payloadCategory = payload.category;
+  const payloadSection = payload.section;
   const initialCategory: SettingsCategory = isSettingsCategory(payloadCategory)
     ? payloadCategory
     : isSettingsCategory(storedCategory)
@@ -82,6 +84,17 @@ export function SettingsModal() {
     setSettingsCategory(initialCategory);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (payloadSection !== "plugins" || category !== "integrations") return;
+    const timer = window.setTimeout(() => {
+      const section = document.querySelector<HTMLElement>(".plugins-section");
+      if (!section) return;
+      section.scrollIntoView({ block: "start" });
+      section.focus({ preventScroll: true });
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [payloadSection, category]);
 
   useEffect(() => {
     let alive = true;
@@ -282,6 +295,8 @@ export function SettingsModal() {
                 </button>
               </div>
             </section>
+
+            <PluginsSettings />
           </div>
 
           <div

@@ -56,6 +56,7 @@ import { deleteLocalePack, exportLocales, importLocales, listLocales, saveLocale
 import {
   deletePlugin,
   exportPlugins,
+  getPlugin,
   importPlugins,
   listPlugins,
   listPluginTemplates,
@@ -1704,6 +1705,7 @@ function registerIpc(): void {
   ipcMain.handle("i18n:export", (_event, payload?: unknown) => exportLocales(getBaseAgentDir(), payload as any));
 
   ipcMain.handle("plugins:list", () => listPlugins(getBaseAgentDir()));
+  ipcMain.handle("plugins:get", (_event, id: unknown) => getPlugin(getBaseAgentDir(), id));
   ipcMain.handle("plugins:templates", () => listPluginTemplates());
   ipcMain.handle("plugins:save", async (_event, payload: unknown) => {
     const result = savePlugin(getBaseAgentDir(), payload);

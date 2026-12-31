@@ -1980,6 +1980,7 @@ declare global {
       };
       plugins?: {
         list: () => Promise<PluginListResult>;
+        get: (id: string) => Promise<PluginGetResult | null>;
         templates: () => Promise<PluginTemplateListResult>;
         save: (payload: PluginSaveInput) => Promise<PluginSaveResult>;
         delete: (id: string) => Promise<PluginDeleteResult>;
