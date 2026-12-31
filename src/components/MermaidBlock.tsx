@@ -161,6 +161,16 @@ export function MermaidBlock({ code, streaming = false }: { code: string; stream
     };
   }, []);
 
+  useEffect(() => {
+    const onThemeChange = () => {
+      svgCache.clear();
+      mermaidInitialized = false;
+      setRetryNonce((value) => value + 1);
+    };
+    window.addEventListener("pi-nook-theme-change", onThemeChange);
+    return () => window.removeEventListener("pi-nook-theme-change", onThemeChange);
+  }, []);
+
   const headActions = (
     <div className="mermaid-actions">
       <button type="button" className="mermaid-action" onClick={copyCode} title="Copy Mermaid source">

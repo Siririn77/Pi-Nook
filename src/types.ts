@@ -1,6 +1,32 @@
 
 import type { UiPrefs } from "./lib/settings-registry";
+import type {
+  ThemeRecord,
+  ThemeListResult,
+  ThemeSaveInput,
+  ThemeSaveResult,
+  ThemeDeleteResult,
+  ThemeExportPayload,
+  ThemeExportResult,
+  ThemeImportPayload,
+  ThemeImportResult,
+  ThemePreviewPayload,
+  ThemePreviewResponse,
+} from "./lib/theme-spec";
 export type { UiPrefs } from "./lib/settings-registry";
+export type {
+  ThemeRecord,
+  ThemeListResult,
+  ThemeSaveInput,
+  ThemeSaveResult,
+  ThemeDeleteResult,
+  ThemeExportPayload,
+  ThemeExportResult,
+  ThemeImportPayload,
+  ThemeImportResult,
+  ThemePreviewPayload,
+  ThemePreviewResponse,
+} from "./lib/theme-spec";
 
 export type WorkbenchTab = "overview" | "files" | "changes" | "diagnostics" | "memory" | "history";
 
@@ -1865,6 +1891,18 @@ declare global {
           get: () => Promise<UiPrefs>;
           set: (patch: Partial<UiPrefs>) => Promise<UiPrefs>;
         };
+      };
+      themes: {
+        list: () => Promise<ThemeListResult>;
+        save: (payload: ThemeSaveInput) => Promise<ThemeSaveResult>;
+        delete: (themeId: string) => Promise<ThemeDeleteResult>;
+        import: (payload: ThemeImportPayload) => Promise<ThemeImportResult>;
+        export: (payload?: ThemeExportPayload) => Promise<ThemeExportResult>;
+        setActive: (themeId: string) => Promise<ThemeListResult>;
+        preview: (payload: { theme: ThemeRecord; timeoutMs?: number }) => Promise<{ action: "keep" | "discard" }>;
+        previewRespond: (payload: ThemePreviewResponse) => Promise<{ ok: boolean; previewId?: string; action?: "keep" | "discard" }>;
+        onPreview: (callback: (payload: ThemePreviewPayload) => void) => () => void;
+        onChanged: (callback: (payload: { activeThemeId?: string } | undefined) => void) => () => void;
       };
       window: {
         minimize: () => Promise<void>;

@@ -177,6 +177,14 @@ export const TerminalSession = forwardRef<TerminalSessionHandle, TerminalSession
       convertEol: false,
       theme: buildTerminalTheme(),
     });
+    const onThemeChange = () => {
+      try {
+        term.options.theme = buildTerminalTheme();
+      } catch {
+        // terminal disposed during theme switch
+      }
+    };
+    window.addEventListener("pi-nook-theme-change", onThemeChange);
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(
@@ -307,6 +315,7 @@ export const TerminalSession = forwardRef<TerminalSessionHandle, TerminalSession
 
     return () => {
       disposed = true;
+      window.removeEventListener("pi-nook-theme-change", onThemeChange);
       if (fitFrame) cancelAnimationFrame(fitFrame);
       observer.disconnect();
       offData();

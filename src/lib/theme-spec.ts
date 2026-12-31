@@ -957,3 +957,79 @@ export function themeTokensToCssVars(tokens: ThemeTokens): Record<string, string
     "--nook-accent-rgb": nookRgb(normalized.nook.accent),
   };
 }
+
+
+/* ------------------------------------------------------------------ */
+/* Theme library records (shared between main and renderer)            */
+/* ------------------------------------------------------------------ */
+
+export interface ThemeRecord {
+  id: string;
+  name: string;
+  description?: string;
+  tokens: ThemeTokens;
+  spec?: ThemeSpec;
+  source: "builtin" | "custom" | "nook";
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ThemeSaveInput {
+  id?: string;
+  name: string;
+  description?: string;
+  spec?: unknown;
+  tokens?: unknown;
+  source?: "custom" | "nook";
+}
+
+export interface ThemeListResult {
+  themes: ThemeRecord[];
+  activeThemeId: string;
+  activeProfileId: string;
+}
+
+export interface ThemeSaveResult extends ThemeListResult {
+  theme: ThemeRecord;
+}
+
+export interface ThemeDeleteResult extends ThemeListResult {
+  deleted: boolean;
+}
+
+export interface ThemeExportPayload {
+  ids?: string[];
+}
+
+export interface ThemeExportResult {
+  json: string;
+  count: number;
+}
+
+export interface ThemeImportPayload {
+  json?: string;
+  data?: unknown;
+  overwrite?: boolean;
+}
+
+export interface ThemeImportSkip {
+  id?: string;
+  name?: string;
+  reason: string;
+}
+
+export interface ThemeImportResult extends ThemeListResult {
+  imported: ThemeRecord[];
+  skipped: ThemeImportSkip[];
+}
+
+export interface ThemePreviewPayload {
+  previewId: string;
+  theme: ThemeRecord;
+  timeoutMs: number;
+}
+
+export interface ThemePreviewResponse {
+  previewId: string;
+  action: "keep" | "discard";
+}

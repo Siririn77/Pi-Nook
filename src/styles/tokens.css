@@ -48,6 +48,29 @@
   /* Lines */
   --hairline: rgba(143, 180, 255, 0.14);
   --hairline-strong: rgba(143, 180, 255, 0.26);
+  --border: var(--hairline);
+  --border-strong: var(--hairline-strong);
+  --accent-border: rgba(143, 180, 255, 0.35);
+
+  /* Semantic theme aliases — overridden live by the theme engine */
+  --bg: var(--stage);
+  --bg-elevated: var(--panel-soft);
+  --surface: var(--panel);
+  --surface-hover: var(--hover);
+  --surface-active: var(--panel-raised);
+  --overlay: var(--panel-raised);
+  --text-dim: var(--dim);
+  --text-faint: var(--faint);
+  --accent-alt: var(--lavender);
+  --accent-soft: var(--accent-strong);
+  --accent-contrast: var(--on-accent);
+  --danger: var(--rose);
+  --info: var(--cobalt);
+  --selection: var(--selected);
+  --focus-ring: var(--accent);
+  --code-bg: var(--panel-soft);
+  --code-text: var(--text);
+  --input-bg: var(--panel-soft);
   --soft-tint: rgba(143, 180, 255, 0.08);
   --accent-tint: rgba(143, 180, 255, 0.14);
   --error-tint: rgba(255, 150, 169, 0.12);

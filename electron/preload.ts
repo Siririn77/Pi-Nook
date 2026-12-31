@@ -330,6 +330,26 @@ const api = {
       set: (patch: Record<string, unknown>) => ipcRenderer.invoke("prefs:ui:set", patch),
     },
   },
+  themes: {
+    list: () => ipcRenderer.invoke("themes:list"),
+    save: (payload: Record<string, unknown>) => ipcRenderer.invoke("themes:save", payload),
+    delete: (themeId: string) => ipcRenderer.invoke("themes:delete", themeId),
+    import: (payload: Record<string, unknown>) => ipcRenderer.invoke("themes:import", payload),
+    export: (payload?: Record<string, unknown>) => ipcRenderer.invoke("themes:export", payload),
+    setActive: (themeId: string) => ipcRenderer.invoke("themes:set-active", themeId),
+    preview: (payload: Record<string, unknown>) => ipcRenderer.invoke("themes:preview", payload),
+    previewRespond: (payload: Record<string, unknown>) => ipcRenderer.invoke("themes:preview-respond", payload),
+    onPreview: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("themes:preview", listener);
+      return () => ipcRenderer.removeListener("themes:preview", listener);
+    },
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("themes:changed", listener);
+      return () => ipcRenderer.removeListener("themes:changed", listener);
+    },
+  },
   window: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
     maximize: () => ipcRenderer.invoke("window:maximize"),

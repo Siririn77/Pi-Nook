@@ -1,8 +1,10 @@
-import React, { Suspense, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { IconRefresh, IconAlertTriangle } from "@tabler/icons-react";
 import { useApp } from "./state/store";
 import { matchShortcut } from "./lib/keymap";
 import { activeNookTheme, nookThemeStyle } from "./lib/nook-theme";
+import { applyThemeToDocument } from "./lib/theme-css";
+import type { ThemePreviewPayload, ThemeRecord } from "./types";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -32,9 +34,82 @@ export default function App() {
   const terminalOpen = useApp((s) => s.terminalOpen);
   const profiles = useApp((s) => s.profiles);
   const activeProfileId = useApp((s) => s.activeProfileId);
+  const themes = useApp((s) => s.themes);
+  const activeThemeId = useApp((s) => s.activeThemeId);
   const [terminalEverOpened, setTerminalEverOpened] = useState(false);
+  const [themePreview, setThemePreview] = useState<ThemePreviewPayload | null>(null);
+  const previewTimerRef = useRef<number | null>(null);
+  const activeTheme = useMemo<ThemeRecord | null>(() => {
+    return themes.find((item) => item.id === activeThemeId) || themes.find((item) => item.id === "nocturne") || null;
+  }, [themes, activeThemeId]);
+  const activeThemeRef = useRef<ThemeRecord | null>(activeTheme);
+  activeThemeRef.current = activeTheme;
   const nook = useMemo(() => activeNookTheme(profiles, activeProfileId), [profiles, activeProfileId]);
-  const nookStyle = useMemo(() => nookThemeStyle(nook.theme), [nook.theme]);
+  const effectiveNook = useMemo(() => {
+    if (nook.custom) return nook.theme;
+    const themeNook = activeTheme?.tokens?.nook;
+    if (themeNook) {
+      return {
+        primary: themeNook.primary,
+        secondary: themeNook.secondary,
+        accent: themeNook.accent,
+        eyes: themeNook.eyes,
+      };
+    }
+    return nook.theme;
+  }, [nook, activeTheme]);
+  const nookStyle = useMemo(() => nookThemeStyle(effectiveNook), [effectiveNook]);
+
+  useEffect(() => {
+    if (themePreview) return;
+    applyThemeToDocument(activeTheme);
+  }, [activeTheme, themePreview]);
+
+  useEffect(() => {
+    const api = window.piDesktop?.themes;
+    if (!api?.onPreview) return;
+    const clearPreviewTimer = () => {
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+    };
+    const offPreview = api.onPreview((payload) => {
+      if (!payload || !payload.previewId || !payload.theme) return;
+      clearPreviewTimer();
+      setThemePreview(payload);
+      applyThemeToDocument(payload.theme, { preview: true });
+      previewTimerRef.current = window.setTimeout(() => {
+        previewTimerRef.current = null;
+        setThemePreview(null);
+        applyThemeToDocument(activeThemeRef.current);
+      }, Math.max(1000, Number(payload.timeoutMs) || 30000));
+    });
+    const offChanged = api.onChanged?.(() => {
+      void useApp.getState().refreshThemes();
+    });
+    return () => {
+      offPreview?.();
+      offChanged?.();
+      clearPreviewTimer();
+    };
+  }, []);
+
+  const respondThemePreview = async (action: "keep" | "discard") => {
+    const current = themePreview;
+    if (!current) return;
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    setThemePreview(null);
+    try {
+      await window.piDesktop.themes?.previewRespond?.({ previewId: current.previewId, action });
+    } catch {
+      // preview waiter may already be gone; re-apply the active theme below
+    }
+    applyThemeToDocument(activeThemeRef.current);
+  };
 
   useEffect(() => {
     if (terminalOpen) setTerminalEverOpened(true);
@@ -178,6 +253,7 @@ export default function App() {
       style={nookStyle}
       data-nook-profile={nook.profileId}
       data-nook-custom={nook.custom ? "true" : "false"}
+      data-theme-id={activeThemeId}
     >
       <TitleBar />
       <div className={`app-body ${browserOpen ? "browser-open" : ""}`}>
@@ -217,6 +293,36 @@ export default function App() {
       <ModalHost />
       <PermissionPrompt />
       <ExtensionDialogHost />
+      {themePreview && (
+        <div className="theme-preview-bar" role="status" aria-live="polite">
+          <span
+            className="theme-preview-swatch"
+            aria-hidden="true"
+            style={{
+              background: `linear-gradient(135deg, ${themePreview.theme.tokens.accent}, ${themePreview.theme.tokens.accentAlt})`,
+            }}
+          />
+          <span className="theme-preview-label">
+            Previewing <strong>{themePreview.theme.name}</strong>
+          </span>
+          <div className="theme-preview-actions">
+            <button
+              type="button"
+              className="theme-preview-btn theme-preview-discard"
+              onClick={() => void respondThemePreview("discard")}
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              className="theme-preview-btn theme-preview-keep"
+              onClick={() => void respondThemePreview("keep")}
+            >
+              Keep
+            </button>
+          </div>
+        </div>
+      )}
       <Toasts />
     </div>
   );

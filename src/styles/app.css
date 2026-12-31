@@ -6677,3 +6677,76 @@
   flex-wrap: wrap;
   margin-top: 2px;
 }
+
+
+/* Theme live preview bar (Theme Studio / Nook authoring previews) */
+.theme-preview-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px 10px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--accent-border, rgba(143, 180, 255, 0.35));
+  background: var(--panel-raised, #14274a);
+  color: var(--text, #eaf2ff);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.theme-preview-swatch {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline-strong);
+}
+.theme-preview-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.theme-preview-label strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.theme-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.theme-preview-btn {
+  appearance: none;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.theme-preview-btn:hover {
+  background: var(--soft-tint);
+}
+.theme-preview-keep {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.theme-preview-keep:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+.theme-preview-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

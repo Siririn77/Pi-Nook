@@ -15,6 +15,11 @@ import type {
   NookPreset,
   NookTheme,
   PendingEdit,
+  ThemeDeleteResult,
+  ThemeListResult,
+  ThemeRecord,
+  ThemeSaveInput,
+  ThemeSaveResult,
   PermissionMode,
   PermissionRequest,
   PermissionResponse,
@@ -364,6 +369,8 @@ export interface AppState {
   nookPresets: NookPreset[];
   appInfo: AppInfo | null;
   prefs: Prefs | null;
+  themes: ThemeRecord[];
+  activeThemeId: string;
   settings: AppSettings;
   uiPrefs: UiPrefs;
   settingsCategory: SettingsCategory;
@@ -509,6 +516,10 @@ export interface AppState {
   setTerminalHeight: (height: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateUiPrefs: (patch: UiPrefsPatch) => Promise<UiPrefs | null>;
+  refreshThemes: () => Promise<ThemeListResult | null>;
+  setActiveTheme: (themeId: string) => Promise<boolean>;
+  saveTheme: (input: ThemeSaveInput) => Promise<ThemeSaveResult | null>;
+  deleteTheme: (themeId: string) => Promise<ThemeDeleteResult | null>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -651,6 +662,8 @@ export const useApp = create<AppState>((set, get) => ({
   nookPresets: [],
   appInfo: null,
   prefs: null,
+  themes: [],
+  activeThemeId: "nocturne",
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   settingsCategory: loadSettingsCategory(),
@@ -726,7 +739,13 @@ export const useApp = create<AppState>((set, get) => ({
               .then(() => window.piDesktop.prefs.ui.get())
               .catch(() => null)
           : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi] = await Promise.all([
+      const themesPromise =
+        window.piDesktop?.themes?.list
+          ? Promise.resolve()
+              .then(() => window.piDesktop.themes.list())
+              .catch(() => null)
+          : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -734,6 +753,7 @@ export const useApp = create<AppState>((set, get) => ({
         window.piDesktop.swarm.list().catch(() => [] as SwarmGroupState[]),
         fetchProfilesListSafe(),
         prefsUiPromise,
+        themesPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -761,6 +781,12 @@ export const useApp = create<AppState>((set, get) => ({
         swarmGroups,
         ...profilePatch,
         ...(uiPrefs ? { uiPrefs, settings } : {}),
+        ...(themeList
+          ? {
+              themes: Array.isArray(themeList.themes) ? themeList.themes : [],
+              activeThemeId: typeof themeList.activeThemeId === "string" ? themeList.activeThemeId : "nocturne",
+            }
+          : {}),
       });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (target) {
@@ -790,6 +816,8 @@ export const useApp = create<AppState>((set, get) => ({
       appReady: false,
       appInfo: null,
       prefs: null,
+      themes: [],
+      activeThemeId: "nocturne",
       uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
       permissionsSnapshot: null,
       permissionsLoading: false,
@@ -2325,6 +2353,70 @@ export const useApp = create<AppState>((set, get) => ({
       set({ uiPrefs: previous });
       const message = error instanceof Error ? error.message : String(error);
       get().pushToast(`Failed to save UI preferences: ${message}`, "error");
+      return null;
+    }
+  },
+
+  refreshThemes: async () => {
+    const api = window.piDesktop?.themes;
+    if (!api?.list) return null;
+    try {
+      const result = await api.list();
+      const themes = Array.isArray(result?.themes) ? result.themes : [];
+      const activeThemeId = typeof result?.activeThemeId === "string" ? result.activeThemeId : "nocturne";
+      set({ themes, activeThemeId });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to load themes: ${message}`, "error");
+      return null;
+    }
+  },
+
+  setActiveTheme: async (themeId) => {
+    const api = window.piDesktop?.themes;
+    if (!api?.setActive) return false;
+    try {
+      const result = await api.setActive(themeId);
+      const themes = Array.isArray(result?.themes) ? result.themes : get().themes;
+      const activeThemeId = typeof result?.activeThemeId === "string" ? result.activeThemeId : themeId;
+      set({ themes, activeThemeId });
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to activate theme: ${message}`, "error");
+      return false;
+    }
+  },
+
+  saveTheme: async (input) => {
+    const api = window.piDesktop?.themes;
+    if (!api?.save) return null;
+    try {
+      const result = await api.save(input);
+      const themes = Array.isArray(result?.themes) ? result.themes : get().themes;
+      const activeThemeId = typeof result?.activeThemeId === "string" ? result.activeThemeId : get().activeThemeId;
+      set({ themes, activeThemeId });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to save theme: ${message}`, "error");
+      return null;
+    }
+  },
+
+  deleteTheme: async (themeId) => {
+    const api = window.piDesktop?.themes;
+    if (!api?.delete) return null;
+    try {
+      const result = await api.delete(themeId);
+      const themes = Array.isArray(result?.themes) ? result.themes : get().themes;
+      const activeThemeId = typeof result?.activeThemeId === "string" ? result.activeThemeId : get().activeThemeId;
+      set({ themes, activeThemeId });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to delete theme: ${message}`, "error");
       return null;
     }
   },

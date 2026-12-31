@@ -19,6 +19,15 @@ import { deleteSession, getSessionBranchState, listSessions, watchSessions } fro
 import { loadPrefs, loadProfilePrefs, loadUiPrefs, updatePrefs, updateProfilePrefs, updateUiPrefs, type Prefs, type WindowBounds } from "./prefs.ts";
 import { applyPiSettings, getPiSettings } from "./pi-settings.ts";
 import {
+  deleteTheme,
+  exportThemes,
+  importThemes,
+  listThemes,
+  saveTheme,
+  setActiveTheme,
+  themePreviewBroker,
+} from "./themes.ts";
+import {
   addMemoryFact,
   closeMemoryStore,
   deleteMemoryFact,
@@ -1602,6 +1611,39 @@ function registerIpc(): void {
     const activeId = getActiveProfileId(getBaseAgentDir());
     return updateUiPrefs(activeId, patch);
   });
+
+  ipcMain.handle("themes:list", () => listThemes(getBaseAgentDir()));
+  ipcMain.handle("themes:save", (_event, payload: unknown) => {
+    const result = saveTheme(getBaseAgentDir(), payload);
+    broadcastToWindows("themes:changed", { activeThemeId: result.activeThemeId });
+    return result;
+  });
+  ipcMain.handle("themes:delete", (_event, themeId: unknown) => {
+    const result = deleteTheme(getBaseAgentDir(), themeId);
+    broadcastToWindows("themes:changed", { activeThemeId: result.activeThemeId });
+    return result;
+  });
+  ipcMain.handle("themes:import", (_event, payload: unknown) => {
+    const result = importThemes(getBaseAgentDir(), payload);
+    if (result.imported.length > 0) broadcastToWindows("themes:changed", { activeThemeId: result.activeThemeId });
+    return result;
+  });
+  ipcMain.handle("themes:export", (_event, payload?: unknown) => exportThemes(getBaseAgentDir(), payload as any));
+  ipcMain.handle("themes:set-active", (_event, themeId: unknown) => {
+    const result = setActiveTheme(getBaseAgentDir(), themeId);
+    broadcastToWindows("themes:changed", { activeThemeId: result.activeThemeId });
+    return result;
+  });
+  ipcMain.handle("themes:preview", async (_event, payload: unknown) => {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Theme preview payload must be an object");
+    const input = payload as Record<string, unknown>;
+    const theme = input.theme;
+    if (!theme || typeof theme !== "object" || Array.isArray(theme)) throw new Error("Theme preview requires a theme");
+    const timeoutMs = typeof input.timeoutMs === "number" ? input.timeoutMs : undefined;
+    const action = await themePreviewBroker.request(theme as any, (preview) => broadcastToWindows("themes:preview", preview), timeoutMs);
+    return { action };
+  });
+  ipcMain.handle("themes:preview-respond", (_event, payload: unknown) => themePreviewBroker.respond(payload));
 
   ipcMain.handle("window:minimize", () => {
     (BrowserWindow.getFocusedWindow() || mainWindow)?.minimize();
