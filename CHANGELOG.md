@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.19
+- macOS release job builds separate arm64 + x64 dmg/zip artifacts on macos-latest instead of universal merge (avoids @lydell/node-pty dual-arch prebuild collision).
+
 ## 0.3.18
 - RPC smoke selects the highest available thinking level instead of hardcoding `max` (mock model exposes up to `high`).
 

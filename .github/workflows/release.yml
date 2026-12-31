@@ -110,7 +110,7 @@ jobs:
       - name: Build
         run: npm run build
       - name: Package
-        run: npx electron-builder --mac dmg zip --universal --publish never
+        run: npx electron-builder --mac dmg zip --arm64 --x64 --publish never
       - name: Write checksums
         shell: bash
         run: |
