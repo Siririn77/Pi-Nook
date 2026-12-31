@@ -479,7 +479,7 @@ export interface AppState {
   setProjectTrust: (trusted: boolean) => Promise<void>;
   flushContextReload: () => Promise<void>;
   respondDialog: (dialog: ExtensionDialog, payload: Record<string, unknown>) => Promise<void>;
-  pushToast: (message: string, type?: ToastItem["type"]) => void;
+  pushToast: (message: string, type?: ToastItem["type"], options?: { durationMs?: number; action?: ToastItem["action"] }) => void;
   dismissToast: (id: string) => void;
   setModal: (modal: AppState["modal"]) => void;
   pushModal: (modal: ModalState) => void;
@@ -1845,12 +1845,14 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  pushToast: (message, type = "info") => {
+  pushToast: (message, type = "info", options) => {
     const id = `toast-${toastCounter++}`;
-    set((state) => ({ toasts: [...state.toasts, { id, message, type }].slice(-5) }));
+    const action = options?.action ? { label: options.action.label, onClick: options.action.onClick } : undefined;
+    set((state) => ({ toasts: [...state.toasts, { id, message, type, ...(action ? { action } : {}) }].slice(-5) }));
+    const duration = Math.max(1000, Math.min(60_000, Math.floor(Number(options?.durationMs) || 4600)));
     setTimeout(() => {
       set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
-    }, 4600);
+    }, duration);
   },
 
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),

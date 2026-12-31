@@ -51,6 +51,7 @@ import { RecallService } from "./recall.ts";
 import { BrowserManager, loadBrowserSettings, type BrowserBounds } from "./browser.ts";
 import { SearchService, getPublicSearchConfig, scrapeOptionsFromSearchConfig } from "./search.ts";
 import { BrowserBridge } from "./browser-bridge.ts";
+import { ThemeBridge } from "./theme-bridge.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
@@ -112,6 +113,7 @@ let browserManager: BrowserManager | null = null;
 let searchService: SearchService | null = null;
 let browserBridge: BrowserBridge | null = null;
 let checkpointBridge: CheckpointBridge | null = null;
+let themeBridge: ThemeBridge | null = null;
 let mcpService: McpService | null = null;
 let lspService: LspService | null = null;
 let lspBridge: LspBridge | null = null;
@@ -701,6 +703,9 @@ function registerIpc(): void {
       const lspEnv: Record<string, string> = lspBridge?.available
         ? { PI_NOOK_LSP_URL: lspBridge.bridgeUrl, PI_NOOK_LSP_TOKEN: lspBridge.bridgeToken }
         : {};
+      const themeEnv: Record<string, string> = themeBridge?.available
+        ? { PI_NOOK_THEME_URL: themeBridge.bridgeUrl, PI_NOOK_THEME_TOKEN: themeBridge.bridgeToken }
+        : {};
       const permissionInfo = getPermissionBridge()?.getInfo();
       const permissionsEnv: Record<string, string> = permissionInfo
         ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
@@ -741,6 +746,7 @@ function registerIpc(): void {
           ...browserEnv,
           ...checkpointEnv,
           ...lspEnv,
+          ...themeEnv,
           ...permissionsEnv,
         },
         cwd,
@@ -1732,6 +1738,16 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start checkpoint bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    themeBridge = new ThemeBridge({
+      getBaseAgentDir: () => getBaseAgentDir(),
+      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+      log: (message) => process.stderr.write(`[themes] ${message}\n`),
+    });
+    await themeBridge.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start theme bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   await rebindProfileServices(agentDir, activeProfileId);
   try {
     const permissionInfo = await startPermissionBridge({
@@ -1773,6 +1789,10 @@ app.on("before-quit", () => {
   if (checkpointBridge) {
     checkpointBridge.stop();
     checkpointBridge = null;
+  }
+  if (themeBridge) {
+    themeBridge.stop();
+    themeBridge = null;
   }
   if (lspBridge) {
     lspBridge.stop();

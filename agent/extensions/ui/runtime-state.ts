@@ -190,7 +190,7 @@ export function filterToolsForMode(
 	if (mode !== "build") {
 		// Strict read-only modes: no tool that can create, modify or delete code
 		// (edit/write/file tools, shell commands, or subagents that could edit).
-		for (const name of ["edit", "write", "bash", "multi_edit", "apply_patch", "notebook_edit", "background_process"]) next.delete(name);
+		for (const name of ["edit", "write", "bash", "multi_edit", "apply_patch", "notebook_edit", "background_process", "theme"]) next.delete(name);
 		for (const name of DELEGATION_TOOL_NAMES) next.delete(name);
 	}
 	if (mode === "plan") next.add("plan");

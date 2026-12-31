@@ -19,6 +19,17 @@ export function Toasts() {
             )}
           </span>
           <span className="toast-text">{toast.message}</span>
+          {toast.action ? (
+            <button
+              className="toast-action"
+              onClick={() => {
+                toast.action?.onClick();
+                dismiss(toast.id);
+              }}
+            >
+              {toast.action.label}
+            </button>
+          ) : null}
           <button className="toast-close" onClick={() => dismiss(toast.id)} aria-label="Dismiss">
             <IconX size={13} />
           </button>

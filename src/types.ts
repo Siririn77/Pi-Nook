@@ -12,6 +12,7 @@ import type {
   ThemeImportResult,
   ThemePreviewPayload,
   ThemePreviewResponse,
+  ThemeAppliedPayload,
 } from "./lib/theme-spec";
 export type { UiPrefs } from "./lib/settings-registry";
 export type {
@@ -26,6 +27,7 @@ export type {
   ThemeImportResult,
   ThemePreviewPayload,
   ThemePreviewResponse,
+  ThemeAppliedPayload,
 } from "./lib/theme-spec";
 
 export type WorkbenchTab = "overview" | "files" | "changes" | "diagnostics" | "memory" | "history";
@@ -1049,6 +1051,10 @@ export interface ToastItem {
   id: string;
   message: string;
   type: "info" | "warning" | "error";
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
 }
 
 export interface StatusItem {
@@ -1904,6 +1910,7 @@ declare global {
         previewRespond: (payload: ThemePreviewResponse) => Promise<{ ok: boolean; previewId?: string; action?: "keep" | "discard" }>;
         onPreview: (callback: (payload: ThemePreviewPayload) => void) => () => void;
         onChanged: (callback: (payload: { activeThemeId?: string } | undefined) => void) => () => void;
+        onApplied?: (callback: (payload: ThemeAppliedPayload) => void) => () => void;
       };
       window: {
         minimize: () => Promise<void>;

@@ -1940,6 +1940,8 @@ export class SwarmRuntime {
       PI_NOOK_MCP_CONTROL: "",
       PI_NOOK_LSP_URL: "",
       PI_NOOK_LSP_TOKEN: "",
+      PI_NOOK_THEME_URL: "",
+      PI_NOOK_THEME_TOKEN: "",
       ...permissionEnv,
       PI_NOOK_PERMISSION_GROUP_ID: group.id,
       PI_NOOK_PERMISSION_AGENT_ID: agent.id,

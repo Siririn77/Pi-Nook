@@ -1036,6 +1036,17 @@ export interface ThemePreviewPayload {
   previewId: string;
   theme: ThemeRecord;
   timeoutMs: number;
+  /** Monotonic revision for bridge-originated previews; stale revisions are ignored. */
+  revision?: number;
+}
+
+export interface ThemeAppliedPayload {
+  themeId: string;
+  name: string;
+  previousThemeId: string;
+  source: ThemeRecord["source"];
+  undoMs: number;
+  revision: number;
 }
 
 export interface ThemePreviewResponse {

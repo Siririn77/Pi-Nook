@@ -39,6 +39,7 @@ export default function App() {
   const [terminalEverOpened, setTerminalEverOpened] = useState(false);
   const [themePreview, setThemePreview] = useState<ThemePreviewPayload | null>(null);
   const previewTimerRef = useRef<number | null>(null);
+  const lastPreviewRevisionRef = useRef(0);
   const activeTheme = useMemo<ThemeRecord | null>(() => {
     return themes.find((item) => item.id === activeThemeId) || themes.find((item) => item.id === "nocturne") || null;
   }, [themes, activeThemeId]);
@@ -76,6 +77,10 @@ export default function App() {
     };
     const offPreview = api.onPreview((payload) => {
       if (!payload || !payload.previewId || !payload.theme) return;
+      if (typeof payload.revision === "number") {
+        if (payload.revision < lastPreviewRevisionRef.current) return;
+        lastPreviewRevisionRef.current = payload.revision;
+      }
       clearPreviewTimer();
       setThemePreview(payload);
       applyThemeToDocument(payload.theme, { preview: true });
@@ -88,9 +93,24 @@ export default function App() {
     const offChanged = api.onChanged?.(() => {
       void useApp.getState().refreshThemes();
     });
+    const offApplied = api.onApplied?.((payload) => {
+      if (!payload?.themeId || !payload?.previousThemeId || payload.themeId === payload.previousThemeId) return;
+      const state = useApp.getState();
+      const previousThemeId = payload.previousThemeId;
+      state.pushToast(`Theme applied: ${payload.name || payload.themeId}`, "info", {
+        durationMs: Math.max(1000, Math.min(60_000, Number(payload.undoMs) || 10_000)),
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void useApp.getState().setActiveTheme(previousThemeId);
+          },
+        },
+      });
+    });
     return () => {
       offPreview?.();
       offChanged?.();
+      offApplied?.();
       clearPreviewTimer();
     };
   }, []);

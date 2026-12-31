@@ -34,6 +34,7 @@ export const FALLBACK_CATALOG: ToolCatalogEntry[] = [
   { name: "ollama_web_fetch", group: "Browser/Web", description: "Fetch a web page via Ollama Cloud.", risk: "read", defaultDecision: "allow" },
   { name: "memory", group: "Memory/Todo", description: "Read or update agent memory and facts.", risk: "write", defaultDecision: "ask" },
   { name: "todo", group: "Memory/Todo", description: "Maintain the current session task list.", risk: "write", defaultDecision: "allow" },
+  { name: "theme", group: "Appearance", description: "Author, preview and apply Nook themes.", risk: "write", defaultDecision: "ask" },
   { name: "swarm", group: "Swarm", description: "Delegate work to subagents and control runs.", risk: "write", defaultDecision: "ask" },
   { name: "mcp_call", group: "MCP/Codemode", description: "Invoke a tool exposed by an MCP server.", risk: "unknown", defaultDecision: "ask" },
   { name: "codemode", group: "MCP/Codemode", description: "Run a codemode script that calls MCP tools.", risk: "unknown", defaultDecision: "ask" },

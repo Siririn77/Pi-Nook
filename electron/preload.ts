@@ -349,6 +349,11 @@ const api = {
       ipcRenderer.on("themes:changed", listener);
       return () => ipcRenderer.removeListener("themes:changed", listener);
     },
+    onApplied: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("themes:applied", listener);
+      return () => ipcRenderer.removeListener("themes:applied", listener);
+    },
   },
   window: {
     minimize: () => ipcRenderer.invoke("window:minimize"),

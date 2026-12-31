@@ -7293,3 +7293,18 @@
     grid-template-columns: 1fr;
   }
 }
+
+.toast-action {
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 0.7rem;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+.toast-action:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
