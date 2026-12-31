@@ -1588,7 +1588,6 @@ html[data-reduced-motion="true"] .nook-figure.is-blinking .nook-eye {
   font-size: 0.8rem;
   line-height: 1.64;
   max-height: 260px;
-  scrollbar-width: thin;
 }
 
 /* ---------- Tool timeline: rows, not nested boxes ---------- */
@@ -4676,7 +4675,6 @@ html[data-reduced-motion="true"] .terminal-resize-handle::after {
   padding: 0 2px 2px;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: thin;
 }
 
 .attachment-chip {

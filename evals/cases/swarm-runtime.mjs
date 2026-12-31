@@ -230,6 +230,7 @@ const runtime = new SwarmRuntime({
   onRecord: () => { recordEvents += 1; },
   checkpoints: new CheckpointService({ checkpointsDir: path.join(tmp, "checkpoints") }),
   log: (m) => console.log("[runtime]", m),
+  streamHeartbeatMs: 40,
 });
 await runtime.start();
 const base = { cwd: workspace, provider: "mock", model: "mock-model", thinking: "off" };
@@ -272,6 +273,51 @@ try {
   const lines = spawnText.trim().split("\n").map((l) => JSON.parse(l));
   const singleGroup = lines.find((l) => l.type === "result")?.group;
   results.bridge = { status: spawnRes.status, lines: lines.length, types: [...new Set(lines.map((l) => l.type))], resultStatus: singleGroup?.status, resultOut: singleGroup?.agents?.[0]?.output, displayName: singleGroup?.agents?.[0]?.displayName };
+
+  // 1b) long quiet spawn streams: scheduled progress state must flush and heartbeats must keep the fetch alive
+  const liveAbort = new AbortController();
+  const liveTimer = setTimeout(() => liveAbort.abort(), 4000);
+  const liveLines = [];
+  let liveBuf = "";
+  try {
+    const liveRes = await fetch(`${runtime.bridgeUrl}/spawn`, {
+      method: "POST",
+      signal: liveAbort.signal,
+      headers: { Authorization: `Bearer ${runtime.bridgeToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...base, title: "live-stream", tasks: [{ id: "live", task: "PARTIAL LIVE_STREAM", role: "researcher" }] }),
+    });
+    const liveReader = liveRes.body.getReader();
+    const liveDecoder = new TextDecoder();
+    try {
+      while (true) {
+        const { done, value } = await liveReader.read();
+        if (done) break;
+        liveBuf += liveDecoder.decode(value, { stream: true });
+        let nl = liveBuf.indexOf("\n");
+        while (nl >= 0) {
+          const line = liveBuf.slice(0, nl).trim();
+          liveBuf = liveBuf.slice(nl + 1);
+          if (line) liveLines.push(JSON.parse(line));
+          nl = liveBuf.indexOf("\n");
+        }
+        const heartbeats = liveLines.filter((l) => l.type === "heartbeat").length;
+        const runningStates = liveLines.filter((l) => l.type === "state" && l.group?.status === "running").length;
+        if (heartbeats >= 1 && runningStates >= 2) break;
+      }
+    } finally {
+      await liveReader.cancel().catch(() => {});
+    }
+  } catch (error) {
+    if (!(error instanceof Error && /abort/i.test(error.message))) throw error;
+  } finally {
+    clearTimeout(liveTimer);
+  }
+  await sleep(300);
+  results.liveStream = {
+    heartbeats: liveLines.filter((l) => l.type === "heartbeat").length,
+    runningStates: liveLines.filter((l) => l.type === "state" && l.group?.status === "running").length,
+    types: [...new Set(liveLines.map((l) => l.type))],
+  };
 
   // 2) DAG + roles + concurrency
   requests.length = 0;
@@ -590,6 +636,7 @@ try {
   await runtime2.stop();
   console.log("HEALTH:", JSON.stringify(results.health));
   console.log("BRIDGE:", JSON.stringify(results.bridge));
+  console.log("LIVE_STREAM:", JSON.stringify(results.liveStream));
   console.log("DAG_LINE:", JSON.stringify({ status: results.dag.status, maxActive: results.dag.maxActive, bSawA: results.dag.bSawA, reqA: results.dag.reqA, reqB: results.dag.reqB, reqS: results.dag.reqS, agents: results.dag.agents.map((a) => ({ id: a.id, role: a.role, iso: a.isolation, st: a.status, out: (a.output || "").slice(0, 30), tools: a.tools })), worktrees: results.dag.worktrees.map((w) => ({ id: w.id, changed: w.changed, gone: w.gone })) }));
   console.log("WORKTREE:", JSON.stringify(results.worktree));
   console.log("CONTRACT:", JSON.stringify(results.contract));
@@ -606,6 +653,8 @@ try {
   const assert = (cond, message) => { if (!cond) throw new Error("ASSERT: " + message); };
   assert(results.health.noAuth === 401 && results.health.auth === 200, "bridge auth health");
   assert(results.bridge.status === 200 && results.bridge.resultStatus === "completed" && results.bridge.resultOut === "A_OUTPUT", "bridge single subagent");
+  assert(results.liveStream.heartbeats >= 1, "spawn stream emits heartbeat keepalives during quiet runs: " + JSON.stringify(results.liveStream));
+  assert(results.liveStream.runningStates >= 2, "scheduled progress states reach the client while an agent is running: " + JSON.stringify(results.liveStream));
   assert(results.dag.status === "completed", "DAG completed");
   assert(results.dag.maxActive <= 2 && results.dag.maxActive >= 1, "DAG concurrency bounded: " + results.dag.maxActive);
   assert(results.dag.bSawA === true, "dependsOn context passed to dependent task");

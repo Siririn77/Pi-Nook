@@ -423,6 +423,9 @@ async function streamSwarmRequest(
         timeoutMs: typeof event.timeoutMs === "number" ? event.timeoutMs : undefined,
       };
       detached = true;
+    } else if (event.type === "heartbeat") {
+      // Keepalive line: resets the client fetch body timeout during quiet runs.
+      return;
     } else if (event.type === "result" && event.group) {
       result = { group: event.group, text: String(event.text || "") };
     } else if (event.type === "error") {

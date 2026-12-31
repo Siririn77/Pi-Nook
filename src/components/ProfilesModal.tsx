@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { IconCheck, IconCopy, IconDownload, IconPlus, IconRefresh, IconTrash, IconUpload, IconUserCircle } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { ModalShell } from "./ModalShell";
+import { HarnessSelect } from "./HarnessSelect";
 import type { AgentProfileInfo } from "../types";
 
 export function ProfilesModal() {
@@ -117,9 +118,13 @@ export function ProfilesModal() {
           <div className="profiles-create">
             <input className="stage-label-input" value={name} onChange={(event) => setName(event.target.value)} placeholder="New profile name…" aria-label="Profile name" spellCheck={false} />
             <input className="stage-label-input profiles-desc-input" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Description (optional)…" aria-label="Profile description" spellCheck={false} />
-            <select className="stage-label-input profiles-clone-select" value={cloneFrom} onChange={(event) => setCloneFrom(event.target.value)} aria-label="Clone docs and memory from">
-              {profiles.map((profile) => <option key={profile.id} value={profile.id}>Clone from: {profile.name}</option>)}
-            </select>
+            <HarnessSelect
+              className="stage-label-input profiles-clone-select"
+              value={cloneFrom}
+              onChange={setCloneFrom}
+              ariaLabel="Clone docs and memory from"
+              options={profiles.map((profile) => ({ value: profile.id, label: `Clone from: ${profile.name}` }))}
+            />
             <button className="btn btn-accent btn-small" onClick={() => void create()} disabled={!name.trim() || busy === "create"}>
               <IconPlus size={14} /> {busy === "create" ? "Creating…" : "Create"}
             </button>

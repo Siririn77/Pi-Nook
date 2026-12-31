@@ -10,6 +10,7 @@ import {
   IconSettings,
 } from "@tabler/icons-react";
 import { ModalShell } from "./ModalShell";
+import { HarnessSelect } from "./HarnessSelect";
 import { useApp } from "../state/store";
 import type {
   LlmProviderInfo,
@@ -301,12 +302,18 @@ export function ProviderHub() {
               </label>
               <label className="provider-field">
                 <span className="provider-label">API protocol</span>
-                <select className="text-input" value={apiProtocol} onChange={(e) => setApiProtocol(e.target.value)}>
-                  <option value="openai-completions">OpenAI Chat Completions</option>
-                  <option value="openai-responses">OpenAI Responses</option>
-                  <option value="anthropic-messages">Anthropic Messages</option>
-                  <option value="google-generative-ai">Google Generative AI</option>
-                </select>
+                <HarnessSelect
+                  className="text-input"
+                  value={apiProtocol}
+                  onChange={setApiProtocol}
+                  ariaLabel="API protocol"
+                  options={[
+                    { value: "openai-completions", label: "OpenAI Chat Completions" },
+                    { value: "openai-responses", label: "OpenAI Responses" },
+                    { value: "anthropic-messages", label: "Anthropic Messages" },
+                    { value: "google-generative-ai", label: "Google Generative AI" },
+                  ]}
+                />
               </label>
               <label className="provider-field">
                 <span className="provider-label">Model IDs (one per line)</span>
@@ -359,12 +366,19 @@ export function ProviderHub() {
             <label className="provider-field">
               <span className="provider-label">Default model</span>
               {modelItems.length > 0 ? (
-                <select className="text-input" value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}>
-                  <option value="">Choose a model…</option>
-                  {modelItems.map((item) => (
-                    <option key={item.id} value={item.id}>{item.name && item.name !== item.id ? `${item.id} — ${item.name}` : item.id}</option>
-                  ))}
-                </select>
+                <HarnessSelect
+                  className="text-input"
+                  value={defaultModel}
+                  onChange={setDefaultModel}
+                  ariaLabel="Default model"
+                  options={[
+                    { value: "", label: "Choose a model…" },
+                    ...modelItems.map((item) => ({
+                      value: item.id,
+                      label: item.name && item.name !== item.id ? `${item.id} — ${item.name}` : item.id,
+                    })),
+                  ]}
+                />
               ) : (
                 <input
                   className="text-input"

@@ -7,6 +7,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { HarnessSelect } from "./HarnessSelect";
 import type { PermissionResponse, PermissionRuleRef } from "../types";
 import {
   analyzeBashPattern,
@@ -141,6 +142,8 @@ export function PermissionPrompt() {
     if (!request) return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        const active = document.activeElement as HTMLElement | null;
+        if (active?.closest?.('[data-harness-select="true"][aria-expanded="true"]')) return;
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
@@ -364,20 +367,18 @@ export function PermissionPrompt() {
               {presets.length > 0 ? (
                 <label className="permission-field">
                   <span>Add rule to preset</span>
-                  <select
+                  <HarnessSelect
                     className="text-input permission-preset-select"
                     value={presetId}
-                    aria-label="Preset"
-                    onChange={(event) => setPresetId(event.target.value)}
-                  >
-                    {presets.map((preset) => (
-                      <option key={preset.id} value={preset.id}>
-                        {preset.name}
-                        {preset.builtin ? " (builtin)" : ""}
-                        {activePresetIds.includes(preset.id) ? " · active" : ""}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel="Preset"
+                    onChange={setPresetId}
+                    options={presets.map((preset) => ({
+                      value: preset.id,
+                      label: `${preset.name}${preset.builtin ? " (builtin)" : ""}${
+                        activePresetIds.includes(preset.id) ? " · active" : ""
+                      }`,
+                    }))}
+                  />
                 </label>
               ) : (
                 <div className="permission-bash-hint">No bash presets loaded; the rule will be sent without a preset.</div>

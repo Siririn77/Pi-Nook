@@ -32,6 +32,16 @@ async function typeRecallQuery(query) {
   await sleep(320);
 }
 
+async function chooseHarnessOption(selector, value) {
+  await app.evaluate(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.harness-select-menu'))`), 3000);
+  await app.evaluate(`(() => {
+    const option = [...document.querySelectorAll('.harness-select-menu [role="option"]')].find((el) => el.dataset.value === ${JSON.stringify(value)});
+    option?.click();
+  })()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.harness-select-menu')`), 3000);
+}
+
 try {
   mock = await startMockProvider(({ res, payload, helpers }) => {
     helpers.sendText(res, payload, "MOCK_RECALL", { delayMs: 15 });
@@ -254,12 +264,7 @@ try {
   ok(/No matches/i.test(workspaceFiltered.text) && workspaceFiltered.cleared, "This workspace filter excludes other workspaces: " + JSON.stringify(workspaceFiltered));
   await app.evaluate(`document.querySelector('.recall-filter-clear').click()`);
   await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
-  await app.evaluate(`(() => {
-    const select = document.querySelector('[data-recall-filter="role"]');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(select, 'assistant');
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
+  await chooseHarnessOption('[data-recall-filter="role"]', 'assistant');
   await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length === 1 && [...document.querySelectorAll('.recall-result .recall-role')].every((el) => el.textContent.trim() === 'assistant')`), 8000);
   ok(true, "role filter narrows results to assistant");
   await app.evaluate(`document.querySelector('.recall-filter-clear').click()`);
@@ -271,12 +276,7 @@ try {
   await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
   await typeRecallQuery("dragonfruit");
   await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length >= 2`), 8000);
-  await app.evaluate(`(() => {
-    const select = document.querySelector('[data-recall-filter="kind"]');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(select, 'custom');
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
+  await chooseHarnessOption('[data-recall-filter="kind"]', 'custom');
   await waitFor(() => app.evaluate(`document.querySelectorAll('.recall-result').length === 1 && (document.querySelector('.recall-result .recall-flag')?.textContent || '') === 'nook-note'`), 8000);
   ok(true, "kind filter shows the custom entry with a customType badge");
   await app.evaluate(`document.querySelector('.recall-filter-clear').click()`);

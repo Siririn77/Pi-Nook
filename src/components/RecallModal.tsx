@@ -12,6 +12,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { HarnessSelect } from "./HarnessSelect";
 import type { MemorySearchResult, RecallProgress, RecallSearchResult, RecallStats } from "../types";
 import { formatTime, homeShorten } from "../lib/format";
 
@@ -551,37 +552,39 @@ export function RecallModal() {
           <span className="recall-shortcut-hint">Ctrl/Cmd+Shift+F · ↑↓ Enter · Esc</span>
         </div>
         <div className="recall-filter-row" role="group" aria-label="Recall filters">
-          <select
+          <HarnessSelect
             className="recall-filter-select"
             value={roleFilter}
-            onChange={(event) => setRoleFilter(event.target.value)}
-            aria-label="Filter by role"
+            onChange={setRoleFilter}
+            ariaLabel="Filter by role"
             data-recall-filter="role"
-          >
-            <option value="">Any role</option>
-            <option value="user">user</option>
-            <option value="assistant">assistant</option>
-            <option value="tool">tools</option>
-            <option value="toolCall">tool call</option>
-            <option value="toolResult">tool output</option>
-            <option value="bashExecution">bash</option>
-            <option value="summary">summary</option>
-          </select>
-          <select
+            options={[
+              { value: "", label: "Any role" },
+              { value: "user", label: "user" },
+              { value: "assistant", label: "assistant" },
+              { value: "tool", label: "tools" },
+              { value: "toolCall", label: "tool call" },
+              { value: "toolResult", label: "tool output" },
+              { value: "bashExecution", label: "bash" },
+              { value: "summary", label: "summary" },
+            ]}
+          />
+          <HarnessSelect
             className="recall-filter-select"
             value={kindFilter}
-            onChange={(event) => setKindFilter(event.target.value)}
-            aria-label="Filter by kind"
+            onChange={setKindFilter}
+            ariaLabel="Filter by kind"
             data-recall-filter="kind"
-          >
-            <option value="">Any kind</option>
-            <option value="tool_call">tool_call</option>
-            <option value="tool_result">tool_result</option>
-            <option value="compaction">compaction</option>
-            <option value="branch_summary">branch_summary</option>
-            <option value="custom">custom</option>
-            <option value="summary">summary</option>
-          </select>
+            options={[
+              { value: "", label: "Any kind" },
+              { value: "tool_call", label: "tool_call" },
+              { value: "tool_result", label: "tool_result" },
+              { value: "compaction", label: "compaction" },
+              { value: "branch_summary", label: "branch_summary" },
+              { value: "custom", label: "custom" },
+              { value: "summary", label: "summary" },
+            ]}
+          />
           <input
             className="recall-filter-input"
             value={toolFilter}

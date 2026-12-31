@@ -213,7 +213,9 @@ try {
   // Docs tab edit 01-user.md
   await evaluate(`[...document.querySelectorAll('.memory-tab')].find((el) => el.textContent.includes('Docs'))?.click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.memory-docs'))`), 4000);
-  await evaluate(`(() => { const sel = document.querySelector('.memory-toolbar select'); const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(sel, '01-user.md'); sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await evaluate(`document.querySelector('.memory-toolbar .select-input')?.click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.harness-select-menu'))`), 3000);
+  await evaluate(`[...document.querySelectorAll('.harness-select-menu [role="option"]')].find((el) => el.dataset.value === '01-user.md')?.click()`);
   await waitFor(() => evaluate(`(document.querySelector('.memory-editor')?.value || '').includes('USER_FULL_MARKER')`), 5000);
   ok(true, "protected doc loaded in Docs tab");
   await setValue(".memory-editor", "# User\nUSER_FULL_UPDATED\n");

@@ -31,6 +31,7 @@ import { useApp } from "../state/store";
 import { basenameOf, formatCost, formatDuration, formatNumber, formatTime } from "../lib/format";
 import type { SwarmAgentState, SwarmGroupState, WorktreeDiffResult } from "../types";
 import { Spinner } from "./Spinner";
+import { HarnessSelect } from "./HarnessSelect";
 import { DiffViewer } from "./GitPanel";
 import { NookOffice } from "./NookOffice";
 import { SwarmBoard } from "./SwarmBoard";
@@ -1041,19 +1042,27 @@ function SwarmGroupCard({
             <div className="swarm-compare-controls">
               <label>
                 <span>A</span>
-                <select aria-label="Compare agent A" value={compareA} onChange={(event) => setCompareA(event.target.value)}>
-                  {worktreeAgents.map((agent) => (
-                    <option key={agent.id} value={agent.id}>{agent.displayName || agent.id} [{agent.id}]</option>
-                  ))}
-                </select>
+                <HarnessSelect
+                  ariaLabel="Compare agent A"
+                  value={compareA}
+                  onChange={setCompareA}
+                  options={worktreeAgents.map((agent) => ({
+                    value: agent.id,
+                    label: `${agent.displayName || agent.id} [${agent.id}]`,
+                  }))}
+                />
               </label>
               <label>
                 <span>B</span>
-                <select aria-label="Compare agent B" value={compareB} onChange={(event) => setCompareB(event.target.value)}>
-                  {worktreeAgents.map((agent) => (
-                    <option key={agent.id} value={agent.id}>{agent.displayName || agent.id} [{agent.id}]</option>
-                  ))}
-                </select>
+                <HarnessSelect
+                  ariaLabel="Compare agent B"
+                  value={compareB}
+                  onChange={setCompareB}
+                  options={worktreeAgents.map((agent) => ({
+                    value: agent.id,
+                    label: `${agent.displayName || agent.id} [${agent.id}]`,
+                  }))}
+                />
               </label>
               <button type="button" className="btn btn-ghost btn-small" onClick={() => setCompareOpen(false)}>Close</button>
             </div>

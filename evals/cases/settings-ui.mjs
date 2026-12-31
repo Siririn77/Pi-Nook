@@ -272,6 +272,120 @@ try {
       integrationsInfo.buttons.some((b) => b.includes("Open skills")),
     "Integrations exposes Open MCP, Open diagnostics and Open skills",
   );
+  const nativeControlCount = await app.evaluate(`document.querySelectorAll('select, option').length`);
+  ok(nativeControlCount === 0, "Settings renders zero native select/option controls: " + nativeControlCount);
+  await app.evaluate(`document.querySelector('.browser-settings-select')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.harness-select-menu'))`), 3000);
+  const providerPicker = await app.evaluate(`(() => {
+    const trigger = document.querySelector('.browser-settings-select');
+    const menu = document.querySelector('.harness-select-menu');
+    const rect = menu?.getBoundingClientRect();
+    return {
+      triggerRole: trigger?.getAttribute('role'),
+      expanded: trigger?.getAttribute('aria-expanded'),
+      haspopup: trigger?.getAttribute('aria-haspopup'),
+      controls: trigger?.getAttribute('aria-controls'),
+      menuId: menu?.id,
+      menuRole: menu?.getAttribute('role'),
+      menuLabel: menu?.getAttribute('aria-label'),
+      options: [...(menu?.querySelectorAll('[role="option"]') || [])].map((el) => ({
+        value: el.dataset.value,
+        label: el.querySelector('.harness-select-option-label')?.textContent || '',
+        selected: el.getAttribute('aria-selected'),
+      })),
+      rect: rect ? { top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom } : null,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    };
+  })()`);
+  ok(
+    providerPicker.triggerRole === "combobox" &&
+      providerPicker.expanded === "true" &&
+      providerPicker.haspopup === "listbox" &&
+      providerPicker.controls === providerPicker.menuId &&
+      providerPicker.menuRole === "listbox",
+    "Search provider trigger exposes combobox/listbox ARIA contract",
+  );
+  ok(
+    providerPicker.options.length >= 2 &&
+      providerPicker.options[0].value === "auto" &&
+      providerPicker.options[0].label === "Auto (provider chain)" &&
+      providerPicker.options[0].selected === "true",
+    "Search provider listbox exposes options with selected state",
+  );
+  ok(
+    Boolean(providerPicker.rect) &&
+      providerPicker.rect.left >= 0 &&
+      providerPicker.rect.right <= providerPicker.viewport.width &&
+      providerPicker.rect.top >= 0 &&
+      providerPicker.rect.bottom <= providerPicker.viewport.height,
+    "Search provider menu fits inside the viewport: " + JSON.stringify(providerPicker.rect),
+  );
+  await shot("integrations-provider-menu");
+  const searchProviderLabel = await app.evaluate(`(() => {
+    const options = [...document.querySelectorAll('.harness-select-menu [role="option"]')];
+    const target = options.find((el) => /SearXNG/i.test(el.textContent || '')) || options[1];
+    const label = target?.querySelector('.harness-select-option-label')?.textContent || '';
+    target?.click();
+    return label;
+  })()`);
+  await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const trigger = document.querySelector('.browser-settings-select');
+        const label = trigger?.querySelector('.harness-select-value')?.textContent || '';
+        return !document.querySelector('.harness-select-menu') && label === ${JSON.stringify(searchProviderLabel)} && label !== 'Auto (provider chain)';
+      })()`),
+    3000,
+  );
+  const providerAfter = await app.evaluate(`(() => {
+    const trigger = document.querySelector('.browser-settings-select');
+    return {
+      label: trigger?.querySelector('.harness-select-value')?.textContent || '',
+      expanded: trigger?.getAttribute('aria-expanded'),
+      focused: document.activeElement === trigger,
+    };
+  })()`);
+  ok(
+    providerAfter.label === searchProviderLabel && providerAfter.expanded === "false" && providerAfter.focused,
+    "Selecting a search provider updates trigger text and returns focus: " + JSON.stringify(providerAfter),
+  );
+  await app.evaluate(`document.querySelector('.browser-settings-select')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.harness-select-menu'))`), 3000);
+  await app.evaluate(`document.querySelector('.harness-select-menu [role="option"][data-value="auto"]')?.click()`);
+  await waitFor(() => app.evaluate(`(document.querySelector('.browser-settings-select .harness-select-value')?.textContent || '') === 'Auto (provider chain)'`), 3000);
+  await app.evaluate(`document.querySelector('.browser-settings-select')?.focus()`);
+  await app.key("ArrowDown", "ArrowDown", 40);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.harness-select-menu'))`), 3000);
+  const keyboardOpen = await app.evaluate(`(() => {
+    const trigger = document.querySelector('.browser-settings-select');
+    const activeId = trigger?.getAttribute('aria-activedescendant');
+    const activeOption = activeId ? document.getElementById(activeId) : null;
+    return {
+      expanded: trigger?.getAttribute('aria-expanded'),
+      focused: document.activeElement === trigger,
+      activeRole: activeOption?.getAttribute('role'),
+      activeSelected: activeOption?.getAttribute('aria-selected'),
+      activeLabel: activeOption?.querySelector('.harness-select-option-label')?.textContent,
+    };
+  })()`);
+  ok(
+    keyboardOpen.expanded === "true" &&
+      keyboardOpen.focused &&
+      keyboardOpen.activeRole === "option" &&
+      keyboardOpen.activeSelected === "true" &&
+      keyboardOpen.activeLabel === "Auto (provider chain)",
+    "ArrowDown opens provider menu with aria-activedescendant on selected option: " + JSON.stringify(keyboardOpen),
+  );
+  await app.key("Escape", "Escape", 27);
+  await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const trigger = document.querySelector('.browser-settings-select');
+        return !document.querySelector('.harness-select-menu') && trigger?.getAttribute('aria-expanded') === 'false' && document.activeElement === trigger && Boolean(document.querySelector('.modal-settings'));
+      })()`),
+    3000,
+  );
+  ok(true, "Escape closes provider menu, keeps Settings open and returns focus");
   await shot("integrations-1440x920");
   await app.evaluate(`(() => {
     const btn = [...document.querySelectorAll('#settings-panel-integrations button')].find((b) => b.textContent.includes('Open MCP'));

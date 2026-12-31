@@ -26,6 +26,7 @@ import { basenameOf, formatBytes, formatCost, formatNumber, formatTime, homeShor
 import { effectiveContextBudget } from "../lib/context";
 import { Markdown } from "./chat/Markdown";
 import { Spinner } from "./Spinner";
+import { HarnessSelect } from "./HarnessSelect";
 import type {
   MemoryFact,
   MemoryFactSummary,
@@ -404,21 +405,17 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
   const docsTab = (
     <div className="memory-docs">
       <div className="memory-toolbar">
-        <select
+        <HarnessSelect
           className="select-input"
           value={docName}
-          onChange={(e) => selectDoc(e.target.value)}
+          onChange={selectDoc}
           disabled={docLoading}
-          aria-label="Protected document"
-        >
-          {docs.map((doc) => (
-            <option key={doc.name} value={doc.name}>
-              {doc.name}
-              {doc.kind === "agents" ? " · instructions" : ""}
-              {!doc.exists ? " (missing)" : ""}
-            </option>
-          ))}
-        </select>
+          ariaLabel="Protected document"
+          options={docs.map((doc) => ({
+            value: doc.name,
+            label: `${doc.name}${doc.kind === "agents" ? " · instructions" : ""}${!doc.exists ? " (missing)" : ""}`,
+          }))}
+        />
         <button className="icon-btn" title="Reload memory" onClick={() => void refreshIndex()}>
           <IconRefresh size={15} />
         </button>

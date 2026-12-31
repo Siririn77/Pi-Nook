@@ -264,6 +264,8 @@ export interface SwarmRuntimeOptions {
   onRecord?: (record: Record<string, any>) => void;
   checkpoints?: CheckpointService;
   log?: (message: string) => void;
+  /** Interval for NDJSON keepalive lines on long-lived streams (default 15s). */
+  streamHeartbeatMs?: number;
 }
 
 const MAX_TASKS = 64;
@@ -275,6 +277,7 @@ const MAX_TASK_TIMEOUT_MS = 3_600_000;
 const SWARM_MAX_PROVIDER_RETRIES = 3;
 const SWARM_PROVIDER_RETRY_BASE_DELAY_MS = 2_000;
 const SWARM_PROVIDER_RETRY_MAX_DELAY_MS = 10_000;
+const SWARM_STREAM_HEARTBEAT_MS = 15_000;
 const MAX_OUTPUT_CHARS = 50_000;
 const SNAPSHOT_OUTPUT_CHARS = 12_000;
 const STATE_OUTPUT_PREVIEW_CHARS = 2_000;
@@ -1674,12 +1677,8 @@ export class SwarmRuntime {
     if (res) {
       group._response = res;
       group._streamOwner = true;
-      res.writeHead(200, {
-        "content-type": "application/x-ndjson; charset=utf-8",
-        "cache-control": "no-store",
-        "x-accel-buffering": "no",
-      });
-      res.flushHeaders?.();
+      ndjsonHeaders(res);
+      this.startStreamHeartbeat(res);
       res.on("close", () => {
         const wasOwner = group._response === res && Boolean(group._streamOwner);
         if (group._response === res) {
@@ -2364,6 +2363,7 @@ export class SwarmRuntime {
     group._response = res;
     group._streamOwner = false;
     ndjsonHeaders(res);
+    this.startStreamHeartbeat(res);
     res.on("close", () => {
       if (group._response === res) {
         group._response = undefined;
@@ -2730,8 +2730,30 @@ export class SwarmRuntime {
     group._stateTimer = setTimeout(() => {
       group._stateTimer = undefined;
       if (group._finished) return;
-      this.emitState(group);
+      // The timer itself must flush the state. emitState(group) without the
+      // immediate flag only re-arms this throttle, which silently starved the
+      // NDJSON stream until the client's fetch body timeout (300s) killed it.
+      this.emitState(group, true);
     }, 150);
+  }
+
+  private startStreamHeartbeat(res: ServerResponse): void {
+    const configured = Number(this.options.streamHeartbeatMs);
+    const intervalMs =
+      Number.isFinite(configured) && configured > 0 ? Math.max(10, configured) : SWARM_STREAM_HEARTBEAT_MS;
+    const timer = setInterval(() => {
+      if (res.writableEnded || res.destroyed) return;
+      try {
+        res.write(`${JSON.stringify({ type: "heartbeat", ts: Date.now() })}\n`);
+      } catch {
+        // The response close handler cleans up the timer.
+      }
+    }, intervalMs);
+    timer.unref?.();
+    const stop = () => clearInterval(timer);
+    res.once("close", stop);
+    res.once("finish", stop);
+    res.once("error", stop);
   }
 
   private recordEvent(

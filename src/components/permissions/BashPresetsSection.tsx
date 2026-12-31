@@ -10,6 +10,7 @@ import type {
 } from "../../types";
 import type { ConfigUpdater } from "../PermissionsSettings";
 import { TOOL_DECISIONS, newId, normalizeConfig, validateConfig } from "./model";
+import { HarnessSelect } from "../HarnessSelect";
 
 function uniquePresetName(base: string, existing: PermissionBashPreset[]): string {
   const names = new Set(existing.map((preset) => preset.name.trim().toLowerCase()));
@@ -41,18 +42,13 @@ function RuleRow({
         spellCheck={false}
         onChange={(event) => onChange({ match: event.target.value })}
       />
-      <select
+      <HarnessSelect
         className="text-input perm-rule-decision"
         value={rule.decision}
-        aria-label="Rule decision"
-        onChange={(event) => onChange({ decision: event.target.value as ToolDecision })}
-      >
-        {TOOL_DECISIONS.map((decision) => (
-          <option key={decision} value={decision}>
-            {decision}
-          </option>
-        ))}
-      </select>
+        ariaLabel="Rule decision"
+        onChange={(next) => onChange({ decision: next as ToolDecision })}
+        options={TOOL_DECISIONS.map((decision) => ({ value: decision, label: decision }))}
+      />
       <input
         className="text-input perm-rule-note"
         value={rule.note || ""}

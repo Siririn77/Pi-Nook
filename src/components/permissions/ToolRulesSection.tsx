@@ -3,6 +3,7 @@ import { IconPlus, IconSearch, IconTrash } from "@tabler/icons-react";
 import type { PermissionsConfig, ToolCatalogEntry, ToolDecision } from "../../types";
 import type { ConfigUpdater } from "../PermissionsSettings";
 import { TOOL_DECISIONS } from "./model";
+import { HarnessSelect } from "../HarnessSelect";
 
 type DecisionValue = "inherit" | ToolDecision;
 
@@ -226,18 +227,13 @@ export function ToolRulesSection({
           aria-label="Custom tool or glob"
           spellCheck={false}
         />
-        <select
+        <HarnessSelect
           className="text-input perm-add-tool-decision"
           value={customDecision}
-          aria-label="Custom tool decision"
-          onChange={(event) => setCustomDecision(event.target.value as ToolDecision)}
-        >
-          {TOOL_DECISIONS.map((decision) => (
-            <option key={decision} value={decision}>
-              {decision}
-            </option>
-          ))}
-        </select>
+          ariaLabel="Custom tool decision"
+          onChange={(next) => setCustomDecision(next as ToolDecision)}
+          options={TOOL_DECISIONS.map((decision) => ({ value: decision, label: decision }))}
+        />
         <button type="button" className="btn btn-ghost btn-small perm-add-tool-btn" onClick={addCustom}>
           <IconPlus size={13} /> Add
         </button>

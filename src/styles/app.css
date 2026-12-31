@@ -5832,3 +5832,140 @@
   border-radius: 10px;
   background: var(--panel-soft);
 }
+
+/* ============ HarnessSelect (custom listbox control) ============ */
+
+.harness-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.harness-select-trigger:disabled {
+  cursor: not-allowed;
+}
+
+.harness-select-trigger:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+
+.harness-select-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.harness-select-value.is-placeholder {
+  color: var(--faint);
+}
+
+.harness-select-chevron {
+  flex: 0 0 auto;
+  color: var(--dim);
+  opacity: 0.8;
+  transition: transform 120ms var(--ease);
+}
+
+.harness-select-trigger.is-open .harness-select-chevron {
+  transform: rotate(180deg);
+}
+
+.harness-select-menu {
+  position: fixed;
+  z-index: 220;
+  width: max-content;
+  max-width: min(380px, calc(100vw - 16px));
+  max-height: min(340px, calc(100vh - 16px));
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  animation: pop-in 120ms var(--ease);
+}
+
+.harness-select-menu::-webkit-scrollbar {
+  width: 8px;
+}
+
+.harness-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  user-select: none;
+}
+
+.harness-select-option.is-active {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.harness-select-option.is-selected {
+  color: var(--text);
+}
+
+.harness-select-option.is-selected.is-active {
+  background: var(--accent-tint);
+}
+
+.harness-select-option.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.harness-select-option-label {
+  min-width: 0;
+}
+
+.harness-select-check {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.recall-filter-row .harness-select-trigger {
+  width: auto;
+  min-width: 96px;
+  max-width: 158px;
+  gap: 4px;
+}
+
+.swarm-compare-controls .harness-select-trigger {
+  width: auto;
+  min-width: 0;
+  max-width: 190px;
+  height: 24px;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.swarm-compare-controls .harness-select-chevron {
+  color: var(--muted);
+}

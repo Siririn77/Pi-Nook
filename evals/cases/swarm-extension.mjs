@@ -119,6 +119,7 @@ if (WITH) {
         }));
         res.writeHead(200, { "content-type": "application/x-ndjson" });
         res.flushHeaders();
+        res.write(JSON.stringify({ type: "heartbeat", ts: Date.now() }) + "\n");
         res.write(JSON.stringify({ type: "state", group: { id: "g-test", status: "running", agents } }) + "\n");
         setTimeout(() => {
           res.write(JSON.stringify({ type: "result", group: { id: "g-test", status: failTask ? "failed" : "completed", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 * agents.length }, cost: 0.0001 * agents.length, agents }, text: "done" }) + "\n");

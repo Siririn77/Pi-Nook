@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { IconCheck, IconRefresh, IconShieldLock } from "@tabler/icons-react";
 import type { BrowserSettings, ProviderTestResult, PublicSearchConfig } from "../types";
+import { HarnessSelect } from "./HarnessSelect";
 
 function maskStatus(provider: { configured: boolean; source: string; keyMasked: string; needsKey: boolean; id: string }): string {
   if (provider.id === "duckduckgo") return "Keyless fallback";
@@ -151,19 +152,16 @@ export function BrowserSettingsSection() {
             <div className="settings-label">Default search engine</div>
             <div className="settings-desc">Used by Nocturne Search in the browser panel. Auto walks the provider chain below.</div>
           </div>
-          <select
+          <HarnessSelect
             className="text-input browser-settings-select"
             value={searchProvider}
-            aria-label="Default search provider"
-            onChange={(event) => setSearchProvider(event.target.value)}
-          >
-            <option value="auto">Auto (provider chain)</option>
-            {(config?.providers || []).map((provider) => (
-              <option key={provider.id} value={provider.id}>
-                {provider.label}
-              </option>
-            ))}
-          </select>
+            ariaLabel="Default search provider"
+            onChange={setSearchProvider}
+            options={[
+              { value: "auto", label: "Auto (provider chain)" },
+              ...(config?.providers || []).map((provider) => ({ value: provider.id, label: provider.label })),
+            ]}
+          />
         </div>
 
         <div className="browser-settings-subhead">

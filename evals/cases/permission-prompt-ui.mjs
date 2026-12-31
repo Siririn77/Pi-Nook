@@ -246,6 +246,17 @@ const setInputValue = (selector, value, eventName = "input") =>
     return true;
   })()`);
 
+const chooseHarnessOption = async (selector, value) => {
+  await app.evaluate(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.harness-select-menu'))`), 3000);
+  await app.evaluate(`(() => {
+    const option = [...document.querySelectorAll('.harness-select-menu [role="option"]')].find((el) => el.dataset.value === ${JSON.stringify(value)});
+    option?.click();
+    return Boolean(option);
+  })()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.harness-select-menu')`), 3000);
+};
+
 const shot = async (name) => {
   const file = `/tmp/settings-v2-${name}.png`;
   await app.screenshot(file);
@@ -369,7 +380,7 @@ try {
   await waitFor(() => app.evaluate(`document.querySelectorAll('.perm-tool-row[data-tool]').length >= 8`), 2500);
 
   await setInputValue(".perm-add-tool-input", "mcp_*");
-  await setInputValue(".perm-add-tool-decision", "deny", "change");
+  await chooseHarnessOption(".perm-add-tool-decision", "deny");
   await app.evaluate(`document.querySelector('.perm-add-tool-btn')?.click()`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('[data-custom-tool="mcp_*"]'))`), 2500);
   const customTool = await app.evaluate(`(() => { const row = document.querySelector('[data-custom-tool="mcp_*"]'); return { decision: row?.dataset.decision, text: row?.innerText?.replace(/\\s+/g, ' ').trim() }; })()`);
@@ -415,7 +426,7 @@ try {
   await waitFor(() => app.evaluate(`document.querySelectorAll('.perm-preset-editor .perm-rule-row').length === 1`), 2500);
   const ruleId = await app.evaluate(`document.querySelector('.perm-preset-editor .perm-rule-row')?.dataset.rule`);
   await setInputValue(`.perm-preset-editor .perm-rule-row[data-rule="${ruleId}"] .perm-rule-match`, "echo*");
-  await setInputValue(`.perm-preset-editor .perm-rule-row[data-rule="${ruleId}"] .perm-rule-decision`, "allow", "change");
+  await chooseHarnessOption(`.perm-preset-editor .perm-rule-row[data-rule="${ruleId}"] .perm-rule-decision`, "allow");
   await setInputValue(`.perm-preset-editor .perm-rule-row[data-rule="${ruleId}"] .perm-rule-note`, "safe echo");
   const ruleRow = await app.evaluate(`(() => { const row = document.querySelector('.perm-preset-editor .perm-rule-row'); return { match: row?.querySelector('.perm-rule-match')?.value, decision: row?.querySelector('.perm-rule-decision')?.value, note: row?.querySelector('.perm-rule-note')?.value }; })()`);
   ok(ruleRow.match === "echo*" && ruleRow.decision === "allow" && ruleRow.note === "safe echo", "rule editor updates match, decision and note");
@@ -703,7 +714,7 @@ try {
   ok(true, "bare executable pattern without arguments is rejected");
   await setInputValue(".permission-pattern-input", "cat /etc/passwd");
   await waitFor(() => app.evaluate(`!document.querySelector('.permission-pattern-error') && document.querySelector('.permission-save-command')?.disabled === false`), 2500);
-  await setInputValue(".permission-preset-select", "builtin-safe", "change");
+  await chooseHarnessOption(".permission-preset-select", "builtin-safe");
   const editorPreview = await app.evaluate(`document.querySelector('[data-rule-preview]')?.innerText?.replace(/\\s+/g, ' ').trim()`);
   ok(/cat \/etc\/passwd/.test(editorPreview || "") && /allow/i.test(editorPreview || "") && /Safe git/.test(editorPreview || ""), "rule preview shows pattern, decision and preset: " + editorPreview);
   await app.evaluate(`document.querySelector('.permission-bash-editor')?.scrollIntoView({ block: 'nearest' })`);

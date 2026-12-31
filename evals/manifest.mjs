@@ -30,6 +30,7 @@ export const cases = [
   { name: "project-map", file: "cases/project-map.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "prompt-lib", file: "cases/prompt-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "composer-lib", file: "cases/composer-lib.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "native-controls", file: "cases/native-controls.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "verbose-log", file: "cases/verbose-log.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "background-process", file: "cases/background-process.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "stage", file: "cases/stage.mjs", suite: "unit", timeoutMs: 60_000 },
