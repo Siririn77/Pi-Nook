@@ -54,8 +54,11 @@ try {
   assert(/^bg-/.test(id) && started.details.process.status === "running", "started running with id");
   const status = await call({ action: "status", id });
   assert(!status.details.isError && status.text.includes(id) && status.text.includes("running"), "status shows running");
-  await sleep(120);
-  const logs0 = await call({ action: "logs", id, stream: "stdout" });
+  let logs0 = await call({ action: "logs", id, stream: "stdout" });
+  for (let attempt = 0; attempt < 40 && !logs0.text.includes("hello-out"); attempt += 1) {
+    await sleep(50);
+    logs0 = await call({ action: "logs", id, stream: "stdout" });
+  }
   assert(logs0.text.includes("hello-out") && !logs0.text.includes("hello-err"), "stdout logs split from stderr");
   const waited = await call({ action: "wait", id, timeoutMs: 3000 });
   assert(waited.details.process.status === "exited" && waited.details.process.exitCode === 0 && !waited.details.timedOut, "wait returns exit 0");

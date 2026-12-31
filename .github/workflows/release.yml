@@ -26,12 +26,9 @@ jobs:
           - os: windows-latest
             label: windows-x64
             args: --win nsis zip --x64
-          - os: macos-14
-            label: macos-arm64
-            args: --mac dmg zip --arm64
-          - os: macos-13
-            label: macos-x64
-            args: --mac dmg zip --x64
+          - os: macos-latest
+            label: macos-universal
+            args: --mac dmg zip --universal
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:

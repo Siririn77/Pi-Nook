@@ -94,10 +94,10 @@ assert(entries.at(-1).data.active === false && entries.at(-1).data.mode === "bui
 console.log("MODES_PLAN_EXTENSION_OK", JSON.stringify({ notices: notices.length, entries: entries.length }));
 
 // --- Swarm extension with a fake bridge ---
-const swarmMod = await jiti.import(new URL("../../agent/extensions/swarm.ts", import.meta.url).pathname, { default: true });
-const swarmExtension = swarmMod.default ?? swarmMod;
 process.env.PI_NOOK_SWARM_URL = "http://127.0.0.1:9";
 process.env.PI_NOOK_SWARM_TOKEN = "t";
+const swarmMod = await jiti.import(new URL("../../agent/extensions/swarm.ts", import.meta.url).pathname, { default: true });
+const swarmExtension = swarmMod.default ?? swarmMod;
 const sh = {}, sc = {}, st = {};
 let se = [];
 let sactive = ["read", "bash", "edit", "write", "todo", "memory"];

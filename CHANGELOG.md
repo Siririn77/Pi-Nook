@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.14
+- CI fixes: deterministic swarm env in modes-extension unit test, poll stdout in background-process unit test; release workflow builds one macOS universal artifact on macos-latest instead of retired macOS runners.
+
 ## 0.3.13
 - Final release readiness: fixed Linux deb author metadata, packaged E2E picks the current version artifact and cleans up its process group; README positioning/docs links/strict read-only wording; ROADMAP release-readiness summary; tag `v0.3.13`.
 
