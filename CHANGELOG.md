@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.15
+- CI: ensure Electron binary is installed before RPC smoke in evals workflow.
+- Release workflow split into linux/windows/macos jobs so draft release is not blocked by macOS runner queue; macOS artifact attaches when its job completes.
+
 ## 0.3.14
 - CI fixes: deterministic swarm env in modes-extension unit test, poll stdout in background-process unit test; release workflow builds one macOS universal artifact on macos-latest instead of retired macOS runners.
 

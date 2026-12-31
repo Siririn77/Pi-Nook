@@ -23,6 +23,10 @@ jobs:
         run: npm run build
       - name: Unit evals
         run: xvfb-run -a npm run eval:unit
+      - name: Ensure Electron binary
+        run: |
+          if [ ! -x node_modules/electron/dist/electron ]; then node node_modules/electron/install.js; fi
+          test -x node_modules/electron/dist/electron
       - name: Embedded RPC smoke
         run: PI_NOOK_SMOKE_CLEAN=1 npm run smoke:rpc
       - name: Performance smoke
