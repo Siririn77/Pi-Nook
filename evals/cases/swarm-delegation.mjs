@@ -106,7 +106,8 @@ async function selectAgent(label) {
   await app.evaluate(`document.querySelector('.composer-chip-agent')?.click()`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
   await app.evaluate(`[...document.querySelectorAll('.chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === ${JSON.stringify(label)})?.click()`);
-  await waitFor(() => app.evaluate(`(document.querySelector('.composer-chip-agent .composer-chip-label')?.textContent || '') === ${JSON.stringify(label)}`), 5000);
+  const chipLabel = label === "Sole Agent" ? "Sole" : label;
+  await waitFor(() => app.evaluate(`(document.querySelector('.composer-chip-agent .composer-chip-label')?.textContent || '') === ${JSON.stringify(chipLabel)}`), 5000);
   await waitFor(
     () =>
       app.evaluate(`(async () => {

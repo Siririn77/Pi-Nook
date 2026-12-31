@@ -199,8 +199,11 @@ try {
   await sleep(1300);
 
   // Start manual compaction; mock holds the summary request so we can edit agent settings mid-flight.
-  await evaluate(`document.querySelector('.composer-chip-compact').click()`);
+  await evaluate(`document.querySelector('.composer-chip-icon').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`), 3000);
+  await evaluate(`document.querySelector('.more-menu-wrap .menu-item[aria-label="Compact context"]')?.click()`);
   await waitFor(() => evaluate(`document.querySelector('.composer')?.classList.contains('is-compacting')`), 5000);
+  await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
   await waitFor(() => Promise.resolve(compactionRequests.length > 0), 8000);
   const compactionStart = compactionRequests[0];
   console.log("COMPACTION_START", JSON.stringify({ model: compactionStart.model, hasOld: compactionStart.allText.includes("OLD_USER_MARKER"), hasRecent: compactionStart.allText.includes("RECENT_USER_MARKER") }));
@@ -212,15 +215,24 @@ try {
     agentDisabled: document.querySelector('.composer-chip-agent')?.disabled,
     modelDisabled: document.querySelector('.composer-chip-model')?.disabled,
     thinkingDisabled: document.querySelector('.composer-chip-thinking')?.disabled,
-    compactDisabled: document.querySelector('.composer-chip-compact')?.disabled,
-    compactBusy: document.querySelector('.composer-chip-compact')?.getAttribute('aria-busy'),
+    contextCompacting: document.querySelector('.composer-chip-context')?.classList.contains('is-compacting'),
+    contextBusy: document.querySelector('.composer-chip-context')?.getAttribute('aria-busy'),
+    contextRingSpinner: Boolean(document.querySelector('.composer-chip-context .context-ring .spinner')),
+    contextAria: document.querySelector('.composer-chip-context')?.getAttribute('aria-label'),
     modeTitle: document.querySelector('.composer-chip-mode')?.getAttribute('title') || '',
     modelTitle: document.querySelector('.composer-chip-model')?.getAttribute('title') || '',
     thinkingTitle: document.querySelector('.composer-chip-thinking')?.getAttribute('title') || '',
   })`);
   console.log("CONTROLS_DURING", JSON.stringify(controls));
   ok(!controls.modeDisabled && !controls.agentDisabled && !controls.modelDisabled && !controls.thinkingDisabled, "agent settings remain enabled during compaction");
-  ok(controls.compactDisabled && controls.compactBusy === "true", "compact action itself stays busy/disabled");
+  ok(controls.contextCompacting && controls.contextBusy === "true" && controls.contextRingSpinner && controls.contextAria === "Compacting context", "context ring shows quiet compacting indicator");
+  await evaluate(`document.querySelector('.composer-chip-icon').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`), 3000);
+  const compactItem = await evaluate(`(() => { const item = document.querySelector('.more-menu-wrap .menu-item[aria-label="Compacting context"], .more-menu-wrap .menu-item[aria-label="Compact context"]'); return { disabled: Boolean(item?.disabled), busy: item?.getAttribute('aria-busy'), label: item?.textContent?.trim() || '' }; })()`);
+  console.log("COMPACT_ITEM", JSON.stringify(compactItem));
+  ok(compactItem.disabled && compactItem.busy === "true" && compactItem.label.includes("Compacting context"), "More menu compact action stays busy/disabled");
+  await key("Escape", "Escape", 27);
+  await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
   ok(controls.modeTitle.includes("applies after compaction") && controls.modelTitle.includes("applies after compaction") && controls.thinkingTitle.includes("applies after compaction"), "controls explain deferred application");
 
   // 1. Change Mode -> Ask during compaction (must not hit Pi yet).
@@ -254,7 +266,7 @@ try {
   console.log("THINKING_OPTIONS", JSON.stringify(thinkingOptions));
   ok(thinkingOptions.includes("high"), "reasoning options follow the optimistically selected model");
   await evaluate(`[...document.querySelectorAll('.thinking-option')].find((el) => el.querySelector('.thinking-option-name')?.textContent === 'high').click()`);
-  await waitFor(async () => (await evaluate(`document.querySelector('.composer-chip-thinking .composer-chip-value')?.textContent || ''`)) === "high", 4000);
+  await waitFor(async () => (await evaluate(`document.querySelector('.composer-chip-thinking .composer-chip-value')?.textContent || ''`)) === "High", 4000);
   ok(sessionLines().filter((e) => e.type === "thinking_level_change").every((e) => e.thinkingLevel !== "high"), "reasoning change deferred while compaction is running");
   ok(compactionInFlight, "compaction still running after reasoning change");
 
@@ -345,14 +357,16 @@ try {
     agent: document.querySelector('.composer-chip-agent .composer-chip-label')?.textContent,
     model: document.querySelector('.composer-chip-model .composer-chip-value')?.textContent,
     thinking: document.querySelector('.composer-chip-thinking .composer-chip-value')?.textContent,
-    badge: document.querySelector('.composer-plan-badge')?.textContent,
+    lock: Boolean(document.querySelector('.composer-chip-mode .composer-chip-lock')),
+    modeAria: document.querySelector('.composer-chip-mode')?.getAttribute('aria-label'),
+    oldBadge: Boolean(document.querySelector('.composer-plan-badge')),
     queued: Boolean(document.querySelector('.queue-group-queued')),
     bubbleText: [...document.querySelectorAll('.message-user .user-text')].pop()?.textContent || '',
     errors: [...document.querySelectorAll('.toast-error')].map((el) => el.textContent),
   })`);
   console.log("FINAL_UI", JSON.stringify(finalUi));
-  ok(finalUi.mode === "Ask" && finalUi.agent === "Swarm" && finalUi.model === "mock-pro" && finalUi.thinking === "high", "UI keeps deferred settings after compaction");
-  ok(finalUi.badge?.includes("Edits off"), "Ask badge persists");
+  ok(finalUi.mode === "Ask" && finalUi.agent === "Swarm" && finalUi.model === "mock-pro" && finalUi.thinking === "High", "UI keeps deferred settings after compaction");
+  ok(finalUi.lock && finalUi.modeAria.includes("Edits off") && !finalUi.oldBadge, "Ask lock indicator persists after compaction");
   ok(!finalUi.queued && finalUi.bubbleText.includes("AFTER_COMPACTION"), "queued message delivered after compaction");
   ok(finalUi.errors.length === 0, "no error toasts");
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.26
+- Composer two-row layout: the single toolbar became two borderless ghost rows. Top row holds run settings — Mode with a compact edits-off lock indicator replacing the old separate `Edits off` badge, Agent with a short `Sole`/`Swarm` chip label (full names in menu/aria/title), Permissions, and a quiet View-plan icon. Bottom row holds session/send — attach, Session menu, Context ring + % with a quiet compacting spinner, Model basename with ellipsis/tooltip, Reasoning label, More menu with `Compact context` busy state, and Send as the only filled accent. Removed the standalone compact button and `.composer-plan-badge`; `.is-warn` Never ask stays amber with readable text.
+- Updated `composer-ui`, `mode-dropdowns`, `compaction-settings`, `swarm-delegation` and the delegation eval harness for the two-row layout, lock indicator, More-menu compaction and short Agent label; responsive checks cover 1440×920, 1280×800 and 1024×600 with zero overflow.
+
 ## 0.3.25
 - Swarm subagent provider-failure resilience: subagents no longer die on a transient provider error. Pi's child-session auto-retry (`auto_retry_start`/`auto_retry_end`) is surfaced as `auto_retry` timeline events with `retrying n/m` activity; `SwarmRuntime` adds an outer retry loop that restarts the task in a fresh Pi child when Pi's retries are exhausted/disabled/unclassified or the child exits unexpectedly (same worktree/workspace, retry note in prompt, original soft deadline preserved, up to 3 retries with 2s→10s exponential backoff, `agent_retry` timeline events, `retryCount`/`maxRetries` in agent state). Deterministic failures (auth, quota/billing, context overflow, model not found, bad/invalid request) fail fast; cancel, budget, recall and soft-deadline paths bypass retries. Regression coverage: `swarm-runtime` (Pi inner retry, swarm outer restart, auth fail-fast) and `swarm-events` (retry summaries); docs updated.
 

@@ -12939,28 +12939,78 @@ html[data-reduced-motion="true"] .office-scene * {
 }
 
 .composer-chips {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
   padding: 4px 0 2px;
-  gap: 2px 0;
+  min-width: 0;
+}
+
+.composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.composer-row-run {
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(143, 180, 255, 0.06);
+}
+
+.composer-run-group {
+  flex: 1 1 auto;
+  gap: 3px;
+  overflow: visible;
 }
 
 .composer-chip-group {
-  gap: 1px;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 3px;
+  min-width: 0;
+}
+
+.composer-tools-left {
+  flex: 1 1 auto;
+  gap: 3px;
+  overflow: visible;
+}
+
+.composer-tools-right {
+  flex: 0 0 auto;
+  gap: 4px;
 }
 
 .composer-chip-divider {
-  height: 12px;
+  display: inline-block;
+  width: 1px;
+  height: 13px;
   margin: 0 3px;
+  flex: 0 0 auto;
   background: var(--hairline-soft);
 }
 
 .composer-chip {
+  flex: 0 1 auto;
+  min-width: 0;
   height: 26px;
   padding: 0 6px;
+  gap: 4px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
   color: var(--dim);
   font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.composer-row-session .composer-chip {
+  height: 28px;
 }
 
 .composer-chip:hover:not(:disabled) {
@@ -12995,24 +13045,240 @@ html[data-reduced-motion="true"] .office-scene * {
   color: var(--accent-strong);
 }
 
+.composer-chip-mode .composer-chip-label,
+.composer-chip-agent .composer-chip-label,
+.composer-chip-permissions .composer-chip-label,
+.composer-chip-workspace .composer-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: inherit;
+}
+
+.composer-chip-mode .composer-chip-label {
+  max-width: 64px;
+}
+
+.composer-chip-agent .composer-chip-label {
+  max-width: 56px;
+}
+
+.composer-chip-permissions .composer-chip-label {
+  max-width: 78px;
+}
+
+.composer-chip-workspace {
+  max-width: 180px;
+}
+
+.composer-chip-workspace .composer-chip-label {
+  max-width: 120px;
+}
+
+.composer-chip-mode svg:last-child,
+.composer-chip-agent svg:last-child,
+.composer-chip-permissions svg:last-child,
+.composer-chip-workspace svg:last-child {
+  color: var(--faint);
+  opacity: 0.62;
+  margin-left: -2px;
+}
+
+.composer-chip-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin: 0 -1px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  background: rgba(196, 167, 255, 0.1);
+  color: var(--lavender);
+  opacity: 0.92;
+}
+
+.composer-chip-lock svg {
+  color: var(--lavender);
+  opacity: 1;
+}
+
+.composer-chip.composer-chip-permissions.is-warn,
+.composer-chip.composer-chip-permissions.is-warn .composer-chip-label {
+  color: var(--warning);
+}
+
+.composer-chip.composer-chip-permissions.is-warn {
+  border-color: transparent;
+  background: transparent;
+}
+
+.composer-chip.composer-chip-permissions.is-warn svg:first-child {
+  color: var(--warning);
+  opacity: 0.9;
+}
+
+.composer-chip-view-plan,
+.composer-chip-icon-only,
+.composer-chip-icon {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
+.composer-chip-view-plan {
+  border-style: solid;
+  border-color: transparent;
+  color: var(--dim);
+}
+
+.composer-chip-view-plan svg {
+  color: var(--cobalt);
+  opacity: 0.72;
+}
+
+.composer-chip-view-plan:hover:not(:disabled) svg {
+  opacity: 1;
+}
+
+.composer-chip-icon.composer-chip-icon-only {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
 .composer-chip-context {
+  flex: 0 0 auto;
   padding: 0 6px 0 4px;
+  gap: 0;
 }
 
 .composer-chip-context .context-ring {
+  gap: 4px;
+  font-size: 0.63rem;
   opacity: 0.88;
+}
+
+.composer-chip-context .context-ring svg {
+  width: 19px;
+  height: 19px;
 }
 
 .composer-chip-context:hover .context-ring {
   opacity: 1;
 }
 
-.composer-chip-icon.composer-chip-icon-only {
+.composer-chip-context.is-compacting {
+  color: var(--accent-strong);
+}
+
+.composer-chip-context .context-ring.is-compacting {
+  color: var(--accent-strong);
+  opacity: 1;
+}
+
+.composer-chip-model {
+  flex: 0 1 auto;
+  max-width: 222px;
+  padding: 0 6px;
+}
+
+.composer-chip-model .composer-chip-value {
+  min-width: 0;
+  max-width: 176px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+  font-size: 0.67rem;
+}
+
+.composer-chip-model svg:last-child {
+  color: var(--faint);
+  opacity: 0.62;
+  margin-left: -1px;
+}
+
+.composer-chip-thinking {
+  flex: 0 0 auto;
+  padding: 0 6px;
+}
+
+.composer-chip-thinking .composer-chip-value {
+  color: var(--dim);
+  font-size: 0.67rem;
+}
+
+.composer-tools-left .more-menu-wrap,
+.composer-tools-right .more-menu-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.composer-icon-btn {
+  flex: 0 0 auto;
   width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--dim);
+}
+
+.composer-icon-btn:hover:not(:disabled) {
+  background: rgba(143, 180, 255, 0.075);
+  color: var(--text);
+}
+
+.composer-stop-btn {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(143, 180, 255, 0.16);
+  background: rgba(16, 31, 61, 0.4);
+  color: var(--muted);
+}
+
+.composer-stop-btn:hover {
+  background: rgba(143, 180, 255, 0.1);
+  border-color: rgba(143, 180, 255, 0.3);
+  color: var(--text);
+}
+
+.composer-mode-toggle {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 0.64rem;
+  font-weight: 600;
+}
+
+.composer-mode-toggle:hover {
+  background: rgba(143, 180, 255, 0.075);
+  color: var(--text);
 }
 
 .composer-send-btn {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  margin-left: 2px;
+  border-radius: 10px;
   background: var(--cobalt);
   color: var(--on-accent);
   box-shadow: none;
@@ -13021,6 +13287,78 @@ html[data-reduced-motion="true"] .office-scene * {
 .composer-send-btn:hover:not(:disabled) {
   background: var(--accent-strong);
   box-shadow: none;
+}
+
+@media (max-width: 1120px) {
+  .composer-chip-agent .composer-chip-label {
+    display: inline;
+  }
+  .composer-chip-permissions .composer-chip-label {
+    max-width: 68px;
+  }
+  .composer-chip-workspace .composer-chip-label {
+    max-width: 96px;
+  }
+  .composer-chip-model {
+    max-width: 190px;
+  }
+  .composer-chip-model .composer-chip-value {
+    max-width: 138px;
+  }
+}
+
+@media (max-width: 980px) {
+  .composer-wrap {
+    padding: 0 18px var(--composer-bottom-pad);
+  }
+  .composer-chip-permissions .composer-chip-label {
+    max-width: 62px;
+  }
+  .composer-chip-workspace .composer-chip-label {
+    max-width: 80px;
+  }
+  .composer-chip-mode .composer-chip-label {
+    max-width: 56px;
+  }
+  .composer-chip-thinking .composer-chip-value {
+    display: inline;
+  }
+  .composer-chip-model {
+    max-width: 168px;
+  }
+  .composer-chip-model .composer-chip-value {
+    max-width: 114px;
+  }
+}
+
+@media (max-width: 760px) {
+  .composer-wrap {
+    padding: 0 12px var(--composer-bottom-pad);
+  }
+  .composer-chip-divider {
+    display: none;
+  }
+  .composer-chip-agent .composer-chip-label {
+    display: none;
+  }
+  .composer-chip-workspace .composer-chip-label {
+    display: none;
+  }
+  .composer-chip-permissions .composer-chip-label {
+    max-width: 58px;
+  }
+  .composer-chip-mode .composer-chip-label {
+    max-width: 50px;
+  }
+  .composer-chip-thinking .composer-chip-value {
+    display: none;
+  }
+  .composer-chip-model {
+    max-width: 110px;
+  }
+  .composer-chip-model .composer-chip-value {
+    max-width: 62px;
+  }
 }
 
 /* Nook stays in the gap between sidebar and the narrower thread column, anchored to the composer baseline. */

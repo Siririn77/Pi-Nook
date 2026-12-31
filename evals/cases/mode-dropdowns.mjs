@@ -205,10 +205,12 @@ try {
       modeText: mode?.innerText.trim(),
       modeAria: mode?.getAttribute('aria-label'),
       modeHaspopup: mode?.getAttribute('aria-haspopup'),
-      agentText: agent?.innerText.trim(),
+      modeLock: Boolean(mode?.querySelector('.composer-chip-lock')),
+      agentText: agent?.querySelector('.composer-chip-label')?.textContent || '',
       agentAria: agent?.getAttribute('aria-label'),
       agentHaspopup: agent?.getAttribute('aria-haspopup'),
       chips: document.querySelectorAll('.composer-chip').length,
+      rows: document.querySelectorAll('.composer-row').length,
       groups: document.querySelectorAll('.composer-chip-group').length,
       composerOverflow: document.querySelector('.composer').scrollWidth - document.querySelector('.composer').clientWidth,
     };
@@ -216,8 +218,9 @@ try {
   console.log("INITIAL", JSON.stringify(initial));
   ok(initial.modeText.includes("Build"), "mode defaults to Build");
   ok(initial.modeHaspopup === "menu" && initial.agentHaspopup === "menu", "both triggers expose menu semantics");
-  ok(initial.agentText.includes("Sole Agent"), "agent defaults to Sole Agent");
-  ok(initial.groups === 2, "control bar has left and right groups");
+  ok(initial.agentText === "Sole" && initial.agentAria === "Agent: Sole Agent", "agent defaults to short Sole label with full aria name");
+  ok(initial.rows === 2 && initial.groups >= 2, "control bar has two rows with left and right groups");
+  ok(!initial.modeLock, "Build has no edits-off lock indicator");
   ok(initial.composerOverflow <= 1, "composer has no horizontal overflow");
 
   // Open mode dropdown, inspect layout and items
@@ -255,13 +258,16 @@ try {
   await waitFor(async () => (await modeEntry())?.mode === "ask", 6000);
   const askUi = await evaluate(`({
     mode: document.querySelector('.composer-chip-mode .composer-chip-label')?.textContent,
-    badge: document.querySelector('.composer-plan-badge')?.textContent,
+    lock: Boolean(document.querySelector('.composer-chip-mode .composer-chip-lock')),
+    aria: document.querySelector('.composer-chip-mode')?.getAttribute('aria-label'),
+    title: document.querySelector('.composer-chip-mode')?.getAttribute('title') || '',
     topbar: document.querySelector('.topbar-mode')?.innerText.replace(/\\s+/g, ' ').trim(),
     active: document.querySelector('.composer-chip-mode')?.classList.contains('is-active'),
   })`);
   console.log("ASK_UI", JSON.stringify(askUi));
+  await shot("/tmp/pinook-composer-ask-lock.png");
   ok(askUi.mode === "Ask" && !askUi.active, "Ask selected without Plan active highlight");
-  ok(askUi.badge.includes("Edits off"), "Ask badge visible");
+  ok(askUi.lock && askUi.aria.includes("Edits off") && askUi.title.includes("Edits off"), "Ask shows edits-off lock indicator inside the Mode chip");
   ok(askUi.topbar.includes("Ask mode"), "TopBar shows Ask mode");
   await sendPrompt("CHECK_TOOLS_ASK");
   let req = mockRequests[mockRequests.length - 1];
@@ -292,12 +298,14 @@ try {
   const planUi = await evaluate(`({
     mode: document.querySelector('.composer-chip-mode .composer-chip-label')?.textContent,
     active: document.querySelector('.composer-chip-mode')?.classList.contains('is-active'),
-    badge: document.querySelector('.composer-plan-badge')?.textContent,
+    lock: Boolean(document.querySelector('.composer-chip-mode .composer-chip-lock')),
+    aria: document.querySelector('.composer-chip-mode')?.getAttribute('aria-label'),
     topbar: document.querySelector('.topbar-mode')?.innerText.replace(/\\s+/g, ' ').trim(),
   })`);
   console.log("PLAN_UI", JSON.stringify(planUi));
+  await shot("/tmp/pinook-composer-plan-lock.png");
   ok(planUi.mode === "Plan" && planUi.active, "Plan selected with active highlight");
-  ok(planUi.badge.includes("Edits off") && planUi.topbar.includes("Plan mode"), "Plan badge and TopBar status");
+  ok(planUi.lock && planUi.aria.includes("Edits off") && planUi.topbar.includes("Plan mode"), "Plan lock indicator and TopBar status");
   await sendPrompt("CHECK_TOOLS_PLAN");
   req = mockRequests[mockRequests.length - 1];
   console.log("PLAN_REQ", JSON.stringify({ hasEdit: req.tools.includes("edit"), hasWrite: req.tools.includes("write"), hasPlan: req.tools.includes("plan") }));
@@ -312,9 +320,9 @@ try {
   await evaluate(`[...document.querySelectorAll('.chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === 'Build').click()`);
   await waitFor(async () => (await modeLabel()).includes("Build"), 5000);
   await waitFor(async () => { const e = await modeEntry(); return e?.mode === "build" && e?.active === false; }, 6000);
-  const buildUi = await evaluate(`({ mode: document.querySelector('.composer-chip-mode .composer-chip-label')?.textContent, badge: Boolean(document.querySelector('.composer-plan-badge')), topbar: Boolean(document.querySelector('.topbar-mode')) })`);
+  const buildUi = await evaluate(`({ mode: document.querySelector('.composer-chip-mode .composer-chip-label')?.textContent, lock: Boolean(document.querySelector('.composer-chip-mode .composer-chip-lock')), oldBadge: Boolean(document.querySelector('.composer-plan-badge')), topbar: Boolean(document.querySelector('.topbar-mode')) })`);
   console.log("BUILD_UI", JSON.stringify(buildUi));
-  ok(buildUi.mode === "Build" && !buildUi.badge && !buildUi.topbar, "Build clears badges and TopBar status");
+  ok(buildUi.mode === "Build" && !buildUi.lock && !buildUi.oldBadge && !buildUi.topbar, "Build clears lock indicator and TopBar status");
   await sendPrompt("CHECK_TOOLS_BUILD");
   req = mockRequests[mockRequests.length - 1];
   console.log("BUILD_REQ", JSON.stringify({ hasEdit: req.tools.includes("edit"), hasWrite: req.tools.includes("write"), hasPlan: req.tools.includes("plan") }));
@@ -368,7 +376,7 @@ try {
   await evaluate(`document.querySelector('.composer-chip-agent').click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.chip-select-menu'))`), 3000);
   await evaluate(`[...document.querySelectorAll('.chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === 'Sole Agent').click()`);
-  await waitFor(async () => (await agentLabel()).includes("Sole Agent"), 5000);
+  await waitFor(async () => (await agentLabel()) === "Sole", 5000);
   await waitFor(async () => (await swarmEntry())?.active === false, 6000);
   const beforeSub = mockRequests.length;
   await evaluate(`document.querySelector('.composer-input').focus()`);

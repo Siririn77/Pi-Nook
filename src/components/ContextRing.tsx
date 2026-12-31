@@ -2,8 +2,9 @@ import React from "react";
 import { useApp } from "../state/store";
 import { formatCost, formatNumber } from "../lib/format";
 import { effectiveContextBudget } from "../lib/context";
+import { Spinner } from "./Spinner";
 
-export function ContextRing({ compact = false }: { compact?: boolean }) {
+export function ContextRing({ compact = false, compacting = false }: { compact?: boolean; compacting?: boolean }) {
   const stats = useApp((s) => s.stats);
   const model = useApp((s) => s.model);
   const compactionSettings = useApp((s) => s.compactionSettings);
@@ -42,12 +43,14 @@ export function ContextRing({ compact = false }: { compact?: boolean }) {
     parts.push("Context usage unavailable");
   }
   if (stats?.cost != null) parts.push(`Cost ${formatCost(stats.cost)}`);
+  if (compacting) parts.push("Compacting context — new messages go to the queue");
   return (
     <div
-      className={`context-ring ${compact ? "is-compact" : ""} ${estimated ? "is-estimated" : ""}`}
+      className={`context-ring ${compact ? "is-compact" : ""} ${estimated ? "is-estimated" : ""} ${compacting ? "is-compacting" : ""}`.trim()}
       title={parts.join("\n")}
       role="img"
-      aria-label={rawPercent != null ? `Context ${rawPercent.toFixed(0)}%` : "Context usage unavailable"}
+      aria-label={compacting ? "Compacting context" : rawPercent != null ? `Context ${rawPercent.toFixed(0)}%` : "Context usage unavailable"}
+      aria-busy={compacting || undefined}
     >
       <svg width={compact ? 20 : 24} height={compact ? 20 : 24} viewBox="0 0 24 24">
         <circle cx="12" cy="12" r={radius} fill="none" stroke="var(--hairline-strong)" strokeWidth="2.2" />
@@ -64,7 +67,7 @@ export function ContextRing({ compact = false }: { compact?: boolean }) {
           opacity={estimated ? 0.78 : 1}
         />
       </svg>
-      <span>{rawPercent != null ? `${Math.round(rawPercent)}%` : "—"}</span>
+      {compacting ? <Spinner size={compact ? 11 : 13} /> : <span>{rawPercent != null ? `${Math.round(rawPercent)}%` : "—"}</span>}
     </div>
   );
 }

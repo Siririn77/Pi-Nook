@@ -7,6 +7,7 @@ import {
   IconEye,
   IconFileText,
   IconHammer,
+  IconLock,
   IconMap,
   IconMessageCircleQuestion,
   IconPaperclip,
@@ -14,7 +15,6 @@ import {
   IconPhoto,
   IconPhotoPlus,
   IconPlayerStop,
-  IconRotateClockwise,
   IconShieldCheck,
   IconShieldOff,
   IconShieldQuestion,
@@ -208,7 +208,6 @@ export function Composer() {
   const setAgentMode = useApp((s) => s.setAgentMode);
   const swarmModeActive = useApp((s) => s.swarmModeActive);
   const setSwarmMode = useApp((s) => s.setSwarmMode);
-  const compactSession = useApp((s) => s.compactSession);
   const permissionsSnapshot = useApp((s) => s.permissionsSnapshot);
   const loadPermissions = useApp((s) => s.loadPermissions);
   const setPermissionMode = useApp((s) => s.setPermissionMode);
@@ -606,6 +605,7 @@ export function Composer() {
     typeof window !== "undefined" && Boolean(window.piDesktop?.permissions?.get && window.piDesktop?.permissions?.set);
   const permissionMode: PermissionMode = permissionsSnapshot?.config?.mode ?? (permissionsAvailable ? "smart" : "always-ask");
   const permissionMeta = PERMISSION_MODE_META[permissionMode];
+  const thinkingLabel = thinkingLevel ? `${thinkingLevel.charAt(0).toUpperCase()}${thinkingLevel.slice(1)}` : thinkingLevel;
   const sendLabel = composerBusySending
     ? "Sending"
     : compacting
@@ -969,186 +969,175 @@ export function Composer() {
           }}
         />
 
-        <div className="composer-chips composer-toolbar-row">
-          <div className="composer-chip-group composer-tools-left">
-            <input
-              ref={fileInputRef}
-              className="composer-file-input"
-              type="file"
-              multiple
-              hidden
-              onChange={(e) => {
-                if (e.target.files?.length) void addFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              className="composer-icon-btn composer-attach-btn"
-              onClick={() => fileInputRef.current?.click()}
-              title="Attach files — paperclip, @, drag & drop or paste (max 8)"
-              aria-label="Attach files"
-              disabled={disabled}
-            >
-              <IconPaperclip size={17} />
-            </button>
-            <ComposerContextMenu disabled={disabled} />
-            <ChipSelect<AgentMode>
-              value={mode}
-              options={MODE_OPTIONS}
-              onSelect={(next) => void setAgentMode(next)}
-              icon={MODE_ICONS[mode]}
-              label={MODE_META[mode].label}
-              title={`Mode · ${MODE_META[mode].label}: ${MODE_META[mode].hint}${compacting ? " · applies after compaction" : ""}`}
-              ariaLabel={`Mode: ${MODE_META[mode].label}`}
-              buttonClassName={`composer-chip composer-chip-mode ${mode === "plan" ? "is-active" : ""}`}
-              menuLabel="Mode"
-              disabled={disabled}
-            />
-            {mode !== "build" && (
-              <span
-                className={`composer-plan-badge ${mode === "ask" ? "is-ask" : ""}`}
-                title={
-                  mode === "ask"
-                    ? "Ask mode is active — answer and inspect; edit, write and shell are off the table"
-                    : "Plan mode is active — plan first; edit, write and shell are off the table"
+        <div className="composer-chips composer-toolbar-stack">
+          <div className="composer-row composer-row-run">
+            <div className="composer-chip-group composer-run-group">
+              <ChipSelect<AgentMode>
+                value={mode}
+                options={MODE_OPTIONS}
+                onSelect={(next) => void setAgentMode(next)}
+                icon={MODE_ICONS[mode]}
+                label={MODE_META[mode].label}
+                indicator={
+                  mode !== "build" ? (
+                    <span className="composer-chip-lock" aria-hidden="true">
+                      <IconLock size={11} />
+                    </span>
+                  ) : undefined
                 }
-              >
-                Edits off
-              </span>
-            )}
-            <ChipSelect<AgentChoice>
-              value={swarmModeActive ? "swarm" : "sole"}
-              options={AGENT_OPTIONS}
-              onSelect={(next) => void setSwarmMode(next === "swarm")}
-              icon={swarmModeActive ? <IconSitemap size={14} /> : <IconUser size={14} />}
-              label={swarmModeActive ? "Swarm" : "Sole Agent"}
-              title={
-                (swarmModeActive
-                  ? "Agent · Swarm: delegation is recommended, not mandatory — delegate parallel, fresh-context or isolated work when it helps. Click to switch."
-                  : "Agent · Sole Agent: one agent handles everything; delegation is off. Click to switch.") +
-                (compacting ? " Applies after compaction." : "")
-              }
-              ariaLabel={`Agent: ${swarmModeActive ? "Swarm" : "Sole Agent"}`}
-              buttonClassName={`composer-chip composer-chip-agent ${swarmModeActive ? "is-active" : ""}`}
-              menuLabel="Agent"
-              disabled={disabled}
-            />
-            <ChipSelect<PermissionMode>
-              value={permissionMode}
-              options={PERMISSION_OPTIONS}
-              onSelect={(next) => void setPermissionMode(next)}
-              icon={PERMISSION_MODE_ICONS[permissionMode]}
-              label={permissionMeta.label}
-              title={
-                permissionsAvailable
-                  ? `Permissions · ${permissionMeta.label}: ${permissionMeta.hint}`
-                  : "Permissions backend is unavailable in this build."
-              }
-              ariaLabel={`Permissions: ${permissionMeta.label}`}
-              buttonClassName={`composer-chip composer-chip-permissions ${permissionMode === "never-ask" ? "is-warn" : ""}`}
-              menuLabel="Permissions"
-              disabled={disabled || !permissionsAvailable}
-            />
-            <button
-              type="button"
-              className="composer-chip composer-chip-view-plan composer-chip-icon-only"
-              onClick={() => setModal({ kind: "plan" })}
-              title="View plan (F4 / Ctrl+1)"
-              aria-label="View plan"
-              disabled={disabled}
-            >
-              <IconEye size={15} />
-            </button>
-          </div>
-
-          <div className="composer-chip-group composer-tools-right">
-            <button
-              type="button"
-              className="composer-chip composer-chip-context"
-              onClick={() => setModal({ kind: "context" })}
-              title="Context usage · open context (Ctrl+4)"
-              aria-label="Context usage"
-              disabled={disabled}
-            >
-              <ContextRing compact />
-            </button>
-            <button
-              type="button"
-              className="composer-chip composer-chip-model"
-              onClick={() => setModal({ kind: "model" })}
-              title={model ? `Switch model · ${model.provider}/${model.id}${compacting ? " · applies after compaction" : ""}` : "Switch model"}
-              disabled={disabled}
-            >
-              <IconCpu size={14} />
-              <span className="composer-chip-value">{model?.id || "No model"}</span>
-              <IconChevronDown size={12} />
-            </button>
-            <button
-              type="button"
-              className="composer-chip composer-chip-thinking"
-              onClick={() => setModal({ kind: "thinking" })}
-              title={`Reasoning level${compacting ? " · applies after compaction" : ""}`}
-              aria-label={`Reasoning level: ${thinkingLevel}`}
-              disabled={disabled}
-            >
-              <IconBolt size={14} />
-              <span className="composer-chip-value">{thinkingLevel}</span>
-            </button>
-            <button
-              type="button"
-              className={`composer-chip composer-chip-compact composer-chip-icon-only ${compacting ? "is-compacting" : ""}`}
-              onClick={() => void compactSession()}
-              title={
-                compacting
-                  ? "Compacting context — new messages go to the queue"
-                  : "Compact context — summarize older messages to free context"
-              }
-              aria-label={compacting ? "Compacting context" : "Compact context"}
-              disabled={disabled || compacting}
-              aria-busy={compacting}
-            >
-              {compacting ? <Spinner size={14} /> : <IconRotateClockwise size={15} />}
-            </button>
-            <MoreMenu
-              placement="up"
-              buttonClassName="composer-chip composer-chip-icon composer-chip-icon-only"
-              buttonTitle={compacting ? "Compacting context…" : "More actions"}
-              ariaLabel="More actions"
-              disabled={disabled}
-            />
-            {busy && (
+                title={`Mode · ${MODE_META[mode].label}: ${MODE_META[mode].hint}${mode !== "build" ? " · Edits off" : ""}${compacting ? " · applies after compaction" : ""}`}
+                ariaLabel={`Mode: ${MODE_META[mode].label}${mode !== "build" ? " · Edits off" : ""}`}
+                buttonClassName={`composer-chip composer-chip-mode ${mode === "plan" ? "is-active" : ""}`}
+                menuLabel="Mode"
+                disabled={disabled}
+              />
+              <ChipSelect<AgentChoice>
+                value={swarmModeActive ? "swarm" : "sole"}
+                options={AGENT_OPTIONS}
+                onSelect={(next) => void setSwarmMode(next === "swarm")}
+                icon={swarmModeActive ? <IconSitemap size={14} /> : <IconUser size={14} />}
+                label={swarmModeActive ? "Swarm" : "Sole"}
+                title={
+                  (swarmModeActive
+                    ? "Agent · Swarm: delegation is recommended, not mandatory — delegate parallel, fresh-context or isolated work when it helps. Click to switch."
+                    : "Agent · Sole Agent: one agent handles everything; delegation is off. Click to switch.") +
+                  (compacting ? " Applies after compaction." : "")
+                }
+                ariaLabel={`Agent: ${swarmModeActive ? "Swarm" : "Sole Agent"}`}
+                buttonClassName={`composer-chip composer-chip-agent ${swarmModeActive ? "is-active" : ""}`}
+                menuLabel="Agent"
+                disabled={disabled}
+              />
+              <ChipSelect<PermissionMode>
+                value={permissionMode}
+                options={PERMISSION_OPTIONS}
+                onSelect={(next) => setPermissionMode(next)}
+                icon={PERMISSION_MODE_ICONS[permissionMode]}
+                label={permissionMeta.label}
+                title={
+                  permissionsAvailable
+                    ? `Permissions · ${permissionMeta.label}: ${permissionMeta.hint}`
+                    : "Permissions backend is unavailable in this build."
+                }
+                ariaLabel={`Permissions: ${permissionMeta.label}`}
+                buttonClassName={`composer-chip composer-chip-permissions ${permissionMode === "never-ask" ? "is-warn" : ""}`}
+                menuLabel="Permissions"
+                disabled={disabled || !permissionsAvailable}
+              />
               <button
                 type="button"
-                className="composer-mode-toggle"
-                onClick={() => setQueueMode(queueMode === "steer" ? "followUp" : "steer")}
-                title="Toggle how the next message is queued"
+                className="composer-chip composer-chip-view-plan composer-chip-icon-only is-ghost"
+                onClick={() => setModal({ kind: "plan" })}
+                title="View plan (F4 / Ctrl+1)"
+                aria-label="View plan"
                 disabled={disabled}
               >
-                {queueMode === "steer" ? "Steer" : "Follow-up"}
+                <IconEye size={15} />
               </button>
-            )}
-            {busy && (
+            </div>
+          </div>
+
+          <div className="composer-row composer-row-session">
+            <div className="composer-chip-group composer-tools-left">
+              <input
+                ref={fileInputRef}
+                className="composer-file-input"
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  if (e.target.files?.length) void addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
               <button
                 type="button"
-                className="composer-stop-btn"
-                onClick={() => void stopAgent()}
-                title="Stop (Esc)"
-                aria-label="Stop"
+                className="composer-icon-btn composer-attach-btn"
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach files — paperclip, @, drag & drop or paste (max 8)"
+                aria-label="Attach files"
+                disabled={disabled}
               >
-                <IconPlayerStop size={15} />
+                <IconPaperclip size={16} />
               </button>
-            )}
-            <button
-              type="button"
-              className="composer-send-btn"
-              onClick={() => void handleSend()}
-              disabled={disabled || composerBusySending || (!text.trim() && attachments.length === 0)}
-              title={compacting ? "Queue message" : busy ? (queueMode === "steer" ? "Steer run" : "Queue follow-up") : "Send (Enter)"}
-              aria-label={sendLabel}
-            >
-              {composerBusySending ? <Spinner size={16} /> : <IconArrowUp size={16} />}
-            </button>
+              <ComposerContextMenu disabled={disabled} />
+              <span className="composer-chip-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className={`composer-chip composer-chip-context ${compacting ? "is-compacting" : ""}`}
+                onClick={() => setModal({ kind: "context" })}
+                title="Context usage · open context (Ctrl+4)"
+                aria-label={compacting ? "Compacting context" : "Context usage"}
+                aria-busy={compacting || undefined}
+                disabled={disabled}
+              >
+                <ContextRing compact compacting={compacting} />
+              </button>
+              <button
+                type="button"
+                className="composer-chip composer-chip-model"
+                onClick={() => setModal({ kind: "model" })}
+                title={model ? `Switch model · ${model.provider}/${model.id}${compacting ? " · applies after compaction" : ""}` : "Switch model"}
+                disabled={disabled}
+              >
+                <IconCpu size={14} />
+                <span className="composer-chip-value">{model?.id || "No model"}</span>
+                <IconChevronDown size={12} />
+              </button>
+              <button
+                type="button"
+                className="composer-chip composer-chip-thinking"
+                onClick={() => setModal({ kind: "thinking" })}
+                title={`Reasoning level: ${thinkingLabel}${compacting ? " · applies after compaction" : ""}`}
+                aria-label={`Reasoning level: ${thinkingLabel}`}
+                disabled={disabled}
+              >
+                <IconBolt size={14} />
+                <span className="composer-chip-value">{thinkingLabel}</span>
+              </button>
+              <span className="composer-chip-divider" aria-hidden="true" />
+              <MoreMenu
+                placement="up"
+                buttonClassName="composer-chip composer-chip-icon composer-chip-icon-only"
+                buttonTitle={compacting ? "Compacting context…" : "More actions"}
+                ariaLabel="More actions"
+                disabled={disabled}
+              />
+            </div>
+            <div className="composer-chip-group composer-tools-right">
+              {busy && (
+                <button
+                  type="button"
+                  className="composer-mode-toggle"
+                  onClick={() => setQueueMode(queueMode === "steer" ? "followUp" : "steer")}
+                  title="Toggle how the next message is queued"
+                  disabled={disabled}
+                >
+                  {queueMode === "steer" ? "Steer" : "Follow-up"}
+                </button>
+              )}
+              {busy && (
+                <button
+                  type="button"
+                  className="composer-stop-btn"
+                  onClick={() => void stopAgent()}
+                  title="Stop (Esc)"
+                  aria-label="Stop"
+                >
+                  <IconPlayerStop size={15} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="composer-send-btn"
+                onClick={() => void handleSend()}
+                disabled={disabled || composerBusySending || (!text.trim() && attachments.length === 0)}
+                title={compacting ? "Queue message" : busy ? (queueMode === "steer" ? "Steer run" : "Queue follow-up") : "Send (Enter)"}
+                aria-label={sendLabel}
+              >
+                {composerBusySending ? <Spinner size={16} /> : <IconArrowUp size={16} />}
+              </button>
+            </div>
           </div>
         </div>
       </div>

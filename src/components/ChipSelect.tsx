@@ -14,6 +14,7 @@ interface ChipSelectProps<T extends string> {
   onSelect: (value: T) => void;
   icon: React.ReactNode;
   label: string;
+  indicator?: React.ReactNode;
   title: string;
   ariaLabel: string;
   buttonClassName?: string;
@@ -28,6 +29,7 @@ export function ChipSelect<T extends string>({
   onSelect,
   icon,
   label,
+  indicator,
   title,
   ariaLabel,
   buttonClassName = "composer-chip",
@@ -113,6 +115,7 @@ export function ChipSelect<T extends string>({
       >
         {icon}
         <span className="composer-chip-label">{label}</span>
+        {indicator}
         <IconChevronDown size={12} />
       </button>
       {open && (

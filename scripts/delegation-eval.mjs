@@ -204,7 +204,7 @@ async function selectAgent(app, label) {
     `[...document.querySelectorAll('.chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === ${JSON.stringify(label)})?.click()`,
   );
   await waitFor(
-    () => app.evaluate(`(document.querySelector('.composer-chip-agent .composer-chip-label')?.textContent || '') === ${JSON.stringify(label)}`),
+    () => app.evaluate(`(document.querySelector('.composer-chip-agent .composer-chip-label')?.textContent || '') === ${JSON.stringify(label === "Sole Agent" ? "Sole" : label)}`),
     6000,
   );
   await waitFor(

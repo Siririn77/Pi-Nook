@@ -144,18 +144,37 @@ async function layoutAt(width, height) {
     const bar = q('.composer-chips');
     const cr = comp.getBoundingClientRect();
     const br = bar.getBoundingClientRect();
+    const rows = [...comp.querySelectorAll('.composer-row')].map((row) => {
+      const rr = row.getBoundingClientRect();
+      const rowButtons = [...row.querySelectorAll('button')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      const centers = rowButtons.map((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; });
+      return {
+        cls: row.className,
+        top: rr.top,
+        bottom: rr.bottom,
+        height: rr.height,
+        buttonCount: rowButtons.length,
+        spread: centers.length ? Math.max(...centers) - Math.min(...centers) : 0,
+        ids: rowButtons.map((el) => el.className).join('|'),
+      };
+    });
+    const runRow = rows.find((row) => row.cls.includes('composer-row-run'));
+    const sessionRow = rows.find((row) => row.cls.includes('composer-row-session'));
     const buttons = [...comp.querySelectorAll('button')].filter((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
     });
-    const centers = buttons.map((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; });
-    const minTop = Math.min(...centers), maxTop = Math.max(...centers);
     return {
       width: window.innerWidth,
       composer: { w: cr.width, h: cr.height, left: cr.left, right: cr.right },
       bar: { h: br.height, top: br.top, bottom: br.bottom },
+      rows,
+      rowCount: rows.length,
+      rowGap: runRow && sessionRow ? sessionRow.top - runRow.bottom : null,
       buttonCount: buttons.length,
-      rowSpread: Math.abs(maxTop - minTop),
       overflow: comp.scrollWidth - comp.clientWidth,
       wrapOverflow: q('.composer-wrap').scrollWidth - q('.composer-wrap').clientWidth,
       hint: Boolean(q('.composer-hint')),
@@ -170,9 +189,26 @@ async function layoutAt(width, height) {
         context: Boolean(q('.composer-chip-context')),
         model: Boolean(q('.composer-chip-model')),
         thinking: Boolean(q('.composer-chip-thinking')),
-        compact: Boolean(q('.composer-chip-compact')),
         more: Boolean(q('.composer-chip-icon')),
         send: Boolean(q('.composer-send-btn')),
+      },
+      standaloneCompact: Boolean(q('.composer-chip-compact')),
+      placement: {
+        top: {
+          mode: Boolean(q('.composer-row-run .composer-chip-mode')),
+          agent: Boolean(q('.composer-row-run .composer-chip-agent')),
+          permissions: Boolean(q('.composer-row-run .composer-chip-permissions')),
+          viewPlan: Boolean(q('.composer-row-run .composer-chip-view-plan')),
+        },
+        bottom: {
+          attach: Boolean(q('.composer-row-session .composer-attach-btn')),
+          workspace: Boolean(q('.composer-row-session .composer-chip-workspace')),
+          context: Boolean(q('.composer-row-session .composer-chip-context')),
+          model: Boolean(q('.composer-row-session .composer-chip-model')),
+          thinking: Boolean(q('.composer-row-session .composer-chip-thinking')),
+          more: Boolean(q('.composer-row-session .composer-chip-icon')),
+          send: Boolean(q('.composer-row-session .composer-send-btn')),
+        },
       },
       sendDisabled: q('.composer-send-btn')?.disabled,
       agentLabelDisplay: getComputedStyle(q('.composer-chip-agent .composer-chip-label')).display,
@@ -198,11 +234,15 @@ try {
   const l1440 = await layoutAt(1440, 920);
   console.log("LAYOUT_1440", JSON.stringify(l1440));
   ok(l1440.overflow <= 1 && l1440.wrapOverflow <= 1, "1440: no horizontal overflow");
-  ok(l1440.rowSpread <= 1.5, "1440: all composer actions on one row");
-  ok(l1440.composer.h <= 160, "1440: composer is compact (" + l1440.composer.h + "px)");
+  ok(l1440.rowCount === 2 && l1440.rows.every((row) => row.spread <= 1.5), "1440: composer uses two aligned rows");
+  ok(l1440.rowGap !== null && l1440.rowGap >= 0, "1440: run row sits above session row");
+  ok(l1440.composer.h <= 170, "1440: composer stays compact (" + l1440.composer.h + "px)");
+  ok(Object.values(l1440.placement.top).every(Boolean), "1440: top row has Mode, Agent, Permissions, View plan");
+  ok(Object.values(l1440.placement.bottom).every(Boolean), "1440: bottom row has attach, Session, Context, Model, Reasoning, More, Send");
   ok(!l1440.hint, "hint row removed");
   ok(l1440.placeholder === "Ask anything…", "short placeholder");
   ok(Object.values(l1440.actions).every(Boolean), "all composer actions present");
+  ok(!l1440.standaloneCompact, "standalone compact button removed from the toolbar");
   ok(l1440.sendDisabled === true, "send disabled when empty");
   ok(l1440.permissionsLabel === "Smart ask", "permissions chip shows default Smart ask");
   await evaluate(`document.querySelector('.composer-input').focus()`);
@@ -426,17 +466,17 @@ try {
   await evaluate(`document.querySelector('.composer-chip-icon').click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`), 3000);
   await sleep(150);
-  const more = await evaluate(`(() => { const m = document.querySelector('.more-menu-wrap .dropdown-menu').getBoundingClientRect(); const t = document.querySelector('.composer-chip-icon').getBoundingClientRect(); return { bottom: m.bottom, top: m.top, triggerTop: t.top, triggerBottom: t.bottom, items: document.querySelectorAll('.more-menu-wrap .menu-item').length }; })()`);
+  const more = await evaluate(`(() => { const m = document.querySelector('.more-menu-wrap .dropdown-menu').getBoundingClientRect(); const t = document.querySelector('.composer-chip-icon').getBoundingClientRect(); return { bottom: m.bottom, top: m.top, triggerTop: t.top, triggerBottom: t.bottom, items: document.querySelectorAll('.more-menu-wrap .menu-item').length, compactItem: Boolean(document.querySelector('.more-menu-wrap .menu-item[aria-label="Compact context"]')) }; })()`);
   console.log("MORE_MENU", JSON.stringify(more));
-  ok(more.top < more.triggerTop && more.items > 8, "composer More menu opens upward");
+  ok(more.top < more.triggerTop && more.items > 8 && more.compactItem, "composer More menu opens upward and contains Compact context");
   await evaluate(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
   await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
 
   const l1280 = await layoutAt(1280, 800);
   console.log("LAYOUT_1280", JSON.stringify(l1280));
   ok(l1280.overflow <= 1 && l1280.wrapOverflow <= 1, "1280: no horizontal overflow");
-  ok(l1280.rowSpread <= 1.5, "1280: actions stay on one row");
-  ok(l1280.composer.h <= 160, "1280: composer compact");
+  ok(l1280.rowCount === 2 && l1280.rows.every((row) => row.spread <= 1.5), "1280: composer keeps two aligned rows");
+  ok(l1280.composer.h <= 170, "1280: composer compact");
   ok(l1280.actions.permissions && l1280.permissionsLabelDisplay !== "none" && l1280.permissionsLabelWidth >= 36, "1280: permissions chip keeps readable label");
   await shot("/tmp/pinook-composer-small.png");
 
@@ -444,7 +484,7 @@ try {
   const l1024 = await layoutAt(1024, 600);
   console.log("LAYOUT_1024", JSON.stringify(l1024));
   ok(l1024.overflow <= 1 && l1024.wrapOverflow <= 1, "1024: no horizontal overflow");
-  ok(l1024.rowSpread <= 1.5, "1024: actions stay on one row");
+  ok(l1024.rowCount === 2 && l1024.rows.every((row) => row.spread <= 1.5), "1024: composer keeps two aligned rows");
   ok(l1024.actions.permissions, "1024: permissions chip present");
   ok(l1024.permissionsLabelDisplay !== "none" && l1024.permissionsLabelWidth >= 36, "1024: permissions label remains readable (" + l1024.permissionsLabelWidth + "px)");
   ok((l1024.permissionsAria || "") === "Permissions: Smart ask", "1024: permissions aria label exposes current mode");

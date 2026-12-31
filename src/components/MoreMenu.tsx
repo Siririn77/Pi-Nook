@@ -13,6 +13,7 @@ import {
   IconWorld,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { Spinner } from "./Spinner";
 
 export interface MoreMenuProps {
   placement?: "down" | "up";
@@ -31,6 +32,7 @@ export function MoreMenu({
 }: MoreMenuProps) {
   const setModal = useApp((s) => s.setModal);
   const compactSession = useApp((s) => s.compactSession);
+  const compacting = useApp((s) => s.compacting);
   const reloadApp = useApp((s) => s.reloadApp);
   const toggleBrowser = useApp((s) => s.toggleBrowser);
   const browserOpen = useApp((s) => s.browserOpen);
@@ -96,7 +98,26 @@ export function MoreMenu({
         <div className="dropdown-menu" role="menu">
           <div className="menu-section-label">Session</div>
           {item(() => setModal({ kind: "rename" }), "Rename chat", <IconPencil size={14} />)}
-          {item(() => void compactSession(), "Compact context", <IconRotateClockwise size={14} />)}
+          <button
+            type="button"
+            className={`menu-item ${compacting ? "is-busy" : ""}`.trim()}
+            role="menuitem"
+            disabled={compacting}
+            aria-busy={compacting || undefined}
+            aria-label={compacting ? "Compacting context" : "Compact context"}
+            title={
+              compacting
+                ? "Compacting context — new messages go to the queue"
+                : "Compact context — summarize older messages to free context"
+            }
+            onClick={() => {
+              close();
+              void compactSession();
+            }}
+          >
+            {compacting ? <Spinner size={14} /> : <IconRotateClockwise size={14} />}{" "}
+            {compacting ? "Compacting context…" : "Compact context"}
+          </button>
           <div className="popover-divider" />
           <div className="menu-section-label">Inspect</div>
           {item(() => setModal({ kind: "rewind" }), "Rewind files", <IconHistory size={14} />, <span className="menu-shortcut">Ctrl 6</span>)}
