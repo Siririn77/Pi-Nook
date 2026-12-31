@@ -2,11 +2,13 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { useApp } from "./state/store";
+import { applyLocaleToDocument, setCustomLocalePacks, setI18nLanguage } from "./lib/i18n";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/signature.css";
 import "./styles/settings.css";
+import "./styles/rtl.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
 window.piDesktop.rpc.onExit((info) => useApp.getState().handleRpcExit(info));
@@ -68,9 +70,65 @@ try {
 } catch {
   // Permissions bridge is optional in older preloads.
 }
+try {
+  window.piDesktop?.i18n?.onChanged?.((payload) => {
+    const state = useApp.getState();
+    if (payload?.uiLanguage && payload.uiLanguage !== state.uiPrefs.uiLanguage) {
+      void state.updateUiPrefs({ uiLanguage: payload.uiLanguage });
+      return;
+    }
+    void state.refreshLocales();
+  });
+} catch {
+  // Locale-pack bridge is optional in older preloads.
+}
 
-createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(null);
+    }, ms);
+    Promise.resolve(promise)
+      .then((value) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(() => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(null);
+      });
+  });
+}
+
+async function preloadUiLocale(): Promise<void> {
+  let language = "en";
+  try {
+    const ui = await withTimeout(Promise.resolve(window.piDesktop?.prefs?.ui?.get?.() as any), 1200);
+    if (ui && typeof ui.uiLanguage === "string" && ui.uiLanguage) language = ui.uiLanguage;
+  } catch {
+    // fall back to English
+  }
+  try {
+    const list = await withTimeout(Promise.resolve(window.piDesktop?.i18n?.list?.() as any), 1200);
+    if (list && Array.isArray(list.custom)) setCustomLocalePacks(list.custom);
+  } catch {
+    // custom packs unavailable until boot refreshes them
+  }
+  setI18nLanguage(language);
+  applyLocaleToDocument();
+}
+
+void preloadUiLocale().finally(() => {
+  createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+});

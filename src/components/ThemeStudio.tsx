@@ -24,6 +24,7 @@ import {
   type ThemeTokens,
 } from "../lib/theme-spec";
 import { applyThemeToDocument } from "../lib/theme-css";
+import { useI18n } from "../lib/i18n";
 
 interface Draft {
   themeId?: string;
@@ -138,11 +139,13 @@ function StyleSegmented<T extends string>({
   label,
   value,
   options,
+  optionLabels,
   onChange,
 }: {
   label: string;
   value: T;
   options: readonly T[];
+  optionLabels?: Record<string, string>;
   onChange: (value: T) => void;
 }) {
   return (
@@ -157,7 +160,7 @@ function StyleSegmented<T extends string>({
             aria-pressed={value === option}
             onClick={() => onChange(option)}
           >
-            {option}
+            {optionLabels?.[option] || option}
           </button>
         ))}
       </div>
@@ -180,6 +183,7 @@ function Swatch({ theme, size = "md" }: { theme: ThemeRecord; size?: "sm" | "md"
 }
 
 export function ThemeStudio() {
+  const { t } = useI18n();
   const themes = useApp((s) => s.themes);
   const activeThemeId = useApp((s) => s.activeThemeId);
   const setActiveTheme = useApp((s) => s.setActiveTheme);
@@ -448,22 +452,22 @@ export function ThemeStudio() {
 
   return (
     <ModalShell
-      title="Theme Studio"
-      subtitle="Design tokens, live preview, contrast audit — data-only themes"
+      title={t("studio.title")}
+      subtitle={t("studio.subtitle")}
       size="xlarge"
       onClose={() => setModal(null)}
     >
       <div className="theme-studio" data-testid="theme-studio">
-        <aside className="theme-studio-library" aria-label="Theme library">
+        <aside className="theme-studio-library" aria-label={t("studio.themes")}>
           <div className="theme-studio-library-head">
             <div>
-              <div className="theme-studio-library-title">Themes</div>
+              <div className="theme-studio-library-title">{t("studio.themes")}</div>
               <div className="theme-studio-library-meta">
                 {themes.length} total · {customCount}/48 custom
               </div>
             </div>
             <button type="button" className="btn btn-primary btn-small theme-studio-new" onClick={beginNewTheme}>
-              <IconPlus size={14} /> New
+              <IconPlus size={14} /> {t("studio.new")}
             </button>
           </div>
           <div className="theme-studio-library-actions">
@@ -473,17 +477,17 @@ export function ThemeStudio() {
               onClick={() => fileInputRef.current?.click()}
               disabled={importing}
             >
-              <IconUpload size={13} /> {importing ? "Importing…" : "Import"}
+              <IconUpload size={13} /> {importing ? t("studio.import") + "…" : t("studio.import")}
             </button>
             <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleExport()}>
-              <IconDownload size={13} /> Export
+              <IconDownload size={13} /> {t("studio.export")}
             </button>
             <input
               ref={fileInputRef}
               type="file"
               accept="application/json,.json"
               className="theme-studio-file-input"
-              aria-label="Import theme bundle"
+              aria-label={t("studio.import")}
               onChange={(event) => void handleImportFile(event)}
             />
           </div>
@@ -510,12 +514,12 @@ export function ThemeStudio() {
                     <span className="theme-studio-card-text">
                       <span className="theme-studio-card-name">{theme.name}</span>
                       <span className="theme-studio-card-meta">
-                        {theme.source === "builtin" ? "Built-in" : theme.source === "nook" ? "Nook authored" : "Custom"}
+                        {theme.source === "builtin" ? t("studio.builtin") : theme.source === "nook" ? t("studio.nook") : t("studio.custom")}
                       </span>
                     </span>
                     {active ? (
                       <span className="badge badge-accent theme-studio-active-badge">
-                        <IconCheck size={11} /> Active
+                        <IconCheck size={11} /> {t("studio.active")}
                       </span>
                     ) : null}
                   </button>
@@ -526,7 +530,7 @@ export function ThemeStudio() {
                         className="btn btn-ghost btn-small theme-studio-use"
                         onClick={() => void handleApply(theme)}
                       >
-                        Use
+                        {t("studio.use")}
                       </button>
                     )}
                     {editable && (
@@ -547,23 +551,23 @@ export function ThemeStudio() {
           </div>
         </aside>
 
-        <section className="theme-studio-editor" aria-label="Theme editor">
+        <section className="theme-studio-editor" aria-label={t("studio.title")}>
           <div className="theme-studio-editor-head">
             <div className="theme-studio-editor-title">
               <IconPalette size={16} />
-              <span>{isExisting ? `Edit ${draft?.name || "theme"}` : selectedTheme?.source === "builtin" ? `Customize ${selectedTheme.name}` : "New theme"}</span>
+              <span>{isExisting ? `${t("studio.identity")}: ${draft?.name || t("studio.themes")}` : selectedTheme?.source === "builtin" ? `${t("studio.duplicate")} · ${selectedTheme.name}` : t("studio.new")}</span>
             </div>
             <div className="theme-studio-editor-head-actions">
               {selectedTheme && selectedTheme.source !== "builtin" && selectedTheme.id !== activeThemeId && (
                 <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleApply(selectedTheme)}>
-                  Apply saved
+                  {t("studio.use")}
                 </button>
               )}
               <button type="button" className="btn btn-ghost btn-small" onClick={duplicateDraft} disabled={!draft}>
-                <IconCopy size={13} /> Duplicate
+                <IconCopy size={13} /> {t("studio.duplicate")}
               </button>
               <button type="button" className="btn btn-ghost btn-small" onClick={resetDraft}>
-                <IconRefresh size={13} /> Reset
+                <IconRefresh size={13} /> {t("studio.reset")}
               </button>
             </div>
           </div>
@@ -598,9 +602,9 @@ export function ThemeStudio() {
                 <div className="theme-studio-preview-panel-head" style={{ color: effectiveTokens?.textDim || "#91aadc" }}>
                   Surface sample
                 </div>
-                <div style={{ color: effectiveTokens?.text || "#eaf2ff" }}>Readable primary text on the panel.</div>
-                <div style={{ color: effectiveTokens?.textDim || "#91aadc" }}>Secondary text stays above 4.5:1.</div>
-                <div style={{ color: effectiveTokens?.textFaint || "#7b95c7" }}>Faint labels, captions and metadata.</div>
+                <div style={{ color: effectiveTokens?.text || "#eaf2ff" }}>{t("studio.readablePrimary")}</div>
+                <div style={{ color: effectiveTokens?.textDim || "#91aadc" }}>{t("studio.secondaryText")}</div>
+                <div style={{ color: effectiveTokens?.textFaint || "#7b95c7" }}>{t("studio.faintLabels")}</div>
                 <div className="theme-studio-preview-buttons">
                   <span
                     className="theme-studio-preview-btn"
@@ -629,52 +633,52 @@ export function ThemeStudio() {
 
             <div className="theme-studio-grid">
               <div className="theme-studio-block">
-                <div className="theme-studio-block-title">Identity</div>
+                <div className="theme-studio-block-title">{t("studio.identity")}</div>
                 <label className="theme-studio-field">
-                  <span className="theme-studio-field-label">Name</span>
+                  <span className="theme-studio-field-label">{t("studio.name")}</span>
                   <input
                     className="text-input theme-studio-name"
                     value={draft?.name || ""}
                     maxLength={80}
-                    placeholder="Theme name"
-                    aria-label="Theme name"
+                    placeholder={t("studio.name")}
+                    aria-label={t("studio.name")}
                     onChange={(event) => patchDraft({ name: event.target.value })}
                   />
                 </label>
                 <label className="theme-studio-field">
-                  <span className="theme-studio-field-label">Description <em>optional</em></span>
+                  <span className="theme-studio-field-label">{t("studio.description")}</span>
                   <textarea
                     className="text-input theme-studio-description"
                     value={draft?.description || ""}
                     maxLength={400}
                     rows={2}
-                    placeholder="Short description"
-                    aria-label="Theme description"
+                    placeholder={t("studio.description")}
+                    aria-label={t("studio.description")}
                     onChange={(event) => patchDraft({ description: event.target.value })}
                   />
                 </label>
               </div>
 
               <div className="theme-studio-block">
-                <div className="theme-studio-block-title">Seeds</div>
+                <div className="theme-studio-block-title">{t("studio.seeds")}</div>
                 <div className="theme-studio-colors">
                   <ColorField
-                    label="Background"
+                    label={t("studio.background")}
                     value={draft?.spec.seeds.background || ""}
                     onChange={(value) => patchSeed("background", value)}
                   />
                   <ColorField
-                    label="Surface"
+                    label={t("studio.surface")}
                     value={draft?.spec.seeds.surface || ""}
                     onChange={(value) => patchSeed("surface", value)}
                   />
                   <ColorField
-                    label="Accent"
+                    label={t("studio.accent")}
                     value={draft?.spec.seeds.accent || ""}
                     onChange={(value) => patchSeed("accent", value)}
                   />
                   <ColorField
-                    label="Accent alt"
+                    label={t("studio.accentAlt")}
                     value={draft?.spec.seeds.accentAlt || ""}
                     onChange={(value) => patchSeed("accentAlt", value)}
                   />
@@ -682,41 +686,46 @@ export function ThemeStudio() {
               </div>
 
               <div className="theme-studio-block">
-                <div className="theme-studio-block-title">Style</div>
+                <div className="theme-studio-block-title">{t("studio.style")}</div>
                 <StyleSegmented
-                  label="Surface tone"
+                  label={t("studio.surfaceTone")}
                   value={draft?.spec.style.surfaceTone || "balanced"}
                   options={["deep", "balanced", "flat"] as const}
+                  optionLabels={{ deep: t("studio.deep"), balanced: t("studio.balanced"), flat: t("studio.flat") }}
                   onChange={(value) => patchStyle("surfaceTone", value)}
                 />
                 <StyleSegmented
-                  label="Accent intensity"
+                  label={t("studio.accentIntensity")}
                   value={draft?.spec.style.accentIntensity || "balanced"}
                   options={["soft", "balanced", "vivid"] as const}
+                  optionLabels={{ soft: t("studio.soft"), balanced: t("studio.balanced"), vivid: t("studio.vivid") }}
                   onChange={(value) => patchStyle("accentIntensity", value)}
                 />
                 <StyleSegmented
-                  label="Glow"
+                  label={t("studio.glow")}
                   value={draft?.spec.style.glow || "subtle"}
                   options={["off", "subtle", "strong"] as const}
+                  optionLabels={{ off: t("studio.off"), subtle: t("studio.subtle"), strong: t("studio.strong") }}
                   onChange={(value) => patchStyle("glow", value)}
                 />
                 <StyleSegmented
-                  label="Radius"
+                  label={t("studio.radius")}
                   value={draft?.spec.style.radius || "rounded"}
                   options={["sharp", "rounded", "soft"] as const}
+                  optionLabels={{ sharp: t("studio.sharp"), rounded: t("studio.rounded"), soft: t("studio.soft") }}
                   onChange={(value) => patchStyle("radius", value)}
                 />
                 <StyleSegmented
-                  label="Backdrop"
+                  label={t("studio.backdrop")}
                   value={draft?.spec.style.backdrop || "glass"}
                   options={["solid", "tinted", "glass"] as const}
+                  optionLabels={{ solid: t("studio.solid"), tinted: t("studio.tinted"), glass: t("studio.glass") }}
                   onChange={(value) => patchStyle("backdrop", value)}
                 />
               </div>
 
               <div className="theme-studio-block">
-                <div className="theme-studio-block-title">Nook palette</div>
+                <div className="theme-studio-block-title">{t("studio.nookPalette")}</div>
                 <div className="theme-studio-colors">
                   <ColorField
                     label="Primary"
@@ -729,7 +738,7 @@ export function ThemeStudio() {
                     onChange={(value) => patchNook("secondary", value)}
                   />
                   <ColorField
-                    label="Accent"
+                    label={t("studio.accent")}
                     value={draft?.spec.seeds.nook.accent || ""}
                     onChange={(value) => patchNook("accent", value)}
                   />
@@ -739,7 +748,7 @@ export function ThemeStudio() {
                     onChange={(value) => patchNook("eyes", value)}
                   />
                 </div>
-                <div className="theme-studio-hint">A profile's custom Nook colors still override this palette.</div>
+                <div className="theme-studio-hint">{t("studio.nookHint")}</div>
               </div>
             </div>
 
@@ -748,10 +757,10 @@ export function ThemeStudio() {
                 <div>
                   <div className="theme-studio-audit-title">
                     {audit?.pass
-                      ? `Contrast OK · ${audit.checks.length}/${audit.checks.length} checks pass`
+                      ? `${t("studio.contrastOk")} · ${audit.checks.length}/${audit.checks.length}`
                       : audit
-                        ? `${audit.failures.length} contrast issue${audit.failures.length === 1 ? "" : "s"}`
-                        : "Contrast unavailable"}
+                        ? `${t("studio.contrastFailed")} · ${audit.failures.length}`
+                        : t("studio.contrastFailed")}
                   </div>
                   <div className="theme-studio-audit-desc">
                     {audit?.pass
@@ -761,7 +770,7 @@ export function ThemeStudio() {
                 </div>
                 {audit && !audit.pass && effectiveTokens && (
                   <button type="button" className="btn btn-primary btn-small theme-studio-autofix" onClick={handleAutoFix}>
-                    <IconWand size={13} /> Auto-fix
+                    <IconWand size={13} /> {t("studio.autofix")}
                   </button>
                 )}
               </div>
@@ -789,13 +798,11 @@ export function ThemeStudio() {
 
           <div className="theme-studio-footer">
             <div className="theme-studio-footer-note">
-              {isExisting
-                ? "Saving updates this custom theme."
-                : "Saving creates a new custom theme. Apply it from the library."}
+              {isExisting ? t("studio.save") : t("studio.saveNew")}
             </div>
             <div className="theme-studio-footer-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setModal(null)}>
-                Close
+                {t("studio.close")}
               </button>
               <button
                 type="button"
@@ -804,7 +811,7 @@ export function ThemeStudio() {
                 disabled={saveDisabled}
                 title={!contrastPass ? "Fix contrast issues before saving" : !nameValid ? "Enter a theme name" : undefined}
               >
-                {saving ? "Saving…" : isExisting ? "Save changes" : "Save as new theme"}
+                {saving ? t("common.save") + "…" : isExisting ? t("studio.save") : t("studio.saveNew")}
               </button>
             </div>
           </div>

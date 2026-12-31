@@ -818,7 +818,9 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
 
 const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGUAGE_PATTERN = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/;
+const CUSTOM_LOCALE_ID_PATTERN = /^locale-[a-z0-9][a-z0-9-]{0,40}$/;
 const MAX_LANGUAGE_LENGTH = 24;
+const MAX_CUSTOM_LOCALE_ID_LENGTH = 48;
 const MAX_WHATS_NEW_LENGTH = 40;
 const MAX_ONBOARDING_VERSION = 100000;
 const VALID_DENSITIES: readonly UiDensity[] = ["compact", "comfortable", "spacious"];
@@ -854,11 +856,11 @@ export function isValidUiThemeId(value: unknown): value is string {
 }
 
 function isValidUiLanguage(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length <= MAX_LANGUAGE_LENGTH &&
-    LANGUAGE_PATTERN.test(value)
-  );
+  if (typeof value !== "string") return false;
+  if (value.startsWith("locale-")) {
+    return value.length <= MAX_CUSTOM_LOCALE_ID_LENGTH && CUSTOM_LOCALE_ID_PATTERN.test(value);
+  }
+  return value.length <= MAX_LANGUAGE_LENGTH && LANGUAGE_PATTERN.test(value);
 }
 
 function isValidUiDensity(value: unknown): value is UiDensity {
@@ -984,7 +986,7 @@ export function parseUiPrefsPatch(raw: unknown): UiPrefsPatch {
         break;
       case "uiLanguage":
         if (!isValidUiLanguage(value)) {
-          throw invalidUiPref(key, "must be a locale id like en, ru, zh-CN or pt-BR (max 24 chars)");
+          throw invalidUiPref(key, "must be a locale id like en, ru, zh-CN or pt-BR (max 24 chars) or a custom locale-<slug> pack id");
         }
         patch.uiLanguage = value;
         break;

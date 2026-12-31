@@ -355,6 +355,18 @@ const api = {
       return () => ipcRenderer.removeListener("themes:applied", listener);
     },
   },
+  i18n: {
+    list: () => ipcRenderer.invoke("i18n:list"),
+    save: (payload: Record<string, unknown>) => ipcRenderer.invoke("i18n:save", payload),
+    delete: (id: string) => ipcRenderer.invoke("i18n:delete", id),
+    import: (payload: Record<string, unknown>) => ipcRenderer.invoke("i18n:import", payload),
+    export: (payload?: Record<string, unknown>) => ipcRenderer.invoke("i18n:export", payload),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("i18n:changed", listener);
+      return () => ipcRenderer.removeListener("i18n:changed", listener);
+    },
+  },
   window: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
     maximize: () => ipcRenderer.invoke("window:maximize"),

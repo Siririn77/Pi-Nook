@@ -1,8 +1,10 @@
 import React, { useMemo } from "react";
 import { IconCheck, IconPalette } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 
 export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void }) {
+  const { t } = useI18n();
   const themes = useApp((s) => s.themes);
   const activeThemeId = useApp((s) => s.activeThemeId);
   const setActiveTheme = useApp((s) => s.setActiveTheme);
@@ -15,31 +17,36 @@ export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void
     [themes, activeThemeId],
   );
   const activeName = activeTheme?.name || "Nocturne";
+  const fontScaleLabel: Record<string, string> = {
+    small: t("appearance.fontSmall"),
+    medium: t("appearance.fontDefault"),
+    large: t("appearance.fontLarge"),
+  };
   const openStudio = onOpenStudio || (() => pushModal({ kind: "themeStudio" }));
 
   return (
     <>
       <section className="settings-section appearance-section">
-        <div className="settings-section-title">Appearance</div>
+        <div className="settings-section-title">{t("appearance.title")}</div>
         <div className="settings-row">
           <div>
-            <div className="settings-label">Theme</div>
+            <div className="settings-label">{t("appearance.theme")}</div>
             <div className="settings-desc">
-              {activeTheme?.description || "Pick a theme or build your own in Theme Studio."}
+              {activeTheme?.description || t("appearance.themeDescFallback")}
             </div>
           </div>
           <span className="badge badge-accent" data-theme-active-badge>{activeName}</span>
         </div>
         <div className="settings-row appearance-theme-row">
           <div>
-            <div className="settings-label">Theme library</div>
-            <div className="settings-desc">Built-in palettes and your custom themes. Changes apply live per profile.</div>
+            <div className="settings-label">{t("appearance.themeLibrary")}</div>
+            <div className="settings-desc">{t("appearance.themeLibraryDesc")}</div>
           </div>
           <button type="button" className="btn btn-ghost btn-small appearance-open-studio" onClick={openStudio}>
-            <IconPalette size={14} /> Theme Studio
+            <IconPalette size={14} /> {t("appearance.themeStudio")}
           </button>
         </div>
-        <div className="settings-theme-strip" role="group" aria-label="Theme library">
+        <div className="settings-theme-strip" role="group" aria-label={t("appearance.themeLibrary")}>
           {themes.map((theme) => {
             const active = theme.id === activeThemeId;
             return (
@@ -69,10 +76,10 @@ export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void
         </div>
         <div className="settings-row">
           <div>
-            <div className="settings-label">Font size</div>
-            <div className="settings-desc">Scales chat typography across the app.</div>
+            <div className="settings-label">{t("appearance.fontSize")}</div>
+            <div className="settings-desc">{t("appearance.fontSizeDesc")}</div>
           </div>
-          <div className="segmented" role="group" aria-label="Font size">
+          <div className="segmented" role="group" aria-label={t("appearance.fontSize")}>
             {(["small", "medium", "large"] as const).map((scale) => (
               <button
                 key={scale}
@@ -82,29 +89,29 @@ export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void
                 data-font-scale={scale}
                 onClick={() => updateSettings({ fontScale: scale })}
               >
-                {scale}
+                {fontScaleLabel[scale] || scale}
               </button>
             ))}
           </div>
         </div>
         <div className="settings-row">
           <div>
-            <div className="settings-label">Reduced motion</div>
-            <div className="settings-desc">Disable non-essential transitions and animations.</div>
+            <div className="settings-label">{t("appearance.reducedMotion")}</div>
+            <div className="settings-desc">{t("appearance.reducedMotionDesc")}</div>
           </div>
           <button
             type="button"
             className={`toggle ${settings.reducedMotion ? "is-on" : ""}`}
             onClick={() => updateSettings({ reducedMotion: !settings.reducedMotion })}
             aria-pressed={settings.reducedMotion}
-            aria-label="Reduced motion"
+            aria-label={t("appearance.reducedMotion")}
           >
             <span />
           </button>
         </div>
         <div className="settings-actions">
           <button type="button" className="btn btn-ghost btn-small" onClick={openStudio}>
-            <IconPalette size={14} /> Customize theme…
+            <IconPalette size={14} /> {t("appearance.customize")}
           </button>
           <button
             type="button"
@@ -112,7 +119,7 @@ export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void
             onClick={() => void setActiveTheme("nocturne")}
             disabled={activeThemeId === "nocturne"}
           >
-            Reset to Nocturne
+            {t("appearance.reset")}
           </button>
         </div>
       </section>

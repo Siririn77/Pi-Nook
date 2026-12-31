@@ -20,15 +20,17 @@ import { ModalShell } from "./ModalShell";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { PermissionsSettings } from "./PermissionsSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { LanguageSettings } from "./LanguageSettings";
+import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
 
-const CATEGORIES: Array<{ id: SettingsCategory; label: string; icon: React.ReactNode }> = [
-  { id: "general", label: "General", icon: <IconAdjustments size={16} /> },
-  { id: "permissions", label: "Permissions & Sandbox", icon: <IconShieldLock size={16} /> },
-  { id: "models", label: "Models & Providers", icon: <IconCpu size={16} /> },
-  { id: "integrations", label: "Integrations", icon: <IconPlugConnected size={16} /> },
-  { id: "diagnostics", label: "Diagnostics", icon: <IconStethoscope size={16} /> },
-  { id: "advanced", label: "Advanced", icon: <IconSettings size={16} /> },
+const CATEGORIES: Array<{ id: SettingsCategory; labelKey: string; label: string; icon: React.ReactNode }> = [
+  { id: "general", labelKey: "settings.category.general", label: "General", icon: <IconAdjustments size={16} /> },
+  { id: "permissions", labelKey: "settings.category.permissions", label: "Permissions & Sandbox", icon: <IconShieldLock size={16} /> },
+  { id: "models", labelKey: "settings.category.models", label: "Models & Providers", icon: <IconCpu size={16} /> },
+  { id: "integrations", labelKey: "settings.category.integrations", label: "Integrations", icon: <IconPlugConnected size={16} /> },
+  { id: "diagnostics", labelKey: "settings.category.diagnostics", label: "Diagnostics", icon: <IconStethoscope size={16} /> },
+  { id: "advanced", labelKey: "settings.category.advanced", label: "Advanced", icon: <IconSettings size={16} /> },
 ];
 
 const CATEGORY_IDS = CATEGORIES.map((item) => item.id);
@@ -38,6 +40,7 @@ function isSettingsCategory(value: unknown): value is SettingsCategory {
 }
 
 export function SettingsModal() {
+  const { t } = useI18n();
   const settings = useApp((s) => s.settings);
   const updateSettings = useApp((s) => s.updateSettings);
   const appInfo = useApp((s) => s.appInfo);
@@ -133,10 +136,10 @@ export function SettingsModal() {
         : "Missing";
 
   return (
-    <ModalShell title="Settings" subtitle="Pi Nook · Nocturne" size="settings" onClose={() => setModal(null)}>
+    <ModalShell title={t("settings.title")} subtitle={t("settings.subtitle")} size="settings" onClose={() => setModal(null)}>
       <div className="settings-layout">
-        <nav className="settings-nav" aria-label="Settings categories">
-          <div className="settings-tablist" role="tablist" aria-orientation="vertical" aria-label="Settings categories">
+        <nav className="settings-nav" aria-label={t("settings.categories")}>
+          <div className="settings-tablist" role="tablist" aria-orientation="vertical" aria-label={t("settings.categories")}>
             {CATEGORIES.map((item) => {
               const active = category === item.id;
               return (
@@ -157,7 +160,7 @@ export function SettingsModal() {
                   onKeyDown={(event) => onTabKeyDown(event, item.id)}
                 >
                   <span className="settings-tab-icon">{item.icon}</span>
-                  <span className="settings-tab-label">{item.label}</span>
+                  <span className="settings-tab-label">{t(item.labelKey)}</span>
                 </button>
               );
             })}
@@ -174,6 +177,8 @@ export function SettingsModal() {
             hidden={category !== "general"}
           >
             <AppearanceSettings />
+
+            <LanguageSettings />
 
             <section className="settings-section">
               <div className="settings-section-title">Notifications</div>

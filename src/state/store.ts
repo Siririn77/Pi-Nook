@@ -20,6 +20,14 @@ import type {
   ThemeRecord,
   ThemeSaveInput,
   ThemeSaveResult,
+  LocaleListResult,
+  LocaleSaveInput,
+  LocaleSaveResult,
+  LocaleDeleteResult,
+  LocaleImportPayload,
+  LocaleImportResult,
+  LocaleExportPayload,
+  LocaleExportResult,
   PermissionMode,
   PermissionRequest,
   PermissionResponse,
@@ -67,6 +75,8 @@ import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
 import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
 import { DEFAULT_UI_PREFS, normalizeUiPrefs, type UiPrefs, type UiPrefsPatch } from "../lib/settings-registry";
+import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLanguage } from "../lib/i18n";
+import type { LocalePack } from "../lib/locale-spec";
 
 export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
 export type ModalState = {
@@ -370,6 +380,7 @@ export interface AppState {
   appInfo: AppInfo | null;
   prefs: Prefs | null;
   themes: ThemeRecord[];
+  customLocales: LocalePack[];
   activeThemeId: string;
   settings: AppSettings;
   uiPrefs: UiPrefs;
@@ -520,6 +531,11 @@ export interface AppState {
   setActiveTheme: (themeId: string) => Promise<boolean>;
   saveTheme: (input: ThemeSaveInput) => Promise<ThemeSaveResult | null>;
   deleteTheme: (themeId: string) => Promise<ThemeDeleteResult | null>;
+  refreshLocales: () => Promise<LocaleListResult | null>;
+  saveLocalePack: (input: LocaleSaveInput) => Promise<LocaleSaveResult | null>;
+  deleteLocalePack: (id: string) => Promise<LocaleDeleteResult | null>;
+  importLocalePack: (payload: LocaleImportPayload) => Promise<LocaleImportResult | null>;
+  exportLocalePack: (payload?: LocaleExportPayload) => Promise<LocaleExportResult | null>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -663,6 +679,7 @@ export const useApp = create<AppState>((set, get) => ({
   appInfo: null,
   prefs: null,
   themes: [],
+  customLocales: [],
   activeThemeId: "nocturne",
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
@@ -745,7 +762,13 @@ export const useApp = create<AppState>((set, get) => ({
               .then(() => window.piDesktop.themes.list())
               .catch(() => null)
           : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList] = await Promise.all([
+      const localesPromise =
+        window.piDesktop?.i18n?.list
+          ? Promise.resolve()
+              .then(() => window.piDesktop.i18n!.list())
+              .catch(() => null)
+          : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -754,6 +777,7 @@ export const useApp = create<AppState>((set, get) => ({
         fetchProfilesListSafe(),
         prefsUiPromise,
         themesPromise,
+        localesPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -772,6 +796,11 @@ export const useApp = create<AppState>((set, get) => ({
           }
         : get().settings;
       if (uiPrefs) saveLocalSettings(settings);
+      const customLocales = Array.isArray(localeList?.custom) ? localeList!.custom : get().customLocales;
+      if (Array.isArray(localeList?.custom)) setCustomLocalePacks(customLocales);
+      const language = uiPrefs?.uiLanguage || getI18nLanguage();
+      setI18nLanguage(language);
+      applyLocaleToDocument();
       set({
         appInfo,
         sessions,
@@ -781,6 +810,7 @@ export const useApp = create<AppState>((set, get) => ({
         swarmGroups,
         ...profilePatch,
         ...(uiPrefs ? { uiPrefs, settings } : {}),
+        customLocales,
         ...(themeList
           ? {
               themes: Array.isArray(themeList.themes) ? themeList.themes : [],
@@ -818,7 +848,7 @@ export const useApp = create<AppState>((set, get) => ({
       prefs: null,
       themes: [],
       activeThemeId: "nocturne",
-      uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
+      uiPrefs: normalizeUiPrefs({ ...DEFAULT_UI_PREFS, uiLanguage: get().uiPrefs.uiLanguage }),
       permissionsSnapshot: null,
       permissionsLoading: false,
       permissionsError: null,
@@ -2344,15 +2374,27 @@ export const useApp = create<AppState>((set, get) => ({
       },
     });
     set({ uiPrefs: optimistic });
+    if (optimistic.uiLanguage !== previous.uiLanguage) {
+      setI18nLanguage(optimistic.uiLanguage);
+      applyLocaleToDocument();
+    }
     const api = window.piDesktop?.prefs?.ui;
     if (!api?.set) return optimistic;
     try {
       const saved = await api.set(safePatch as Partial<UiPrefs>);
       const next = saved && typeof saved === "object" ? normalizeUiPrefs(saved) : optimistic;
       set({ uiPrefs: next });
+      if (next.uiLanguage !== getI18nLanguage()) {
+        setI18nLanguage(next.uiLanguage);
+        applyLocaleToDocument();
+      }
       return next;
     } catch (error) {
       set({ uiPrefs: previous });
+      if (previous.uiLanguage !== getI18nLanguage()) {
+        setI18nLanguage(previous.uiLanguage);
+        applyLocaleToDocument();
+      }
       const message = error instanceof Error ? error.message : String(error);
       get().pushToast(`Failed to save UI preferences: ${message}`, "error");
       return null;
@@ -2419,6 +2461,95 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       get().pushToast(`Failed to delete theme: ${message}`, "error");
+      return null;
+    }
+  },
+
+  refreshLocales: async () => {
+    const api = window.piDesktop?.i18n;
+    if (!api?.list) return null;
+    try {
+      const result = await api.list();
+      const custom = Array.isArray(result?.custom) ? result.custom : [];
+      setCustomLocalePacks(custom);
+      set({ customLocales: custom });
+      const language = get().uiPrefs.uiLanguage;
+      setI18nLanguage(language);
+      applyLocaleToDocument();
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to load locale packs: ${message}`, "error");
+      return null;
+    }
+  },
+
+  saveLocalePack: async (input) => {
+    const api = window.piDesktop?.i18n;
+    if (!api?.save) return null;
+    try {
+      const result = await api.save(input);
+      const custom = Array.isArray(result?.custom) ? result.custom : get().customLocales;
+      setCustomLocalePacks(custom);
+      set({ customLocales: custom });
+      setI18nLanguage(get().uiPrefs.uiLanguage);
+      applyLocaleToDocument();
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to save locale pack: ${message}`, "error");
+      return null;
+    }
+  },
+
+  deleteLocalePack: async (id) => {
+    const api = window.piDesktop?.i18n;
+    if (!api?.delete) return null;
+    try {
+      const result = await api.delete(id);
+      const custom = Array.isArray(result?.custom) ? result.custom : get().customLocales;
+      setCustomLocalePacks(custom);
+      set({ customLocales: custom });
+      if (get().uiPrefs.uiLanguage === id) {
+        await get().updateUiPrefs({ uiLanguage: "en" });
+      } else {
+        setI18nLanguage(get().uiPrefs.uiLanguage);
+        applyLocaleToDocument();
+      }
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to delete locale pack: ${message}`, "error");
+      return null;
+    }
+  },
+
+  importLocalePack: async (payload) => {
+    const api = window.piDesktop?.i18n;
+    if (!api?.import) return null;
+    try {
+      const result = await api.import(payload);
+      const custom = Array.isArray(result?.custom) ? result.custom : get().customLocales;
+      setCustomLocalePacks(custom);
+      set({ customLocales: custom });
+      setI18nLanguage(get().uiPrefs.uiLanguage);
+      applyLocaleToDocument();
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to import locale packs: ${message}`, "error");
+      return null;
+    }
+  },
+
+  exportLocalePack: async (payload) => {
+    const api = window.piDesktop?.i18n;
+    if (!api?.export) return null;
+    try {
+      return await api.export(payload);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to export locale packs: ${message}`, "error");
       return null;
     }
   },

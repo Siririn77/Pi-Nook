@@ -52,6 +52,7 @@ import { BrowserManager, loadBrowserSettings, type BrowserBounds } from "./brows
 import { SearchService, getPublicSearchConfig, scrapeOptionsFromSearchConfig } from "./search.ts";
 import { BrowserBridge } from "./browser-bridge.ts";
 import { ThemeBridge } from "./theme-bridge.ts";
+import { deleteLocalePack, exportLocales, importLocales, listLocales, saveLocalePack } from "./locales.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
@@ -1615,7 +1616,15 @@ function registerIpc(): void {
   ipcMain.handle("prefs:ui:get", () => loadUiPrefs(getActiveProfileId(getBaseAgentDir())));
   ipcMain.handle("prefs:ui:set", (_event, patch: unknown) => {
     const activeId = getActiveProfileId(getBaseAgentDir());
-    return updateUiPrefs(activeId, patch);
+    const next = updateUiPrefs(activeId, patch);
+    try {
+      if (patch && typeof patch === "object" && !Array.isArray(patch) && "uiLanguage" in patch) {
+        broadcastToWindows("i18n:changed", { uiLanguage: next.uiLanguage });
+      }
+    } catch {
+      // ignore broadcast failure
+    }
+    return next;
   });
 
   ipcMain.handle("themes:list", () => listThemes(getBaseAgentDir()));
@@ -1650,6 +1659,24 @@ function registerIpc(): void {
     return { action };
   });
   ipcMain.handle("themes:preview-respond", (_event, payload: unknown) => themePreviewBroker.respond(payload));
+
+  ipcMain.handle("i18n:list", () => listLocales(getBaseAgentDir()));
+  ipcMain.handle("i18n:save", (_event, payload: unknown) => {
+    const result = saveLocalePack(getBaseAgentDir(), payload);
+    broadcastToWindows("i18n:changed", { id: result.pack.id });
+    return result;
+  });
+  ipcMain.handle("i18n:delete", (_event, id: unknown) => {
+    const result = deleteLocalePack(getBaseAgentDir(), id);
+    if (result.deleted) broadcastToWindows("i18n:changed", { id });
+    return result;
+  });
+  ipcMain.handle("i18n:import", (_event, payload: unknown) => {
+    const result = importLocales(getBaseAgentDir(), payload);
+    if (result.imported.length > 0) broadcastToWindows("i18n:changed", { imported: result.imported.map((pack) => pack.id) });
+    return result;
+  });
+  ipcMain.handle("i18n:export", (_event, payload?: unknown) => exportLocales(getBaseAgentDir(), payload as any));
 
   ipcMain.handle("window:minimize", () => {
     (BrowserWindow.getFocusedWindow() || mainWindow)?.minimize();

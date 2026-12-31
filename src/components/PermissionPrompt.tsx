@@ -7,6 +7,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { HarnessSelect } from "./HarnessSelect";
 import type { PermissionResponse, PermissionRuleRef } from "../types";
 import {
@@ -42,6 +43,7 @@ function ruleSummary(rule: PermissionRuleRef | undefined): string {
 }
 
 export function PermissionPrompt() {
+  const { t } = useI18n();
   const requests = useApp((s) => s.permissionRequests);
   const respondPermission = useApp((s) => s.respondPermission);
   const permissionsSnapshot = useApp((s) => s.permissionsSnapshot);
@@ -209,7 +211,7 @@ export function PermissionPrompt() {
                 <IconShieldLock size={18} />
               </span>
               <div className="modal-title" id={titleId}>
-                Permission required
+                {t("permission.title")}
               </div>
               <span className={`perm-risk-badge risk-${request.risk}`}>{request.risk} risk</span>
               {request.sandbox && (
@@ -433,7 +435,7 @@ export function PermissionPrompt() {
             disabled={busy}
             onClick={() => void submit("deny")}
           >
-            {submitting === "deny" ? "Denying…" : "Deny"}
+            {submitting === "deny" ? "Denying…" : t("permission.deny")}
           </button>
           <button
             type="button"
@@ -441,7 +443,7 @@ export function PermissionPrompt() {
             disabled={busy}
             onClick={() => void submit("allow-once")}
           >
-            {submitting === "allow-once" ? "Allowing…" : "Allow once"}
+            {submitting === "allow-once" ? "Allowing…" : t("permission.allowOnce")}
           </button>
           <button
             type="button"
@@ -449,7 +451,7 @@ export function PermissionPrompt() {
             disabled={busy}
             onClick={() => void submit("allow-session")}
           >
-            {submitting === "allow-session" ? "Allowing…" : "Allow for session"}
+            {submitting === "allow-session" ? "Allowing…" : t("permission.allowSession")}
           </button>
           {bashLike ? (
             <button

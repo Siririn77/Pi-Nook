@@ -1,0 +1,22 @@
+/* Right-to-left foundation. Loaded after all other styles; targeted overrides only. */
+[dir="rtl"] body {
+  direction: rtl;
+}
+[dir="rtl"] .rtl-flip {
+  transform: scaleX(-1);
+}
+[dir="rtl"] pre,
+[dir="rtl"] code,
+[dir="rtl"] .code-block,
+[dir="rtl"] .theme-studio-hex-input,
+[dir="rtl"] .language-pack-id {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: embed;
+}
+[dir="rtl"] .language-row,
+[dir="rtl"] .language-pack-card,
+[dir="rtl"] .language-editor-head,
+[dir="rtl"] .language-pack-top {
+  text-align: right;
+}

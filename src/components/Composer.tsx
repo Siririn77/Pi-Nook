@@ -25,6 +25,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import type { AgentMode, PermissionMode, PromptAttachment, PromptImageAttachment } from "../types";
 import { formatBytes } from "../lib/format";
 import { promptHistoryFromMessages } from "../lib/prompt-history";
@@ -187,6 +188,7 @@ const PERMISSION_OPTIONS: ChipSelectOption<PermissionMode>[] = [
 ];
 
 export function Composer() {
+  const { t } = useI18n();
   const busy = useApp((s) => s.busy);
   const compacting = useApp((s) => s.compacting);
   const queuedPrompts = useApp((s) => s.queuedPrompts);
@@ -851,7 +853,7 @@ export function Composer() {
                     ? queueMode === "steer"
                       ? "Steer the current run…"
                       : "Queue a follow-up…"
-                    : "Ask anything…"
+                    : t("composer.placeholder")
           }
           onChange={(e) => {
             suppressMentionRef.current = false;
@@ -1099,8 +1101,8 @@ export function Composer() {
                 type="button"
                 className="composer-icon-btn composer-attach-btn"
                 onClick={() => fileInputRef.current?.click()}
-                title="Attach files — paperclip, @, drag & drop or paste (max 8)"
-                aria-label="Attach files"
+                title={t("composer.attach") + " — paperclip, @, drag & drop or paste (max 8)"}
+                aria-label={t("composer.attach")}
                 disabled={disabled}
               >
                 <IconPaperclip size={16} />
@@ -1167,8 +1169,8 @@ export function Composer() {
                   type="button"
                   className="composer-stop-btn"
                   onClick={() => void stopAgent()}
-                  title="Stop (Esc)"
-                  aria-label="Stop"
+                  title={`${t("composer.stop")} (Esc)`}
+                  aria-label={t("composer.stop")}
                 >
                   <IconPlayerStop size={15} />
                 </button>

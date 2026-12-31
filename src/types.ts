@@ -14,7 +14,29 @@ import type {
   ThemePreviewResponse,
   ThemeAppliedPayload,
 } from "./lib/theme-spec";
+import type {
+  LocaleListResult,
+  LocaleSaveInput,
+  LocaleSaveResult,
+  LocaleDeleteResult,
+  LocaleImportPayload,
+  LocaleImportResult,
+  LocaleExportPayload,
+  LocaleExportResult,
+} from "./lib/locale-spec";
 export type { UiPrefs } from "./lib/settings-registry";
+export type {
+  LocaleListResult,
+  LocalePack,
+  LocalePackInput,
+  LocaleSaveInput,
+  LocaleSaveResult,
+  LocaleDeleteResult,
+  LocaleImportPayload,
+  LocaleImportResult,
+  LocaleExportPayload,
+  LocaleExportResult,
+} from "./lib/locale-spec";
 export type {
   ThemeRecord,
   ThemeListResult,
@@ -1911,6 +1933,14 @@ declare global {
         onPreview: (callback: (payload: ThemePreviewPayload) => void) => () => void;
         onChanged: (callback: (payload: { activeThemeId?: string } | undefined) => void) => () => void;
         onApplied?: (callback: (payload: ThemeAppliedPayload) => void) => () => void;
+      };
+      i18n?: {
+        list: () => Promise<LocaleListResult>;
+        save: (payload: LocaleSaveInput) => Promise<LocaleSaveResult>;
+        delete: (id: string) => Promise<LocaleDeleteResult>;
+        import: (payload: LocaleImportPayload) => Promise<LocaleImportResult>;
+        export: (payload?: LocaleExportPayload) => Promise<LocaleExportResult>;
+        onChanged: (callback: (payload: { id?: string; uiLanguage?: string } | undefined) => void) => () => void;
       };
       window: {
         minimize: () => Promise<void>;

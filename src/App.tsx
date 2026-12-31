@@ -4,6 +4,7 @@ import { useApp } from "./state/store";
 import { matchShortcut } from "./lib/keymap";
 import { activeNookTheme, nookThemeStyle } from "./lib/nook-theme";
 import { applyThemeToDocument } from "./lib/theme-css";
+import { applyLocaleToDocument, setCustomLocalePacks, setI18nLanguage, useI18n } from "./lib/i18n";
 import type { ThemePreviewPayload, ThemeRecord } from "./types";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
@@ -36,6 +37,9 @@ export default function App() {
   const activeProfileId = useApp((s) => s.activeProfileId);
   const themes = useApp((s) => s.themes);
   const activeThemeId = useApp((s) => s.activeThemeId);
+  const uiLanguage = useApp((s) => s.uiPrefs.uiLanguage);
+  const customLocales = useApp((s) => s.customLocales);
+  const { dir: uiDir, t: tr } = useI18n();
   const [terminalEverOpened, setTerminalEverOpened] = useState(false);
   const [themePreview, setThemePreview] = useState<ThemePreviewPayload | null>(null);
   const previewTimerRef = useRef<number | null>(null);
@@ -65,6 +69,12 @@ export default function App() {
     if (themePreview) return;
     applyThemeToDocument(activeTheme);
   }, [activeTheme, themePreview]);
+
+  useEffect(() => {
+    setCustomLocalePacks(customLocales);
+    setI18nLanguage(uiLanguage);
+    applyLocaleToDocument();
+  }, [uiLanguage, customLocales]);
 
   useEffect(() => {
     const api = window.piDesktop?.themes;
@@ -274,6 +284,8 @@ export default function App() {
       data-nook-profile={nook.profileId}
       data-nook-custom={nook.custom ? "true" : "false"}
       data-theme-id={activeThemeId}
+      data-ui-language={uiLanguage}
+      data-ui-dir={uiDir}
     >
       <TitleBar />
       <div className={`app-body ${browserOpen ? "browser-open" : ""}`}>
@@ -322,23 +334,21 @@ export default function App() {
               background: `linear-gradient(135deg, ${themePreview.theme.tokens.accent}, ${themePreview.theme.tokens.accentAlt})`,
             }}
           />
-          <span className="theme-preview-label">
-            Previewing <strong>{themePreview.theme.name}</strong>
-          </span>
+          <span className="theme-preview-label">{tr("studio.previewBar", { name: themePreview.theme.name })}</span>
           <div className="theme-preview-actions">
             <button
               type="button"
               className="theme-preview-btn theme-preview-discard"
               onClick={() => void respondThemePreview("discard")}
             >
-              Discard
+              {tr("studio.previewDiscard")}
             </button>
             <button
               type="button"
               className="theme-preview-btn theme-preview-keep"
               onClick={() => void respondThemePreview("keep")}
             >
-              Keep
+              {tr("studio.previewKeep")}
             </button>
           </div>
         </div>

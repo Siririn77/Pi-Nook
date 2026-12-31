@@ -19,9 +19,10 @@ import {
   IconPin,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { basenameOf, formatTime, homeShorten } from "../lib/format";
-import type { SessionInfo } from "../types";
 import { LogoMark } from "./LogoMark";
+import type { SessionInfo } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ProfileSwitcher } from "./ProfileSwitcher";
 
@@ -38,6 +39,7 @@ function loadPinned(): string[] {
 }
 
 export function Sidebar() {
+  const { t } = useI18n();
   const sessions = useApp((s) => s.sessions);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const cwd = useApp((s) => s.cwd);
@@ -248,9 +250,9 @@ export function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
-        <button className="btn btn-new-chat" onClick={() => void newChat(cwd)} title="New chat (Ctrl/Cmd+N)">
+        <button className="btn btn-new-chat" onClick={() => void newChat(cwd)} title={`${t("app.newChat")} (Ctrl/Cmd+N)`}>
           <IconPlus size={16} />
-          <span>New chat</span>
+          <span>{t("app.newChat")}</span>
           <kbd className="btn-new-chat-kbd">Ctrl N</kbd>
         </button>
         <div className="sidebar-search">
@@ -264,10 +266,10 @@ export function Sidebar() {
                 setModal({ kind: "recall", payload: { query: search.trim(), workspace: cwd, onlyWorkspace: true } });
               }
             }}
-            placeholder="Search chats"
+            placeholder={t("app.searchChats")}
             title="Filter chats — press Enter for global Recall search (Ctrl/Cmd+Shift+F)"
             spellCheck={false}
-            aria-label="Search chats"
+            aria-label={t("app.searchChats")}
           />
           {search && (
             <button className="icon-btn search-clear" onClick={() => setSearch("")} aria-label="Clear search">
@@ -287,7 +289,7 @@ export function Sidebar() {
             <IconFolder size={14} />
           </span>
           <span className="workspace-card-text">
-            <span className="workspace-card-name">{workspaceScope ? basenameOf(workspaceScope) : "All chats"}</span>
+            <span className="workspace-card-name">{workspaceScope ? basenameOf(workspaceScope) : t("app.allChats")}</span>
             <span className="workspace-card-path">{filtered.length} {filtered.length === 1 ? "chat" : "chats"}</span>
           </span>
           <IconChevronDown size={13} className={workspaceMenu ? "rotated" : ""} />
@@ -307,7 +309,7 @@ export function Sidebar() {
               >
                 <IconFolder size={14} />
                 <span className="workspace-option-text">
-                  <span>All chats</span>
+                  <span>{t("app.allChats")}</span>
                   <small>{sessions.length} total</small>
                 </span>
               </button>
@@ -375,7 +377,7 @@ export function Sidebar() {
         )}
         {workspaceGroups.sections.map((section) => {
           const open = sectionIsOpen(section);
-          const label = basenameOf(section.workspace) || "Workspace";
+          const label = basenameOf(section.workspace) || t("app.workspace");
           return (
             <section
               key={section.workspace}
@@ -410,15 +412,15 @@ export function Sidebar() {
           }}
         >
           <IconBrain size={15} />
-          <span>Memory</span>
+          <span>{t("app.memory")}</span>
         </button>
         <button className="sidebar-bottom-btn" onClick={() => setModal({ kind: "settings" })}>
           <IconSettings size={15} />
-          <span>Settings</span>
+          <span>{t("app.settings")}</span>
         </button>
         <button className="sidebar-bottom-btn sidebar-bottom-command" onClick={() => setModal({ kind: "command" })}>
           <IconCommand size={15} />
-          <span>Command Deck</span>
+          <span>{t("app.commandDeck")}</span>
           <span className="sidebar-shortcut">Ctrl K</span>
         </button>
       </div>

@@ -22,6 +22,8 @@ export const cases = [
   { name: "theme-spec", file: "cases/theme-spec.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "theme-tool", file: "cases/theme-tool.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "themes-backend", file: "cases/themes-backend.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "locales-backend", file: "cases/locales-backend.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "i18n", file: "cases/i18n.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "settings-registry", file: "cases/settings-registry.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "stream-lib", file: "cases/stream-lib.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "frame-lib", file: "cases/frame-lib.mjs", suite: "unit", timeoutMs: 60_000 },
@@ -80,6 +82,7 @@ export const cases = [
   { name: "profiles-ui", file: "cases/profiles-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "nook-theme-ui", file: "cases/nook-theme-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "theme-studio-ui", file: "cases/theme-studio-ui.mjs", suite: "ui", timeoutMs: 240_000 },
+  { name: "i18n-ui", file: "cases/i18n-ui.mjs", suite: "ui", timeoutMs: 240_000 },
   { name: "permission-prompt-ui", file: "cases/permission-prompt-ui.mjs", suite: "ui", timeoutMs: 240_000 },
 ];
 
