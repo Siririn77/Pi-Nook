@@ -164,6 +164,80 @@ async function rpcCommand<T = any>(command: Record<string, unknown>): Promise<T>
   return await window.piDesktop.rpc.command(command);
 }
 
+function hasRunningToolExec(state: AppState): boolean {
+  return Object.values(state.toolExec || {}).some((entry) => entry?.status === "running");
+}
+
+function settledStoppedToolExec(state: AppState): Record<string, ToolExecution> {
+  let changed = false;
+  const toolExec: Record<string, ToolExecution> = {};
+  for (const [id, entry] of Object.entries(state.toolExec || {})) {
+    if (entry?.status === "running") {
+      changed = true;
+      toolExec[id] = {
+        ...entry,
+        status: "error",
+        isError: true,
+        resultText: entry.resultText || "Stopped by user",
+      };
+    } else {
+      toolExec[id] = entry;
+    }
+  }
+  return changed ? toolExec : state.toolExec;
+}
+
+async function waitForRpcIdle(timeoutMs = 8000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const state = await rpcCommand<{ isStreaming?: boolean }>({ type: "get_state" });
+      if (!state?.isStreaming) return;
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+}
+
+type MessageActionKind = "edit" | "retract" | "retry";
+
+async function prepareMessageAction(get: () => AppState, kind: MessageActionKind): Promise<boolean> {
+  const state = get();
+  if (state.compacting) {
+    state.pushToast("Compacting context — wait for it to finish", "warning");
+    return false;
+  }
+  if (!state.busy && !hasRunningToolExec(state)) return true;
+  const label =
+    kind === "edit" ? "edit this message" : kind === "retry" ? "retry this turn" : "retract this message and later turns";
+  if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(`Stop the current run and ${label}?`)) {
+    return false;
+  }
+  await get().stopAgent();
+  await waitForRpcIdle();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  try {
+    await get().refreshMessages();
+  } catch {
+    // keep current messages if the refresh fails
+  }
+  try {
+    await get().refreshBranchState();
+  } catch {
+    // keep current branch state if the refresh fails
+  }
+  return true;
+}
+
+function messageCommand(action: string, ordinal: number, message?: UIMessage): string {
+  const timestamp =
+    typeof message?.timestamp === "number" && Number.isFinite(message.timestamp) && message.timestamp > 0
+      ? ` ${message.timestamp}`
+      : "";
+  return `/nook-message ${action} ${ordinal}${timestamp}`;
+}
+
 async function fetchProfilesListSafe(): Promise<AgentProfileListResult | null> {
   try {
     const api = window.piDesktop?.profiles;
@@ -1082,7 +1156,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   stopAgent: async () => {
-    if (!get().busy) return;
+    const state = get();
+    if (!state.busy && !hasRunningToolExec(state)) return;
     try {
       try {
         await rpcCommand({ type: "clear_queue" });
@@ -1090,7 +1165,12 @@ export const useApp = create<AppState>((set, get) => ({
         // queue may be empty
       }
       await rpcCommand({ type: "abort" });
-      set({ busy: false, queuedPrompts: [], queues: { steering: [], followUp: [] } });
+      set({
+        busy: false,
+        queuedPrompts: [],
+        queues: { steering: [], followUp: [] },
+        toolExec: settledStoppedToolExec(get()),
+      });
       await get().refreshStats();
     } catch (error) {
       get().pushToast(`Stop failed: ${error instanceof Error ? error.message : String(error)}`, "error");
@@ -2413,21 +2493,21 @@ export const useApp = create<AppState>((set, get) => ({
 
   editMessage: async (message, ordinalFromEnd) => {
     if (get().rpcStatus !== "ready") return false;
-    if (get().busy) {
-      get().pushToast("Stop the current run to edit messages", "warning");
-      return false;
-    }
+    if (!(await prepareMessageAction(get, "edit"))) return false;
     if (compactionBlocked(get)) return false;
     const raw = contentTextBlocks(message.content);
     const parsed = parsePromptAttachments(raw);
     const images = contentImages(message.content).map((image) => ({ type: "image" as const, ...image }));
     const beforeUsers = get().messages.filter((item) => item.role === "user").length;
     try {
-      await rpcCommand({ type: "prompt", message: `/nook-message edit-user ${ordinalFromEnd}` });
+      await rpcCommand({ type: "prompt", message: messageCommand("edit-user", ordinalFromEnd, message) });
       await get().refreshMessages();
       await get().refreshBranchState();
       const afterUsers = get().messages.filter((item) => item.role === "user").length;
-      if (afterUsers >= beforeUsers) return false;
+      if (afterUsers >= beforeUsers) {
+        get().pushToast("Could not edit that message — it may have been compacted or the run is still settling", "error");
+        return false;
+      }
       set({
         pendingEdit: {
           role: "user",
@@ -2437,6 +2517,7 @@ export const useApp = create<AppState>((set, get) => ({
         },
       });
       get().setComposerPatch(parsed.text);
+      get().pushToast("Message restored to the composer — edit and send to continue", "info");
       return true;
     } catch (error) {
       get().pushToast(`Edit failed: ${error instanceof Error ? error.message : String(error)}`, "error");
@@ -2446,43 +2527,41 @@ export const useApp = create<AppState>((set, get) => ({
 
   rollbackMessage: async (message, ordinalFromEnd) => {
     if (get().rpcStatus !== "ready") return false;
-    if (get().busy) {
-      get().pushToast("Stop the current run to edit messages", "warning");
-      return false;
-    }
-    if (compactionBlocked(get)) return false;
     const role = message.role === "assistant" ? "assistant" : "user";
-    const command = role === "assistant" ? "rollback-assistant" : "rollback-user";
+    if (!(await prepareMessageAction(get, "retract"))) return false;
+    if (compactionBlocked(get)) return false;
+    const command = role === "assistant" ? "rollback-assistant" : "retract-user";
     const beforeMessages = get().messages;
     const beforeUsers = beforeMessages.filter((item) => item.role === "user").length;
     const beforeCount = beforeMessages.length;
     try {
-      await rpcCommand({ type: "prompt", message: `/nook-message ${command} ${ordinalFromEnd}` });
+      await rpcCommand({ type: "prompt", message: messageCommand(command, ordinalFromEnd, message) });
       await get().refreshMessages();
       await get().refreshBranchState();
       const afterMessages = get().messages;
       const afterUsers = afterMessages.filter((item) => item.role === "user").length;
       const afterCount = afterMessages.length;
       if (role === "user" ? afterUsers >= beforeUsers : afterUsers >= beforeUsers && afterCount >= beforeCount) {
+        get().pushToast("Could not retract that message — it may have been compacted or the run is still settling", "error");
         return false;
       }
       if (get().pendingEdit) {
         set({ pendingEdit: null });
         get().setComposerPatch("");
       }
+      get().pushToast(
+        role === "assistant" ? "Turn rolled back — later turns stay hidden from this branch" : "Message retracted — later turns stay hidden from this branch",
+        "info",
+      );
       return true;
     } catch (error) {
-      get().pushToast(`Rollback failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      get().pushToast(`Retract failed: ${error instanceof Error ? error.message : String(error)}`, "error");
       return false;
     }
   },
 
   retryMessage: async (message) => {
     if (get().rpcStatus !== "ready") return false;
-    if (get().busy) {
-      get().pushToast("Stop the current run to edit messages", "warning");
-      return false;
-    }
     if (compactionBlocked(get)) return false;
     const messages = get().messages;
     const index = messages.findIndex((item) => item.key === message.key);
@@ -2505,13 +2584,17 @@ export const useApp = create<AppState>((set, get) => ({
     }
     const raw = contentTextBlocks(userMessage.content);
     const images = contentImages(userMessage.content).map((image) => ({ type: "image" as const, ...image }));
-    const beforeUsers = messages.filter((item) => item.role === "user").length;
+    if (!(await prepareMessageAction(get, "retry"))) return false;
+    const beforeUsers = get().messages.filter((item) => item.role === "user").length;
     try {
-      await rpcCommand({ type: "prompt", message: `/nook-message rollback-user ${userOrdinalFromEnd}` });
+      await rpcCommand({ type: "prompt", message: messageCommand("retract-user", userOrdinalFromEnd, userMessage) });
       await get().refreshMessages();
       await get().refreshBranchState();
       const afterUsers = get().messages.filter((item) => item.role === "user").length;
-      if (afterUsers >= beforeUsers) return false;
+      if (afterUsers >= beforeUsers) {
+        get().pushToast("Could not retry that turn — it may have been compacted or the run is still settling", "error");
+        return false;
+      }
       if (get().pendingEdit) {
         set({ pendingEdit: null });
         get().setComposerPatch("");
@@ -2707,7 +2790,7 @@ export const useApp = create<AppState>((set, get) => ({
       }
       case "agent_settled": {
         const messages = state.messages.map((m) => (m.role === "assistant" && m.streaming ? { ...m, streaming: false } : m));
-        set({ busy: false, messages, queues: { steering: [], followUp: [] } });
+        set({ busy: false, messages, toolExec: settledStoppedToolExec(state), queues: { steering: [], followUp: [] } });
         if (pendingContextReload) void get().flushContextReload();
         void get().refreshStats();
         void get().refreshSessions();

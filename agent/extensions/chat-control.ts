@@ -1,8 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const STATE_TYPE = "nook-branch-point";
-const ACTIONS = ["edit-user", "rollback-user", "rollback-assistant"] as const;
+const ACTIONS = ["edit-user", "rollback-user", "retract-user", "rollback-assistant"] as const;
 type Action = (typeof ACTIONS)[number];
+const USAGE =
+	"Usage: /nook-message edit-user|rollback-user|retract-user|rollback-assistant <n> [timestamp] (n counts from the end of that role)";
 
 function messageRole(entry: any): string | null {
 	if (!entry || entry.type !== "message") return null;
@@ -10,14 +12,42 @@ function messageRole(entry: any): string | null {
 	return typeof role === "string" ? role : null;
 }
 
-function parseArgs(raw: string): { action: Action; ordinal: number } {
+function parseArgs(raw: string): { action: Action; ordinal: number; timestamp: number | null } {
 	const parts = String(raw ?? "").trim().split(/\s+/).filter(Boolean);
 	const action = parts[0] as Action | undefined;
 	const ordinal = Number(parts[1]);
 	if (!action || !ACTIONS.includes(action) || !Number.isInteger(ordinal) || ordinal < 1) {
-		throw new Error("Usage: /nook-message edit-user|rollback-user|rollback-assistant <n> (n counts from the end of that role)");
+		throw new Error(USAGE);
 	}
-	return { action, ordinal };
+	let timestamp: number | null = null;
+	if (parts[2] !== undefined) {
+		timestamp = Number(parts[2]);
+		if (!Number.isFinite(timestamp) || timestamp <= 0) {
+			throw new Error(USAGE);
+		}
+	}
+	return { action, ordinal, timestamp };
+}
+
+function entryTimestamp(entry: any): number | null {
+	const raw = entry?.message?.timestamp ?? entry?.timestamp;
+	if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+	if (typeof raw === "string" && raw) {
+		const parsed = Date.parse(raw);
+		if (Number.isFinite(parsed)) return parsed;
+	}
+	return null;
+}
+
+function resolveEntry(entries: any[], ordinal: number, timestamp: number | null): any {
+	const ordinalEntry = entries[entries.length - ordinal];
+	if (timestamp === null) return ordinalEntry;
+	const matches = entries
+		.map((entry, index) => ({ entry, index, ts: entryTimestamp(entry) }))
+		.filter((item) => item.ts === timestamp);
+	if (matches.length === 0) return ordinalEntry;
+	const exact = matches.find((item) => entries.length - item.index === ordinal);
+	return (exact || matches[matches.length - 1]).entry;
 }
 
 function friendlyNavigateError(error: unknown): string {
@@ -32,7 +62,7 @@ export default function chatControlExtension(pi: ExtensionAPI) {
 	pi.registerCommand("nook-message", {
 		description: "Internal: edit or roll back messages via the native Pi session tree",
 		handler: async (args: string, ctx: any) => {
-			const { action, ordinal } = parseArgs(args);
+			const { action, ordinal, timestamp } = parseArgs(args);
 			if (typeof ctx?.navigateTree !== "function") {
 				throw new Error("Session tree navigation is not available in this environment");
 			}
@@ -51,7 +81,7 @@ export default function chatControlExtension(pi: ExtensionAPI) {
 			if (ordinal > entries.length) {
 				throw new Error(`No ${role} message #${ordinal} from the end (found ${entries.length})`);
 			}
-			const entry = entries[entries.length - ordinal];
+			const entry = resolveEntry(entries, ordinal, timestamp);
 			let target = entry;
 
 			if (action === "rollback-assistant") {
@@ -89,6 +119,7 @@ export default function chatControlExtension(pi: ExtensionAPI) {
 				action,
 				role,
 				ordinal,
+				...(timestamp !== null ? { timestamp } : {}),
 				from: fromLeaf,
 				entryId: entry.id,
 				targetId: target.id,
@@ -99,6 +130,8 @@ export default function chatControlExtension(pi: ExtensionAPI) {
 				ctx.ui?.notify?.("Message restored to the composer", "info");
 			} else if (action === "rollback-assistant") {
 				ctx.ui?.notify?.("Turn rolled back — earlier branches stay in the session file", "info");
+			} else if (action === "retract-user") {
+				ctx.ui?.notify?.("Message retracted — earlier branches stay in the session file", "info");
 			} else {
 				ctx.ui?.notify?.("Message rolled back — earlier branches stay in the session file", "info");
 			}

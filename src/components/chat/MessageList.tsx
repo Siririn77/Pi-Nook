@@ -181,11 +181,7 @@ export function MessageList() {
     return map;
   }, [visible]);
 
-  const actionsDisabledReason = compacting
-    ? "Compacting context — wait for it to finish"
-    : busy
-      ? "Stop the current run to edit messages"
-      : null;
+  const actionsDisabledReason = compacting ? "Compacting context — wait for it to finish" : null;
 
   useEffect(() => {
     const jump = recallJump;
@@ -382,6 +378,7 @@ export function MessageList() {
                   onOpenPlan={openPlan}
                   ordinal={ordinals[message.key] ?? 0}
                   actionsDisabledReason={actionsDisabledReason}
+                  runActive={busy}
                   onEditMessage={editMessage}
                   onRollbackMessage={rollbackMessage}
                   onRetryMessage={retryMessage}

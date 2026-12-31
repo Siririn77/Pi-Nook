@@ -27,6 +27,7 @@ interface MessageItemProps {
   onOpenPlan: () => void;
   ordinal?: number;
   actionsDisabledReason?: string | null;
+  runActive?: boolean;
   onEditMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRetryMessage?: (message: UIMessage) => Promise<boolean>;
@@ -95,6 +96,7 @@ function UserMessage({
   message,
   ordinal = 0,
   actionsDisabledReason = null,
+  runActive = false,
   onEditMessage,
   onRollbackMessage,
   highlighted = false,
@@ -102,6 +104,7 @@ function UserMessage({
   message: UIMessage;
   ordinal?: number;
   actionsDisabledReason?: string | null;
+  runActive?: boolean;
   onEditMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   highlighted?: boolean;
@@ -143,7 +146,7 @@ function UserMessage({
               type="button"
               className="message-action-btn"
               disabled={disabled}
-              title={disabled ? disabledTitle : "Edit message"}
+              title={disabled ? disabledTitle : runActive ? "Stop the current run and edit this message" : "Edit message"}
               aria-label="Edit message"
               onClick={() => void onEditMessage(message, ordinal)}
             >
@@ -156,12 +159,18 @@ function UserMessage({
               type="button"
               className="message-action-btn"
               disabled={disabled}
-              title={disabled ? disabledTitle : "Roll back to before this message"}
-              aria-label="Roll back message"
+              title={
+                disabled
+                  ? disabledTitle
+                  : runActive
+                    ? "Stop the current run and retract this message and later turns"
+                    : "Retract this message and everything after it"
+              }
+              aria-label="Retract message"
               onClick={() => void onRollbackMessage(message, ordinal)}
             >
               <IconArrowBackUp size={13} />
-              <span>Rollback</span>
+              <span>Retract</span>
             </button>
           )}
           <CopyButton text={text || (parsed.attachments.length > 0 ? parsed.attachments.map((att) => att.path).join(", ") : "[image]")} />
@@ -178,6 +187,7 @@ function AssistantMessage({
   onOpenPlan,
   ordinal = 0,
   actionsDisabledReason = null,
+  runActive = false,
   onRollbackMessage,
   onRetryMessage,
   onRestoreFiles,
@@ -189,6 +199,7 @@ function AssistantMessage({
   onOpenPlan: () => void;
   ordinal?: number;
   actionsDisabledReason?: string | null;
+  runActive?: boolean;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRetryMessage?: (message: UIMessage) => Promise<boolean>;
   onRestoreFiles?: (message: UIMessage) => void | Promise<void>;
@@ -211,6 +222,7 @@ function AssistantMessage({
   );
   const hasImageBlock = blocks.some((block: any) => block && block.type === "image");
   const hasFinalContent = Boolean(finalText || hasImageBlock);
+  const stoppedOrError = message.stopReason === "aborted" || isError;
   const overlayActions = !hasFinalContent && canRestoreFiles;
   const renderedBlocks: React.ReactNode[] = [];
   const lastBlockIndex = blocks.length - 1;
@@ -313,14 +325,16 @@ function AssistantMessage({
         )}
         {message.stopReason === "aborted" && <div className="notice-card">Stopped by user.</div>}
       </div>
-      {!message.streaming && (hasFinalContent || overlayActions) && (
+      {!message.streaming && (hasFinalContent || overlayActions || stoppedOrError) && (
         <div className={`assistant-actions ${overlayActions ? "is-overlay" : ""}`}>
           {ordinal > 0 && onRetryMessage && (
             <button
               type="button"
               className="message-action-btn"
               disabled={Boolean(actionsDisabledReason)}
-              title={actionsDisabledReason || "Retry this turn"}
+              title={
+                actionsDisabledReason || (runActive ? "Stop the current run and retry this turn" : "Retry this turn")
+              }
               aria-label="Retry response"
               onClick={() => void onRetryMessage(message)}
             >
@@ -333,7 +347,9 @@ function AssistantMessage({
               type="button"
               className="message-action-btn"
               disabled={Boolean(actionsDisabledReason)}
-              title={actionsDisabledReason || "Roll back this turn"}
+              title={
+                actionsDisabledReason || (runActive ? "Stop the current run and roll back this turn" : "Roll back this turn")
+              }
               aria-label="Roll back turn"
               onClick={() => void onRollbackMessage(message, ordinal)}
             >
@@ -345,8 +361,10 @@ function AssistantMessage({
             <button
               type="button"
               className="message-action-btn"
-              disabled={Boolean(actionsDisabledReason)}
-              title={actionsDisabledReason || "Restore files to this point (Rewind)"}
+              disabled={Boolean(actionsDisabledReason) || runActive}
+              title={
+                actionsDisabledReason || (runActive ? "Stop the current run to restore files" : "Restore files to this point (Rewind)")
+              }
               aria-label="Restore files to this point"
               onClick={() => void onRestoreFiles(message)}
             >
@@ -418,6 +436,7 @@ function MessageItemInner(props: MessageItemProps) {
         message={message}
         ordinal={props.ordinal}
         actionsDisabledReason={props.actionsDisabledReason}
+        runActive={props.runActive}
         onEditMessage={props.onEditMessage}
         onRollbackMessage={props.onRollbackMessage}
         highlighted={props.highlighted}
@@ -436,6 +455,7 @@ function sameMessageItemProps(prev: MessageItemProps, next: MessageItemProps): b
   if (prev.onOpenPlan !== next.onOpenPlan) return false;
   if (prev.ordinal !== next.ordinal) return false;
   if (prev.actionsDisabledReason !== next.actionsDisabledReason) return false;
+  if (Boolean(prev.runActive) !== Boolean(next.runActive)) return false;
   if (prev.onEditMessage !== next.onEditMessage) return false;
   if (prev.onRollbackMessage !== next.onRollbackMessage) return false;
   if (prev.onRetryMessage !== next.onRetryMessage) return false;

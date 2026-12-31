@@ -11,11 +11,20 @@ const pi = {
 };
 extension(pi);
 const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT: " + msg); };
+const TIMESTAMPS = {
+  u1: 1769904000001,
+  a1: 1769904000002,
+  t1: 1769904000003,
+  u2: 1769904000004,
+  a2: 1769904000005,
+  u3: 1769904000006,
+  a3: 1769904000007,
+};
 const makeEntry = (id, parentId, role, text = id) => ({
   type: "message",
   id,
   parentId,
-  message: { role, content: [{ type: "text", text }] },
+  message: { role, content: [{ type: "text", text }], timestamp: TIMESTAMPS[id] },
 });
 
 const branch = [
@@ -57,6 +66,35 @@ assert(appends.at(-1).data.action === "edit-user" && appends.at(-1).data.entryId
 await cmd.handler("rollback-user 1", ctx);
 assert(navigations.at(-1).targetId === "u3", "rollback-user targets latest user");
 
+// retract-user alias targets latest user and persists action === "retract-user"
+await cmd.handler("retract-user 1", ctx);
+assert(navigations.at(-1).targetId === "u3", "retract-user targets latest user");
+assert(appends.at(-1).type === "nook-branch-point", "retract-user appends branch point");
+assert(
+  appends.at(-1).data.action === "retract-user" &&
+    appends.at(-1).data.role === "user" &&
+    appends.at(-1).data.entryId === "u3" &&
+    appends.at(-1).data.targetId === "u3",
+  "retract-user branch point meta",
+);
+
+// timestamp resolution takes precedence over ordinal: ordinal #1 points at latest user u3,
+// but the timestamp selects earlier user u1
+await cmd.handler(`edit-user 1 ${TIMESTAMPS.u1}`, ctx);
+assert(navigations.at(-1).targetId === "u1", "timestamp targets earlier user despite ordinal");
+assert(
+  appends.at(-1).data.action === "edit-user" &&
+    appends.at(-1).data.entryId === "u1" &&
+    appends.at(-1).data.targetId === "u1" &&
+    appends.at(-1).data.timestamp === TIMESTAMPS.u1,
+  "timestamp branch point meta",
+);
+
+// exact timestamp also wins over an ordinal that selects another user (ordinal #2 -> u2, timestamp -> u3)
+await cmd.handler(`retract-user 2 ${TIMESTAMPS.u3}`, ctx);
+assert(navigations.at(-1).targetId === "u3", "exact timestamp match wins over ordinal");
+assert(appends.at(-1).data.action === "retract-user" && appends.at(-1).data.entryId === "u3", "timestamp retract-user meta");
+
 // rollback-assistant #1 targets preceding user u3 (whole turn)
 await cmd.handler("rollback-assistant 1", ctx);
 assert(navigations.at(-1).targetId === "u3", "rollback-assistant targets turn user");
@@ -75,6 +113,16 @@ assert(err && /No user message #99/.test(err.message), "out of range error");
 err = null;
 try { await cmd.handler("edit-user zero", ctx); } catch (e) { err = e; }
 assert(err && /Usage:/.test(err.message), "usage error");
+
+// malformed timestamp usage errors
+err = null;
+try { await cmd.handler("edit-user 1 not-a-timestamp", ctx); } catch (e) { err = e; }
+assert(err && /Usage:/.test(err.message), "malformed timestamp usage error");
+assert(/retract-user/.test(err.message) && /\[timestamp\]/.test(err.message), "usage documents retract-user and timestamp");
+
+err = null;
+try { await cmd.handler("edit-user 1 0", ctx); } catch (e) { err = e; }
+assert(err && /Usage:/.test(err.message), "non-positive timestamp usage error");
 
 // busy
 idle = false;

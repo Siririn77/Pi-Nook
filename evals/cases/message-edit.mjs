@@ -24,6 +24,7 @@ function chunk(payload, delta, finish = null, usage = null) {
   return `data: ${JSON.stringify({ id: "chatcmpl-mock", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: payload.model || "mock-model", choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
 }
 function startStream(res) {
+  res.on("error", () => {});
   res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
   res.flushHeaders();
   res.socket?.setNoDelay(true);
@@ -161,6 +162,12 @@ const threadText = () => evaluate(`document.querySelector('.thread')?.textConten
 const composerValue = () => evaluate(`document.querySelector('.composer-input')?.value || ''`);
 const editBanner = () => evaluate(`Boolean(document.querySelector('.composer-edit-banner'))`);
 const clickAction = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`);
+const stopButtonPresent = () => evaluate(`Boolean(document.querySelector('.composer-stop-btn'))`);
+const stubConfirmTrue = () => evaluate(`window.confirm = () => true`);
+async function waitStreamingUser(text) {
+  await waitFor(async () => (await userTexts()).includes(text), 8000);
+  await waitFor(() => stopButtonPresent(), 8000);
+}
 async function sendPrompt(text, waitDone = true) {
   const before = mockRequests.length;
   await evaluate(`document.querySelector('.composer-input').focus()`);
@@ -219,17 +226,30 @@ try {
   const branchAfterRollback = readFileSync(sessionPath, "utf8");
   ok(branchAfterRollback.includes("Привет") && branchAfterRollback.includes("MOCK_REPLY_1"), "rolled back turn remains in JSONL history");
 
-  // Slow streaming: actions are disabled for the user message while busy
+  // Slow streaming: actions stay enabled and explain the auto-stop
   await sendPrompt("SLOW_RETRY message", false);
   await waitFor(async () => (await userTexts()).includes("SLOW_RETRY message"), 8000);
   const busyState = await evaluate(`(() => {
-    const btn = document.querySelector('.message-user .message-action-btn[aria-label="Edit message"]');
+    const edit = document.querySelector('.message-user .message-action-btn[aria-label="Edit message"]');
+    const retract = document.querySelector('.message-user .message-action-btn[aria-label="Retract message"]');
     const status = document.querySelector('.titlebar-status')?.textContent || '';
-    return { hasBtn: Boolean(btn), disabled: btn?.disabled, title: btn?.title, status, streaming: Boolean(document.querySelector('.assistant-typing, .is-streaming')) };
+    return {
+      hasBtn: Boolean(edit),
+      hasRetract: Boolean(retract),
+      disabled: edit?.disabled,
+      retractDisabled: retract?.disabled,
+      title: edit?.title,
+      retractTitle: retract?.title,
+      retractText: retract?.textContent?.trim(),
+      status,
+      streaming: Boolean(document.querySelector('.assistant-typing, .is-streaming')),
+    };
   })()`);
   console.log("BUSY", JSON.stringify(busyState));
-  ok(busyState.hasBtn && busyState.disabled === true, "Edit/Rollback disabled while streaming");
-  ok((busyState.title || "").includes("Stop the current run"), "disabled tooltip explains why");
+  ok(busyState.hasBtn && busyState.hasRetract, "Edit and Retract buttons present while streaming");
+  ok(busyState.disabled === false && busyState.retractDisabled === false, "Edit/Retract enabled while streaming");
+  ok((busyState.title || "").includes("Stop the current run") && (busyState.retractTitle || "").includes("Stop the current run"), "busy tooltip explains auto-stop");
+  ok((busyState.retractText || "").includes("Retract"), "Retract button label is Retract");
   await waitReady();
   ok((await threadText()).includes("MOCK_REPLY_2"), "slow reply lands after streaming finishes");
 
@@ -253,12 +273,97 @@ try {
   ok((await composerValue()) === "", "Esc cancels editing and clears composer");
   ok((await userTexts()).length === 0, "edited message stays rolled back after cancel");
 
-  // Final turn + user Rollback
-  await sendPrompt("Final message");
-  ok((await threadText()).includes("Final message") && (await threadText()).includes("MOCK_REPLY_4"), "final turn sent");
-  ok(await clickAction('.message-user .message-action-btn[aria-label="Roll back message"]'), "Rollback button present on user");
+  // Busy auto-stop Edit: confirm true, stop the active run, then restore the message to the composer
+  await stubConfirmTrue();
+  await sendPrompt("SLOW_RETRY busy edit", false);
+  await waitStreamingUser("SLOW_RETRY busy edit");
+  ok(await clickAction('.message-user .message-action-btn[aria-label="Edit message"]'), "Edit available while streaming");
+  await waitFor(() => editBanner(), 12000);
+  await waitFor(async () => (await composerValue()) === "SLOW_RETRY busy edit", 8000);
+  ok((await composerValue()) === "SLOW_RETRY busy edit", "busy Edit confirms, stops the run, and restores the message");
+  await waitReady();
+  const afterBusyEdit = await evaluate(`({ status: document.querySelector('.titlebar-status')?.textContent || '', stop: Boolean(document.querySelector('.composer-stop-btn')) })`);
+  ok(afterBusyEdit.status.includes("Ready") && !afterBusyEdit.stop, "busy auto-stop Edit leaves titlebar Ready and stop button gone");
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await key("Escape", "Escape", 27);
+  await waitFor(async () => !(await editBanner()), 8000);
+  ok((await composerValue()) === "", "Esc cancels busy auto-stop edit and clears composer");
+  ok((await userTexts()).length === 0, "busy auto-stop edited message stays revoked after cancel");
+
+  // Stopped assistant row: stopping a run exposes Retry and Roll back turn on the aborted row
+  await stubConfirmTrue();
+  await sendPrompt("SLOW_RETRY stop row", false);
+  await waitStreamingUser("SLOW_RETRY stop row");
+  ok(await clickAction(".composer-stop-btn"), "Stop button present during streaming");
+  await waitReady();
+  await waitFor(() => evaluate(`!document.querySelector('.composer-stop-btn')`), 8000);
+  await waitFor(() => evaluate(`Boolean([...document.querySelectorAll('.message-assistant')].at(-1)?.querySelector('.assistant-actions'))`), 10000);
+  const stoppedRow = await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.message-assistant')].at(-1);
+    const retry = row?.querySelector('.assistant-actions .message-action-btn[aria-label="Retry response"]');
+    const rollback = row?.querySelector('.assistant-actions .message-action-btn[aria-label="Roll back turn"]');
+    return {
+      hasActions: Boolean(row?.querySelector('.assistant-actions')),
+      stoppedNotice: (row?.textContent || '').includes('Stopped by user.'),
+      retryPresent: Boolean(retry),
+      retryDisabled: retry?.disabled,
+      rollbackPresent: Boolean(rollback),
+      rollbackDisabled: rollback?.disabled,
+      runningTools: document.querySelectorAll('.tool-card.status-running').length,
+    };
+  })()`);
+  console.log("STOPPED_ROW", JSON.stringify(stoppedRow));
+  ok(stoppedRow.hasActions && stoppedRow.stoppedNotice, "stopped assistant row renders notice and assistant-actions");
+  ok(stoppedRow.retryPresent && stoppedRow.retryDisabled === false, "stopped assistant row has enabled Retry");
+  ok(stoppedRow.rollbackPresent && stoppedRow.rollbackDisabled === false, "stopped assistant row has enabled Roll back turn");
+  ok(stoppedRow.runningTools === 0, "no running tool cards remain after stop");
+  ok(await clickAction('.message-assistant .assistant-actions .message-action-btn[aria-label="Roll back turn"]'), "Roll back turn available on stopped assistant row");
   await waitFor(async () => (await userTexts()).length === 0, 12000);
-  ok(!(await threadText()).includes("Final message"), "Rollback on user removes it and all after");
+  ok(!(await threadText()).includes("SLOW_RETRY stop row") && !(await threadText()).includes("Stopped by user."), "rollback removes the stopped turn from the active thread");
+  await sleep(250);
+  const jsonlAfterStop = readFileSync(sessionPath, "utf8");
+  ok(jsonlAfterStop.includes("SLOW_RETRY stop row"), "stopped turn remains in JSONL history");
+  ok(jsonlAfterStop.includes('"aborted"'), "stopped assistant row persisted with aborted stopReason");
+
+  // Esc stop: Escape in the focused composer stops the active run
+  await stubConfirmTrue();
+  await sendPrompt("SLOW_RETRY esc stop", false);
+  await waitStreamingUser("SLOW_RETRY esc stop");
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await key("Escape", "Escape", 27);
+  await waitReady();
+  await waitFor(() => evaluate(`!document.querySelector('.composer-stop-btn')`), 8000);
+  const afterEscStop = await evaluate(`({ status: document.querySelector('.titlebar-status')?.textContent || '', stop: Boolean(document.querySelector('.composer-stop-btn')), banner: Boolean(document.querySelector('.composer-edit-banner')) })`);
+  ok(afterEscStop.status.includes("Ready") && !afterEscStop.stop, "Escape in focused composer stops the active run");
+  ok(!afterEscStop.banner, "Escape stop does not open the edit banner");
+  ok((await userTexts()).includes("SLOW_RETRY esc stop"), "Esc stop keeps the user message in the thread");
+  // Clean the stopped turn before the next case
+  ok(await clickAction('.message-user .message-action-btn[aria-label="Retract message"]'), "Retract available on the stopped turn");
+  await waitFor(async () => (await userTexts()).length === 0, 12000);
+  ok(!(await threadText()).includes("SLOW_RETRY esc stop"), "stopped turn cleared after Esc stop cleanup");
+
+  // Busy auto-stop Retract: confirm true, stop the active run, and remove the message
+  await stubConfirmTrue();
+  await sendPrompt("SLOW_RETRY busy retract", false);
+  await waitStreamingUser("SLOW_RETRY busy retract");
+  ok(await clickAction('.message-user .message-action-btn[aria-label="Retract message"]'), "Retract available while streaming");
+  await waitFor(async () => (await userTexts()).length === 0, 12000);
+  await waitFor(() => evaluate(`!document.querySelector('.composer-stop-btn')`), 8000);
+  await waitReady();
+  const afterBusyRetract = await evaluate(`({ status: document.querySelector('.titlebar-status')?.textContent || '', stop: Boolean(document.querySelector('.composer-stop-btn')), thread: document.querySelector('.thread')?.textContent || '' })`);
+  ok(afterBusyRetract.status.includes("Ready") && !afterBusyRetract.stop, "busy auto-stop Retract leaves titlebar Ready and stop button gone");
+  ok(!afterBusyRetract.thread.includes("SLOW_RETRY busy retract"), "busy auto-stop Retract removes the streaming message");
+  await sleep(250);
+  const jsonlAfterBusyRetract = readFileSync(sessionPath, "utf8");
+  ok(jsonlAfterBusyRetract.includes("SLOW_RETRY busy retract"), "busy-retracted message remains in JSONL history");
+
+  // Final turn + user Retract
+  await sendPrompt("Final message");
+  const finalReply = `MOCK_REPLY_${mockRequests.length}`;
+  ok((await threadText()).includes("Final message") && (await threadText()).includes(finalReply), "final turn sent");
+  ok(await clickAction('.message-user .message-action-btn[aria-label="Retract message"]'), "Retract button present on user");
+  await waitFor(async () => (await userTexts()).length === 0, 12000);
+  ok(!(await threadText()).includes("Final message"), "Retract on user removes it and all after");
 
   const errors = consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error");
   ok(errors.length === 0, "console errors 0: " + JSON.stringify(errors.slice(0, 3)));

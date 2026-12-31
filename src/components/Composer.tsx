@@ -233,6 +233,7 @@ export function Composer() {
   const imagePickContextRef = useRef<MentionContext | null>(null);
   const suppressMentionRef = useRef(false);
   const previousSessionRef = useRef<string | null>(activeSessionPath);
+  const hadPendingEditRef = useRef(false);
   const patchSeqRef = useRef(0);
   const sendingRef = useRef(false);
   const filesCacheRef = useRef<{ cwd: string; at: number; files: string[] }>({ cwd: "", at: 0, files: [] });
@@ -260,7 +261,14 @@ export function Composer() {
   }, [permissionsSnapshot, loadPermissions]);
 
   useEffect(() => {
-    if (!pendingEdit) return;
+    if (!pendingEdit) {
+      if (hadPendingEditRef.current) {
+        hadPendingEditRef.current = false;
+        setAttachments((prev) => prev.filter((item) => !item.id.startsWith("edit-image-")));
+      }
+      return;
+    }
+    hadPendingEditRef.current = true;
     const images = pendingEdit.images || [];
     setAttachments(
       images.map((image, idx) => ({
@@ -965,6 +973,14 @@ export function Composer() {
               historyDraftRef.current = "";
               showHistoryText(draft);
               return;
+            }
+            if (e.key === "Escape" && !mention && historyIndexRef.current < 0) {
+              const appState = useApp.getState();
+              if (appState.busy) {
+                e.preventDefault();
+                void appState.stopAgent();
+                return;
+              }
             }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
