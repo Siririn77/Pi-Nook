@@ -25,6 +25,7 @@ import { hasTaskNumberPrefix } from "../lib/todo";
 import { basenameOf, formatBytes, formatCost, formatNumber, formatTime, homeShorten } from "../lib/format";
 import { effectiveContextBudget } from "../lib/context";
 import { Markdown } from "./chat/Markdown";
+import { ContextBreakdown } from "./ContextBreakdown";
 import { Spinner } from "./Spinner";
 import { HarnessSelect } from "./HarnessSelect";
 import type {
@@ -921,6 +922,7 @@ export function ContextPanel() {
 
   return (
     <div className="context-panel">
+      <ContextBreakdown />
       <section className="context-section">
         <div className="context-section-title">Session</div>
         <div className="context-row">

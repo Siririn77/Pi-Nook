@@ -47,6 +47,7 @@ import { SwarmRuntime } from "./swarm.ts";
 import { TerminalManager } from "./terminal.ts";
 import { listWorkspaceFiles, readWorkspaceFile, stageAttachment } from "./files.ts";
 import { applyCompactionSettings, getCompactionSettings } from "./compaction.ts";
+import { buildSessionContextBreakdown } from "./context-breakdown.ts";
 import { RecallService } from "./recall.ts";
 import { BrowserManager, loadBrowserSettings, type BrowserBounds } from "./browser.ts";
 import { SearchService, getPublicSearchConfig, scrapeOptionsFromSearchConfig } from "./search.ts";
@@ -1289,6 +1290,89 @@ function registerIpc(): void {
     await deleteSession(getAgentDir(), sessionPath);
     sendToRenderer("sessions:changed");
     return true;
+  });
+
+  ipcMain.handle("context:breakdown", async (_event, payload: Record<string, any> = {}) => {
+    const agentDir = getAgentDir();
+    const baseAgentDir = getBaseAgentDir();
+    const sessionRoot = resolveSessionRoot(agentDir);
+    const model =
+      payload?.model && typeof payload.model === "object"
+        ? {
+            provider: String(payload.model.provider || ""),
+            id: String(payload.model.id || ""),
+            contextWindow: Number(payload.model.contextWindow) || 0,
+          }
+        : null;
+    const contextWindow =
+      Number(payload?.contextWindow) ||
+      Number(model?.contextWindow) ||
+      Number(payload?.compaction?.contextWindow) ||
+      0;
+    const usage =
+      payload?.usage && typeof payload.usage === "object"
+        ? {
+            tokens:
+              typeof payload.usage.tokens === "number" && Number.isFinite(payload.usage.tokens)
+                ? payload.usage.tokens
+                : null,
+            contextWindow: Number(payload.usage.contextWindow) || 0,
+            percent: typeof payload.usage.percent === "number" && Number.isFinite(payload.usage.percent) ? payload.usage.percent : null,
+            estimated: Boolean(payload.usage.estimated),
+          }
+        : null;
+    let compaction: Record<string, any> | null = null;
+    try {
+      compaction = getCompactionSettings(agentDir, {
+        provider: model?.provider || "",
+        modelId: model?.id || "",
+        contextWindow,
+      });
+    } catch {
+      compaction =
+        payload?.compaction && typeof payload.compaction === "object"
+          ? {
+              enabled: payload.compaction.enabled !== false,
+              reserveTokens: Number(payload.compaction.reserveTokens) || undefined,
+              keepRecentTokens: Number(payload.compaction.keepRecentTokens) || undefined,
+              limit: Number(payload.compaction.limit) || undefined,
+              contextWindow,
+            }
+          : null;
+    }
+    const activeEntry = activeRpcKey ? rpcPool.get(activeRpcKey) : undefined;
+    const payloadSession =
+      typeof payload?.sessionPath === "string" && payload.sessionPath.trim() ? payload.sessionPath : null;
+    const sessionPath = payloadSession || activeEntry?.sessionPath || null;
+    const prefs = loadProfilePrefs(getActiveProfileId(baseAgentDir));
+    const cwd =
+      typeof payload?.cwd === "string" && payload.cwd.trim()
+        ? payload.cwd
+        : activeEntry?.cwd || prefs.lastWorkspace || "";
+    try {
+      return buildSessionContextBreakdown({
+        agentDir,
+        baseAgentDir,
+        sessionRoot,
+        sessionPath,
+        cwd,
+        model,
+        contextWindow,
+        usage,
+        compaction,
+      });
+    } catch {
+      return buildSessionContextBreakdown({
+        agentDir,
+        baseAgentDir,
+        sessionRoot,
+        sessionPath: null,
+        cwd,
+        model,
+        contextWindow,
+        compaction,
+      });
+    }
   });
 
   ipcMain.handle("dialog:choose-directory", async () => {

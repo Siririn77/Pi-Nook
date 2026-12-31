@@ -90,6 +90,7 @@ import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
 import { DEFAULT_UI_PREFS, normalizeUiPrefs, type UiPrefs, type UiPrefsPatch } from "../lib/settings-registry";
 import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLanguage } from "../lib/i18n";
 import type { LocalePack } from "../lib/locale-spec";
+import type { ContextBreakdownResult } from "../lib/context-breakdown";
 
 export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
 export type ModalState = {
@@ -186,6 +187,7 @@ let gitEpoch = 0;
 let gitQuickEpoch = 0;
 let gitRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let statsFetchSeq = 0;
+let contextBreakdownSeq = 0;
 let sessionsRefreshInFlight: Promise<void> | null = null;
 let sessionsRefreshAgain = false;
 
@@ -431,6 +433,9 @@ export interface AppState {
   availableThinking: string[];
   commands: RpcCommandItem[];
   stats: SessionStats | null;
+  contextBreakdown: ContextBreakdownResult | null;
+  contextBreakdownLoading: boolean;
+  contextBreakdownError: string | null;
   autoCompactionEnabled: boolean;
   compactionSettings: CompactionSettingsResult | null;
   compactionLoading: boolean;
@@ -495,6 +500,8 @@ export interface AppState {
   flushDeferredAgentSettings: () => Promise<void>;
   flushQueuedPrompts: () => Promise<void>;
   refreshStats: () => Promise<void>;
+  loadContextBreakdown: (options?: { refresh?: boolean }) => Promise<ContextBreakdownResult | null>;
+  refreshContextBreakdown: () => Promise<ContextBreakdownResult | null>;
   loadCompactionSettings: (silent?: boolean) => Promise<CompactionSettingsResult | null>;
   setAutoCompaction: (enabled: boolean) => Promise<void>;
   updateCompactionSettings: (input: { limit?: number; keepRecentTokens?: number; reset?: boolean }) => Promise<boolean>;
@@ -742,6 +749,9 @@ export const useApp = create<AppState>((set, get) => ({
   availableThinking: ["off"],
   commands: [],
   stats: null,
+  contextBreakdown: null,
+  contextBreakdownLoading: false,
+  contextBreakdownError: null,
   autoCompactionEnabled: true,
   compactionSettings: null,
   compactionLoading: false,
@@ -928,6 +938,9 @@ export const useApp = create<AppState>((set, get) => ({
       availableThinking: ["off"],
       commands: [],
       stats: null,
+      contextBreakdown: null,
+      contextBreakdownLoading: false,
+      contextBreakdownError: null,
       autoCompactionEnabled: true,
       compactionSettings: null,
       compactionLoading: false,
@@ -1209,6 +1222,9 @@ export const useApp = create<AppState>((set, get) => ({
       planState: EMPTY_PLAN,
       todoItems: [],
       stats: null,
+      contextBreakdown: null,
+      contextBreakdownLoading: false,
+      contextBreakdownError: null,
       statuses: {},
       gitInfo: null,
       gitLoading: false,
@@ -1662,6 +1678,75 @@ export const useApp = create<AppState>((set, get) => ({
       // stats are optional
     }
   },
+
+  loadContextBreakdown: async (options = {}) => {
+    const state = get();
+    const seq = ++contextBreakdownSeq;
+    const epoch = rpcEpoch;
+    const sessionPath = state.activeSessionPath;
+    const api = window.piDesktop?.context;
+    if (!api?.breakdown) {
+      set({ contextBreakdownLoading: false, contextBreakdownError: "Context breakdown is unavailable in this build." });
+      return null;
+    }
+    set({ contextBreakdownLoading: true, contextBreakdownError: null });
+    try {
+      if (options.refresh) {
+        try {
+          await get().refreshStats();
+        } catch {
+          // stats refresh is best-effort; use whatever snapshot is available
+        }
+      }
+      const current = get();
+      if (seq !== contextBreakdownSeq || epoch !== rpcEpoch || current.activeSessionPath !== sessionPath) return null;
+      const usage = current.stats?.contextUsage ?? null;
+      const model = current.model;
+      const compaction = current.compactionSettings;
+      const contextWindow =
+        Number(model?.contextWindow) || Number(usage?.contextWindow) || Number(compaction?.contextWindow) || 0;
+      const result = await api.breakdown({
+        sessionPath: sessionPath ?? null,
+        cwd: current.cwd,
+        model: model
+          ? {
+              provider: model.provider,
+              id: model.id,
+              contextWindow: Number(model.contextWindow) || 0,
+            }
+          : null,
+        contextWindow,
+        usage: usage
+          ? {
+              tokens: usage.tokens ?? null,
+              contextWindow: usage.contextWindow,
+              percent: usage.percent ?? null,
+              estimated: Boolean(usage.estimated),
+            }
+          : null,
+        compaction: compaction
+          ? {
+              enabled: compaction.enabled,
+              reserveTokens: compaction.reserveTokens,
+              keepRecentTokens: compaction.keepRecentTokens,
+              limit: compaction.limit,
+            }
+          : null,
+        refresh: Boolean(options.refresh),
+      });
+      if (seq !== contextBreakdownSeq || epoch !== rpcEpoch || get().activeSessionPath !== sessionPath) return null;
+      set({ contextBreakdown: result, contextBreakdownLoading: false, contextBreakdownError: null });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (seq === contextBreakdownSeq && epoch === rpcEpoch) {
+        set({ contextBreakdownLoading: false, contextBreakdownError: message });
+      }
+      return null;
+    }
+  },
+
+  refreshContextBreakdown: async () => await get().loadContextBreakdown({ refresh: true }),
 
   loadCompactionSettings: async (silent = false) => {
     const model = get().model;

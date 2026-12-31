@@ -344,7 +344,7 @@ function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) 
       size: "large" as const,
     },
     memory: { title: "Memory", subtitle: "Pi Nook agent memory", size: "large" as const },
-    context: { title: "Context", subtitle: "Session, model, usage and changed files", size: "medium" as const },
+    context: { title: "Context", subtitle: "Detailed context breakdown, model usage and compaction", size: "large" as const },
   }[kind];
   return (
     <ModalShell title={meta.title} subtitle={meta.subtitle} size={meta.size} onClose={() => setModal(null)}>

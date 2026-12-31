@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer } from "electron";
 
 const api = {
   appInfo: () => ipcRenderer.invoke("app:info"),
+  context: {
+    breakdown: (payload?: Record<string, unknown>) => ipcRenderer.invoke("context:breakdown", payload || {}),
+  },
   permissions: {
     get: () => ipcRenderer.invoke("permissions:get"),
     set: (config: any) => ipcRenderer.invoke("permissions:set", config),

@@ -89,7 +89,7 @@ export function ModalShell({
               {subtitle && <div className="modal-subtitle">{subtitle}</div>}
             </div>
           </div>
-          <button className="icon-btn" onClick={onClose} aria-label="Close modal">
+          <button className="icon-btn modal-close" onClick={onClose} aria-label="Close modal">
             <IconX size={17} />
           </button>
         </div>

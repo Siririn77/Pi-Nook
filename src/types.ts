@@ -1,5 +1,6 @@
 
 import type { UiPrefs } from "./lib/settings-registry";
+import type { ContextBreakdownResult } from "./lib/context-breakdown";
 import type {
   ThemeRecord,
   ThemeListResult,
@@ -1155,6 +1156,16 @@ export interface SessionStats {
   contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null; estimated?: boolean };
 }
 
+export interface ContextBreakdownRequest {
+  sessionPath?: string | null;
+  cwd?: string;
+  model?: { provider?: string; id?: string; contextWindow?: number } | null;
+  contextWindow?: number;
+  usage?: { tokens?: number | null; contextWindow?: number; percent?: number | null; estimated?: boolean } | null;
+  compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number; limit?: number } | null;
+  refresh?: boolean;
+}
+
 export interface RpcRecord {
   type: string;
   [key: string]: any;
@@ -1741,6 +1752,9 @@ declare global {
   interface Window {
     piDesktop: {
       appInfo: () => Promise<AppInfo>;
+      context: {
+        breakdown: (payload?: ContextBreakdownRequest) => Promise<ContextBreakdownResult>;
+      };
       rpc: {
         start: (options: { cwd: string; sessionPath?: string | null }) => Promise<any>;
         command: (command: Record<string, unknown>) => Promise<any>;
