@@ -24,6 +24,8 @@ export const cases = [
   { name: "theme-coverage", file: "cases/theme-coverage.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "themes-backend", file: "cases/themes-backend.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "locales-backend", file: "cases/locales-backend.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "plugins-backend", file: "cases/plugins-backend.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "plugins-tool", file: "cases/plugins-tool.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "i18n", file: "cases/i18n.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "settings-registry", file: "cases/settings-registry.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "stream-lib", file: "cases/stream-lib.mjs", suite: "unit", timeoutMs: 60_000 },

@@ -24,6 +24,21 @@ import type {
   LocaleExportPayload,
   LocaleExportResult,
 } from "./lib/locale-spec";
+import type {
+  PluginRecord,
+  PluginListResult,
+  PluginGetResult,
+  PluginSaveInput,
+  PluginSaveResult,
+  PluginDeleteResult,
+  PluginSetEnabledInput,
+  PluginSetEnabledResult,
+  PluginImportPayload,
+  PluginImportResult,
+  PluginExportPayload,
+  PluginExportResult,
+  PluginTemplateListResult,
+} from "./lib/plugin-spec";
 export type { UiPrefs } from "./lib/settings-registry";
 export type {
   LocaleListResult,
@@ -51,6 +66,27 @@ export type {
   ThemePreviewResponse,
   ThemeAppliedPayload,
 } from "./lib/theme-spec";
+export type {
+  PluginRecord,
+  PluginListResult,
+  PluginGetResult,
+  PluginSaveInput,
+  PluginSaveResult,
+  PluginDeleteResult,
+  PluginSetEnabledInput,
+  PluginSetEnabledResult,
+  PluginImportPayload,
+  PluginImportResult,
+  PluginImportSkip,
+  PluginExportPayload,
+  PluginExportResult,
+  PluginTemplate,
+  PluginTemplateListResult,
+  PluginManifest,
+  PluginCommand,
+  PluginFiles,
+  PluginRuntimeLoadout,
+} from "./lib/plugin-spec";
 
 export type WorkbenchTab = "overview" | "files" | "changes" | "diagnostics" | "memory" | "history";
 
@@ -1941,6 +1977,16 @@ declare global {
         import: (payload: LocaleImportPayload) => Promise<LocaleImportResult>;
         export: (payload?: LocaleExportPayload) => Promise<LocaleExportResult>;
         onChanged: (callback: (payload: { id?: string; uiLanguage?: string } | undefined) => void) => () => void;
+      };
+      plugins?: {
+        list: () => Promise<PluginListResult>;
+        templates: () => Promise<PluginTemplateListResult>;
+        save: (payload: PluginSaveInput) => Promise<PluginSaveResult>;
+        delete: (id: string) => Promise<PluginDeleteResult>;
+        setEnabled: (payload: PluginSetEnabledInput) => Promise<PluginSetEnabledResult>;
+        import: (payload: PluginImportPayload | string) => Promise<PluginImportResult>;
+        export: (payload?: PluginExportPayload) => Promise<PluginExportResult>;
+        onChanged: (callback: (payload: { restartRequired?: boolean; id?: string; enabled?: boolean; imported?: string[] } | undefined) => void) => () => void;
       };
       window: {
         minimize: () => Promise<void>;

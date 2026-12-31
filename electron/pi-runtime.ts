@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { resolvePiBinary, type PathPrefs } from "./pi-binary.ts";
+import { pluginRuntimeArgs, resolvePluginRuntimeLoadout } from "./plugins.ts";
 
 export interface ResolvedPiRuntime {
   kind: "embedded" | "external";
@@ -22,6 +23,8 @@ interface ResolveOptions {
   resourcesPath: string;
   prefs?: PathPrefs;
   agentDir: string;
+  /** Base (default) agent dir that owns the global plugin library. Defaults to dirname(agentDir). */
+  baseAgentDir?: string;
   cwd: string;
 }
 
@@ -77,7 +80,7 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       : path.join(options.projectRoot, "vendor", "packages", "pi-ollama-cloud");
 
     const extensions: string[] = [];
-    for (const filename of ["prompt.ts", "plan.ts", "todo.ts", "memory.ts", "init.ts", "project-context.ts", "swarm.ts", "chat-control.ts", "browser.ts", "checkpoints.ts", "mcp-control.ts", "lsp.ts", "context.ts", "tools-catalog.ts", "rich-media.ts", "processes.ts", "permissions.ts", "debug-log.ts", "theme.ts"]) {
+    for (const filename of ["prompt.ts", "plan.ts", "todo.ts", "memory.ts", "init.ts", "project-context.ts", "swarm.ts", "chat-control.ts", "browser.ts", "checkpoints.ts", "mcp-control.ts", "lsp.ts", "context.ts", "tools-catalog.ts", "rich-media.ts", "processes.ts", "permissions.ts", "debug-log.ts", "theme.ts", "plugins.ts"]) {
       const bundledFile = path.join(bundledExtensionsRoot, filename);
       if (existsSync(bundledFile) && !hasUserExtension(options.agentDir, options.cwd, filename)) {
         extensions.push(bundledFile);
@@ -90,13 +93,27 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       providerBundled = true;
     }
 
+    // Enabled plugins are global and resolved per spawn: skills via --skill,
+    // generated prompt-template commands via --prompt-template, and extension
+    // entries via --extension. Disabled plugins are excluded. Generated prompt
+    // templates live under <configRoot>/plugin-runtime, never in ~/.pi/agent.
+    // External Pi binaries are intentionally not injected with Nook plugins
+    // (they keep their own Pi configuration and receive no plugin flags).
+    let pluginArgs: string[] = [];
+    const pluginBaseDir = options.baseAgentDir || path.dirname(path.resolve(options.agentDir));
+    try {
+      pluginArgs = pluginRuntimeArgs(resolvePluginRuntimeLoadout(pluginBaseDir));
+    } catch {
+      pluginArgs = [];
+    }
+
     return {
       kind: "embedded",
       version: embeddedVersion,
       entry: embeddedEntry,
       packageDir: embeddedRoot,
       executable: process.execPath,
-      baseArgs: [embeddedEntry, ...extensions.flatMap((ext) => ["--extension", ext])],
+      baseArgs: [embeddedEntry, ...extensions.flatMap((ext) => ["--extension", ext]), ...pluginArgs],
       env: {
         ELECTRON_RUN_AS_NODE: "1",
         PI_NOOK_EMBEDDED: "1",

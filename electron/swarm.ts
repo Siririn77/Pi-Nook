@@ -1914,7 +1914,10 @@ export class SwarmRuntime {
     if (provider) args.push("--provider", provider);
     if (model) args.push("--model", model);
     if (agent.thinking) args.push("--thinking", agent.thinking);
-    if (agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
+    const subagentTools = agent.tools.filter((name) => name !== "plugins");
+    if (subagentTools.length > 0) args.push("--tools", subagentTools.join(","));
+    // Subagents never get the plugins bridge env or the plugins agent tool.
+    args.push("--exclude-tools", "plugins");
     if (agent.isolation === "readonly" || rolePolicy.isolation === "readonly") {
       args.push("--no-mcp");
     }
@@ -1942,6 +1945,8 @@ export class SwarmRuntime {
       PI_NOOK_LSP_TOKEN: "",
       PI_NOOK_THEME_URL: "",
       PI_NOOK_THEME_TOKEN: "",
+      PI_NOOK_PLUGINS_URL: "",
+      PI_NOOK_PLUGINS_TOKEN: "",
       ...permissionEnv,
       PI_NOOK_PERMISSION_GROUP_ID: group.id,
       PI_NOOK_PERMISSION_AGENT_ID: agent.id,

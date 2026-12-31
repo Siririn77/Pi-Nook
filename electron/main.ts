@@ -53,6 +53,16 @@ import { SearchService, getPublicSearchConfig, scrapeOptionsFromSearchConfig } f
 import { BrowserBridge } from "./browser-bridge.ts";
 import { ThemeBridge } from "./theme-bridge.ts";
 import { deleteLocalePack, exportLocales, importLocales, listLocales, saveLocalePack } from "./locales.ts";
+import {
+  deletePlugin,
+  exportPlugins,
+  importPlugins,
+  listPlugins,
+  listPluginTemplates,
+  savePlugin,
+  setPluginEnabled,
+} from "./plugins.ts";
+import { PluginsBridge } from "./plugins-bridge.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
@@ -115,6 +125,7 @@ let searchService: SearchService | null = null;
 let browserBridge: BrowserBridge | null = null;
 let checkpointBridge: CheckpointBridge | null = null;
 let themeBridge: ThemeBridge | null = null;
+let pluginsBridge: PluginsBridge | null = null;
 let mcpService: McpService | null = null;
 let lspService: LspService | null = null;
 let lspBridge: LspBridge | null = null;
@@ -273,6 +284,7 @@ function getPiRuntime(prefs = loadPrefs(), agentDir = getAgentDir(), cwd = prefs
     resourcesPath: process.resourcesPath,
     prefs,
     agentDir,
+    baseAgentDir: getBaseAgentDir(),
     cwd,
   });
 }
@@ -319,6 +331,24 @@ function notifyWorkingChanged(): void {
   if (sig === lastWorkingSig) return;
   lastWorkingSig = sig;
   sendToRenderer("sessions:busy-changed", paths);
+}
+
+/**
+ * Stop idle pooled Pi RPC processes (never the active chat, never busy or
+ * compacting sessions). Used after plugin/provider changes so the next spawn
+ * picks up new flags while running/background work is left untouched.
+ */
+async function stopIdlePooledRpcs(): Promise<void> {
+  for (const [key, entry] of Array.from(rpcPool.entries())) {
+    if (entry.rpc === rpc || entry.busy || entry.compacting) continue;
+    rpcPool.delete(key);
+    try {
+      await entry.rpc.stop();
+    } catch {
+      // best effort
+    }
+  }
+  notifyWorkingChanged();
 }
 
 function evictIdleRpc(): void {
@@ -707,6 +737,9 @@ function registerIpc(): void {
       const themeEnv: Record<string, string> = themeBridge?.available
         ? { PI_NOOK_THEME_URL: themeBridge.bridgeUrl, PI_NOOK_THEME_TOKEN: themeBridge.bridgeToken }
         : {};
+      const pluginsEnv: Record<string, string> = pluginsBridge?.available
+        ? { PI_NOOK_PLUGINS_URL: pluginsBridge.bridgeUrl, PI_NOOK_PLUGINS_TOKEN: pluginsBridge.bridgeToken }
+        : {};
       const permissionInfo = getPermissionBridge()?.getInfo();
       const permissionsEnv: Record<string, string> = permissionInfo
         ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
@@ -748,6 +781,7 @@ function registerIpc(): void {
           ...checkpointEnv,
           ...lspEnv,
           ...themeEnv,
+          ...pluginsEnv,
           ...permissionsEnv,
         },
         cwd,
@@ -871,16 +905,7 @@ function registerIpc(): void {
   });
 
   async function stopIdleRpcAfterProviderChange(): Promise<void> {
-    for (const [key, entry] of Array.from(rpcPool.entries())) {
-      if (entry.rpc === rpc || entry.busy || entry.compacting) continue;
-      rpcPool.delete(key);
-      try {
-        await entry.rpc.stop();
-      } catch {
-        // best effort
-      }
-    }
-    notifyWorkingChanged();
+    await stopIdlePooledRpcs();
   }
 
   ipcMain.handle("doctor:run", async (_event, payload: Record<string, any> = {}) => {
@@ -1678,6 +1703,44 @@ function registerIpc(): void {
   });
   ipcMain.handle("i18n:export", (_event, payload?: unknown) => exportLocales(getBaseAgentDir(), payload as any));
 
+  ipcMain.handle("plugins:list", () => listPlugins(getBaseAgentDir()));
+  ipcMain.handle("plugins:templates", () => listPluginTemplates());
+  ipcMain.handle("plugins:save", async (_event, payload: unknown) => {
+    const result = savePlugin(getBaseAgentDir(), payload);
+    broadcastToWindows("plugins:changed", { restartRequired: true, id: result.plugin.id, enabled: result.plugin.enabled });
+    await stopIdleRpcAfterProviderChange();
+    return result;
+  });
+  ipcMain.handle("plugins:delete", async (_event, id: unknown) => {
+    const result = deletePlugin(getBaseAgentDir(), id);
+    if (result.deleted) {
+      broadcastToWindows("plugins:changed", {
+        restartRequired: true,
+        id: typeof id === "string" ? id.trim() : undefined,
+      });
+      await stopIdleRpcAfterProviderChange();
+    }
+    return result;
+  });
+  ipcMain.handle("plugins:set-enabled", async (_event, payload: unknown) => {
+    const result = setPluginEnabled(getBaseAgentDir(), payload);
+    broadcastToWindows("plugins:changed", { restartRequired: true, id: result.plugin.id, enabled: result.plugin.enabled });
+    await stopIdleRpcAfterProviderChange();
+    return result;
+  });
+  ipcMain.handle("plugins:import", async (_event, payload: unknown) => {
+    const result = importPlugins(getBaseAgentDir(), payload);
+    if (result.imported.length > 0) {
+      broadcastToWindows("plugins:changed", {
+        restartRequired: true,
+        imported: result.imported.map((plugin) => plugin.id),
+      });
+      await stopIdleRpcAfterProviderChange();
+    }
+    return result;
+  });
+  ipcMain.handle("plugins:export", (_event, payload?: unknown) => exportPlugins(getBaseAgentDir(), payload as any));
+
   ipcMain.handle("window:minimize", () => {
     (BrowserWindow.getFocusedWindow() || mainWindow)?.minimize();
   });
@@ -1775,6 +1838,19 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start theme bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    pluginsBridge = new PluginsBridge({
+      getBaseAgentDir: () => getBaseAgentDir(),
+      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+      log: (message) => process.stderr.write(`[plugins] ${message}\n`),
+      onMutation: () => {
+        void stopIdlePooledRpcs();
+      },
+    });
+    await pluginsBridge.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start plugins bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   await rebindProfileServices(agentDir, activeProfileId);
   try {
     const permissionInfo = await startPermissionBridge({
@@ -1820,6 +1896,10 @@ app.on("before-quit", () => {
   if (themeBridge) {
     themeBridge.stop();
     themeBridge = null;
+  }
+  if (pluginsBridge) {
+    pluginsBridge.stop();
+    pluginsBridge = null;
   }
   if (lspBridge) {
     lspBridge.stop();

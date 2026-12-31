@@ -28,6 +28,18 @@ import type {
   LocaleImportResult,
   LocaleExportPayload,
   LocaleExportResult,
+  PluginDeleteResult,
+  PluginExportPayload,
+  PluginExportResult,
+  PluginImportPayload,
+  PluginImportResult,
+  PluginListResult,
+  PluginRecord,
+  PluginSaveInput,
+  PluginSaveResult,
+  PluginSetEnabledResult,
+  PluginTemplate,
+  PluginTemplateListResult,
   PermissionMode,
   PermissionRequest,
   PermissionResponse,
@@ -382,6 +394,9 @@ export interface AppState {
   themes: ThemeRecord[];
   customLocales: LocalePack[];
   activeThemeId: string;
+  plugins: PluginRecord[];
+  enabledPlugins: string[];
+  pluginTemplates: PluginTemplate[];
   settings: AppSettings;
   uiPrefs: UiPrefs;
   settingsCategory: SettingsCategory;
@@ -536,6 +551,13 @@ export interface AppState {
   deleteLocalePack: (id: string) => Promise<LocaleDeleteResult | null>;
   importLocalePack: (payload: LocaleImportPayload) => Promise<LocaleImportResult | null>;
   exportLocalePack: (payload?: LocaleExportPayload) => Promise<LocaleExportResult | null>;
+  refreshPlugins: () => Promise<PluginListResult | null>;
+  savePlugin: (input: PluginSaveInput) => Promise<PluginSaveResult | null>;
+  deletePlugin: (id: string) => Promise<PluginDeleteResult | null>;
+  setPluginEnabled: (id: string, enabled: boolean, confirmExtension?: boolean) => Promise<PluginSetEnabledResult | null>;
+  importPlugins: (payload: PluginImportPayload | string) => Promise<PluginImportResult | null>;
+  exportPlugins: (payload?: PluginExportPayload) => Promise<PluginExportResult | null>;
+  loadPluginTemplates: () => Promise<PluginTemplateListResult | null>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -681,6 +703,9 @@ export const useApp = create<AppState>((set, get) => ({
   themes: [],
   customLocales: [],
   activeThemeId: "nocturne",
+  plugins: [],
+  enabledPlugins: [],
+  pluginTemplates: [],
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   settingsCategory: loadSettingsCategory(),
@@ -768,7 +793,17 @@ export const useApp = create<AppState>((set, get) => ({
               .then(() => window.piDesktop.i18n!.list())
               .catch(() => null)
           : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList] = await Promise.all([
+      const pluginsPromise = window.piDesktop?.plugins?.list
+        ? Promise.resolve()
+            .then(() => window.piDesktop.plugins!.list())
+            .catch(() => null)
+        : Promise.resolve(null);
+      const pluginTemplatesPromise = window.piDesktop?.plugins?.templates
+        ? Promise.resolve()
+            .then(() => window.piDesktop.plugins!.templates())
+            .catch(() => null)
+        : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -778,6 +813,8 @@ export const useApp = create<AppState>((set, get) => ({
         prefsUiPromise,
         themesPromise,
         localesPromise,
+        pluginsPromise,
+        pluginTemplatesPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -816,6 +853,15 @@ export const useApp = create<AppState>((set, get) => ({
               themes: Array.isArray(themeList.themes) ? themeList.themes : [],
               activeThemeId: typeof themeList.activeThemeId === "string" ? themeList.activeThemeId : "nocturne",
             }
+          : {}),
+        ...(pluginList
+          ? {
+              plugins: Array.isArray(pluginList.plugins) ? pluginList.plugins : [],
+              enabledPlugins: Array.isArray(pluginList.enabled) ? pluginList.enabled : [],
+            }
+          : {}),
+        ...(pluginTemplates && Array.isArray(pluginTemplates.templates)
+          ? { pluginTemplates: pluginTemplates.templates }
           : {}),
       });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
@@ -2550,6 +2596,113 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       get().pushToast(`Failed to export locale packs: ${message}`, "error");
+      return null;
+    }
+  },
+
+  refreshPlugins: async () => {
+    const api = window.piDesktop?.plugins;
+    if (!api?.list) return null;
+    try {
+      const result = await api.list();
+      const plugins = Array.isArray(result?.plugins) ? result.plugins : [];
+      const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : [];
+      set({ plugins, enabledPlugins });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to load plugins: ${message}`, "error");
+      return null;
+    }
+  },
+
+  savePlugin: async (input) => {
+    const api = window.piDesktop?.plugins;
+    if (!api?.save) return null;
+    try {
+      const result = await api.save(input);
+      const plugins = Array.isArray(result?.plugins) ? result.plugins : get().plugins;
+      const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : get().enabledPlugins;
+      set({ plugins, enabledPlugins });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to save plugin: ${message}`, "error");
+      return null;
+    }
+  },
+
+  deletePlugin: async (id) => {
+    const api = window.piDesktop?.plugins;
+    if (!api?.delete) return null;
+    try {
+      const result = await api.delete(id);
+      const plugins = Array.isArray(result?.plugins) ? result.plugins : get().plugins;
+      const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : get().enabledPlugins;
+      set({ plugins, enabledPlugins });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to delete plugin: ${message}`, "error");
+      return null;
+    }
+  },
+
+  setPluginEnabled: async (id, enabled, confirmExtension) => {
+    const api = window.piDesktop?.plugins;
+    if (!api?.setEnabled) return null;
+    try {
+      const result = await api.setEnabled({ id, enabled, ...(confirmExtension ? { confirmExtension: true } : {}) });
+      const plugins = Array.isArray(result?.plugins) ? result.plugins : get().plugins;
+      const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : get().enabledPlugins;
+      set({ plugins, enabledPlugins });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to ${enabled ? "enable" : "disable"} plugin: ${message}`, "error");
+      return null;
+    }
+  },
+
+  importPlugins: async (payload) => {
+    const api = window.piDesktop?.plugins;
+    if (!api?.import) return null;
+    try {
+      const result = await api.import(payload);
+      const plugins = Array.isArray(result?.plugins) ? result.plugins : get().plugins;
+      const enabledPlugins = Array.isArray(result?.enabled) ? result.enabled : get().enabledPlugins;
+      set({ plugins, enabledPlugins });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to import plugins: ${message}`, "error");
+      return null;
+    }
+  },
+
+  exportPlugins: async (payload) => {
+    const api = window.piDesktop?.plugins;
+    if (!api?.export) return null;
+    try {
+      return await api.export(payload);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to export plugins: ${message}`, "error");
+      return null;
+    }
+  },
+
+  loadPluginTemplates: async () => {
+    const api = window.piDesktop?.plugins;
+    if (!api?.templates) return null;
+    try {
+      const result = await api.templates();
+      const pluginTemplates = Array.isArray(result?.templates) ? result.templates : [];
+      set({ pluginTemplates });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Failed to load plugin templates: ${message}`, "error");
       return null;
     }
   },

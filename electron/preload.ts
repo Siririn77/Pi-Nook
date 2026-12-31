@@ -367,6 +367,21 @@ const api = {
       return () => ipcRenderer.removeListener("i18n:changed", listener);
     },
   },
+  plugins: {
+    list: () => ipcRenderer.invoke("plugins:list"),
+    templates: () => ipcRenderer.invoke("plugins:templates"),
+    save: (payload: Record<string, unknown>) => ipcRenderer.invoke("plugins:save", payload),
+    delete: (id: string) => ipcRenderer.invoke("plugins:delete", id),
+    setEnabled: (payload: { id: string; enabled: boolean; confirmExtension?: boolean }) =>
+      ipcRenderer.invoke("plugins:set-enabled", payload),
+    import: (payload: unknown) => ipcRenderer.invoke("plugins:import", payload),
+    export: (payload?: Record<string, unknown>) => ipcRenderer.invoke("plugins:export", payload),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("plugins:changed", listener);
+      return () => ipcRenderer.removeListener("plugins:changed", listener);
+    },
+  },
   window: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
     maximize: () => ipcRenderer.invoke("window:maximize"),
