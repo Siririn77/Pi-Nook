@@ -112,6 +112,92 @@ export type {
   PluginRuntimeLoadout,
 } from "./lib/plugin-spec";
 
+export interface IdeTreeEntry {
+  path: string;
+  name: string;
+  type: "file" | "dir";
+  depth: number;
+  size?: number;
+  tooLarge?: boolean;
+}
+
+export interface IdeTreeResult {
+  workspaceRoot: string;
+  entries: IdeTreeEntry[];
+  truncated: boolean;
+  fileCount: number;
+}
+
+export interface IdeFileReadResult {
+  workspaceRoot: string;
+  path: string;
+  relativePath: string;
+  name: string;
+  size: number;
+  mtimeMs: number;
+  mtime: string;
+  hash: string;
+  text: string;
+}
+
+export interface IdeFileSaveResult {
+  workspaceRoot: string;
+  path: string;
+  relativePath: string;
+  name: string;
+  size: number;
+  mtimeMs: number;
+  mtime: string;
+  hash: string;
+  created: boolean;
+}
+
+export interface IdeComment {
+  id: string;
+  workspaceRoot: string;
+  filePath: string;
+  line: number;
+  anchor?: string;
+  text: string;
+  author: "user" | "agent";
+  resolved?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface IdeProposal {
+  id: string;
+  workspaceRoot: string;
+  filePath: string;
+  baseHash: string | null;
+  oldText: string;
+  newText: string;
+  title: string;
+  source: "agent" | "inline-ai";
+  createdAt: string;
+  additions: number;
+  deletions: number;
+  isNewFile: boolean;
+}
+
+export interface IdeProposalAcceptResult {
+  ok: true;
+  proposal: IdeProposal;
+  file: IdeFileSaveResult;
+}
+
+export interface IdeChangedPayload {
+  workspaceRoot: string;
+  kind: "file" | "comments" | "proposals";
+  filePath?: string;
+  proposalId?: string;
+}
+
+export interface IdeProposalEvent {
+  proposal: IdeProposal | null;
+  removedId?: string;
+}
+
 export type WorkbenchTab = "overview" | "files" | "changes" | "diagnostics" | "memory" | "history";
 
 export interface WorkbenchTarget {
@@ -2089,6 +2175,34 @@ declare global {
           test: (platform: RemotePlatform) => Promise<RemoteAdapterActionResult>;
         };
         onChanged: (callback: (payload: { changedAt?: number } | undefined) => void) => () => void;
+      };
+      ide: {
+        openWindow: (payload: { workspaceRoot: string; filePath?: string }) => Promise<{ opened: boolean; reused?: boolean; workspaceRoot: string }>;
+        tree: (workspaceRoot: string) => Promise<IdeTreeResult>;
+        read: (payload: { workspaceRoot: string; path: string }) => Promise<IdeFileReadResult>;
+        save: (payload: { workspaceRoot: string; path: string; content: string; expectedHash?: string | null }) => Promise<IdeFileSaveResult>;
+        comments: {
+          list: (payload: { workspaceRoot: string; filePath?: string }) => Promise<IdeComment[]>;
+          add: (payload: { workspaceRoot: string; filePath: string; line: number; text: string; anchor?: string }) => Promise<IdeComment>;
+          update: (payload: { id: string; text?: string; line?: number; resolved?: boolean }) => Promise<IdeComment>;
+          delete: (id: string) => Promise<{ removed: boolean; id: string }>;
+        };
+        proposals: {
+          list: (payload?: { workspaceRoot?: string }) => Promise<IdeProposal[]>;
+          create: (payload: {
+            workspaceRoot: string;
+            filePath: string;
+            newText: string;
+            oldText?: string;
+            baseHash?: string | null;
+            title?: string;
+            source?: "agent" | "inline-ai";
+          }) => Promise<IdeProposal>;
+          accept: (id: string) => Promise<IdeProposalAcceptResult>;
+          reject: (id: string) => Promise<{ removed: boolean; id: string }>;
+        };
+        onChanged: (callback: (payload: IdeChangedPayload) => void) => () => void;
+        onProposal: (callback: (payload: IdeProposalEvent) => void) => () => void;
       };
       window: {
         minimize: () => Promise<void>;

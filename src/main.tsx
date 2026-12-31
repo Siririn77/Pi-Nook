@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { useApp } from "./state/store";
 import { applyLocaleToDocument, setCustomLocalePacks, setI18nLanguage } from "./lib/i18n";
+import { applyThemeToDocument } from "./lib/theme-css";
+import { DEFAULT_UI_PREFS, normalizeUiPrefs, type UiIdePrefs } from "./lib/settings-registry";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
@@ -11,6 +13,7 @@ import "./styles/settings.css";
 import "./styles/rtl.css";
 import "./styles/plugins.css";
 import "./styles/context-breakdown.css";
+import "./styles/ide.css";
 import "./styles/settings-v3.css";
 import "./styles/remote.css";
 import "./styles/theme-coverage.css";
@@ -144,7 +147,58 @@ async function preloadUiLocale(): Promise<void> {
   applyLocaleToDocument();
 }
 
+async function renderDetachedIde(): Promise<void> {
+  document.getElementById("boot-splash")?.remove();
+  const params = new URLSearchParams(window.location.search);
+  const workspaceRoot = params.get("workspace") || "";
+  const initialFile = params.get("file");
+  let idePrefs: UiIdePrefs = normalizeUiPrefs(DEFAULT_UI_PREFS).ide;
+  try {
+    const ui = await window.piDesktop.prefs.ui.get();
+    if (ui?.ide) idePrefs = normalizeUiPrefs(ui).ide;
+  } catch {
+    // fall back to defaults
+  }
+  try {
+    const list = await window.piDesktop.themes.list();
+    const active = (list?.themes || []).find((theme) => theme.id === list?.activeThemeId) || null;
+    applyThemeToDocument(active);
+  } catch {
+    // theme defaults remain
+  }
+  const { IdeWorkbench } = await import("./components/IdeWorkbench");
+  createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <div className="ide-route-root">
+        <IdeWorkbench
+          workspaceRoot={workspaceRoot}
+          initialFile={initialFile}
+          uiPrefs={idePrefs}
+          detached
+          onClose={() => {
+            void window.piDesktop.window.close();
+          }}
+          onSendPrompt={async (text) => {
+            try {
+              await window.piDesktop.rpc.command({ type: "prompt", message: text });
+              return true;
+            } catch {
+              return false;
+            }
+          }}
+          inlineAiAvailable
+        />
+      </div>
+    </React.StrictMode>,
+  );
+}
+
 void preloadUiLocale().finally(() => {
+  const isIdeRoute = new URLSearchParams(window.location.search).get("ide") === "1";
+  if (isIdeRoute) {
+    void renderDetachedIde();
+    return;
+  }
   createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <App />

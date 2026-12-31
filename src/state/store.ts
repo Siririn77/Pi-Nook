@@ -420,6 +420,8 @@ export interface AppState {
   remoteError: string | null;
   settings: AppSettings;
   uiPrefs: UiPrefs;
+  ideOpen: boolean;
+  ideFile: string | null;
   settingsCategory: SettingsCategory;
   permissionsSnapshot: PermissionsSnapshot | null;
   permissionsLoading: boolean;
@@ -568,6 +570,8 @@ export interface AppState {
   setTerminalHeight: (height: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateUiPrefs: (patch: UiPrefsPatch) => Promise<UiPrefs | null>;
+  openIde: (filePath?: string | null) => void;
+  closeIde: () => void;
   refreshThemes: () => Promise<ThemeListResult | null>;
   setActiveTheme: (themeId: string) => Promise<boolean>;
   saveTheme: (input: ThemeSaveInput) => Promise<ThemeSaveResult | null>;
@@ -756,6 +760,8 @@ export const useApp = create<AppState>((set, get) => ({
   remoteError: null,
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
+  ideOpen: false,
+  ideFile: null,
   settingsCategory: loadSettingsCategory(),
   permissionsSnapshot: null,
   permissionsLoading: false,
@@ -2076,6 +2082,16 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+
+  openIde: (filePath) =>
+    set((state) => ({
+      ideOpen: true,
+      ideFile: typeof filePath === "string" && filePath ? filePath : null,
+      modal: state.modal?.kind === "settings" ? null : state.modal,
+      modalBack: state.modal?.kind === "settings" ? [] : state.modalBack,
+    })),
+
+  closeIde: () => set({ ideOpen: false, ideFile: null }),
 
   setModal: (modal) =>
     set((state) => ({

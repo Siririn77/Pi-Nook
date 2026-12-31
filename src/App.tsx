@@ -19,6 +19,7 @@ import { Toasts } from "./components/Toasts";
 
 const TerminalPanel = React.lazy(() => import("./components/TerminalPanel"));
 const BrowserPanel = React.lazy(() => import("./components/BrowserPanel").then((module) => ({ default: module.BrowserPanel })));
+const IdeWorkbench = React.lazy(() => import("./components/IdeWorkbench").then((module) => ({ default: module.IdeWorkbench })));
 
 const PANEL_KEYS = ["plan", "todo", "memory", "context", "git", "rewind", "flight"] as const;
 
@@ -37,6 +38,9 @@ export default function App() {
   const appReady = useApp((s) => s.appReady);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const terminalOpen = useApp((s) => s.terminalOpen);
+  const ideOpen = useApp((s) => s.ideOpen);
+  const ideFile = useApp((s) => s.ideFile);
+  const uiPrefsIde = useApp((s) => s.uiPrefs.ide);
   const profiles = useApp((s) => s.profiles);
   const activeProfileId = useApp((s) => s.activeProfileId);
   const themes = useApp((s) => s.themes);
@@ -333,6 +337,20 @@ export default function App() {
         )}
       </div>
       <ModalHost />
+      {ideOpen && (
+        <div className="ide-overlay" role="region" aria-label={tr("ide.title")}>
+          <Suspense fallback={null}>
+            <IdeWorkbench
+              workspaceRoot={activeCwd}
+              initialFile={ideFile}
+              uiPrefs={uiPrefsIde}
+              onClose={() => useApp.getState().closeIde()}
+              onSendPrompt={async (text) => await useApp.getState().sendPrompt(text)}
+              inlineAiAvailable={rpcStatus === "ready"}
+            />
+          </Suspense>
+        </div>
+      )}
       <PermissionPrompt />
       <ExtensionDialogHost />
       {themePreview && (

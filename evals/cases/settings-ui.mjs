@@ -883,7 +883,8 @@ try {
     const pane = document.querySelector('#settings-panel-editor');
     return {
       sections: [...pane.querySelectorAll('[data-settings-section]')].map((el) => el.dataset.settingsSection),
-      plannedInline: Boolean(pane.querySelector('[data-settings-section="inline-ai"].settings-planned')),
+      inlineAi: Boolean(pane.querySelector('[data-settings-section="inline-ai"]') && !pane.querySelector('[data-settings-section="inline-ai"].settings-planned')),
+      openIde: Boolean(pane.querySelector('.settings-open-ide')),
       hasWrap: Boolean(pane.querySelector('button[aria-label="Word wrap"]')),
       hasFont: Boolean(pane.querySelector('input[aria-label="Editor font size"]')),
       hasTabs: Boolean(pane.querySelector('[data-tab-size="4"]')),
@@ -891,7 +892,7 @@ try {
     };
   })()`);
   ok(["workspace", "editor-prefs", "inline-ai"].every((id) => editorInfo.sections.includes(id)), "Editor anchors workspace, editor-prefs and inline-ai");
-  ok(editorInfo.plannedInline && editorInfo.hasWrap && editorInfo.hasFont && editorInfo.hasTabs && editorInfo.hasAutoSave, "Editor exposes word wrap, font size, tab size, auto-save and planned Inline AI");
+  ok(editorInfo.inlineAi && editorInfo.openIde && editorInfo.hasWrap && editorInfo.hasFont && editorInfo.hasTabs && editorInfo.hasAutoSave, "Editor exposes word wrap, font size, tab size, auto-save, live Inline AI section and Open IDE Mode entry");
   await app.evaluate(`document.querySelector('#settings-panel-editor button[aria-label="Word wrap"]')?.click()`);
   await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-editor button[aria-label="Word wrap"]')?.getAttribute('aria-pressed') === 'true'`), 3000);
   ok(await waitDisk(() => prefsUi().ide?.wordWrap === true), "Editor word wrap persisted to prefs.json ui.ide.wordWrap");

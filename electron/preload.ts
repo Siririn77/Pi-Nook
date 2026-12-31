@@ -56,6 +56,45 @@ const api = {
   dialog: {
     chooseDirectory: () => ipcRenderer.invoke("dialog:choose-directory"),
   },
+  ide: {
+    openWindow: (payload: { workspaceRoot: string; filePath?: string }) => ipcRenderer.invoke("ide:open-window", payload),
+    tree: (workspaceRoot: string) => ipcRenderer.invoke("ide:tree", { workspaceRoot }),
+    read: (payload: { workspaceRoot: string; path: string }) => ipcRenderer.invoke("ide:read", payload),
+    save: (payload: { workspaceRoot: string; path: string; content: string; expectedHash?: string | null }) =>
+      ipcRenderer.invoke("ide:save", payload),
+    comments: {
+      list: (payload: { workspaceRoot: string; filePath?: string }) => ipcRenderer.invoke("ide:comments:list", payload),
+      add: (payload: { workspaceRoot: string; filePath: string; line: number; text: string; anchor?: string }) =>
+        ipcRenderer.invoke("ide:comments:add", payload),
+      update: (payload: { id: string; text?: string; line?: number; resolved?: boolean }) =>
+        ipcRenderer.invoke("ide:comments:update", payload),
+      delete: (id: string) => ipcRenderer.invoke("ide:comments:delete", { id }),
+    },
+    proposals: {
+      list: (payload?: { workspaceRoot?: string }) => ipcRenderer.invoke("ide:proposals:list", payload || {}),
+      create: (payload: {
+        workspaceRoot: string;
+        filePath: string;
+        newText: string;
+        oldText?: string;
+        baseHash?: string | null;
+        title?: string;
+        source?: "agent" | "inline-ai";
+      }) => ipcRenderer.invoke("ide:proposals:create", payload),
+      accept: (id: string) => ipcRenderer.invoke("ide:proposals:accept", { id }),
+      reject: (id: string) => ipcRenderer.invoke("ide:proposals:reject", { id }),
+    },
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("ide:changed", listener);
+      return () => ipcRenderer.removeListener("ide:changed", listener);
+    },
+    onProposal: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("ide:proposal", listener);
+      return () => ipcRenderer.removeListener("ide:proposal", listener);
+    },
+  },
   files: {
     list: (cwd: string) => ipcRenderer.invoke("files:list", { cwd }),
     read: (payload: { cwd: string; path: string }) => ipcRenderer.invoke("files:read", payload),

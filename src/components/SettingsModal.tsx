@@ -262,6 +262,7 @@ export function SettingsModal() {
   const updateUiPrefs = useApp((s) => s.updateUiPrefs);
   const permissionsSnapshot = useApp((s) => s.permissionsSnapshot);
   const cwd = useApp((s) => s.cwd);
+  const openIde = useApp((s) => s.openIde);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
 
   const payload = modal?.kind === "settings" ? modal.payload || {} : {};
@@ -1252,6 +1253,20 @@ export function SettingsModal() {
                 <code title={cwd}>{homeShorten(cwd, home) || cwd || t("settings.v3.common.noWorkspace")}</code>
               </div>
               <div className="settings-desc">{t("settings.v3.editor.workspaceDesc")}</div>
+              <div className="settings-row settings-ide-entry">
+                <div>
+                  <div className="settings-label">{t("ide.open")}</div>
+                  <div className="settings-desc">{t("ide.openDesc")}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-accent btn-small settings-open-ide"
+                  onClick={() => openIde()}
+                  disabled={!cwd}
+                >
+                  <IconCode size={14} /> {t("ide.open")}
+                </button>
+              </div>
             </RegistrySection>
             <RegistrySection id={editorPrefs.id} title={editorPrefs.title} description={editorPrefs.description}>
               <div className="settings-row">
@@ -1330,10 +1345,22 @@ export function SettingsModal() {
                 </button>
               </div>
             </RegistrySection>
-            <PlannedSection
-              section={inlineAi}
-              note="Coming in v0.5.0 · Inline AI completions and editing actions."
-            />
+            <RegistrySection id={inlineAi.id} title={inlineAi.title} description={inlineAi.description}>
+              <div className="settings-row">
+                <div>
+                  <div className="settings-label">{t("ide.inlineAiTitle")}</div>
+                  <div className="settings-desc">{t("ide.openDesc")}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-small settings-open-ide-inline"
+                  onClick={() => openIde()}
+                  disabled={!cwd}
+                >
+                  <IconSparkles size={14} /> {t("ide.open")}
+                </button>
+              </div>
+            </RegistrySection>
           </>
         );
       }

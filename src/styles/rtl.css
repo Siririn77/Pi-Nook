@@ -119,3 +119,31 @@
     border-bottom: 1px solid var(--hairline);
   }
 }
+
+/* Agentic IDE: editor, code and diff always stay LTR in RTL UI. */
+[dir="rtl"] .ide-editor-pane,
+[dir="rtl"] .ide-editor-wrap,
+[dir="rtl"] .ide-editor-textarea,
+[dir="rtl"] .ide-lines,
+[dir="rtl"] .ide-diff,
+[dir="rtl"] .ide-diff-row,
+[dir="rtl"] .ide-editor-file,
+[dir="rtl"] .ide-tree-name,
+[dir="rtl"] .ide-workspace-label,
+[dir="rtl"] .ide-proposal-file,
+[dir="rtl"] .ide-tab-name {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: embed;
+}
+[dir="rtl"] .ide-header-title,
+[dir="rtl"] .ide-comment-text,
+[dir="rtl"] .ide-proposal-title,
+[dir="rtl"] .ide-panel-title,
+[dir="rtl"] .ide-empty,
+[dir="rtl"] .ide-inline-status,
+[dir="rtl"] .ide-editor-readonly,
+[dir="rtl"] .ide-comment-form,
+[dir="rtl"] .ide-proposal-meta {
+  text-align: right;
+}

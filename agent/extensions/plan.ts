@@ -66,6 +66,7 @@ const NON_BUILD_BLOCKED_TOOLS = new Set([
 	"background_process",
 	"theme",
 	"plugins",
+	"propose_edit",
 	...DELEGATION_TOOL_NAMES,
 ]);
 const PLAN_FLAG = Symbol.for("pi.planMode.active");

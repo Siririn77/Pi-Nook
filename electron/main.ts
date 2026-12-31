@@ -66,6 +66,8 @@ import {
   setPluginEnabled,
 } from "./plugins.ts";
 import { PluginsBridge } from "./plugins-bridge.ts";
+import { IdeBridge } from "./ide-bridge.ts";
+import { IdeService, resolveWorkspaceRoot } from "./ide.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
@@ -137,6 +139,10 @@ let browserBridge: BrowserBridge | null = null;
 let checkpointBridge: CheckpointBridge | null = null;
 let themeBridge: ThemeBridge | null = null;
 let pluginsBridge: PluginsBridge | null = null;
+let ideService: IdeService | null = null;
+let ideBridge: IdeBridge | null = null;
+let ideWindow: BrowserWindow | null = null;
+let ideWindowWorkspace = "";
 let remoteManager: RemoteManager | null = null;
 let mcpService: McpService | null = null;
 let lspService: LspService | null = null;
@@ -537,6 +543,9 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   const pluginsEnv: Record<string, string> = pluginsBridge?.available
     ? { PI_NOOK_PLUGINS_URL: pluginsBridge.bridgeUrl, PI_NOOK_PLUGINS_TOKEN: pluginsBridge.bridgeToken }
     : {};
+  const ideEnv: Record<string, string> = ideBridge?.available
+    ? { PI_NOOK_IDE_URL: ideBridge.bridgeUrl, PI_NOOK_IDE_TOKEN: ideBridge.bridgeToken, PI_NOOK_IDE_WORKSPACE: cwd }
+    : {};
   const permissionInfo = getPermissionBridge()?.getInfo();
   const permissionsEnv: Record<string, string> = permissionInfo
     ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
@@ -579,6 +588,7 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
       ...lspEnv,
       ...themeEnv,
       ...pluginsEnv,
+      ...ideEnv,
       ...permissionsEnv,
     },
     cwd,
@@ -587,6 +597,93 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   evictIdleRpc(options.activate ? undefined : instance);
   notifyWorkingChanged();
   return { rpc: instance, key, runtime, reused };
+}
+
+function getIdeService(): IdeService {
+  if (!ideService) {
+    ideService = new IdeService({
+      configRoot: () => path.dirname(getBaseAgentDir()),
+      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+    });
+  }
+  return ideService;
+}
+
+function openIdeWindow(rawWorkspaceRoot: unknown, initialFile?: unknown): { opened: boolean; reused: boolean; workspaceRoot: string } {
+  const workspaceRoot = resolveWorkspaceRoot(rawWorkspaceRoot);
+  if (ideWindow && !ideWindow.isDestroyed()) {
+    if (ideWindowWorkspace === workspaceRoot) {
+      if (!HEADLESS_EVAL) {
+        if (ideWindow.isMinimized()) ideWindow.restore();
+        ideWindow.show();
+        ideWindow.focus();
+      }
+      return { opened: true, reused: true, workspaceRoot };
+    }
+    try {
+      ideWindow.close();
+    } catch {
+      // ignore
+    }
+    ideWindow = null;
+    ideWindowWorkspace = "";
+  }
+  const iconPath = path.join(projectRoot, "build", "icon.png");
+  const win = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 900,
+    minHeight: 560,
+    backgroundColor: "#08152e",
+    frame: false,
+    title: "Pi Nook IDE",
+    show: false,
+    ...(HEADLESS_EVAL ? { focusable: false, skipTaskbar: true } : {}),
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
+      backgroundThrottling: false,
+      ...(HEADLESS_EVAL ? { paintWhenInitiallyHidden: true, offscreen: process.env.PI_NOOK_EVAL_OFFSCREEN !== "0", backgroundThrottling: false } : {}),
+    },
+  });
+  ideWindow = win;
+  ideWindowWorkspace = workspaceRoot;
+  const query: Record<string, string> = { ide: "1", workspace: workspaceRoot };
+  if (typeof initialFile === "string" && initialFile.trim()) query.file = initialFile.trim();
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    const url = new URL(devUrl);
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+    void win.loadURL(url.toString());
+  } else {
+    void win.loadFile(path.join(projectRoot, "dist", "index.html"), { query });
+  }
+  win.once("ready-to-show", () => {
+    if (!HEADLESS_EVAL) win.show();
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    const allowedDev = process.env.VITE_DEV_SERVER_URL && url.startsWith(process.env.VITE_DEV_SERVER_URL);
+    if (!url.startsWith("file://") && !allowedDev) {
+      event.preventDefault();
+      if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
+    }
+  });
+  win.on("closed", () => {
+    if (ideWindow === win) {
+      ideWindow = null;
+      ideWindowWorkspace = "";
+    }
+  });
+  return { opened: true, reused: false, workspaceRoot };
 }
 
 function createWindow(): void {
@@ -2029,6 +2126,70 @@ function registerIpc(): void {
     }
   });
 
+  const ide = getIdeService();
+  ipcMain.handle("ide:open-window", (_event, payload: { workspaceRoot?: string; filePath?: string } = {}) =>
+    openIdeWindow(payload?.workspaceRoot, payload?.filePath),
+  );
+  ipcMain.handle("ide:tree", (_event, payload: { workspaceRoot?: string } = {}) => ide.listTree(payload?.workspaceRoot));
+  ipcMain.handle("ide:read", (_event, payload: { workspaceRoot?: string; path?: string } = {}) =>
+    ide.readFile(payload?.workspaceRoot, payload?.path),
+  );
+  ipcMain.handle(
+    "ide:save",
+    (_event, payload: { workspaceRoot?: string; path?: string; content?: string; expectedHash?: string | null } = {}) =>
+      ide.saveFile(payload?.workspaceRoot, payload?.path, payload?.content, {
+        expectedHash: payload?.expectedHash === undefined ? undefined : payload.expectedHash,
+      }),
+  );
+  ipcMain.handle("ide:comments:list", (_event, payload: { workspaceRoot?: string; filePath?: string } = {}) =>
+    ide.listComments(payload?.workspaceRoot, payload?.filePath),
+  );
+  ipcMain.handle(
+    "ide:comments:add",
+    (_event, payload: { workspaceRoot?: string; filePath?: string; line?: number; text?: string; anchor?: string } = {}) =>
+      ide.addComment({
+        workspaceRoot: payload?.workspaceRoot,
+        filePath: payload?.filePath,
+        line: payload?.line,
+        text: payload?.text,
+        author: "user",
+        anchor: payload?.anchor,
+      }),
+  );
+  ipcMain.handle(
+    "ide:comments:update",
+    (_event, payload: { id?: string; text?: string; line?: number; resolved?: boolean } = {}) =>
+      ide.updateComment({ id: payload?.id, text: payload?.text, line: payload?.line, resolved: payload?.resolved }),
+  );
+  ipcMain.handle("ide:comments:delete", (_event, payload: { id?: string } = {}) => ide.deleteComment({ id: payload?.id }));
+  ipcMain.handle("ide:proposals:list", (_event, payload: { workspaceRoot?: string } = {}) => ide.listProposals(payload?.workspaceRoot));
+  ipcMain.handle(
+    "ide:proposals:create",
+    (
+      _event,
+      payload: {
+        workspaceRoot?: string;
+        filePath?: string;
+        newText?: string;
+        oldText?: string;
+        baseHash?: string | null;
+        title?: string;
+        source?: string;
+      } = {},
+    ) =>
+      ide.createProposal({
+        workspaceRoot: String(payload?.workspaceRoot || ""),
+        filePath: String(payload?.filePath || ""),
+        newText: payload?.newText as string,
+        oldText: payload?.oldText,
+        baseHash: payload?.baseHash,
+        title: payload?.title,
+        source: payload?.source === "inline-ai" ? "inline-ai" : "agent",
+      }),
+  );
+  ipcMain.handle("ide:proposals:accept", (_event, payload: { id?: string } = {}) => ide.acceptProposal(payload?.id));
+  ipcMain.handle("ide:proposals:reject", (_event, payload: { id?: string } = {}) => ide.rejectProposal(payload?.id));
+
   ipcMain.handle("window:minimize", () => {
     (BrowserWindow.getFocusedWindow() || mainWindow)?.minimize();
   });
@@ -2039,8 +2200,8 @@ function registerIpc(): void {
     else win.maximize();
     return win.isMaximized();
   });
-  ipcMain.handle("window:close", () => {
-    (BrowserWindow.getFocusedWindow() || mainWindow)?.close();
+  ipcMain.handle("window:close", (event) => {
+    (BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || mainWindow)?.close();
   });
 
   ipcMain.handle("app:notify", (_event, payload: { title?: string; body?: string }) => {
@@ -2139,6 +2300,16 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start plugins bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    ideBridge = new IdeBridge({
+      service: getIdeService(),
+      getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
+      log: (message) => process.stderr.write(`[ide] ${message}\n`),
+    });
+    await ideBridge.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start ide bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   await rebindProfileServices(agentDir, activeProfileId);
   try {
     const permissionInfo = await startPermissionBridge({
@@ -2201,6 +2372,10 @@ app.on("before-quit", () => {
   if (pluginsBridge) {
     pluginsBridge.stop();
     pluginsBridge = null;
+  }
+  if (ideBridge) {
+    ideBridge.stop();
+    ideBridge = null;
   }
   if (remoteManager) {
     void remoteManager.stop();
