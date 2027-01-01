@@ -844,9 +844,38 @@ function getSttService(): ReturnType<typeof createSttService> {
 }
 
 let updaterService: UpdaterService | null = null;
+let updaterAutoCheckStarted = false;
+
+/**
+ * Eval-only local mock transport for the updater. The real updater still
+ * validates GitHub URLs and checksums; only the transport is redirected to a
+ * loopback fixture server, and only in headless eval mode.
+ */
+function headlessUpdaterMockBaseUrl(): URL | null {
+  if (!HEADLESS_EVAL) return null;
+  const raw = process.env.PI_NOOK_UPDATER_MOCK_URL;
+  if (!raw || !raw.trim()) return null;
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== "http:") return null;
+    if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
 
 function getUpdaterService(): UpdaterService {
   if (!updaterService) {
+    const mockBase = headlessUpdaterMockBaseUrl();
+    const openLog = HEADLESS_EVAL ? process.env.PI_NOOK_UPDATER_OPEN_LOG || "" : "";
+    const fetchImpl = mockBase
+      ? async (input: any, init?: any) => {
+          const original = new URL(String(input));
+          const target = new URL(original.pathname + original.search, mockBase);
+          return fetch(target, init);
+        }
+      : undefined;
     updaterService = new UpdaterService({
       platform: process.platform,
       arch: process.arch,
@@ -855,6 +884,7 @@ function getUpdaterService(): UpdaterService {
       env: process.env,
       configDir: () => inboxConfigRoot(),
       appPath: app.getAppPath(),
+      ...(fetchImpl ? { fetchImpl } : {}),
       app: {
         getVersion: () => app.getVersion(),
         isPackaged: app.isPackaged,
@@ -863,11 +893,49 @@ function getUpdaterService(): UpdaterService {
         exit: (code?: number) => app.exit(code ?? 0),
         quit: () => app.quit(),
       },
-      shell: { openExternal: (url: string) => shell.openExternal(url) },
+      shell: {
+        openExternal: async (url: string) => {
+          if (openLog) {
+            try {
+              writeFileSync(openLog, `${url}\n`, { flag: "a" });
+            } catch {
+              // best-effort eval log
+            }
+            return true;
+          }
+          return shell.openExternal(url);
+        },
+      },
       onState: (state) => broadcastToWindows("updates:changed", state),
     });
   }
   return updaterService;
+}
+
+/**
+ * Check GitHub Releases once shortly after launch so the header can show
+ * "Up to date" / "update available" immediately. Metadata only: never
+ * downloads or installs anything without an explicit user click. Headless
+ * evals skip the network unless a loopback mock is configured.
+ */
+function scheduleUpdaterAutoCheck(): void {
+  if (updaterAutoCheckStarted) return;
+  updaterAutoCheckStarted = true;
+  const mockBase = headlessUpdaterMockBaseUrl();
+  const enabled =
+    process.env.PI_NOOK_UPDATER_AUTOCHECK !== "0" && (!HEADLESS_EVAL || Boolean(mockBase));
+  if (!enabled) return;
+  const timer = setTimeout(
+    () => {
+      try {
+        void getUpdaterService().check().catch(() => {});
+      } catch {
+        // Updater checks must never break startup.
+      }
+    },
+    mockBase ? 300 : 350,
+  );
+  timer.unref?.();
 }
 
 /**
@@ -3226,6 +3294,7 @@ app.whenReady().then(async () => {
   registerIpc();
   void getUpdaterService().cleanupStaging({ force: true }).catch(() => {});
   createWindow();
+  scheduleUpdaterAutoCheck();
   registerQuickCaptureShortcut();
 
   app.on("activate", () => {

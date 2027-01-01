@@ -100,6 +100,14 @@
   justify-content: flex-start;
 }
 
+/* Header version + progress stay LTR in RTL. */
+[dir="rtl"] .titlebar-version,
+[dir="rtl"] .titlebar-update-progress {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+
 /* Git panel: layout mirrors via logical properties; +/- stats stay readable LTR. */
 [dir="rtl"] .topbar-git-stats,
 [dir="rtl"] .git-file-stats,

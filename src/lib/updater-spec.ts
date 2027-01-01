@@ -507,6 +507,23 @@ export function isUpdateInProgress(status: UpdateStatus | string | null | undefi
   return status === "checking" || status === "downloading" || status === "verifying" || status === "installing";
 }
 
+const RETRYABLE_DOWNLOAD_ERROR_CODES = new Set<string>([
+  UPDATE_ERROR_CODES.CHECKSUM_MISMATCH,
+  UPDATE_ERROR_CODES.CHECKSUM_MISSING,
+  UPDATE_ERROR_CODES.CHECKSUM_TOO_LARGE,
+  UPDATE_ERROR_CODES.DOWNLOAD_FAILED,
+  UPDATE_ERROR_CODES.ASSET_TOO_LARGE,
+  UPDATE_ERROR_CODES.NETWORK,
+  UPDATE_ERROR_CODES.TIMEOUT,
+  UPDATE_ERROR_CODES.HTTP,
+  UPDATE_ERROR_CODES.RATE_LIMIT,
+]);
+
+/** True when a failed download can be retried with the existing explicit download action. */
+export function isRetryableDownloadError(code: unknown): boolean {
+  return typeof code === "string" && RETRYABLE_DOWNLOAD_ERROR_CODES.has(code);
+}
+
 export function createInitialUpdateState(overrides: Partial<UpdateState> = {}): UpdateState {
   const base: UpdateState = {
     status: "idle",

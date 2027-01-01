@@ -2080,6 +2080,20 @@ const strings = {
   "updates.percent": "{percent}%",
   "updates.devBuild": "Автоматическая установка отключена в dev-сборках.",
   "updates.macGatekeeper": "macOS может запросить подтверждение, если сборка не подписана.",
+  "updates.headerIdle": "Не проверялось",
+  "updates.headerChecking": "Проверяем…",
+  "updates.headerLatest": "Актуальная версия",
+  "updates.headerAvailable": "Доступна {version}",
+  "updates.headerError": "Ошибка проверки",
+  "updates.headerUpdateError": "Ошибка обновления",
+  "updates.headerUnavailable": "Обновления недоступны",
+  "updates.headerDownloading": "Загрузка {percent}%",
+  "updates.headerVerifying": "Проверяем файл…",
+  "updates.headerReady": "Обновление готово",
+  "updates.headerInstalling": "Установка…",
+  "updates.headerUpdate": "Обновить",
+  "updates.headerRetry": "Повторить",
+  "updates.headerRelease": "Страница релиза",
 } as const;
 
 export default strings;

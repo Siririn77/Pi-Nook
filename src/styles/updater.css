@@ -283,3 +283,184 @@
 .app[data-density="spacious"] .updates-settings {
   gap: 13px;
 }
+
+/* ============ Header version + latest-status indicator ============ */
+
+.titlebar-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-version {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.titlebar-update-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  max-width: 200px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-soft) 64%, transparent);
+  color: var(--dim);
+  font-size: 0.64rem;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.titlebar-update-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titlebar-update-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--faint);
+}
+
+.titlebar-update-icon,
+.titlebar-update-status svg {
+  flex: 0 0 auto;
+}
+
+.titlebar-update[data-update-status="checking"] .titlebar-update-status,
+.titlebar-update[data-update-status="downloading"] .titlebar-update-status,
+.titlebar-update[data-update-status="verifying"] .titlebar-update-status,
+.titlebar-update[data-update-status="installing"] .titlebar-update-status {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent-strong);
+}
+
+.titlebar-update[data-update-status="up_to_date"] .titlebar-update-status {
+  border-color: color-mix(in srgb, var(--teal) 28%, var(--hairline));
+  background: color-mix(in srgb, var(--teal) 8%, transparent);
+  color: var(--teal);
+}
+
+.titlebar-update[data-update-status="up_to_date"] .titlebar-update-dot {
+  background: var(--teal);
+}
+
+.titlebar-update[data-update-status="available"] .titlebar-update-status,
+.titlebar-update[data-update-status="ready"] .titlebar-update-status {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-strong);
+}
+
+.titlebar-update[data-update-status="available"] .titlebar-update-dot,
+.titlebar-update[data-update-status="ready"] .titlebar-update-dot {
+  background: var(--accent);
+}
+
+.titlebar-update[data-update-status="error"] .titlebar-update-status,
+.titlebar-update[data-update-status="unavailable"] .titlebar-update-status {
+  border-color: color-mix(in srgb, var(--rose) 34%, var(--hairline));
+  background: color-mix(in srgb, var(--rose) 10%, transparent);
+  color: var(--rose);
+}
+
+.titlebar-update-progress {
+  display: inline-block;
+  width: 34px;
+  height: 3px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.titlebar-update-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--teal));
+  transition: width 140ms ease;
+}
+
+.titlebar-update-btn,
+.titlebar-update-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--glass-soft);
+  color: var(--text);
+  font-size: 0.64rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.titlebar-update-btn {
+  padding: 0 8px;
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.titlebar-update-check {
+  width: 22px;
+  padding: 0;
+  color: var(--dim);
+}
+
+.titlebar-update-btn:hover:not(:disabled),
+.titlebar-update-check:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text);
+}
+
+.titlebar-update-btn:active:not(:disabled),
+.titlebar-update-check:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.titlebar-update-btn:disabled,
+.titlebar-update-check:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.titlebar-update-btn:focus-visible,
+.titlebar-update-check:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.titlebar-update-btn svg,
+.titlebar-update-check svg {
+  flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-update-progress-fill {
+    transition: none;
+  }
+}
+
+.app[data-reduced-motion="true"] .titlebar-update-progress-fill {
+  transition: none;
+}

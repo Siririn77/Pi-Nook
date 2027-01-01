@@ -10,22 +10,11 @@ import {
 import { useI18n } from "../lib/i18n";
 import {
   formatBytes,
+  isRetryableDownloadError,
   isUpdateInProgress,
   type UpdateStatus,
 } from "../lib/updater-spec";
 import { useApp } from "../state/store";
-
-const RETRYABLE_DOWNLOAD_ERRORS = new Set([
-  "E_CHECKSUM_MISMATCH",
-  "E_CHECKSUM_MISSING",
-  "E_CHECKSUM_TOO_LARGE",
-  "E_DOWNLOAD_FAILED",
-  "E_DOWNLOAD_TOO_LARGE",
-  "E_NETWORK",
-  "E_TIMEOUT",
-  "E_HTTP",
-  "E_RATE_LIMIT",
-]);
 
 function displayVersion(version: string | null | undefined): string {
   const trimmed = String(version || "").trim();
@@ -75,7 +64,7 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
       : hasRelease && status === "error" && Boolean(updateState?.assetName);
   const showProgress = status === "downloading" || status === "verifying";
   const showCancel = status === "downloading";
-  const retryableError = status === "error" && Boolean(updateState?.assetName) && RETRYABLE_DOWNLOAD_ERRORS.has(updateState?.errorCode || "");
+  const retryableError = status === "error" && Boolean(updateState?.assetName) && isRetryableDownloadError(updateState?.errorCode);
   const showDownload = status === "available" || retryableError;
   const showInstall = status === "ready" && Boolean(updateState?.canAutoInstall);
   const showManualNote =
