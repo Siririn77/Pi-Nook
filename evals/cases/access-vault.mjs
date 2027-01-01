@@ -655,7 +655,7 @@ try {
   ok(/SSH & FTP Access Vault|access-vault|accessVault/.test(files.security) && /write-only|safeStorage/i.test(files.security), "docs/security.md documents access vault model");
   ok(/access-vault|Access Vault|accessVault/i.test(files.architecture), "docs/architecture.md documents access vault");
   ok(/SSH.*FTP|FTP.*SSH/i.test(files.readme) && /access vault|SSH/i.test(files.readme), "README documents SSH/FTP access vault");
-  ok(/## Unreleased/.test(files.changelog) && /SSH.*FTP|access vault/i.test(files.changelog), "CHANGELOG has Unreleased entry for access vault");
+  ok(/## (Unreleased|v0\.5\.0)/.test(files.changelog) && /SSH.*FTP|access vault/i.test(files.changelog), "CHANGELOG documents the SSH/FTP access vault");
 
   console.log("ACCESS_VAULT_OK checks=" + checks);
 } finally {
