@@ -2,7 +2,37 @@
   "name": "pi-nook",
   "version": "0.5.0",
   "private": true,
-  "description": "Pi Nook — a standalone Nocturne desktop harness built on Pi",
+  "description": "Local-first desktop harness for the Pi AI coding agent — Electron, React, TypeScript. Proactive workspace, Ask/Plan/Build, Swarm, local voice.",
+  "keywords": [
+    "pi-agent",
+    "ai-agent",
+    "coding-agent",
+    "ai-coding-assistant",
+    "desktop-app",
+    "electron",
+    "react",
+    "typescript",
+    "llm",
+    "mcp",
+    "agentic-ide",
+    "local-first",
+    "privacy",
+    "developer-tools",
+    "speech-to-text",
+    "cli",
+    "linux",
+    "windows",
+    "macos",
+    "open-source"
+  ],
+  "homepage": "https://github.com/Siririn77/Pi-Nook#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Siririn77/Pi-Nook.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Siririn77/Pi-Nook/issues"
+  },
   "author": {
     "name": "Siririn77",
     "email": "siririn77@users.noreply.github.com"

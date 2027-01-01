@@ -4,7 +4,7 @@ Pi Nook is a local-first desktop agent with access to shell commands, files and 
 
 ## Supported versions
 
-The latest `0.3.x` release receives security fixes.
+The latest `0.5.x` release receives security fixes.
 
 ## Reporting a vulnerability
 

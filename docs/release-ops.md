@@ -18,7 +18,7 @@ npm run dist:win      # Windows NSIS + zip (on Windows, or cross-build where sup
 npm run dist:mac      # macOS dmg + zip (on macOS)
 ```
 
-CI (`.github/workflows/release.yml`) builds on ubuntu-latest, windows-latest, macos-14 and macos-13 and creates a **draft** GitHub Release on tags `v*`. It also works via `workflow_dispatch` dry-run.
+CI (`.github/workflows/release.yml`) builds on `ubuntu-latest`, `windows-latest` and `macos-latest` and creates a **draft** GitHub Release on tags `v*`. The `publish` job waits for all three platform builds, copies every payload artifact (ignoring any per-job `SHA256SUMS-*.txt` files) into `release/`, generates one `SHA256SUMS.txt` covering all platforms, and attaches all builds plus the checksum file in a single draft release. The release body is extracted from `CHANGELOG.md` by `scripts/release-notes.mjs` (`node scripts/release-notes.mjs 0.5.0`); it falls back to a short note pointing at `CHANGELOG.md` when a section is missing. macOS zip artifacts use the `Pi-Nook-<version>-mac-<arch>.zip` name so they never collide with Windows `Pi-Nook-<version>-x64.zip` in the merged release directory. Manual `workflow_dispatch` runs are build-only/dry-run by default (`dry_run: true`) and do not publish a release. If any duplicate artifact basename appears, the collect step fails loudly instead of overwriting files.
 
 ## Release checklist
 
@@ -27,7 +27,7 @@ CI (`.github/workflows/release.yml`) builds on ubuntu-latest, windows-latest, ma
 3. Run UI evals (`PI_NOOK_EVAL_HEADLESS=1 npm run eval:ui`; use a unique `PI_NOOK_EVAL_CDP_PORT`, e.g. `9686`, and never broad-`pkill`/`killall`; verify `browser` and `rich-media` on a visible display) and `npm run perf:smoke`. Known headless limitation: `browser` may time out in offscreen mode due to Chromium screenshot/compositing (in the v0.5.0 run only `browser` failed on the screenshot PNG payload; `rich-media` passed; verify both on a visible display when touching browser/media code). v0.5.0 release verification results: `npx tsc --noEmit`, `npm run build` and `git diff --check` passed; full unit suite **76/76**, runtime **1/1**, full UI suite **44/45** (`browser` failed only on the known offscreen Chromium screenshot/compositing limitation; `rich-media` and all v0.5.0 UI cases passed), `PI_NOOK_SMOKE_CLEAN=1 npm run smoke:rpc` exit 0, `node bin/nook.mjs --version` → `0.5.0` and `--help` exit 0; manifest audit clean (122 = 76/1/45); no eval leftovers, user app untouched. Preserve the no-broad-pkill rule (never `pkill`/`killall` user Electron; target only eval temp profile/CDP port processes if cleanup is ever needed).
 4. `npm run eval:modes:real` (live LLM mode-awareness/Sole/Swarm gate; opt-in, uses local credentials, never prints them).
 5. Build packages; run `npm run packaged:e2e` for the current OS. The script writes `release/SHA256SUMS.txt` and launches the Linux AppImage headless against a throwaway profile to verify the real packaged renderer.
-6. Push a tag `vX.Y.Z`; wait for the Release workflow; download the **draft** release artifacts and verify checksums on each target OS; only then publish.
+6. Push a tag `vX.Y.Z`; wait for the Release workflow (the `publish` job requires Linux, Windows and macOS builds); review the **draft** release (body generated from `CHANGELOG.md` via `scripts/release-notes.mjs`), download every platform artifact and verify `SHA256SUMS.txt` on each target OS; only then publish.
 7. Post-release smoke: install from each artifact on a clean profile and check Doctor.
 
 ## Signing and notarization

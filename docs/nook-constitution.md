@@ -3,7 +3,7 @@
 **Canon v0.1 · Pi Nook**
 > Nook is the Pi Nook mark folded into one square that learned to look.
 
-Visual reference: [`nook-character-sheet.png`](nook-character-sheet.png) · [animated loop](nook-states.mp4).
+Visual reference: [`NookFigure`](../src/components/NookFigure.tsx) (live companion rendering) · [`nook.ts`](../src/lib/nook.ts) (poses and motion states).
 
 ## Preamble
 

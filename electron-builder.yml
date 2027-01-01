@@ -65,6 +65,7 @@ mac:
   category: public.app-category.developer-tools
   hardenedRuntime: true
   gatekeeperAssess: false
-  artifactName: Pi-Nook-${version}-${arch}.${ext}
+  # Keep macOS zip names distinct from Windows zip names in the merged release directory.
+  artifactName: Pi-Nook-${version}-mac-${arch}.${ext}
 dmg:
   artifactName: Pi-Nook-${version}-${arch}.${ext}
