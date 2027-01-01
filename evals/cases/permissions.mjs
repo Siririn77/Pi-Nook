@@ -225,6 +225,8 @@ try {
   ok(!policy.isSensitivePath("/home/u/project/.env.example"), "dotenv example not sensitive");
   ok(policy.isSensitivePath("/etc/shadow"), "etc shadow sensitive");
   ok(policy.isSensitivePath(path.join(agentDir, "auth.json"), agentDir), "agentDir child sensitive");
+  ok(!policy.isSensitivePath(path.join(agentDir, "swarm", "worktrees", "g", "a", "src", "file.ts"), agentDir), "swarm worktree child not sensitive");
+  ok(policy.isSensitivePath(path.join(agentDir, "swarm", "worktrees", "g", "a", ".env"), agentDir), "swarm worktree secret basename still sensitive");
   ok(!policy.isSensitivePath("/home/u/project/src/a.ts"), "normal source not sensitive");
   ok(!policy.isSensitivePath("/home/u/project/src/a.ts", agentDir), "normal source outside agentDir not sensitive");
 

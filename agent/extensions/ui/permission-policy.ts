@@ -665,7 +665,12 @@ export function isSensitivePath(targetPath: string, agentDir?: string): boolean 
 
 	if (agentDir) {
 		const agent = normalizePathString(agentDir);
-		if (agent && agent !== "." && agent !== "/" && pathWithin(raw, agent)) return true;
+		if (agent && agent !== "." && agent !== "/" && pathWithin(raw, agent)) {
+			// Swarm worktree isolation lives under <agentDir>/swarm/worktrees; agents must be able
+			// to read/write inside their isolated worktree while the rest of agentDir stays protected.
+			const worktrees = `${agent.replace(/\/+$/, "")}/swarm/worktrees`;
+			if (!pathWithin(raw, worktrees)) return true;
+		}
 	}
 
 	const segments = norm.split("/");

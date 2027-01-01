@@ -94,3 +94,11 @@ Pi Nook uses **mermaid** 13.0.0 (and its modular `@mermaid-js/*` dependencies) t
 
 - Source: <https://github.com/mermaid-js/mermaid>
 - License: MIT (Copyright (c) 2014-2026 Knut Sveidqvist)
+
+## Optional Matrix runtime dependency
+
+Pi Nook does **not** bundle or depend on `matrix-js-sdk`. The Remote Access Matrix adapter
+only attempts a lazy dynamic import at runtime when a user chooses to install
+`matrix-js-sdk` separately (with crypto support for E2EE rooms); without it the adapter
+reports `missing_dependency` and encrypted rooms are refused with `E2EE_REQUIRED`.
+Any separately installed package remains subject to its own license and notices.

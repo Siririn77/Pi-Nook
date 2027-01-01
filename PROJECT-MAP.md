@@ -65,7 +65,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 | Manifest | Ecosystem | Name | Workspaces | Dependencies |
 | --- | --- | --- | --- | ---: |
-| `package.json` | npm | pi-nook@0.3.7 | — | 27 |
+| `package.json` | npm | pi-nook@0.4.0 | — | 27 |
 
 ## Key Modules
 

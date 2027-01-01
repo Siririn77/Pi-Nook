@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A calmer way to build.</strong><br />
-  A quiet, Nocturne-themed desktop harness for the Pi coding agent — plan, code, delegate and verify in one calm instrument. No external <code>pi</code> binary required.
+  A quiet, themeable desktop harness for the Pi coding agent — settings, themes, languages, plugins, context insight, remote control and an agentic IDE in one calm instrument. No external <code>pi</code> binary required.
 </p>
 
 <p align="center">
@@ -36,19 +36,27 @@
 
 | | |
 | --- | --- |
-| **Pi Nook is** | A local-first desktop harness built on the upstream Pi runtime: strict Ask/Plan/Build modes, Sole/Swarm delegation with real-LLM evals, a secret-safe Provider Hub, Doctor, shadow checkpoints, Stage worktrees, Chronicle, browser + Vision QA, background processes and Agent Profiles — packaged for Linux, Windows and macOS. |
-| **Pi Nook is not** | A hosted service, cloud IDE, or a sandbox that makes autonomous shell access risk-free. It is not a fork of Pi (`vendor/pi` stays upstream), it does not hide unsigned-build warnings, and roadmap items are marked as backlog — not claimed complete. |
+| **Pi Nook is** | A local-first desktop harness built on the upstream Pi runtime: strict Ask/Plan/Build modes, Sole/Swarm delegation with real-LLM evals, a secret-safe Provider Hub, Doctor, shadow checkpoints, Stage worktrees, Chronicle, browser + Vision QA, background processes, Agent Profiles v2, Settings 3.0, a theme engine + Theme Studio, 12-language UI with RTL, data-only/code plugins, Context Breakdown, Remote Access, Git line stats and an Agentic IDE Mode — packaged for Linux, Windows and macOS. |
+| **Pi Nook is not** | A hosted service, cloud IDE, or a sandbox that makes autonomous shell access risk-free. It is not a fork of Pi (`vendor/pi` stays upstream), it does not hide unsigned-build warnings, and roadmap items are marked as backlog — not claimed complete. Remote Access is a control surface only (no raw shell/RDP) and never bypasses Pi permissions; code plugins are not OS-sandboxed. |
 
 ## Highlights
 
-- **Modes that stick** — Ask and Plan are strictly read-only for edits: edit, write, bash, background-process and delegation tools are hidden and blocked, while read-only web research stays available and Build restores everything. A request-time reminder near the newest user message plus `<runtime_state>` keep the live mode authoritative across restarts, compaction and old chat history. → [Modes & delegation](docs/modes-and-delegation.md)
+- **Settings 3.0 + ADHD controls** — 18-category / 62-section Settings with a 240px rail, live search (category + section title/description, keyboard results, deep links), and practical comfort controls: density (`comfortable`/`compact`/`spacious`), high contrast, outline/dim focus mode, launchpad visibility, quiet notifications, Calm defaults, font scale and reduced motion; legacy categories map to their new homes. Planned areas are labeled `Planned` shells without fake controls. → [Testing](docs/testing.md)
+- **Themes, Theme Studio & Nook authoring** — 8 immutable built-in themes (Nocturne default, Neon Arcade, Ember Forge, Glacier Bloom, Sakura Dusk, Forest Terminal, Solar Flare, Deep Ocean) and custom themes with strict validated tokens, OKLCH math and a 15-check WCAG contrast audit with Auto-fix (Save blocked until pass). Theme Studio handles library/import/export, live preview, seed/style/Nook palette editing and per-profile active themes; per-profile Nook colors remain an override. An agent `theme` tool can create/apply/preview themes through a bearer-guarded bridge with Keep/Discard preview and a 10s Undo toast. → [Design](docs/design.md)
+- **12 languages + RTL** — English plus `zh-CN`, `hi`, `es`, `fr`, `ar` (RTL), `pt-BR`, `ru`, `bn`, `ur` (RTL), `id`, `de` with exact 917-key parity, live switching, Arabic/Urdu RTL layout with LTR code/hex/ID/path inputs, and strict data-only custom locale packs stored under the Pi Nook config. English default copy and all model-facing prompts stay English. → [Architecture](docs/architecture.md)
+- **Plugins & new-chat launchpad** — Data-only plugins bundle reusable skills and slash commands; `extension-tool` plugins can bring local `.ts/.mjs/.js` entry code. Plugins live globally under `<config>/plugins/`, stay disabled by default, never auto-enable on create/import, and enabling code plugins requires an explicit confirmation with a clear warning: they run local code in the Pi runtime and are **not OS-sandboxed**. A launchpad band on empty chats shows real Skills/Plugins/MCP/LSP counts and deep-links to each surface. → [Security](docs/security.md)
+- **Context Breakdown** — A Kimi-style breakdown inside the Context modal: stacked usage bar with autocompact buffer/threshold, system/tools/memory/messages/tool outputs/attachments buckets, estimated badges, expandable items, top tools and largest items, reconciled against exact Pi usage when available. Read-only session extraction never exposes raw message content or secrets. → [Architecture](docs/architecture.md)
+- **Remote Access (control surface)** — Optional remote control with encrypted vault (`safeStorage`, fail-closed, no plaintext fallback), short-lived hashed pairing codes, device tokens, workspace-restricted sessions/prompts, redacted audit log, and security-first Settings UI (master enable OFF, approvals OFF by default with confirmation, write-only secret fields). Adapters: **Telegram** (official Bot API), **Matrix** (E2EE required for encrypted rooms; `matrix-js-sdk` is an optional lazy import, not bundled), **Mattermost** (REST + WebSocket with bounded polling fallback), and **WeCom / WeChat Official Account official paths only** (self-built app or Official Account webhook; unofficial personal WeChat is rejected with `UNOFFICIAL_WECHAT_UNSUPPORTED`). Remote actions reuse Pi permissions/sandbox and never bypass them; creating remote sessions is not available yet (`HOST_UNSUPPORTED`), and there is no raw shell/RDP. → [Security](docs/security.md)
+- **Git diff line stats** — `GitPanel` shows repository totals `+N`/`-N` (hidden when clean or binary-only) and per-file `+N -N` badges from a read-only, bounded diff scan that avoids double-counting staged+unstaged changes and handles untracked text files, binary files (`-`) and renames. → [Architecture](docs/architecture.md)
+- **Agentic IDE Mode** — A workspace-guarded editor in a modal overlay or detached window: file tree/filter, tabs/dirty state, line gutter + textarea with Tab indent, `Ctrl/Cmd+S`, atomic save, auto-save, conflict detection, line comments with gutter markers, inline AI Ask/Propose wired to the active session, and proposal cards with unified diff + Accept/Reject. Agent edits arrive only as proposals (`propose_edit`, never writes); stale proposals return a conflict and leave files untouched. Editor/code/diff stay LTR in RTL locales. → [Modes & delegation](docs/modes-and-delegation.md)
+- **Modes that stick** — Ask and Plan are strictly read-only for edits: edit, write, bash, background-process and delegation tools are hidden and blocked, while read-only web research stays available and Build restores everything. A compact turn-start `<runtime_state>` snapshot plus the live system block keep the mode authoritative across restarts, compaction and old chat history. → [Modes & delegation](docs/modes-and-delegation.md)
 - **Sole or Swarm** — Sole hides and blocks delegation. Build + Swarm turns the lead into an orchestrator: a first-action rule and one-time nudge send substantive work to `subagent`/`swarm` first; worktree agents keep changes for Review / Compare / Apply (conflict check + mandatory safety checkpoint) or Discard. Verified by a live 2-model gate (`npm run eval:modes:real`). → [Architecture](docs/architecture.md)
 - **Providers without hand-editing JSON** — 30+ presets, local Ollama/LM Studio/vLLM and custom endpoints; API key or env var; model discovery and **Models** refresh; secrets stay in the main process (`auth.json` `0600`), the renderer only sees masks. **Doctor** runs read-only, redacted health checks with optional live ping. → [Providers & Doctor](docs/providers.md)
 - **Rehearse, inspect, rewind** — **Nocturne Stage** gives each rehearsal an isolated git worktree until you Promote it. **Chronicle** renders the session move tree with tool durations, errors, tokens, a timeline scrubber and Branch from here. Shadow checkpoints power Rewind with a mandatory safety snapshot before every restore. → [Design notes](docs/design.md)
 - **Browser + Vision QA** — Embedded Chromium with search, tabs, console/network buffers and high-level agent tools over a bearer-protected loopback bridge; `browser_visual_diff` compares screenshot baselines and returns pixel-change stats plus a highlighted diff PNG. → [Security](docs/security.md)
 - **Context that stays small** — **Nook Prompt v2** is one canonical English core; dynamic environment, project and memory context travel as change-only user-role snapshots with persisted markers. **Project Map v2** (`/init`) is deterministic, English-only and capped; memory facts live in SQLite/FTS5 with only an `ID — Title` index in the prompt. → [Architecture](docs/architecture.md)
-- **Profiles & background work** — Live multi-profile switching with no restart: each profile keeps its own chats, memory, canonical docs (`memory/soul.md`, `memory/01-user.md`, `AGENTS.md`), settings, providers, permissions and checkpoints, plus optional Nook colors (five built-in presets, a custom picker, or your own saved presets in a global library; palette saved per profile); clone docs + memory WAL-safe, inherit auth via symlink, export/import persona docs and the optional Nook palette, and delegate a subagent under another profile. `background_process` starts and supervises dev servers, watchers and long builds with guarded `cwd`, ring buffers, soft wait and clean shutdown. → [Architecture](docs/architecture.md)
-- **A calm desktop** — One dark Nocturne theme with per-profile Nook companion colors, 13-pose Nook companion, Command Deck, Workbench, Flight Recorder, Total Recall, integrated PTY terminal, rich media (images + Mermaid), streaming block reveal and a compact Claude-style composer with prompt history. → [Design](docs/design.md)
+- **Profiles & background work** — Live multi-profile switching with no restart: each profile keeps its own chats, memory, canonical docs (`memory/soul.md`, `memory/01-user.md`, `AGENTS.md`), settings, providers, permissions, themes, checkpoints, plus optional Nook colors (five built-in presets, a custom picker, or your own saved presets in a global library). Clone docs + memory WAL-safe, inherit auth via symlink, export/import persona docs and the optional Nook palette, and delegate a subagent under another profile. `background_process` starts and supervises dev servers, watchers and long builds with guarded `cwd`, ring buffers, soft wait and clean shutdown. → [Architecture](docs/architecture.md)
+- **A calm desktop** — Nocturne is the default theme (fully themeable via the theme engine), with a 13-pose Nook companion, Command Deck, Workbench, Flight Recorder, Total Recall, integrated PTY terminal, rich media (images + Mermaid), streaming block reveal and a compact Claude-style composer with prompt history. → [Design](docs/design.md)
 
 ## Screenshots
 
@@ -90,7 +98,7 @@ The embedded Pi runtime ships inside the app, so a separate `pi` installation is
 | **Plan** | off | on | unavailable |
 | **Build** | on | off | Sole or Swarm |
 
-Mode and delegation are independent: switch with the composer dropdowns, `/mode`, `/plan`, `/swarm`, or `F3` / `F6`. In Build + Swarm, delegation is the default for substantive multi-area work; tiny single-step tasks may stay solo.
+Mode and delegation are independent: switch with the composer dropdowns, `/mode`, `/plan`, `/swarm`, or `F3` / `F6`. In Build + Swarm, delegation is the default for substantive multi-area work; tiny single-step tasks may stay solo. Read-only web research stays available in Ask/Plan; `propose_edit` (IDE), `plugins`, `theme` and other mutating tools are hidden/blocked outside Build.
 
 ```mermaid
 flowchart LR
@@ -112,14 +120,19 @@ flowchart LR
   IPC <--> MAIN["Main process<br/>Electron"]
   MAIN --> RPC["Embedded Pi RPC<br/>vendor/pi"]
   RPC --> EXT["Bundled extensions<br/>agent/extensions"]
-  MAIN --> SVC["Services<br/>providers · doctor · stage<br/>chronicle · profiles · vision"]
-  SVC --> STORE["Agent dir · checkpoints<br/>profiles · stage worktrees"]
+  MAIN --> SVC["Services<br/>providers · doctor · stage<br/>chronicle · profiles · themes · plugins<br/>remote · ide · vision · search"]
+  SVC --> STORE["Agent dir · checkpoints · profiles<br/>themes · plugins · remote · ide · locales"]
 ```
 
 | Data | Location |
 | --- | --- |
 | Agent config, sessions, memory | `$XDG_CONFIG_HOME/pi-nook/agent` (or `PI_NOOK_AGENT_DIR`) |
 | Agent Profiles | Sibling `profiles/<id>/` dirs (default = base agent dir); canonical docs `memory/soul.md`, `memory/01-user.md`, `AGENTS.md`; active id in `profiles.json` (`0600`); optional `nook` palette in `profile.json` |
+| Themes & custom Nook presets | `<config>/themes.json` (`0600`, max 48), `<config>/nook-presets.json` (`0600`); active theme id per profile in `prefs.json` |
+| Localization | Built-ins in `src/locales/`; custom data-only packs in `<config>/locales/<id>.json` (`0700` dir / `0600` files) |
+| Plugins | `<config>/plugins/<id>/plugin.json` + files (`0700`/`0600`); enabled ids in `<config>/plugins.json` (`0600`); runtime prompt templates in `<config>/plugin-runtime/` |
+| Remote Access | `<config>/remote/` (`config.json`, encrypted `secrets.json`, `audit.jsonl` + `.1`; `0700` dir / `0600` files) |
+| IDE comments | `<config>/ide/comments.json` (`0600`, dir `0700`) |
 | File checkpoints | Shadow git refs `refs/pi-nook/checkpoints/...` + sidecar under `checkpoints/` |
 | Stage worktrees | `<userData>/stage/<repoKey>/<takeId>` (promote or discard) |
 | Verbose logs (opt-in) | `<agentDir>/logs/verbose-YYYYMMDD.jsonl` (`0600`, redacted) |
@@ -130,24 +143,24 @@ Full layer boundaries and storage notes: [docs/architecture.md](docs/architectur
 
 | Command | What it checks |
 | --- | --- |
-| `npm run eval:unit` · `eval:runtime` | 39 deterministic unit cases + Swarm subagent runtime execution |
-| `npm run eval:ui` | 25 Electron/CDP UI cases on a local mock provider (headless offscreen by default) |
+| `npm run eval:unit` · `eval:runtime` | 57 deterministic unit cases + Swarm subagent runtime execution |
+| `npm run eval:ui` | 36 Electron/CDP UI cases on a local mock provider (headless offscreen by default) |
 | `npm run smoke:rpc` | Embedded RPC runtime smoke (self-contained clean mode) |
 | `npm run perf:smoke` | Idle animation, streaming, typing, scroll and autoscroll regression gate |
 | `npm run eval:modes:real` | Opt-in live 2-model Ask/Plan/Build + Sole/Swarm awareness gate |
 | `npm run packaged:e2e` | Verifies real release artifacts, writes `SHA256SUMS.txt`, launches the Linux AppImage headless |
 
-**Current status:** unit 40/40, runtime 1/1 and all three platform builds are green in CI; the live mode-awareness gate passes 76/76; the Linux AppImage launch is verified by packaged E2E. `browser` and `rich-media` UI evals depend on Chromium compositing/lazy media in headless mode and should be verified on a visible display — see [evals/README.md](evals/README.md) and [docs/testing.md](docs/testing.md). Reports land in `evals/reports/` (git-ignored).
+**Current status (v0.4.0):** eval manifest has 94 cases — 57 unit, 1 runtime, 36 UI. Unit/runtime suite, typecheck and build are verified for this release; the live mode-awareness gate passes 76/76; the Linux AppImage launch is verified by packaged E2E. Full UI run: **35/36** — `browser` depends on Chromium compositing/screenshot payloads in headless mode (verify on a visible display; `rich-media` passed, and `attachments` was aligned with the composer bottom-anchor contract). Worktree isolation is verified (`swarm-ui` green after the release fix exempting `<agentDir>/swarm/worktrees` from the sensitive-path guard; see [docs/testing.md](docs/testing.md)). Reports land in `evals/reports/` (git-ignored).
 
 ## Docs
 
 | | |
 | --- | --- |
-| [Architecture](docs/architecture.md) | Layers, IPC, context model, profiles, storage |
-| [Modes & delegation](docs/modes-and-delegation.md) | Ask/Plan/Build, Sole/Swarm, worktree review, live evals |
+| [Architecture](docs/architecture.md) | Layers, IPC, context model, profiles, v0.4.0 services, storage |
+| [Modes & delegation](docs/modes-and-delegation.md) | Ask/Plan/Build, Sole/Swarm, worktree review, IDE/plugin/theme tool boundaries |
 | [Providers & Doctor](docs/providers.md) | Provider Hub, credentials, model refresh, diagnostics |
 | [Testing](docs/testing.md) · [Development](docs/development.md) | Evals, headless mode, live gates, local dev loop |
-| [Security](docs/security.md) · [Release ops](docs/release-ops.md) | Secrets, guards, packaging matrix, signing, checksums |
+| [Security](docs/security.md) · [Release ops](docs/release-ops.md) | Secrets, guards, plugins/Remote/IDE/theme security, packaging matrix, signing, checksums |
 | [Troubleshooting](docs/troubleshooting.md) · [FAQ](docs/faq.md) · [Design](docs/design.md) | Fixes, platform notes, theme and companion rules |
 | [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Support](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) | History, backlog, reporting, support and licenses |
 

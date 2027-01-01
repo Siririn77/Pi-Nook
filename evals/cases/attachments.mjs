@@ -144,12 +144,12 @@ try {
 
   const geo = await evaluate(`(() => {
     const r = (s) => document.querySelector(s)?.getBoundingClientRect();
-    const sidebar = r('.sidebar'), chat = r('.chat-area'), thread = r('.thread'), nook = r('.nook-companion'), composerWrap = r('.composer-wrap');
+    const sidebar = r('.sidebar'), chat = r('.chat-area'), thread = r('.thread'), nook = r('.nook-companion'), composerWrap = r('.composer-wrap'), composer = r('.composer');
     const layers = [...document.querySelectorAll('.nook-pose-wrap')];
     const styles = layers.map((el) => ({ active: el.classList.contains('is-active'), opacity: Number(getComputedStyle(el).opacity), transition: getComputedStyle(el).transitionDuration, pose: el.querySelector('.nook-pose')?.getAttribute('class') || '' }));
     const stage = document.querySelector('.nook-stage');
     return {
-      sidebarRight: sidebar.right, threadLeft: thread.left, chatMidY: chat.top + chat.height / 2, composerWrapMidY: composerWrap ? composerWrap.top + composerWrap.height / 2 : 0,
+      sidebarRight: sidebar.right, threadLeft: thread.left, chatMidY: chat.top + chat.height / 2, composerWrapMidY: composerWrap ? composerWrap.top + composerWrap.height / 2 : 0, composerBottom: composer ? composer.bottom : 0,
       nook: nook && { left: nook.left, right: nook.right, top: nook.top, bottom: nook.bottom, width: nook.width, cx: nook.left + nook.width / 2, cy: nook.top + nook.height / 2 },
       layers: layers.length, activeLayers: styles.filter((s) => s.active).length, styles,
       hasStage: Boolean(stage), oldImgs: document.querySelectorAll('.nook-state').length,
@@ -161,7 +161,7 @@ try {
   ok(geo.nook && geo.nook.left >= geo.sidebarRight - 0.5, "nook stays inside gutter on left");
   ok(geo.nook && geo.nook.right <= geo.threadLeft + 0.5, "nook stays inside gutter on right");
   ok(Math.abs(geo.nook.cx - geo.gapMid) < 2, "nook horizontally centered in gap");
-  ok(Math.abs(geo.nook.cy - (geo.composerWrapMidY - 14)) < 2, "nook vertically centered on composer control panel");
+  ok(Math.abs(geo.nook.bottom - geo.composerBottom) <= 1, "nook bottom anchored to composer baseline");
   ok(geo.layers === 13 && geo.activeLayers === 1, "13 layered poses, 1 active");
   ok(geo.hasStage && geo.oldImgs === 0, "Nook renders as layered HTML stage (no flat-pack imgs)");
   ok(geo.styles.every((s) => s.transition.includes("0.42s")), "pose crossfade transitions configured");
