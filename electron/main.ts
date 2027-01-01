@@ -23,7 +23,8 @@ import { PiRpc } from "./pi-rpc.ts";
 import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, getSessionBranchState, listSessions, watchSessions } from "./sessions.ts";
-import { loadPrefs, loadProfilePrefs, loadUiPrefs, updatePrefs, updateProfilePrefs, updateUiPrefs, type Prefs, type WindowBounds } from "./prefs.ts";
+import { loadHelpState, loadPrefs, loadProfilePrefs, loadUiPrefs, updateHelpState, updatePrefs, updateProfilePrefs, updateUiPrefs, type Prefs, type WindowBounds } from "./prefs.ts";
+import { LATEST_ONBOARDING_VERSION, LATEST_WHATS_NEW_VERSION, resolveHelpAutoOpen } from "../src/lib/help-content.ts";
 import { applyPiSettings, getPiSettings } from "./pi-settings.ts";
 import {
   deleteTheme,
@@ -2336,6 +2337,33 @@ function registerIpc(): void {
       // ignore broadcast failure
     }
     return next;
+  });
+
+  // Help Center / Onboarding / What's New state lives globally in prefs.json.
+  // Auto-open is decided in main (env + headless gate) and returned with get;
+  // renderer boot opens the modal once, while manual entry points always work.
+  ipcMain.handle("help:state:get", () => {
+    const state = loadHelpState();
+    let autoOpen = null;
+    try {
+      autoOpen = resolveHelpAutoOpen({ help: state, headless: HEADLESS_EVAL, env: process.env });
+    } catch {
+      autoOpen = null;
+    }
+    return {
+      state,
+      autoOpen,
+      latestOnboardingVersion: LATEST_ONBOARDING_VERSION,
+      latestWhatsNewVersion: LATEST_WHATS_NEW_VERSION,
+    };
+  });
+  ipcMain.handle("help:state:update", (_event, patch: unknown) => {
+    const state = updateHelpState(patch);
+    return {
+      state,
+      latestOnboardingVersion: LATEST_ONBOARDING_VERSION,
+      latestWhatsNewVersion: LATEST_WHATS_NEW_VERSION,
+    };
   });
 
   ipcMain.handle("themes:list", () => listThemes(getBaseAgentDir()));

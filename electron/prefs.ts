@@ -7,6 +7,11 @@ import {
   parseUiPrefsPatch,
   type UiPrefs,
 } from "../src/lib/settings-registry.ts";
+import {
+  applyHelpStatePatch,
+  normalizeHelpState,
+  type HelpState,
+} from "../src/lib/help-content.ts";
 
 export interface WindowBounds {
   x?: number;
@@ -31,6 +36,7 @@ export interface Prefs {
   piBinary?: string;
   agentDir?: string;
   ui?: Partial<UiPrefs>;
+  help?: HelpState;
   profiles?: Record<string, ProfilePrefs>;
 }
 
@@ -124,6 +130,10 @@ export function loadPrefs(): Prefs {
     if (raw.ui && typeof raw.ui === "object" && !Array.isArray(raw.ui)) {
       prefs.ui = normalizeUiPrefs(raw.ui);
     }
+    if (raw.help && typeof raw.help === "object" && !Array.isArray(raw.help)) {
+      const help = normalizeHelpState(raw.help);
+      if (Object.keys(help).length > 0) prefs.help = help;
+    }
     if (raw.profiles && typeof raw.profiles === "object" && !Array.isArray(raw.profiles)) {
       const profiles: Record<string, ProfilePrefs> = {};
       for (const [id, entryRaw] of Object.entries(raw.profiles)) {
@@ -144,12 +154,36 @@ export function savePrefs(prefs: Prefs): Prefs {
   if (merged.ui && typeof merged.ui === "object" && !Array.isArray(merged.ui)) {
     merged.ui = normalizeUiPrefs(merged.ui);
   }
+  if (merged.help && typeof merged.help === "object" && !Array.isArray(merged.help)) {
+    const help = normalizeHelpState(merged.help);
+    if (Object.keys(help).length > 0) merged.help = help;
+    else delete merged.help;
+  }
   try {
     writePrefsAtomic(merged as Record<string, unknown>);
   } catch (error) {
     process.stderr.write(`[prefs] save failed: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   return merged;
+}
+
+export function loadHelpState(): HelpState {
+  return normalizeHelpState(loadPrefs().help);
+}
+
+/**
+ * Apply a validated help-state patch globally (prefs.json `help` block).
+ * Preserves every other preference key, writes atomically with 0600 and
+ * throws on malformed patches without touching the file.
+ */
+export function updateHelpState(patch: unknown): HelpState {
+  const raw = readRawPrefs();
+  const next = applyHelpStatePatch(normalizeHelpState(raw.help), patch);
+  const merged: Record<string, unknown> = { ...raw };
+  if (Object.keys(next).length > 0) merged.help = next;
+  else delete merged.help;
+  writePrefsAtomic(merged);
+  return next;
 }
 
 export function updatePrefs(patch: Partial<Prefs>): Prefs {

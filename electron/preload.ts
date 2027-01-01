@@ -460,6 +460,10 @@ const api = {
       set: (patch: Record<string, unknown>) => ipcRenderer.invoke("prefs:ui:set", patch),
     },
   },
+  help: {
+    get: () => ipcRenderer.invoke("help:state:get"),
+    update: (patch: Record<string, unknown>) => ipcRenderer.invoke("help:state:update", patch || {}),
+  },
   themes: {
     list: () => ipcRenderer.invoke("themes:list"),
     save: (payload: Record<string, unknown>) => ipcRenderer.invoke("themes:save", payload),

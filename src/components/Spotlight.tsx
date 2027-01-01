@@ -14,6 +14,7 @@ import {
   IconFileText,
   IconFolderOpen,
   IconGitBranch,
+  IconHelp,
   IconHistory,
   IconInbox,
   IconInfoCircle,
@@ -104,6 +105,9 @@ const COMMAND_ICON_IDS: Record<string, React.ReactNode> = {
   "quick-capture": <IconInbox size={15} />,
   inbox: <IconInbox size={15} />,
   focus: <IconTarget size={15} />,
+  help: <IconHelp size={15} />,
+  "whats-new": <IconSparkles size={15} />,
+  "replay-onboarding": <IconSparkles size={15} />,
 };
 
 function iconForResult(result: SpotlightResult): React.ReactNode {
@@ -133,6 +137,12 @@ function iconForResult(result: SpotlightResult): React.ReactNode {
       return <IconMap size={15} />;
     case "open-command-deck":
       return <IconCommand size={15} />;
+    case "open-help":
+      return <IconHelp size={15} />;
+    case "open-whats-new":
+      return <IconSparkles size={15} />;
+    case "replay-onboarding":
+      return <IconSparkles size={15} />;
     case "new-chat":
       return <IconPlus size={15} />;
     case "open-session":
@@ -228,6 +238,9 @@ function runCommandId(id: string): void {
     inbox: () => app.setModal({ kind: "inbox" }),
     spotlight: () => app.setModal({ kind: "spotlight" }),
     reader: () => app.setModal({ kind: "reader" }),
+    help: () => app.openHelp(),
+    "whats-new": () => app.openWhatsNew(),
+    "replay-onboarding": () => app.reopenOnboarding({ replay: true }),
   };
   const handler = handlers[id];
   if (!handler) return;
@@ -302,6 +315,15 @@ function runSpotlightResult(result: SpotlightResult): void {
       return;
     case "open-command-deck":
       app.setModal({ kind: "command" });
+      return;
+    case "open-help":
+      app.openHelp(action.topicId ? { topicId: action.topicId } : {});
+      return;
+    case "open-whats-new":
+      app.openWhatsNew(action.version ? { version: action.version } : {});
+      return;
+    case "replay-onboarding":
+      app.reopenOnboarding({ replay: true });
       return;
     case "open-session":
       app.setModal(null);

@@ -52,6 +52,7 @@ try {
   const modelRouterCss = readFileSync("src/styles/model-router.css", "utf8");
   const secretsCss = readFileSync("src/styles/secrets-vault.css", "utf8");
   const accessibilityCss = readFileSync("src/styles/accessibility.css", "utf8");
+  const helpCss = readFileSync("src/styles/help.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
 
@@ -68,6 +69,7 @@ try {
   const idxModelRouter = mainTsx.indexOf('import "./styles/model-router.css";');
   const idxSecrets = mainTsx.indexOf('import "./styles/secrets-vault.css";');
   const idxAccessibility = mainTsx.indexOf('import "./styles/accessibility.css";');
+  const idxHelp = mainTsx.indexOf('import "./styles/help.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
   ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
@@ -79,6 +81,7 @@ try {
   ok(idxModelRouter > idxVisual && idxModelRouter < idxCoverage, "model-router.css is imported after visual-capture.css and before theme-coverage.css");
   ok(idxSecrets > idxModelRouter && idxSecrets < idxCoverage, "secrets-vault.css is imported after model-router.css and before theme-coverage.css");
   ok(idxAccessibility > idxSecrets && idxAccessibility < idxCoverage, "accessibility.css is imported after secrets-vault.css and before theme-coverage.css");
+  ok(idxHelp > idxAccessibility && idxHelp < idxCoverage, "help.css is imported after accessibility.css and before theme-coverage.css");
 
   // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
   const vars = themeCss.themeToCssVars(spec.NOCTURNE_TOKEN_DEFAULTS);
@@ -237,6 +240,7 @@ try {
     ["model-router.css", modelRouterCss],
     ["secrets-vault.css", secretsCss],
     ["accessibility.css", accessibilityCss],
+    ["help.css", helpCss],
     ["base.css", baseCss],
   ]) {
     const hits = paletteLiterals(css);
@@ -291,6 +295,15 @@ try {
   ok(accessibilityCss.includes('data-reading-mode="true"') && accessibilityCss.includes('data-dyslexia-font="true"') && accessibilityCss.includes('data-reading-ruler'), "accessibility.css applies reading data attributes");
   ok(/direction\s*:\s*ltr/.test(accessibilityCss), "accessibility.css keeps code blocks LTR in RTL");
   ok(/"Atkinson Hyperlegible".*"OpenDyslexic".*"Lexend".*"Verdana"/s.test(accessibilityCss), "accessibility.css defines the local dyslexia font stack");
+  for (const selector of [".onboarding-wizard", ".onboarding-dot", ".onboarding-provider-cta", ".whats-new-modal", ".whats-new-card", ".help-center", ".help-quick-action", ".help-topic-card", ".help-article", ".help-shortcuts", ".help-shortcut-row"]) {
+    ok(helpCss.includes(selector), `help.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(helpCss), "help.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(helpCss), "help.css has no native thin scrollbar overrides");
+  ok(/padding-inline|margin-inline|inset-inline|border-inline/.test(helpCss), "help.css uses logical properties for RTL");
+  ok(/var\(--panel\)/.test(helpCss) && /var\(--accent\)/.test(helpCss) && /var\(--text\)/.test(helpCss), "help.css derives surfaces from theme tokens");
+  ok(/direction\s*:\s*ltr/.test(helpCss), "help.css keeps shortcut keys LTR in RTL");
+  ok(helpCss.includes('data-reduced-motion="true"'), "help.css respects reduced motion");
   for (const selector of [".remote-hero", ".remote-adapter-card", ".remote-pairing-code", ".remote-audit-row", ".remote-confirm-dialog"]) {
     ok(remoteCss.includes(selector), `remote.css covers ${selector}`);
   }

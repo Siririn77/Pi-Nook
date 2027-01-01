@@ -23,6 +23,7 @@ import "./styles/visual-capture.css";
 import "./styles/model-router.css";
 import "./styles/secrets-vault.css";
 import "./styles/accessibility.css";
+import "./styles/help.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));

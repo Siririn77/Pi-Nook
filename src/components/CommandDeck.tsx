@@ -10,6 +10,7 @@ import {
   IconFileText,
   IconFolderOpen,
   IconGitBranch,
+  IconHelp,
   IconHistory,
   IconInbox,
   IconInfoCircle,
@@ -95,6 +96,9 @@ const ACTION_ICONS: Record<string, React.ReactNode> = {
   spotlight: <IconSearch size={15} />,
   "quick-capture": <IconInbox size={15} />,
   inbox: <IconInbox size={15} />,
+  help: <IconHelp size={15} />,
+  "whats-new": <IconSparkles size={15} />,
+  "replay-onboarding": <IconSparkles size={15} />,
 };
 
 type DeckRow = {
@@ -252,6 +256,9 @@ export function CommandDeck() {
       spotlight: () => app.setModal({ kind: "spotlight" }),
       "quick-capture": () => app.setModal({ kind: "quickCapture" }),
       inbox: () => app.setModal({ kind: "inbox" }),
+      help: () => app.openHelp(),
+      "whats-new": () => app.openWhatsNew(),
+      "replay-onboarding": () => app.reopenOnboarding({ replay: true }),
     };
     const handler = specs[id];
     if (!handler) return;

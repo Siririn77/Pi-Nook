@@ -7,12 +7,14 @@ export function ModalShell({
   title,
   subtitle,
   size = "medium",
+  className,
   onClose,
   children,
 }: {
   title: string;
   subtitle?: string;
   size?: "small" | "medium" | "large" | "xlarge" | "settings";
+  className?: string;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -72,7 +74,7 @@ export function ModalShell({
     <div className="modal-overlay" onClick={onClose}>
       <div
         ref={cardRef}
-        className={`modal-card modal-${size}`}
+        className={`modal-card modal-${size} ${className || ""}`.trim()}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

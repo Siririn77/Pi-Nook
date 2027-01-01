@@ -63,6 +63,9 @@ import { DoctorModal } from "./DoctorModal";
 import { SettingsModal } from "./SettingsModal";
 import { ThemeStudio } from "./ThemeStudio";
 import { ReaderOverlay } from "./ReaderOverlay";
+import { OnboardingWizard } from "./OnboardingWizard";
+import { WhatsNewModal } from "./WhatsNewModal";
+import { HelpCenterModal } from "./HelpCenterModal";
 
 function ModelPicker() {
   const models = useApp((s) => s.availableModels);
@@ -568,6 +571,12 @@ export function ModalHost() {
       return <DoctorModal />;
     case "reader":
       return <ReaderOverlay />;
+    case "onboarding":
+      return <OnboardingWizard />;
+    case "whats-new":
+      return <WhatsNewModal />;
+    case "help":
+      return <HelpCenterModal />;
     default:
       return null;
   }

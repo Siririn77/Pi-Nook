@@ -3,6 +3,7 @@ import {
   IconAccessible,
   IconActivity,
   IconAdjustments,
+  IconBell,
   IconBook2,
   IconBrain,
   IconClock,
@@ -12,6 +13,7 @@ import {
   IconExternalLink,
   IconFolder,
   IconFolderOpen,
+  IconHelp,
   IconInfoCircle,
   IconKey,
   IconLanguage,
@@ -671,6 +673,35 @@ export function SettingsModal() {
                     onClick={() => void window.piDesktop.openExternal("https://github.com/earendil-works/pi")}
                   >
                     <IconExternalLink size={14} /> GitHub
+                  </button>
+                </div>
+              </div>
+              <div className="settings-row">
+                <div>
+                  <div className="settings-label">{t("help.title")}</div>
+                  <div className="settings-desc">{t("help.subtitle")}</div>
+                </div>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small settings-open-help"
+                    onClick={() => pushModal({ kind: "help" })}
+                  >
+                    <IconHelp size={14} /> {t("help.openCenter")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small settings-open-whats-new"
+                    onClick={() => pushModal({ kind: "whats-new" })}
+                  >
+                    <IconBell size={14} /> {t("whatsNew.title")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small settings-replay-onboarding"
+                    onClick={() => pushModal({ kind: "onboarding", payload: { replay: true } })}
+                  >
+                    <IconSparkles size={14} /> {t("onboarding.replay")}
                   </button>
                 </div>
               </div>
@@ -1559,6 +1590,35 @@ export function SettingsModal() {
                 >
                   <IconExternalLink size={14} /> GitHub
                 </button>
+              </div>
+              <div className="settings-row">
+                <div>
+                  <div className="settings-label">{t("help.title")}</div>
+                  <div className="settings-desc">{t("help.subtitle")}</div>
+                </div>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small settings-about-open-help"
+                    onClick={() => pushModal({ kind: "help" })}
+                  >
+                    <IconHelp size={14} /> {t("help.openCenter")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small settings-about-open-whats-new"
+                    onClick={() => pushModal({ kind: "whats-new" })}
+                  >
+                    <IconBell size={14} /> {t("whatsNew.title")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small settings-about-replay-onboarding"
+                    onClick={() => pushModal({ kind: "onboarding", payload: { replay: true } })}
+                  >
+                    <IconSparkles size={14} /> {t("onboarding.replay")}
+                  </button>
+                </div>
               </div>
               <div className="settings-credit">{t("settings.v3.about.credit")}</div>
             </RegistrySection>

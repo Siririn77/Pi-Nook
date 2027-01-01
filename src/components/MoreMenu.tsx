@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  IconBell,
   IconBook2,
   IconDots,
+  IconHelp,
   IconHistory,
   IconInbox,
   IconPlayerPlay,
@@ -14,6 +16,7 @@ import {
   IconServer,
   IconSettings,
   IconSitemap,
+  IconSparkles,
   IconTarget,
   IconUsersGroup,
   IconWorld,
@@ -177,6 +180,11 @@ export function MoreMenu({
           <div className="menu-section-label">App</div>
           {item(() => void reloadApp(), "Reload app", <IconRefresh size={14} />)}
           {item(() => setModal({ kind: "settings" }), "Settings", <IconSettings size={14} />)}
+          <div className="popover-divider" />
+          <div className="menu-section-label">Help</div>
+          {item(() => useApp.getState().openHelp(), t("help.title"), <IconHelp size={14} />, <span className="menu-shortcut">Ctrl Shift H</span>)}
+          {item(() => useApp.getState().openWhatsNew(), t("whatsNew.title"), <IconBell size={14} />)}
+          {item(() => useApp.getState().reopenOnboarding(), t("onboarding.replay"), <IconSparkles size={14} />)}
         </div>
       )}
     </div>

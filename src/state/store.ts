@@ -123,6 +123,9 @@ import type {
   BackupPreviewResult,
   BackupImportOptions,
   BackupImportResult,
+  HelpAutoOpenDecision,
+  HelpState,
+  HelpStateResult,
 } from "../types";
 import {
   contentImages,
@@ -145,6 +148,7 @@ import {
 } from "../lib/settings-registry";
 import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLanguage } from "../lib/i18n";
 import { normalizeReadingPrefs, READING_STORAGE_KEY } from "../lib/reading";
+import { LATEST_ONBOARDING_VERSION, LATEST_WHATS_NEW_VERSION } from "../lib/help-content";
 import { translate as translateText } from "../lib/i18n";
 import {
   formatRouterUsd,
@@ -155,7 +159,7 @@ import {
 import type { LocalePack } from "../lib/locale-spec";
 import type { ContextBreakdownResult } from "../lib/context-breakdown";
 
-export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "visualCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor" | "reader";
+export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "visualCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor" | "reader" | "onboarding" | "whats-new" | "help";
 export type ModalState = {
   [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
 }[ModalKind];
@@ -535,6 +539,9 @@ export interface AppState {
   backupError: string | null;
   settings: AppSettings;
   uiPrefs: UiPrefs;
+  helpState: HelpState;
+  helpLoaded: boolean;
+  helpAutoOpen: HelpAutoOpenDecision | null;
   ideOpen: boolean;
   ideFile: string | null;
   settingsCategory: SettingsCategory;
@@ -686,6 +693,13 @@ export interface AppState {
   setTerminalHeight: (height: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateUiPrefs: (patch: UiPrefsPatch) => Promise<UiPrefs | null>;
+  loadHelpState: () => Promise<HelpState>;
+  completeOnboarding: () => Promise<void>;
+  reopenOnboarding: (payload?: { step?: string; replay?: boolean }) => void;
+  markWhatsNewSeen: (version?: string) => Promise<void>;
+  openWhatsNew: (payload?: { version?: string }) => void;
+  openHelp: (payload?: { tab?: "topics" | "shortcuts"; topicId?: string; category?: string; query?: string }) => void;
+  resetHelpState: () => Promise<void>;
   openIde: (filePath?: string | null) => void;
   closeIde: () => void;
   refreshThemes: () => Promise<ThemeListResult | null>;
@@ -1140,6 +1154,9 @@ export const useApp = create<AppState>((set, get) => ({
   backupError: null,
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs({ ...DEFAULT_UI_PREFS, ...loadLocalReadingPrefs() }),
+  helpState: {},
+  helpLoaded: false,
+  helpAutoOpen: null,
   ideOpen: false,
   ideFile: null,
   settingsCategory: loadSettingsCategory(),
@@ -1287,7 +1304,12 @@ export const useApp = create<AppState>((set, get) => ({
             })
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration, vaultHydration] = await Promise.all([
+      const helpPromise = window.piDesktop?.help?.get
+        ? Promise.resolve()
+            .then(() => window.piDesktop.help!.get())
+            .catch(() => null)
+        : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration, vaultHydration, helpHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -1305,6 +1327,7 @@ export const useApp = create<AppState>((set, get) => ({
         routinesPromise,
         routerPromise,
         vaultPromise,
+        helpPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -1406,6 +1429,9 @@ export const useApp = create<AppState>((set, get) => ({
               vaultError: vaultHydration.list && vaultHydration.list.ok === false ? vaultHydration.list.error || "Secrets vault is unavailable" : null,
             }
           : {}),
+        helpState: helpHydration?.state || get().helpState,
+        helpLoaded: Boolean(helpHydration),
+        helpAutoOpen: helpHydration?.autoOpen || null,
       });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (get().focusActive && !get().focusActive!.paused) startFocusTicker();
@@ -1420,6 +1446,15 @@ export const useApp = create<AppState>((set, get) => ({
         await get().openSession(target);
       } else {
         await get().newChat(prefs?.lastWorkspace || home);
+      }
+      if (helpHydration && !helpAutoOpenConsumed) {
+        helpAutoOpenConsumed = true;
+        const decision = helpHydration.autoOpen;
+        if (!get().modal && decision?.kind === "onboarding") {
+          set({ modal: { kind: "onboarding", payload: { replay: false } }, modalBack: [] });
+        } else if (!get().modal && decision?.kind === "whats-new") {
+          set({ modal: { kind: "whats-new", payload: {} }, modalBack: [] });
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1447,6 +1482,8 @@ export const useApp = create<AppState>((set, get) => ({
       themes: [],
       activeThemeId: "nocturne",
       uiPrefs: normalizeUiPrefs({ ...DEFAULT_UI_PREFS, uiLanguage: get().uiPrefs.uiLanguage }),
+      helpLoaded: false,
+      helpAutoOpen: null,
       permissionsSnapshot: null,
       permissionsLoading: false,
       permissionsError: null,
@@ -2588,6 +2625,105 @@ export const useApp = create<AppState>((set, get) => ({
     })),
 
   closeIde: () => set({ ideOpen: false, ideFile: null }),
+
+  loadHelpState: async () => {
+    try {
+      const api = window.piDesktop?.help;
+      if (!api?.get) {
+        set({ helpLoaded: true });
+        return get().helpState;
+      }
+      const result = await api.get();
+      const state = result && result.state && typeof result.state === "object" ? result.state : {};
+      set({ helpState: state, helpAutoOpen: result?.autoOpen || null, helpLoaded: true });
+      return state;
+    } catch {
+      set({ helpLoaded: true });
+      return get().helpState;
+    }
+  },
+
+  completeOnboarding: async () => {
+    const timestamp = new Date().toISOString();
+    const version = LATEST_ONBOARDING_VERSION;
+    try {
+      const api = window.piDesktop?.help;
+      if (api?.update) {
+        const result = await api.update({ onboardingCompletedVersion: version, onboardingCompletedAt: timestamp });
+        const state = result && result.state && typeof result.state === "object"
+          ? result.state
+          : { ...get().helpState, onboardingCompletedVersion: version, onboardingCompletedAt: timestamp };
+        set({ helpState: state, helpLoaded: true });
+        return;
+      }
+    } catch {
+      // Persistence failure must never block closing the wizard.
+    }
+    set({ helpState: { ...get().helpState, onboardingCompletedVersion: version, onboardingCompletedAt: timestamp }, helpLoaded: true });
+  },
+
+  reopenOnboarding: (payload = {}) =>
+    set({
+      modal: {
+        kind: "onboarding",
+        payload: { replay: true, ...(typeof payload.step === "string" && payload.step ? { step: payload.step } : {}) },
+      },
+      modalBack: [],
+    }),
+
+  markWhatsNewSeen: async (version) => {
+    const seen = typeof version === "string" && version.trim() ? version.trim() : LATEST_WHATS_NEW_VERSION;
+    try {
+      const api = window.piDesktop?.help;
+      if (api?.update) {
+        const result = await api.update({ whatsNewSeenVersion: seen });
+        const state = result && result.state && typeof result.state === "object"
+          ? result.state
+          : { ...get().helpState, whatsNewSeenVersion: seen };
+        set({ helpState: state, helpLoaded: true });
+        return;
+      }
+    } catch {
+      // Persistence failure must never block closing What's New.
+    }
+    set({ helpState: { ...get().helpState, whatsNewSeenVersion: seen }, helpLoaded: true });
+  },
+
+  openWhatsNew: (payload = {}) =>
+    set({
+      modal: { kind: "whats-new", payload: typeof payload.version === "string" ? { version: payload.version } : {} },
+      modalBack: [],
+    }),
+
+  openHelp: (payload = {}) =>
+    set({
+      modal: {
+        kind: "help",
+        payload: {
+          ...(payload.tab === "shortcuts" || payload.tab === "topics" ? { tab: payload.tab } : {}),
+          ...(typeof payload.topicId === "string" ? { topicId: payload.topicId } : {}),
+          ...(typeof payload.category === "string" ? { category: payload.category } : {}),
+          ...(typeof payload.query === "string" ? { query: payload.query } : {}),
+        },
+      },
+      modalBack: [],
+    }),
+
+  resetHelpState: async () => {
+    const patch = { onboardingCompletedVersion: null, onboardingCompletedAt: null, whatsNewSeenVersion: null };
+    try {
+      const api = window.piDesktop?.help;
+      if (api?.update) {
+        const result = await api.update(patch);
+        const state = result && result.state && typeof result.state === "object" ? result.state : {};
+        set({ helpState: state, helpLoaded: true });
+        return;
+      }
+    } catch {
+      // Fall through to local reset.
+    }
+    set({ helpState: {}, helpLoaded: true });
+  },
 
   setModal: (modal) =>
     set((state) => ({
@@ -5521,6 +5657,7 @@ async function syncSessionAfterBranchCommand(
 
 let focusTickerId: number | null = null;
 let focusFinishInFlight = false;
+let helpAutoOpenConsumed = false;
 
 /** Renderer-only 1s ticker while a focus/break session is running. */
 function startFocusTicker(): void {

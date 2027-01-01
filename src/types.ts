@@ -1,5 +1,7 @@
 
 import type { SettingsCategoryId, UiPrefs } from "./lib/settings-registry";
+import type { HelpAutoOpenDecision, HelpState, HelpStatePatch } from "./lib/help-content";
+export type { HelpAutoOpenDecision, HelpState, HelpStatePatch };
 import type { ContextBreakdownResult } from "./lib/context-breakdown";
 import type {
   RouterAvailableModel,
@@ -388,6 +390,9 @@ export interface ModalPayloadMap {
   providers: Loose<{ providerId?: string; add?: boolean }>;
   doctor: Loose<Record<string, any>>;
   reader: Loose<{ messageKey?: string }>;
+  onboarding: Loose<{ replay?: boolean; step?: string }>;
+  "whats-new": Loose<{ version?: string }>;
+  help: Loose<{ tab?: "topics" | "shortcuts"; topicId?: string; category?: string; query?: string }>;
 }
 
 export interface NookTheme {
@@ -1582,6 +1587,7 @@ export interface Prefs {
   piBinary?: string;
   agentDir?: string;
   ui?: Partial<UiPrefs>;
+  help?: HelpState;
   profiles?: Record<
     string,
     {
@@ -2451,6 +2457,19 @@ export interface RemoteAdapterActionResult extends RemoteAdapterMutationResult {
   detail?: string;
 }
 
+export interface HelpStateResult {
+  state: HelpState;
+  autoOpen?: HelpAutoOpenDecision | null;
+  latestOnboardingVersion?: string;
+  latestWhatsNewVersion?: string;
+}
+
+export interface HelpUpdateResult {
+  state: HelpState;
+  latestOnboardingVersion?: string;
+  latestWhatsNewVersion?: string;
+}
+
 declare global {
   interface Window {
     piDesktop: {
@@ -2736,6 +2755,10 @@ declare global {
           get: () => Promise<UiPrefs>;
           set: (patch: Partial<UiPrefs>) => Promise<UiPrefs>;
         };
+      };
+      help?: {
+        get: () => Promise<HelpStateResult>;
+        update: (patch: HelpStatePatch) => Promise<HelpUpdateResult>;
       };
       themes: {
         list: () => Promise<ThemeListResult>;

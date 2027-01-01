@@ -303,6 +303,10 @@ export default function App() {
           event.preventDefault();
           if (!event.repeat) state.setModal({ kind: "reader" });
           break;
+        case "openHelp":
+          event.preventDefault();
+          if (!event.repeat) state.openHelp();
+          break;
         case "reloadShift":
           event.preventDefault();
           if (!event.repeat) void state.reloadApp();

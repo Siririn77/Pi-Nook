@@ -21,6 +21,7 @@ export type ShortcutId =
   | "recall"
   | "toggleBrowser"
   | "openReader"
+  | "openHelp"
   | "reloadShift"
   | "newChat"
   | "toggleSidebar"
@@ -104,6 +105,7 @@ export const KEYMAP: ShortcutDef[] = [
   { id: "recall", keys: "Ctrl/Cmd + Shift + F", label: "Search all chats (Recall)", match: (event) => withMod(event, "f", true) },
   { id: "toggleBrowser", keys: "Ctrl/Cmd + Shift + B", label: "Toggle browser", match: (event) => withMod(event, "b", true) },
   { id: "openReader", keys: "Ctrl/Cmd + Shift + M", label: "Open Reader", match: (event) => withMod(event, "m", true) },
+  { id: "openHelp", keys: "Ctrl/Cmd + Shift + H", label: "Open Help Center", match: (event) => withMod(event, "h", true) },
   { id: "reloadShift", keys: "Ctrl/Cmd + Shift + R", label: "Reload Pi Nook", match: (event) => withMod(event, "r", true) },
   { id: "settings", keys: "Ctrl/Cmd + ,", label: "Settings", match: (event) => withMod(event, ",") },
   { id: "panel1", keys: "Ctrl/Cmd + 1", label: "Open plan", match: panel(1) },

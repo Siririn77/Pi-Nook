@@ -58,6 +58,9 @@ export type SpotlightResultAction =
   | { type: "open-git" }
   | { type: "toggle-plan" }
   | { type: "open-command-deck" }
+  | { type: "open-help"; topicId?: string }
+  | { type: "open-whats-new"; version?: string }
+  | { type: "replay-onboarding" }
   | { type: "command"; commandId: string }
   | {
       type: "open-session";
@@ -525,6 +528,31 @@ export const CORE_SPOTLIGHT_ACTIONS: SpotlightActionDef[] = [
     subtitle: "Select an element in the embedded browser as visual context",
     keywords: ["pick", "element", "browser", "selector", "inspect", "capture", "visual"],
     action: { type: "open-visual-capture", tab: "browser", startPicker: true },
+    dataKind: "action",
+  },
+  {
+    id: "help-center",
+    title: "Help Center",
+    subtitle: "Guides, keyboard shortcuts and quick actions",
+    keywords: ["help", "docs", "guide", "documentation", "manual", "support", "faq", "shortcuts"],
+    shortcut: "Ctrl+Shift+H",
+    action: { type: "open-help" },
+    dataKind: "action",
+  },
+  {
+    id: "whats-new",
+    title: "What's new",
+    subtitle: "Highlights from v0.5.0 and v0.4.0",
+    keywords: ["whats new", "what's new", "release", "changelog", "updates", "highlights", "v0.5.0"],
+    action: { type: "open-whats-new" },
+    dataKind: "action",
+  },
+  {
+    id: "replay-onboarding",
+    title: "Replay onboarding",
+    subtitle: "Walk through the first-run tour again",
+    keywords: ["onboarding", "tour", "replay", "welcome", "walkthrough"],
+    action: { type: "replay-onboarding" },
     dataKind: "action",
   },
 ];
