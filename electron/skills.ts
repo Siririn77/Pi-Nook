@@ -383,7 +383,16 @@ function patternMatchesSkill(pattern: string, file: string, dir: string, baseDir
     } catch {
       canonical = resolved;
     }
-    return canonical === file || canonical === dir;
+    // Canonicalize both sides so disabling a symlinked skill (or a symlinked
+    // skills root) matches the logical scan path and persists across rescans.
+    const canonicalFile = canonicalProjectPath(file);
+    const canonicalDir = canonicalProjectPath(dir);
+    return (
+      canonical === canonicalFile ||
+      canonical === canonicalDir ||
+      resolved === path.resolve(file) ||
+      resolved === path.resolve(dir)
+    );
   }
   const regex = globToRegExp(raw);
   const rel = path.relative(baseDir, file).replace(/\\/g, "/");

@@ -45,6 +45,10 @@ import path from "node:path";
 import type { VaultBackupSecretEntry } from "./secrets-vault.ts";
 import type { AccessBackupConnectionEntry } from "./access-vault.ts";
 import { containsAccessSecretPattern } from "./access-vault.ts";
+import { normalizeLocalePack } from "../src/lib/locale-spec.ts";
+import { parsePluginJson, validatePluginFiles } from "../src/lib/plugin-spec.ts";
+import { normalizeRouterConfig } from "../src/lib/model-router.ts";
+import { THEME_BUILTINS, normalizeThemeSpec, normalizeThemeTokens } from "../src/lib/theme-spec.ts";
 
 export const BACKUP_FORMAT = "pi-nook-backup";
 export const BACKUP_PAYLOAD_FORMAT = "pi-nook-backup-payload";
@@ -553,6 +557,7 @@ function assertSectionObject(value: unknown, label: string, allowedKeys: string[
 function validateSimpleDataSection(value: unknown, label: string): { data: Record<string, any> } {
   const section = assertSectionObject(value, label, ["data"]);
   if (!isPlainObject(section.data)) throw new BackupError(`Invalid ${label} section data`, "INVALID_BACKUP");
+  assertSimpleSectionData(label, section.data);
   return { data: section.data };
 }
 
@@ -568,6 +573,234 @@ function isSafeRelativePath(value: unknown, maxLen = 160): value is string {
   return parts.every((part) => part && part !== "." && part !== "..");
 }
 
+const THEME_ID_RE = /^theme-[a-z0-9][a-z0-9-]{0,56}$/;
+const ROUTINE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const ROUTINE_TRIGGER_TYPES = ["interval", "daily", "weekly"];
+const ROUTINE_ACTION_TYPES = ["prompt_session", "inbox_note", "notify"];
+const ROUTINE_INBOX_KINDS = ["note", "task", "link", "idea", "snippet"];
+const FOCUS_PHASES = ["focus", "short_break", "long_break"];
+const FOCUS_ID_RE = /^[A-Za-z0-9_-]+$/;
+const INBOX_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const INBOX_KINDS = ["note", "task", "link", "idea", "snippet"];
+const INBOX_SOURCES = ["quick-capture", "spotlight", "manual", "assistant", "routine", "cli", "api"];
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function invalidSectionData(label: string): never {
+  throw new BackupError(`Invalid ${label} section data`, "INVALID_BACKUP");
+}
+
+function isIsoTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Boolean(value.trim()) && Number.isFinite(Date.parse(value));
+}
+
+function isOptionalString(value: unknown, maxLen: number): boolean {
+  if (value === undefined || value === null) return true;
+  return typeof value === "string" && value.length <= maxLen && !value.includes("\0");
+}
+
+function validatePreferencesData(data: Record<string, any>): void {
+  if (data.ui !== undefined && !isPlainObject(data.ui)) invalidSectionData("preferences");
+  if (data.profiles !== undefined && !isPlainObject(data.profiles)) invalidSectionData("preferences");
+  if (data.help !== undefined && !isPlainObject(data.help)) invalidSectionData("preferences");
+  if (data.windowBounds !== undefined && !isPlainObject(data.windowBounds)) invalidSectionData("preferences");
+  if (data.recentWorkspaces !== undefined && (!Array.isArray(data.recentWorkspaces) || data.recentWorkspaces.some((item) => typeof item !== "string"))) {
+    invalidSectionData("preferences");
+  }
+}
+
+function validateThemesData(data: Record<string, any>): void {
+  if (data.version !== undefined && data.version !== 1) invalidSectionData("themes");
+  if (!Array.isArray(data.themes) || data.themes.length > 48) invalidSectionData("themes");
+  const builtinIds = new Set(THEME_BUILTINS.map((theme) => theme.id));
+  const seen = new Set<string>();
+  for (const raw of data.themes) {
+    if (!isPlainObject(raw)) invalidSectionData("themes");
+    if (typeof raw.id !== "string" || !THEME_ID_RE.test(raw.id) || builtinIds.has(raw.id) || seen.has(raw.id)) invalidSectionData("themes");
+    if (typeof raw.name !== "string") invalidSectionData("themes");
+    const name = raw.name.trim();
+    if (name.length < 1 || name.length > 80) invalidSectionData("themes");
+    if (raw.description !== undefined && (typeof raw.description !== "string" || raw.description.trim().length > 400)) invalidSectionData("themes");
+    if (raw.source !== undefined && raw.source !== "custom" && raw.source !== "nook") invalidSectionData("themes");
+    if (!normalizeThemeTokens(raw.tokens)) invalidSectionData("themes");
+    if (raw.spec !== undefined && !normalizeThemeSpec(raw.spec)) invalidSectionData("themes");
+    for (const key of ["createdAt", "updatedAt"]) {
+      const value = raw[key];
+      if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) invalidSectionData("themes");
+    }
+    seen.add(raw.id);
+  }
+}
+
+function validateRoutinesData(data: Record<string, any>): void {
+  if (data.version !== 1 || !Array.isArray(data.routines) || data.routines.length > 50) invalidSectionData("routines");
+  const seen = new Set<string>();
+  for (const raw of data.routines) {
+    if (!isPlainObject(raw)) invalidSectionData("routines");
+    const id = typeof raw.id === "string" ? raw.id.trim() : "";
+    if (!id || !ROUTINE_ID_RE.test(id) || seen.has(id)) invalidSectionData("routines");
+    if (typeof raw.name !== "string") invalidSectionData("routines");
+    const name = raw.name.replace(/\s+/g, " ").trim();
+    if (!name || name.length > 80 || name.includes("\0")) invalidSectionData("routines");
+    if (typeof raw.enabled !== "boolean") invalidSectionData("routines");
+    if (!isIsoTimestamp(raw.createdAt) || raw.trigger === undefined || raw.action === undefined) invalidSectionData("routines");
+    if (raw.updatedAt !== undefined && !isIsoTimestamp(raw.updatedAt)) invalidSectionData("routines");
+    if (raw.description !== undefined && (typeof raw.description !== "string" || raw.description.length > 240)) invalidSectionData("routines");
+    if (raw.workspace !== undefined && raw.workspace !== null) {
+      if (typeof raw.workspace !== "string") invalidSectionData("routines");
+      const workspace = raw.workspace.trim();
+      if (!workspace || workspace.length > 1024 || workspace.includes("\0")) invalidSectionData("routines");
+      if (!path.isAbsolute(workspace) || workspace.split(/[\\/]+/).includes("..")) invalidSectionData("routines");
+    }
+    if (raw.trigger !== undefined) {
+      const trigger = raw.trigger;
+      if (!isPlainObject(trigger) || typeof trigger.type !== "string" || !ROUTINE_TRIGGER_TYPES.includes(trigger.type)) invalidSectionData("routines");
+      if (trigger.type === "interval") {
+        if (typeof trigger.intervalMinutes !== "number" || !Number.isInteger(trigger.intervalMinutes) || trigger.intervalMinutes < 5 || trigger.intervalMinutes > 10080) {
+          invalidSectionData("routines");
+        }
+      } else if (trigger.type === "daily") {
+        if (typeof trigger.time !== "string" || !TIME_RE.test(trigger.time.trim())) invalidSectionData("routines");
+      } else {
+        if (!Array.isArray(trigger.days) || trigger.days.length === 0 || trigger.days.length > 7) invalidSectionData("routines");
+        const days = new Set<number>();
+        for (const day of trigger.days) {
+          if (typeof day !== "number" || !Number.isInteger(day) || day < 0 || day > 6 || days.has(day)) invalidSectionData("routines");
+          days.add(day);
+        }
+        if (typeof trigger.time !== "string" || !TIME_RE.test(trigger.time.trim())) invalidSectionData("routines");
+      }
+    }
+    if (raw.action !== undefined) {
+      const action = raw.action;
+      if (!isPlainObject(action) || typeof action.type !== "string" || !ROUTINE_ACTION_TYPES.includes(action.type)) invalidSectionData("routines");
+      if (action.type === "prompt_session") {
+        if (typeof action.prompt !== "string" || !action.prompt.trim() || action.prompt.length > 8000 || action.prompt.includes("\0")) {
+          invalidSectionData("routines");
+        }
+        if (action.sessionPath !== undefined && action.sessionPath !== null) {
+          if (typeof action.sessionPath !== "string") invalidSectionData("routines");
+          const sessionPath = action.sessionPath.trim();
+          if (!sessionPath || sessionPath.length > 1024 || sessionPath.includes("\0")) invalidSectionData("routines");
+          if (!path.isAbsolute(sessionPath) || sessionPath.split(/[\\/]+/).includes("..")) invalidSectionData("routines");
+        }
+      } else if (action.type === "inbox_note") {
+        if (typeof action.text !== "string" || !action.text.trim() || action.text.length > 4000 || action.text.includes("\0")) invalidSectionData("routines");
+        if (action.kind !== undefined && action.kind !== null && action.kind !== "" && (typeof action.kind !== "string" || !ROUTINE_INBOX_KINDS.includes(action.kind))) {
+          invalidSectionData("routines");
+        }
+      } else {
+        if (typeof action.title !== "string" || !action.title.trim() || action.title.length > 120 || action.title.includes("\0")) invalidSectionData("routines");
+        if (typeof action.body !== "string" || !action.body.trim() || action.body.length > 1000 || action.body.includes("\0")) invalidSectionData("routines");
+      }
+    }
+    seen.add(id);
+  }
+}
+
+function validateFocusData(data: Record<string, any>): void {
+  if (data.version !== 1) invalidSectionData("focus");
+  if (data.history !== undefined && !Array.isArray(data.history)) invalidSectionData("focus");
+  if ((data.history?.length || 0) > 200) invalidSectionData("focus");
+  const validId = (value: unknown): boolean =>
+    typeof value === "string" && value.trim().length > 0 && value.trim().length <= 80 && FOCUS_ID_RE.test(value.trim());
+  const validTimestamp = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value) && value >= 0;
+  if (data.active !== undefined && data.active !== null) {
+    const active = data.active;
+    if (!isPlainObject(active) || !validId(active.id) || typeof active.phase !== "string" || !FOCUS_PHASES.includes(active.phase)) invalidSectionData("focus");
+    if (!validTimestamp(active.startedAt) || !validTimestamp(active.endsAt) || !validTimestamp(active.pausedTotalMs)) invalidSectionData("focus");
+    if (typeof active.plannedMinutes !== "number" || !Number.isInteger(active.plannedMinutes) || active.plannedMinutes < 1 || active.plannedMinutes > 180) {
+      invalidSectionData("focus");
+    }
+  }
+  for (const raw of data.history || []) {
+    if (!isPlainObject(raw) || !validId(raw.id) || typeof raw.phase !== "string" || !FOCUS_PHASES.includes(raw.phase)) invalidSectionData("focus");
+    if (!validTimestamp(raw.startedAt) || !validTimestamp(raw.endedAt)) invalidSectionData("focus");
+    if (typeof raw.plannedMinutes !== "number" || !Number.isFinite(raw.plannedMinutes) || raw.plannedMinutes < 0) invalidSectionData("focus");
+    if (typeof raw.actualMinutes !== "number" || !Number.isFinite(raw.actualMinutes) || raw.actualMinutes < 0) invalidSectionData("focus");
+    if (typeof raw.completed !== "boolean") invalidSectionData("focus");
+  }
+}
+
+function validateInboxData(data: Record<string, any>): void {
+  if (data.version !== undefined && data.version !== 1) invalidSectionData("inbox");
+  if (data.items !== undefined && !Array.isArray(data.items)) invalidSectionData("inbox");
+  if ((data.items?.length || 0) > 500) invalidSectionData("inbox");
+  for (const raw of data.items || []) {
+    if (!isPlainObject(raw)) invalidSectionData("inbox");
+    if (typeof raw.id !== "string" || !INBOX_ID_RE.test(raw.id.trim())) invalidSectionData("inbox");
+    if (typeof raw.text !== "string" || !raw.text.trim() || raw.text.length > 10000 || raw.text.includes("\0")) invalidSectionData("inbox");
+    if (raw.kind !== undefined && (typeof raw.kind !== "string" || !INBOX_KINDS.includes(raw.kind))) invalidSectionData("inbox");
+    if (raw.source !== undefined && raw.source !== null && raw.source !== "" && (typeof raw.source !== "string" || !INBOX_SOURCES.includes(raw.source))) {
+      invalidSectionData("inbox");
+    }
+    if (raw.tags !== undefined) {
+      if (!Array.isArray(raw.tags) || raw.tags.length > 12 || raw.tags.some((tag) => typeof tag !== "string" || tag.length > 64)) invalidSectionData("inbox");
+    }
+    if (raw.createdAt !== undefined && !isIsoTimestamp(raw.createdAt)) invalidSectionData("inbox");
+    if (raw.updatedAt !== undefined && !isIsoTimestamp(raw.updatedAt)) invalidSectionData("inbox");
+    if (raw.done !== undefined && typeof raw.done !== "boolean") invalidSectionData("inbox");
+    if (raw.archived !== undefined && typeof raw.archived !== "boolean") invalidSectionData("inbox");
+    if (!isOptionalString(raw.title, 200) || !isOptionalString(raw.sessionPath, 1024) || !isOptionalString(raw.workspace, 1024)) invalidSectionData("inbox");
+  }
+}
+
+function validateIdeCommentsData(data: Record<string, any>): void {
+  if (data.version !== undefined && data.version !== 1) invalidSectionData("ide-comments");
+  if (data.comments !== undefined && !Array.isArray(data.comments)) invalidSectionData("ide-comments");
+  if ((data.comments?.length || 0) > 500) invalidSectionData("ide-comments");
+  for (const raw of data.comments || []) {
+    if (!isPlainObject(raw)) invalidSectionData("ide-comments");
+    if (typeof raw.id !== "string" || !raw.id.trim()) invalidSectionData("ide-comments");
+    if (typeof raw.filePath !== "string" || !isSafeRelativePath(raw.filePath, 1024)) invalidSectionData("ide-comments");
+    if (typeof raw.line !== "number" || !Number.isInteger(raw.line) || raw.line < 1 || raw.line > 1_000_000) invalidSectionData("ide-comments");
+    if (typeof raw.text !== "string") invalidSectionData("ide-comments");
+    const text = raw.text.replace(/\0/g, "").trim();
+    if (!text || text.length > 4000) invalidSectionData("ide-comments");
+    if (raw.resolved !== undefined && typeof raw.resolved !== "boolean") invalidSectionData("ide-comments");
+    if (raw.author !== undefined && raw.author !== "user" && raw.author !== "agent") invalidSectionData("ide-comments");
+    if (raw.workspaceRoot === undefined || typeof raw.workspaceRoot !== "string" || !path.isAbsolute(raw.workspaceRoot) || raw.workspaceRoot.includes("\0")) invalidSectionData("ide-comments");
+    if (raw.createdAt !== undefined && typeof raw.createdAt !== "string") invalidSectionData("ide-comments");
+    if (raw.updatedAt !== undefined && typeof raw.updatedAt !== "string") invalidSectionData("ide-comments");
+    if (raw.anchor !== undefined && typeof raw.anchor !== "string") invalidSectionData("ide-comments");
+  }
+}
+
+function validateRouterData(data: Record<string, any>): void {
+  try {
+    normalizeRouterConfig(data);
+  } catch {
+    invalidSectionData("router");
+  }
+}
+
+function assertSimpleSectionData(id: string, data: Record<string, any>): void {
+  switch (id) {
+    case "preferences":
+      validatePreferencesData(data);
+      return;
+    case "themes":
+      validateThemesData(data);
+      return;
+    case "inbox":
+      validateInboxData(data);
+      return;
+    case "routines":
+      validateRoutinesData(data);
+      return;
+    case "router":
+      validateRouterData(data);
+      return;
+    case "focus":
+      validateFocusData(data);
+      return;
+    case "ide-comments":
+      validateIdeCommentsData(data);
+      return;
+    default:
+      invalidSectionData(id);
+  }
+}
+
 function validateLocalesSection(value: unknown): { files: Array<{ id: string; data: Record<string, any> }> } {
   const section = assertSectionObject(value, "locales", ["files"]);
   if (!Array.isArray(section.files) || section.files.length > 32) throw new BackupError("Invalid locales section", "INVALID_BACKUP");
@@ -580,6 +813,8 @@ function validateLocalesSection(value: unknown): { files: Array<{ id: string; da
       throw new BackupError("Invalid locale pack id in backup", "INVALID_BACKUP");
     }
     if (!isPlainObject(item.data)) throw new BackupError("Invalid locale pack data in backup", "INVALID_BACKUP");
+    const pack = normalizeLocalePack(item.data);
+    if (!pack || pack.id !== item.id) throw new BackupError("Invalid locale pack data in backup", "INVALID_BACKUP");
     ids.add(item.id);
     files.push({ id: item.id, data: item.data });
   }
@@ -616,6 +851,14 @@ function validatePluginsSection(value: unknown): { plugins: Array<{ id: string; 
       names.add(file.name);
       files.push({ name: file.name, content: file.content });
     }
+    const manifestFile = files.find((file) => file.name === "plugin.json");
+    if (!manifestFile) throw new BackupError("Invalid plugin entry in backup", "INVALID_BACKUP");
+    const manifest = parsePluginJson(manifestFile.content);
+    if (!manifest || manifest.id !== item.id) throw new BackupError("Invalid plugin manifest in backup", "INVALID_BACKUP");
+    if (manifest.entry) throw new BackupError("Code plugins are not supported in backups", "INVALID_BACKUP");
+    const pluginFiles: Record<string, string> = {};
+    for (const file of files) if (file.name !== "plugin.json") pluginFiles[file.name] = file.content;
+    if (!validatePluginFiles(manifest, pluginFiles).files) throw new BackupError("Invalid plugin files in backup", "INVALID_BACKUP");
     ids.add(item.id);
     plugins.push({ id: item.id, files });
   }
@@ -911,6 +1154,8 @@ function collectLocales(configRoot: string): { files: Array<{ id: string; data: 
     if (!LOCALE_ID_RE.test(id)) continue;
     const data = readJsonFileBounded(path.join(dir, name), 256 * 1024);
     if (!data) continue;
+    const pack = normalizeLocalePack(data);
+    if (!pack || pack.id !== id) continue;
     files.push({ id, data });
     if (files.length >= 32) break;
   }
@@ -940,16 +1185,10 @@ function collectPlugins(configRoot: string): { plugins: Array<{ id: string; file
     }
     const manifestText = readTextFileBounded(path.join(dir, "plugin.json"), 64 * 1024);
     if (!manifestText) continue;
-    let manifest: Record<string, any>;
-    try {
-      const parsed = JSON.parse(manifestText);
-      if (!isPlainObject(parsed) || parsed.id !== id) continue;
-      manifest = parsed;
-    } catch {
-      continue;
-    }
+    const manifest = parsePluginJson(manifestText);
+    if (!manifest || manifest.id !== id) continue;
     // Skip code plugins (entries execute local code); only data-only plugins are backed up.
-    if (typeof manifest.entry === "string" && manifest.entry.trim()) continue;
+    if (manifest.entry) continue;
     const files: Array<{ name: string; content: string }> = [{ name: "plugin.json", content: manifestText }];
     let ok = true;
     let totalBytes = Buffer.byteLength(manifestText);
@@ -1129,7 +1368,16 @@ function buildExportPayload(
     if (id === "plugins") {
       const plugins = collectPlugins(configRoot);
       if (!plugins) skipped.push({ section: "plugins", reason: "No data-only plugins found" });
-      else sections.plugins = validatePluginsSection(plugins);
+      else {
+        try {
+          sections.plugins = validatePluginsSection(plugins);
+        } catch (error) {
+          if (error instanceof BackupError && /too large/i.test(error.message)) {
+            throw new BackupError("Backup section plugins is too large (max 4 MB)", "ETOOLARGE");
+          }
+          throw error;
+        }
+      }
       continue;
     }
     const entry = simpleFiles.find(([fileId]) => fileId === id);
@@ -1142,7 +1390,21 @@ function buildExportPayload(
       skipped.push({ section: id, reason: "Source file missing or invalid" });
       continue;
     }
+    try {
+      assertSimpleSectionData(id, data);
+    } catch {
+      skipped.push({ section: id, reason: "Source file has an invalid schema" });
+      continue;
+    }
     sections[id] = { data };
+  }
+  // Enforce the same per-section cap as validatePayload before encrypting/writing,
+  // so a backup produced by export can always be previewed and applied.
+  for (const id of Object.keys(sections) as BackupSectionId[]) {
+    const bytes = Buffer.byteLength(JSON.stringify(sections[id]), "utf8");
+    if (bytes > BACKUP_MAX_SECTION_BYTES) {
+      throw new BackupError(`Backup section ${id} is too large (max 4 MB)`, "ETOOLARGE");
+    }
   }
   return { sections, skipped };
 }
@@ -1456,6 +1718,9 @@ export function applyBackup(
       const result = deps.accessVault!.importConnectionsFromBackup(accessEntries, { overwrite: true });
       accessVaultImported = result.total > 0;
     } catch (error) {
+      // Restore the access vault snapshot (and the harmless pre-import vault
+      // snapshot) before mapping the error.
+      restoreSnapshots();
       const code = (error as any)?.code;
       if (code === "VAULT_UNAVAILABLE") throw new BackupError("Access vault is unavailable; cannot import SSH/FTP connections", "VAULT_UNAVAILABLE");
       if (code === "EFULL" || code === "ETOOLARGE" || code === "EINVAL" || code === "ESECRET") {

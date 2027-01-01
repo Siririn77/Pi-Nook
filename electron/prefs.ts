@@ -72,8 +72,32 @@ function readRawPrefs(): Record<string, unknown> {
   }
 }
 
+/**
+ * Migrate a valid legacy global `ui.themeId` into `profiles.default.themeId`
+ * and never persist `themeId` in the shared global ui block.
+ */
+function migrateLegacyThemeId(out: Record<string, unknown>): void {
+  if (!isPlainRecord(out.ui)) return;
+  const rawUi = out.ui;
+  const legacy = isValidUiThemeId(rawUi.themeId) ? rawUi.themeId : undefined;
+  if (legacy) {
+    const profiles = isPlainRecord(out.profiles) ? { ...out.profiles } : {};
+    const existingDefault = isPlainRecord(profiles.default) ? { ...profiles.default } : {};
+    if (!isValidUiThemeId(existingDefault.themeId)) {
+      existingDefault.themeId = legacy;
+      profiles.default = existingDefault;
+      out.profiles = profiles;
+    }
+  }
+  const nextUi: Record<string, unknown> = { ...rawUi };
+  delete nextUi.themeId;
+  out.ui = nextUi;
+}
+
 function writePrefsAtomic(data: Record<string, unknown>): void {
-  writeTextAtomic(prefsFile(), `${JSON.stringify(data, null, 2)}\n`, {
+  const out: Record<string, unknown> = { ...data };
+  migrateLegacyThemeId(out);
+  writeTextAtomic(prefsFile(), `${JSON.stringify(out, null, 2)}\n`, {
     mode: 0o600,
     dirMode: 0o700,
     chmodDir: true,
@@ -86,7 +110,8 @@ function mergeKnownPrefs(raw: Record<string, unknown>, merged: Prefs): Record<st
   if (merged.ui && typeof merged.ui === "object" && !Array.isArray(merged.ui)) {
     const rawUi = isPlainRecord(raw.ui) ? raw.ui : {};
     const nextUi: Record<string, unknown> = { ...rawUi, ...(merged.ui as Record<string, unknown>) };
-    delete nextUi.themeId;
+    // writePrefsAtomic migrates a valid legacy themeId into profiles.default.themeId
+    // before stripping it from the shared global ui block.
     out.ui = nextUi;
   }
   if (merged.profiles && typeof merged.profiles === "object" && !Array.isArray(merged.profiles)) {
@@ -151,6 +176,21 @@ export function loadPrefs(): Prefs {
         if (entry) profiles[id] = entry;
       }
       if (Object.keys(profiles).length > 0) prefs.profiles = profiles;
+    }
+    // Legacy global ui.themeId: expose it as the default profile's theme and
+    // remove it from the shared ui block so named profiles stay isolated.
+    const legacyThemeId = isPlainRecord(raw.ui) && isValidUiThemeId(raw.ui.themeId) ? raw.ui.themeId : undefined;
+    if (legacyThemeId) {
+      const profiles: Record<string, ProfilePrefs> = { ...(prefs.profiles || {}) };
+      const defaultEntry: ProfilePrefs = { ...(profiles.default || {}) };
+      if (!isValidUiThemeId(defaultEntry.themeId)) defaultEntry.themeId = legacyThemeId;
+      profiles.default = defaultEntry;
+      prefs.profiles = profiles;
+      if (prefs.ui) {
+        const ui = { ...prefs.ui };
+        delete ui.themeId;
+        prefs.ui = ui;
+      }
     }
     return prefs;
   } catch {
@@ -250,9 +290,9 @@ export function updateUiPrefs(profileId: string, patchUnknown: unknown): UiPrefs
       const currentUi = normalizeUiPrefs(raw.ui);
       const nextUi: UiPrefs = { ...currentUi, ...rest };
       if (ide !== undefined) nextUi.ide = { ...currentUi.ide, ...ide };
-      // themeId is per-profile; never persist it in the shared global ui block.
+      // themeId is per-profile; never persist it in the shared global ui block
+      // (writePrefsAtomic migrates a legacy value into profiles.default first).
       const globalUi: Record<string, unknown> = { ...(isPlainRecord(raw.ui) ? raw.ui : {}), ...(nextUi as Record<string, unknown>) };
-      delete globalUi.themeId;
       next.ui = globalUi;
     }
     if (themeId !== undefined) {
@@ -299,7 +339,10 @@ export function updateProfilePrefs(
         : {};
     if (patch.lastSessionPath !== undefined) entry.lastSessionPath = patch.lastSessionPath;
     if (patch.lastWorkspace !== undefined) entry.lastWorkspace = patch.lastWorkspace;
-    if (patch.recentWorkspaces !== undefined) entry.recentWorkspaces = patch.recentWorkspaces.slice(0, 12);
+    if (patch.recentWorkspaces !== undefined) {
+      if (!Array.isArray(patch.recentWorkspaces)) throw new Error("recentWorkspaces must be an array");
+      entry.recentWorkspaces = patch.recentWorkspaces.slice(0, 12);
+    }
     if (patch.themeId !== undefined) entry.themeId = patch.themeId;
     profiles[id] = entry;
     const merged: Record<string, unknown> = { ...raw, profiles };
@@ -312,5 +355,22 @@ export function updateProfilePrefs(
     }
     writePrefsAtomic(merged);
     return loadProfilePrefs(id);
+  });
+}
+
+/** Remove a named profile's per-profile prefs entry after profile deletion (never the default profile). */
+export function deleteProfilePrefs(profileId: string): boolean {
+  const id = String(profileId || "").trim();
+  if (!id || id === "default") return false;
+  return withFileLockSync(prefsFile(), () => {
+    const raw = readRawPrefs();
+    if (!isPlainRecord(raw.profiles) || !Object.prototype.hasOwnProperty.call(raw.profiles, id)) return false;
+    const profiles: Record<string, unknown> = { ...(raw.profiles as Record<string, unknown>) };
+    delete profiles[id];
+    const next: Record<string, unknown> = { ...raw };
+    if (Object.keys(profiles).length === 0) delete next.profiles;
+    else next.profiles = profiles;
+    writePrefsAtomic(next);
+    return true;
   });
 }

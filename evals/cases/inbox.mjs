@@ -336,7 +336,38 @@ try {
   ok((statSync(inboxFilePath(rootBig)).mode & 0o777) === 0o600 || true, "failed write does not crash");
   ok(readdirSync(rootBig).every((name) => !name.endsWith(".tmp")), "failed oversized write cleans temp files");
 
-  // 13. No hidden Electron/network imports in backend source.
+  // 13. P2-10 unknown top-level/per-entry preservation and future version refusal.
+  {
+    const rootExtra = path.join(tmp, "extra-meta", "pi-nook");
+    mkdirSync(rootExtra, { recursive: true, mode: 0o700 });
+    const seeded = addInboxItem(rootExtra, { kind: "note", text: "extra meta" });
+    const extraFile = inboxFilePath(rootExtra);
+    const rawExtra = JSON.parse(readFileSync(extraFile, "utf8"));
+    rawExtra.futureTop = { keep: true };
+    rawExtra.items[0].entryExtra = { keepEntry: true };
+    writeFileSync(extraFile, JSON.stringify(rawExtra, null, 2) + "\n");
+    ok(listInbox(rootExtra, { archived: "all" }).items.length === 1, "inbox store with extra fields loads items");
+    addInboxItem(rootExtra, { kind: "idea", text: "second" });
+    const afterAddExtra = JSON.parse(readFileSync(extraFile, "utf8"));
+    ok(afterAddExtra.futureTop?.keep === true, "inbox unknown top-level field preserved on add");
+    ok(afterAddExtra.items.some((item) => item.entryExtra?.keepEntry === true), "inbox per-entry extra preserved on rewrite");
+    archiveInboxItem(rootExtra, seeded.id);
+    ok(JSON.parse(readFileSync(extraFile, "utf8")).futureTop?.keep === true, "inbox unknown top-level field preserved on archive");
+    clearArchivedInbox(rootExtra);
+    ok(JSON.parse(readFileSync(extraFile, "utf8")).futureTop?.keep === true, "inbox unknown top-level field preserved on clearArchived");
+
+    const futureRoot = path.join(tmp, "future-version", "pi-nook");
+    mkdirSync(futureRoot, { recursive: true, mode: 0o700 });
+    const futureFile = inboxFilePath(futureRoot);
+    const futureJson = JSON.stringify({ version: 2, futureTop: "keep", items: [rawExtra.items[0]] }, null, 2) + "\n";
+    writeFileSync(futureFile, futureJson);
+    ok(listInbox(futureRoot, { archived: "all" }).items.length === 0, "future inbox version ignored for listing");
+    expectThrow(() => addInboxItem(futureRoot, { kind: "note", text: "nope" }), "EINVAL", "future inbox version refuses add", /schema version 2/i);
+    expectThrow(() => archiveInboxItem(futureRoot, seeded.id, true), "EINVAL", "future inbox version refuses archive", /schema version 2/i);
+    ok(readFileSync(futureFile, "utf8") === futureJson, "future inbox store bytes preserved after refused writes");
+  }
+
+  // 14. No hidden Electron/network imports in backend source.
   const source = readFileSync("electron/inbox.ts", "utf8");
   ok(!/from\s+["']electron["']/.test(source), "electron/inbox.ts does not import electron");
   ok(!/child_process|node:net|node:http|fetch\(/.test(source), "electron/inbox.ts has no shell/network usage");

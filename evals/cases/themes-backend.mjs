@@ -247,6 +247,46 @@ try {
     delete globalThis.window;
   }
 
+  // 11. P2-8 legacy ui.themeId fallback and P2-10 unknown/version preservation.
+  {
+    const legacyBase = path.join(tmp, "legacy-prefs", "pi-nook", "agent");
+    mkdirSync(legacyBase, { recursive: true });
+    const prefsFile = path.join(tmp, "pi-nook", "prefs.json");
+    const prefsBackup = existsSync(prefsFile) ? readFileSync(prefsFile, "utf8") : null;
+    writeFileSync(prefsFile, JSON.stringify({ version: 1, ui: { themeId: "neon-arcade" }, profiles: { default: {} } }, null, 2));
+    ok(themes.listThemes(legacyBase).activeThemeId === "neon-arcade", "legacy ui.themeId used when profile themeId missing: " + themes.listThemes(legacyBase).activeThemeId);
+    const legacyResolved = themes.resolveActiveTheme(legacyBase);
+    ok(legacyResolved.themeId === "neon-arcade" && legacyResolved.theme.id === "neon-arcade", "resolveActiveTheme honors legacy ui.themeId");
+    writeFileSync(prefsFile, JSON.stringify({ version: 1, ui: { themeId: "neon-arcade" }, profiles: { default: { themeId: "ember-forge" } } }, null, 2));
+    ok(themes.listThemes(legacyBase).activeThemeId === "ember-forge", "profile themeId overrides legacy ui.themeId");
+    if (prefsBackup !== null) writeFileSync(prefsFile, prefsBackup);
+    else rmSync(prefsFile, { force: true });
+
+    const extraBase = path.join(tmp, "meta-themes", "pi-nook", "agent");
+    mkdirSync(extraBase, { recursive: true });
+    const extraSaved = themes.saveTheme(extraBase, { name: "Keep Extra", spec: oceanSpec });
+    const extraFile = themes.themesFile(extraBase);
+    const extraRaw = JSON.parse(readFileSync(extraFile, "utf8"));
+    extraRaw.futureTop = { keep: true };
+    extraRaw.themes[0].entryExtra = "kept";
+    writeFileSync(extraFile, JSON.stringify(extraRaw, null, 2) + "\n");
+    themes.saveTheme(extraBase, { id: extraSaved.theme.id, name: "Keep Extra 2", spec: oceanSpec });
+    const extraAfterSave = JSON.parse(readFileSync(extraFile, "utf8"));
+    ok(extraAfterSave.futureTop?.keep === true && extraAfterSave.themes[0].entryExtra === "kept", "themes.json unknown top-level + per-entry extras preserved on save");
+    themes.deleteTheme(extraBase, extraSaved.theme.id);
+    ok(JSON.parse(readFileSync(extraFile, "utf8")).futureTop?.keep === true, "themes.json unknown top-level preserved on delete");
+    const futureJson = JSON.stringify({ version: 99, futureTop: "keep", themes: [{ id: "future-theme", name: "Future", tokens: extraSaved.theme.tokens }] }, null, 2) + "\n";
+    writeFileSync(extraFile, futureJson);
+    ok(themes.listThemes(extraBase).themes.length === 8, "future themes version ignored for listing");
+    let futureErr = null;
+    try { themes.saveTheme(extraBase, { name: "Nope", spec: oceanSpec }); } catch (error) { futureErr = error; }
+    ok(futureErr && /schema version 99/i.test(futureErr.message), "future themes version refuses save: " + (futureErr && futureErr.message));
+    let futureImportErr = null;
+    try { themes.importThemes(extraBase, { json: JSON.stringify({ schema: 1, themes: [{ id: "theme-x", name: "X", spec: oceanSpec }] }) }); } catch (error) { futureImportErr = error; }
+    ok(futureImportErr && /schema version 99/i.test(futureImportErr.message), "future themes version refuses import overwrite");
+    ok(readFileSync(extraFile, "utf8") === futureJson, "future themes store bytes preserved");
+  }
+
   console.log("THEMES_BACKEND_OK " + JSON.stringify({ checks, customMax: themes.MAX_CUSTOM_THEMES }));
 } finally {
   if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME;

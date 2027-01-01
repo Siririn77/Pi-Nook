@@ -382,6 +382,113 @@ try {
     ok(localApi.readLocalApiInfo(root) === null, "local-api rejects symlink token file");
   }
 
+  // 10. P2-10: unknown top-level keys survive rewrites and future schema versions are not downgraded.
+  {
+    // Themes
+    const themesRoot = path.join(tmp, "meta-themes", "agent");
+    mkdirSync(themesRoot, { recursive: true });
+    const tokenSeed = themes.listThemes(themesRoot).themes[0].tokens;
+    const tSaved = themes.saveTheme(themesRoot, { name: "Meta Theme", tokens: tokenSeed });
+    const tFile = themes.themesFile(themesRoot);
+    const tRaw = readJson(tFile);
+    tRaw.futureTop = { keep: true };
+    tRaw.themes[0].entryExtra = { keepEntry: true };
+    writeFileSync(tFile, JSON.stringify(tRaw, null, 2) + "\n");
+    themes.saveTheme(themesRoot, { id: tSaved.theme.id, name: "Meta Theme Updated", tokens: tokenSeed });
+    const tAfter = readJson(tFile);
+    ok(tAfter.futureTop?.keep === true && tAfter.themes[0].entryExtra?.keepEntry === true, "themes.json unknown top-level + per-entry extras preserved on save");
+    themes.deleteTheme(themesRoot, tSaved.theme.id);
+    ok(readJson(tFile).futureTop?.keep === true, "themes.json unknown top-level preserved on delete");
+    const tFuture = JSON.stringify({ version: 2, futureTop: "keep", themes: [] }, null, 2) + "\n";
+    writeFileSync(tFile, tFuture);
+    ok(themes.listThemes(themesRoot).themes.length === 8, "future themes version ignored for reads");
+    let tErr = null;
+    try { themes.saveTheme(themesRoot, { name: "Nope", tokens: tokenSeed }); } catch (error) { tErr = error; }
+    ok(tErr && /schema version 2/i.test(tErr.message) && readFileSync(tFile, "utf8") === tFuture, "future themes version refuses overwrite and preserves bytes");
+
+    // Focus
+    const focusRoot = path.join(tmp, "meta-focus");
+    mkdirSync(focusRoot, { recursive: true });
+    focus.startFocus(focusRoot, { label: "Meta", plannedMinutes: 5 }, 1000);
+    const fFile = focus.focusFilePath(focusRoot);
+    const fRaw = readJson(fFile);
+    fRaw.futureTop = { keep: true };
+    writeFileSync(fFile, JSON.stringify(fRaw, null, 2) + "\n");
+    focus.finishFocus(focusRoot, { completed: false }, 1000 + 60_000);
+    const fAfter = readJson(fFile);
+    ok(fAfter.futureTop?.keep === true && fAfter.version === 1 && fAfter.history.length === 1, "focus-sessions.json unknown top-level preserved on rewrite");
+    const fFuture = JSON.stringify({ version: 2, futureTop: "keep", history: [] }, null, 2) + "\n";
+    writeFileSync(fFile, fFuture);
+    ok(focus.getFocusSnapshot(focusRoot, 2000).history.length === 0, "future focus version ignored for reads");
+    let fErr = null;
+    try { focus.startFocus(focusRoot, { plannedMinutes: 5 }, 3000); } catch (error) { fErr = error; }
+    ok(fErr && /schema version 2/i.test(fErr.message) && readFileSync(fFile, "utf8") === fFuture, "future focus version refuses overwrite and preserves bytes");
+
+    // IDE comments
+    const ideRoot = path.join(tmp, "meta-ide");
+    const ws = path.join(tmp, "meta-ws");
+    mkdirSync(ideRoot, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(path.join(ws, "a.txt"), "hello\n");
+    const c1 = ide.addIdeComment(ideRoot, { workspaceRoot: ws, filePath: "a.txt", line: 1, text: "Meta" });
+    const cFile = path.join(ideRoot, "ide", "comments.json");
+    const cRaw = readJson(cFile);
+    cRaw.futureTop = { keep: true };
+    writeFileSync(cFile, JSON.stringify(cRaw, null, 2) + "\n");
+    ide.updateIdeComment(ideRoot, { id: c1.id, text: "Meta 2" });
+    const cAfter = readJson(cFile);
+    ok(cAfter.futureTop?.keep === true && cAfter.version === 1 && cAfter.comments.length === 1, "ide/comments.json unknown top-level preserved on rewrite");
+    const cFuture = JSON.stringify({ version: 2, futureTop: "keep", comments: [] }, null, 2) + "\n";
+    writeFileSync(cFile, cFuture);
+    ok(ide.listIdeComments(ideRoot, { workspaceRoot: ws }).length === 0, "future comments version ignored for reads");
+    let cErr = null;
+    try { ide.addIdeComment(ideRoot, { workspaceRoot: ws, filePath: "a.txt", line: 1, text: "Nope" }); } catch (error) { cErr = error; }
+    ok(cErr && /schema version 2/i.test(cErr.message) && readFileSync(cFile, "utf8") === cFuture, "future comments version refuses overwrite and preserves bytes");
+
+    // Inbox
+    const inboxRoot = path.join(tmp, "meta-inbox");
+    mkdirSync(inboxRoot, { recursive: true });
+    const i1 = inbox.addInboxItem(inboxRoot, { kind: "note", text: "Meta inbox" });
+    const iFile = inbox.inboxFilePath(inboxRoot);
+    const iRaw = readJson(iFile);
+    iRaw.futureTop = { keep: true };
+    iRaw.items[0].entryExtra = "kept";
+    writeFileSync(iFile, JSON.stringify(iRaw, null, 2) + "\n");
+    inbox.addInboxItem(inboxRoot, { kind: "idea", text: "Second" });
+    const iAfter = readJson(iFile);
+    ok(iAfter.futureTop?.keep === true && iAfter.items.some((item) => item.id === i1.id && item.entryExtra === "kept"), "inbox unknown top-level + per-entry extras preserved on add");
+    inbox.archiveInboxItem(inboxRoot, i1.id);
+    inbox.clearArchivedInbox(inboxRoot);
+    ok(readJson(iFile).futureTop?.keep === true, "inbox unknown top-level preserved on archive/clear");
+    const iFuture = JSON.stringify({ version: 2, futureTop: "keep", items: [] }, null, 2) + "\n";
+    writeFileSync(iFile, iFuture);
+    ok(inbox.listInbox(inboxRoot, { archived: "all" }).items.length === 0, "future inbox version ignored for reads");
+    let iErr = null;
+    try { inbox.addInboxItem(inboxRoot, { kind: "note", text: "Nope" }); } catch (error) { iErr = error; }
+    ok(iErr && /schema version 2/i.test(iErr.message) && readFileSync(iFile, "utf8") === iFuture, "future inbox version refuses overwrite and preserves bytes");
+
+    // Routines
+    const routinesRoot = path.join(tmp, "meta-routines", "pi-nook");
+    mkdirSync(routinesRoot, { recursive: true });
+    const r1 = routines.createRoutine(routinesRoot, {
+      name: "Meta routine",
+      trigger: { type: "interval", intervalMinutes: 15 },
+      action: { type: "notify", title: "Hi", body: "Body" },
+    });
+    const rFile = routines.routinesFilePath(routinesRoot);
+    const rRaw = readJson(rFile);
+    rRaw.futureTop = { keep: true };
+    writeFileSync(rFile, JSON.stringify(rRaw, null, 2) + "\n");
+    routines.setRoutineEnabled(routinesRoot, r1.id, false);
+    ok(readJson(rFile).futureTop?.keep === true, "routines.json unknown top-level preserved on rewrite");
+    const rFuture = JSON.stringify({ version: 2, futureTop: "keep", routines: [] }, null, 2) + "\n";
+    writeFileSync(rFile, rFuture);
+    ok(routines.listRoutines(routinesRoot).length === 0, "future routines version ignored for reads");
+    let rErr = null;
+    try { routines.createRoutine(routinesRoot, { name: "Nope", trigger: { type: "interval", intervalMinutes: 15 }, action: { type: "notify", title: "Hi", body: "Body" } }); } catch (error) { rErr = error; }
+    ok(rErr && /schema version 2/i.test(rErr.message) && readFileSync(rFile, "utf8") === rFuture, "future routines version refuses overwrite and preserves bytes");
+  }
+
   console.log(`STORE_INTEGRITY_OK ${checks} checks`);
 } finally {
   if (savedXdg === undefined) delete process.env.XDG_CONFIG_HOME;

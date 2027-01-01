@@ -70,7 +70,8 @@ export type NookConfigErrorCode =
   | "ETOOLARGE"
   | "EVUNAVAILABLE"
   | "EFULL"
-  | "ESECRET";
+  | "ESECRET"
+  | "PROFILE_CHANGED";
 
 export class NookConfigError extends Error {
   code: NookConfigErrorCode;
@@ -80,6 +81,11 @@ export class NookConfigError extends Error {
     this.name = "NookConfigError";
     this.code = code;
   }
+}
+
+export interface NookConfigContext {
+  agentDir?: string;
+  profileId?: string;
 }
 
 export interface NookConfigServiceOptions {
@@ -356,6 +362,36 @@ export class NookConfigService {
 
   constructor(options: NookConfigServiceOptions) {
     this.options = options;
+  }
+
+  /**
+   * Return a service view bound to the profile/agentDir captured when a bridged
+   * request started, so an active-profile switch during an awaited body read or
+   * provider write can never retarget the mutation to another profile.
+   */
+  withContext(context?: NookConfigContext): NookConfigService {
+    if (!context || (!context.agentDir && !context.profileId)) return this;
+    const base = this;
+    const capturedProfileId = context.profileId;
+    const capturedAgentDir = context.agentDir ? path.resolve(context.agentDir) : undefined;
+    return new NookConfigService({
+      ...this.options,
+      getAgentDir: () => (capturedAgentDir ? capturedAgentDir : base.options.getAgentDir()),
+      getActiveProfileId: () => capturedProfileId || base.options.getActiveProfileId?.() || "default",
+      getSkillsService: () => {
+        const existing = base.options.getSkillsService?.() || null;
+        if (!existing) return null;
+        if (capturedAgentDir) {
+          try {
+            const current = path.resolve(String(base.options.getAgentDir() || ""));
+            if (current !== capturedAgentDir) return null;
+          } catch {
+            return null;
+          }
+        }
+        return existing;
+      },
+    });
   }
 
   private get agentDir(): string {

@@ -515,6 +515,32 @@ try {
   const corruptBackups = readdirSync(corruptRoot).filter((name) => /\.(corrupt|oversized)-/.test(name));
   ok(corruptBackups.length >= 1, "corrupt/oversized routines store quarantined before repair: " + JSON.stringify(corruptBackups));
 
+  // PERSIST-04: a missing workspace skips the routine from list/execution but
+  // preserves its raw record across unrelated saves.
+  const wsRoot = path.join(tmp, "missing-ws", "pi-nook");
+  const tempWorkspace = path.join(tmp, "routine-ws");
+  mkdirSync(tempWorkspace, { recursive: true });
+  const firstRoutine = createRoutine(wsRoot, { name: "Workspace bound", trigger: validTrigger, action: validAction, workspace: tempWorkspace }, now0);
+  rmSync(tempWorkspace, { recursive: true, force: true });
+  ok(listRoutines(wsRoot).length === 0, "routine with missing workspace skipped from list");
+  const secondRoutine = createRoutine(wsRoot, { name: "Second routine", trigger: validTrigger, action: validAction }, now0 + 1000);
+  ok(listRoutines(wsRoot).length === 1 && listRoutines(wsRoot)[0].id === secondRoutine.id, "other routines list normally while missing-workspace entry is skipped");
+  const rawAfterMissing = JSON.parse(readFileSync(routinesFilePath(wsRoot), "utf8"));
+  const preservedRoutine = rawAfterMissing.routines.find((item) => item.id === firstRoutine.id);
+  ok(Boolean(preservedRoutine) && preservedRoutine.name === "Workspace bound" && preservedRoutine.workspace === path.normalize(tempWorkspace), "missing-workspace raw routine record survives unrelated save");
+  ok(rawAfterMissing.routines.length === 2, "raw store keeps skipped record alongside active routine");
+  const svcMissing = new RoutinesService({ getConfigRoot: () => wsRoot, runner: () => ({ ok: true, status: "ok" }), now: () => now0 + 2000, autoTickOnStart: false });
+  let missingRunErr = null;
+  try {
+    await svcMissing.runRoutine(firstRoutine.id, { manual: true });
+  } catch (error) {
+    missingRunErr = error;
+  }
+  ok(missingRunErr && /workspace is unavailable/i.test(missingRunErr.message), "running missing-workspace routine fails with sanitized error: " + (missingRunErr ? missingRunErr.message : "no error"));
+  ok(!String(missingRunErr?.message || "").includes(tempWorkspace), "missing-workspace execution error does not leak path");
+  mkdirSync(tempWorkspace, { recursive: true });
+  ok(listRoutines(wsRoot).some((item) => item.id === firstRoutine.id), "routine returns to list when workspace exists again");
+
   // History corrupt/oversized fallback.
   const badHistRoot = path.join(tmp, "badhist", "pi-nook");
   mkdirSync(badHistRoot, { recursive: true, mode: 0o700 });

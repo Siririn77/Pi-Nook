@@ -25,7 +25,7 @@ import { PiRpc } from "./pi-rpc.ts";
 import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, getSessionBranchState, listSessions, watchSessions } from "./sessions.ts";
-import { loadHelpState, loadPrefs, loadProfilePrefs, loadUiPrefs, updateHelpState, updatePrefs, updateProfilePrefs, updateUiPrefs, type Prefs, type WindowBounds } from "./prefs.ts";
+import { loadHelpState, loadPrefs, loadProfilePrefs, loadUiPrefs, deleteProfilePrefs, updateHelpState, updatePrefs, updateProfilePrefs, updateUiPrefs, type Prefs, type WindowBounds } from "./prefs.ts";
 import { LATEST_ONBOARDING_VERSION, LATEST_WHATS_NEW_VERSION, resolveHelpAutoOpen } from "../src/lib/help-content.ts";
 import { applyPiSettings, getPiSettings } from "./pi-settings.ts";
 import {
@@ -94,6 +94,7 @@ import { buildChronicle } from "./chronicle.ts";
 import {
   checkpointsDirForProfile,
   createProfile,
+  createSerialQueue,
   deleteNookPreset,
   deleteProfile,
   exportProfileJson,
@@ -207,6 +208,7 @@ let lspBridge: LspBridge | null = null;
 let skillsService: SkillsService | null = null;
 let mediaService: RemoteImageService | null = null;
 let boundAgentDir: string | null = null;
+const profileMutations = createSerialQueue();
 
 function getFlightRecorder(): FlightRecorder {
   return new FlightRecorder({
@@ -683,6 +685,9 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
     }
   });
   const args = [...runtime.baseArgs];
+  // Pin the active Pi session root explicitly so Pi and Nook agree for relative
+  // or absolute settings.sessionDir and inherited named profiles stay isolated.
+  if (runtime.kind === "embedded") args.push("--session-dir", resolveSessionRoot(agentDir));
   if (sessionPath) args.push("--session", sessionPath);
   const swarmEnv: Record<string, string> = swarm.available
     ? { PI_NOOK_SWARM_URL: swarm.bridgeUrl, PI_NOOK_SWARM_TOKEN: swarm.bridgeToken }
@@ -743,6 +748,7 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
     runtime.kind === "embedded"
       ? {
           PI_CODING_AGENT_DIR: agentDir,
+          PI_CODING_AGENT_SESSION_DIR: resolveSessionRoot(agentDir),
           PI_NOOK_PROFILE_ID: activeProfileId,
           PI_NOOK_PROFILE_NAME: profileName,
           PI_NOOK_PROFILES: profilesEnv,
@@ -2036,130 +2042,222 @@ function registerIpc(): void {
 
   ipcMain.handle("profiles:list", () => listProfiles(getBaseAgentDir()));
   ipcMain.handle("profiles:create", (_event, payload: { id?: string; name?: string; description?: string; cloneFrom?: string; cloneMemory?: boolean } = {}) =>
-    createProfile(getBaseAgentDir(), payload || {}),
-  );
-  ipcMain.handle("profiles:set-active", async (_event, id: string) => {
-    const base = getBaseAgentDir();
-    const previousActiveId = getActiveProfileId(base);
-    const targetId = String(id || "default");
-    if (targetId === previousActiveId) {
-      return { ok: true, activeId: previousActiveId, profiles: listProfiles(base).profiles };
-    }
-    // Prepare the target profile before mutating active state or touching the
-    // previous RPC/services, so a broken target cannot destabilize the current chat.
-    const preparedDir = prepareProfileRuntime(base, targetId);
-    const result = setActiveProfile(base, targetId);
-    if (result.activeId === previousActiveId) {
-      return { ok: true, activeId: result.activeId, profiles: listProfiles(base).profiles };
-    }
-    // Keep the previous active RPC alive/pooled until the new profile's services
-    // are bound; on failure it remains usable for the rollback/hydration path.
-    const oldRpc = rpc;
-    const oldKey = activeRpcKey;
-    const oldEntry = oldKey ? rpcPool.get(oldKey) : undefined;
-    try {
-      const newActiveId = result.activeId;
-      const newAgentDir = preparedDir;
-      await rebindProfileServices(newAgentDir, newActiveId);
-      // Success: now stop the old active RPC; background entries of other profiles stay pooled.
-      rpc = null;
-      activeRpcKey = null;
-      if (oldKey) rpcPool.delete(oldKey);
-      clearApprovalsForPoolEntry(oldEntry);
-      notifyWorkingChanged();
-      if (oldRpc) {
-        try {
-          await oldRpc.stop();
-        } catch {}
-      }
+    profileMutations(() => {
+      const base = getBaseAgentDir();
+      const profile = createProfile(base, payload || {});
       const listing = listProfiles(base);
-      const payload = { activeId: listing.activeId, profiles: listing.profiles };
-      clearSessionApprovals(undefined, previousActiveId);
-      vlog("profile_set_active", { activeId: newActiveId, previousActiveId, agentDir: newAgentDir });
-      broadcastToWindows("profiles:changed", payload);
-      sendToRenderer("sessions:changed");
-      sendToRenderer("swarm:state", swarm.listGroupsPreview());
-      return { ok: true, activeId: listing.activeId, profiles: listing.profiles };
-    } catch (error) {
-      process.stderr.write(`[pi-nook] failed to switch profile to ${result.activeId}: ${error instanceof Error ? error.message : String(error)}\n`);
-      try {
-        setActiveProfile(base, previousActiveId);
-        const restoredDir = prepareProfileRuntime(base, previousActiveId);
-        await rebindProfileServices(restoredDir, previousActiveId);
-        if (oldKey && oldEntry && rpcPool.get(oldKey) !== oldEntry) rpcPool.set(oldKey, oldEntry);
-        if (oldRpc && !rpc) {
-          rpc = oldRpc;
-          activeRpcKey = oldKey;
-        }
-        broadcastToWindows("profiles:changed", { activeId: previousActiveId, profiles: listProfiles(base).profiles });
-        sendToRenderer("sessions:changed");
-        sendToRenderer("swarm:state", swarm.listGroupsPreview());
-      } catch (restoreError) {
-        process.stderr.write(`[pi-nook] failed to restore profile ${previousActiveId}: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}\n`);
+      broadcastToWindows("profiles:changed", { activeId: listing.activeId, profiles: listing.profiles });
+      return profile;
+    }),
+  );
+  ipcMain.handle("profiles:set-active", async (_event, id: string) =>
+    profileMutations(async () => {
+      const base = getBaseAgentDir();
+      const previousActiveId = getActiveProfileId(base);
+      const targetId = String(id || "default");
+      if (targetId === previousActiveId) {
+        return { ok: true, activeId: previousActiveId, profiles: listProfiles(base).profiles };
       }
-      throw error;
-    }
-  });
-  ipcMain.handle("profiles:delete", async (_event, id: string) => {
-    const base = getBaseAgentDir();
-    const targetId = String(id || "");
-    const previousActiveId = getActiveProfileId(base);
-    const previousAgentDir = getAgentDir();
-    let targetDir: string | null = null;
-    try {
-      targetDir = listProfiles(base).profiles.find((profile) => profile.id === targetId)?.agentDir || null;
-    } catch {}
-    // Stop pooled RPC processes belonging to the profile being deleted.
-    for (const [key, entry] of Array.from(rpcPool.entries())) {
-      const parsed = parseRpcKey(key);
-      if (!parsed || parsed.profileId !== targetId) continue;
-      rpcPool.delete(key);
-      clearApprovalsForPoolEntry(entry);
-      if (rpc === entry.rpc) {
+      // Prepare the target profile before mutating active state or touching the
+      // previous RPC/services, so a broken target cannot destabilize the current chat.
+      const preparedDir = prepareProfileRuntime(base, targetId);
+      const result = setActiveProfile(base, targetId);
+      if (result.activeId === previousActiveId) {
+        return { ok: true, activeId: result.activeId, profiles: listProfiles(base).profiles };
+      }
+      // Keep the previous active RPC alive/pooled until the new profile's services
+      // are bound; on failure it remains usable for the rollback/hydration path.
+      const oldRpc = rpc;
+      const oldKey = activeRpcKey;
+      const oldEntry = oldKey ? rpcPool.get(oldKey) : undefined;
+      try {
+        const newActiveId = result.activeId;
+        const newAgentDir = preparedDir;
+        await rebindProfileServices(newAgentDir, newActiveId);
+        // Success: now stop the old active RPC; background entries of other profiles stay pooled.
         rpc = null;
         activeRpcKey = null;
+        if (oldKey) rpcPool.delete(oldKey);
+        clearApprovalsForPoolEntry(oldEntry);
+        notifyWorkingChanged();
+        if (oldRpc) {
+          try {
+            await oldRpc.stop();
+          } catch {}
+        }
+        const listing = listProfiles(base);
+        const payload = { activeId: listing.activeId, profiles: listing.profiles };
+        clearSessionApprovals(undefined, previousActiveId);
+        vlog("profile_set_active", { activeId: newActiveId, previousActiveId, agentDir: newAgentDir });
+        broadcastToWindows("profiles:changed", payload);
+        sendToRenderer("sessions:changed");
+        sendToRenderer("swarm:state", swarm.listGroupsPreview());
+        return { ok: true, activeId: listing.activeId, profiles: listing.profiles };
+      } catch (error) {
+        process.stderr.write(`[pi-nook] failed to switch profile to ${result.activeId}: ${error instanceof Error ? error.message : String(error)}\n`);
+        try {
+          setActiveProfile(base, previousActiveId);
+          const restoredDir = prepareProfileRuntime(base, previousActiveId);
+          await rebindProfileServices(restoredDir, previousActiveId);
+          if (oldKey && oldEntry && rpcPool.get(oldKey) !== oldEntry) rpcPool.set(oldKey, oldEntry);
+          if (oldRpc && !rpc) {
+            rpc = oldRpc;
+            activeRpcKey = oldKey;
+          }
+          broadcastToWindows("profiles:changed", { activeId: previousActiveId, profiles: listProfiles(base).profiles });
+          sendToRenderer("sessions:changed");
+          sendToRenderer("swarm:state", swarm.listGroupsPreview());
+        } catch (restoreError) {
+          process.stderr.write(`[pi-nook] failed to restore profile ${previousActiveId}: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}\n`);
+        }
+        throw error;
+      }
+    }),
+  );
+  ipcMain.handle("profiles:delete", (_event, id: string) =>
+    profileMutations(async () => {
+      const base = getBaseAgentDir();
+      const targetId = String(id || "");
+      if (targetId === "default") throw new Error("The default profile cannot be deleted");
+      const previousActiveId = getActiveProfileId(base);
+      const listingBefore = listProfiles(base);
+      const target = listingBefore.profiles.find((profile) => profile.id === targetId);
+      if (!target) throw new Error(`Unknown profile: ${targetId}`);
+      const targetDir = path.resolve(target.agentDir);
+      const wasActive = previousActiveId === targetId;
+      const boundToTarget = Boolean(boundAgentDir && path.resolve(boundAgentDir) === targetDir);
+
+      // 1. Deny/drop pending permissions before any await so stale responses can
+      // never persist rules into (or recreate) the deleted profile directory.
+      const permissionBridge = getPermissionBridge();
+      if (permissionBridge) {
+        try {
+          permissionBridge.denyPendingForScope({ profileId: targetId, agentDir: targetDir }, "Profile deleted");
+        } catch {}
+      }
+      clearSessionApprovals(undefined, targetId);
+
+      // 2. Stop pooled RPC processes belonging to the profile being deleted.
+      for (const [key, entry] of Array.from(rpcPool.entries())) {
+        const parsed = parseRpcKey(key);
+        if (!parsed || parsed.profileId !== targetId) continue;
+        rpcPool.delete(key);
+        clearApprovalsForPoolEntry(entry);
+        if (rpc === entry.rpc) {
+          rpc = null;
+          activeRpcKey = null;
+        }
+        try {
+          await entry.rpc.stop();
+        } catch {}
+      }
+      notifyWorkingChanged();
+
+      // 3. Cancel/stop swarm groups owned by the deleted profile.
+      try {
+        await swarm.cancelForProfile(targetDir, targetId, "Profile deleted");
+      } catch {}
+
+      // 4. Quiesce profile-bound services/handles before removing the directory.
+      if (boundToTarget) {
+        if (recall) {
+          const oldRecall = recall;
+          recall = null;
+          try {
+            await oldRecall.stopAndWait();
+          } catch {}
+        }
+        if (browserBridge) {
+          try { browserBridge.stop(); } catch {}
+          browserBridge = null;
+        }
+        if (browserManager) {
+          try { browserManager.stopManager(); } catch {}
+          browserManager = null;
+        }
+        searchService = null;
+        if (stopWatching) {
+          try { stopWatching(); } catch {}
+          stopWatching = null;
+        }
+        if (lspBridge) {
+          try { lspBridge.stop(); } catch {}
+          lspBridge = null;
+        }
+        if (lspService) {
+          try { await lspService.shutdown(); } catch {}
+          lspService = null;
+        }
+        mcpService = null;
+        skillsService = null;
+        boundAgentDir = null;
       }
       try {
-        await entry.rpc.stop();
+        closeMemoryStore(targetDir);
       } catch {}
-    }
-    notifyWorkingChanged();
-    clearSessionApprovals(undefined, targetId);
-    try {
-      if (targetDir) closeMemoryStore(targetDir);
-    } catch {}
-    const result = deleteProfile(base, targetId);
-    const wasActive = previousActiveId === targetId;
-    if (wasActive && result.activeId !== previousActiveId) {
+
+      // 5. Delete the directory; rmSync errors propagate honestly and leave active state untouched.
+      let result: ReturnType<typeof deleteProfile>;
       try {
-        const newAgentDir = prepareProfileRuntime(base, result.activeId);
-        await rebindProfileServices(newAgentDir, result.activeId);
+        result = deleteProfile(base, targetId);
       } catch (error) {
-        process.stderr.write(`[pi-nook] failed to rebind default profile after delete: ${error instanceof Error ? error.message : String(error)}\n`);
-        // Keep services bound to the deleted profile's dir only if rebind failed; previousAgentDir is no longer valid.
-        void previousAgentDir;
+        if (boundToTarget || wasActive) {
+          try {
+            const restoredDir = prepareProfileRuntime(base, previousActiveId);
+            await rebindProfileServices(restoredDir, previousActiveId);
+          } catch (restoreError) {
+            process.stderr.write(`[pi-nook] failed to restore profile services after delete error: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}\n`);
+          }
+        }
+        throw error;
+      }
+      try {
+        deleteProfilePrefs(targetId);
+      } catch (error) {
+        process.stderr.write(`[pi-nook] failed to remove prefs for deleted profile ${targetId}: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+      if (wasActive || boundToTarget) {
+        try {
+          const newAgentDir = prepareProfileRuntime(base, result.activeId);
+          await rebindProfileServices(newAgentDir, result.activeId);
+        } catch (error) {
+          process.stderr.write(`[pi-nook] failed to rebind default profile after delete: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
+        sendToRenderer("sessions:changed");
+        sendToRenderer("swarm:state", swarm.listGroupsPreview());
       }
       const listing = listProfiles(base);
       broadcastToWindows("profiles:changed", { activeId: listing.activeId, profiles: listing.profiles });
-      sendToRenderer("sessions:changed");
-      sendToRenderer("swarm:state", swarm.listGroupsPreview());
-    }
-    vlog("profile_deleted", { id: targetId, activeId: result.activeId, wasActive });
-    const listing = listProfiles(base);
-    return { ...result, profiles: listing.profiles };
-  });
+      vlog("profile_deleted", { id: targetId, activeId: result.activeId, wasActive });
+      return { ...result, profiles: listing.profiles };
+    }),
+  );
   ipcMain.handle("profiles:export", (_event, id: string) => exportProfileJson(getBaseAgentDir(), String(id || "")));
-  ipcMain.handle("profiles:import", (_event, payload: unknown) => importProfile(getBaseAgentDir(), payload));
-  ipcMain.handle("profiles:set-nook-theme", (_event, payload: { id?: string; theme?: unknown } = {}) => {
-    const base = getBaseAgentDir();
-    const id = String(payload?.id || getActiveProfileId(base));
-    const theme = payload?.theme === null ? null : payload?.theme;
-    const profile = setProfileNookTheme(base, id, theme);
-    const listing = listProfiles(base);
-    broadcastToWindows("profiles:changed", { activeId: listing.activeId, profiles: listing.profiles });
-    vlog("profile_set_nook_theme", { id, custom: profile.nookCustom });
-    return { ok: true, profile, activeId: listing.activeId, profiles: listing.profiles };
-  });
+  ipcMain.handle("profiles:import", (_event, payload: unknown) =>
+    profileMutations(() => {
+      const base = getBaseAgentDir();
+      const profile = importProfile(base, payload);
+      const listing = listProfiles(base);
+      broadcastToWindows("profiles:changed", { activeId: listing.activeId, profiles: listing.profiles });
+      return profile;
+    }),
+  );
+  ipcMain.handle("profiles:set-nook-theme", (_event, payload: { id?: string; theme?: unknown } = {}) =>
+    profileMutations(() => {
+      if (!payload || typeof payload !== "object" || Array.isArray(payload) || !Object.prototype.hasOwnProperty.call(payload, "theme")) {
+        throw new Error("Nook theme is required (use null to reset)");
+      }
+      if (payload.theme === undefined) throw new Error("Nook theme is required (use null to reset)");
+      const base = getBaseAgentDir();
+      const id = String(payload.id || getActiveProfileId(base));
+      const theme = payload.theme === null ? null : payload.theme;
+      const profile = setProfileNookTheme(base, id, theme);
+      const listing = listProfiles(base);
+      broadcastToWindows("profiles:changed", { activeId: listing.activeId, profiles: listing.profiles });
+      vlog("profile_set_nook_theme", { id, custom: profile.nookCustom });
+      return { ok: true, profile, activeId: listing.activeId, profiles: listing.profiles };
+    }),
+  );
   ipcMain.handle("nook:presets:list", () => listNookPresets(getBaseAgentDir()));
   ipcMain.handle("nook:presets:save", (_event, payload: { name?: unknown; theme?: unknown } = {}) => {
     const result = saveNookPreset(getBaseAgentDir(), payload || {});
@@ -3186,8 +3284,35 @@ function registerIpc(): void {
         },
         { now: () => Date.now(), appVersion: app.getVersion(), vault: getSecretsVault(), accessVault: getAccessVault() },
       );
-      if (result.vaultImported) broadcastToWindows("vault:changed", { reason: "import" });
-      if (result.accessVaultImported) broadcastToWindows("access-vault:changed", { reason: "import" });
+      if (result.vaultImported || (result.applied || []).some((item) => item.id === "vault")) broadcastToWindows("vault:changed", { reason: "import" });
+      if (result.accessVaultImported || (result.applied || []).some((item) => item.id === "access-vault")) broadcastToWindows("access-vault:changed", { reason: "import" });
+      const appliedIds = new Set<string>((result.applied || []).map((item) => String(item.id)));
+      if (appliedIds.has("themes")) broadcastToWindows("themes:changed", { reason: "import" });
+      if (appliedIds.has("locales")) broadcastToWindows("i18n:changed", { reason: "import" });
+      if (appliedIds.has("inbox")) broadcastToWindows("inbox:changed", { reason: "import" });
+      if (appliedIds.has("routines")) broadcastToWindows("routines:changed", { reason: "import" });
+      if (appliedIds.has("focus")) broadcastToWindows("focus:changed", { reason: "import" });
+      if (appliedIds.has("router")) broadcastToWindows("router:changed", { reason: "config" });
+      if (appliedIds.has("plugins")) broadcastToWindows("plugins:changed", { reason: "import", restartRequired: true });
+      if (appliedIds.has("ide-comments")) broadcastToWindows("ide:changed", { reason: "import" });
+      if (appliedIds.has("preferences")) {
+        // Restored prefs may include UI language, themeId and per-profile state.
+        let uiLanguage: string | undefined;
+        try {
+          uiLanguage = loadPrefs().ui?.uiLanguage;
+        } catch {
+          uiLanguage = undefined;
+        }
+        broadcastToWindows("themes:changed", { reason: "import" });
+        broadcastToWindows("i18n:changed", { reason: "import", ...(uiLanguage ? { uiLanguage } : {}) });
+        broadcastToWindows("prefs:changed", { reason: "import" });
+      }
+      if (appliedIds.has("preferences") || appliedIds.has("themes") || appliedIds.has("locales")) {
+        try {
+          const listing = listProfiles(getBaseAgentDir());
+          broadcastToWindows("profiles:changed", { activeId: listing.activeId, profiles: listing.profiles });
+        } catch {}
+      }
       return result;
     } catch (error) {
       return backupErrorResponse(error);
@@ -3383,9 +3508,12 @@ app.whenReady().then(async () => {
   });
   void prefs;
   try {
-    const seed = ensurePiNookAgentDir(agentDir);
+    // Base/default bootstrap always targets the base agent dir; named profiles
+    // inherit base settings via prepareProfileRuntime instead of receiving
+    // hardcoded DEFAULT_SETTINGS before inheritance runs.
+    const seed = ensurePiNookAgentDir(baseAgentDir);
     if (!seed.created || seed.seeded.length) {
-      process.stderr.write(`[pi-nook] agent dir ${agentDir}${seed.seeded.length ? ` (seeded: ${seed.seeded.join(", ")})` : ""}\n`);
+      process.stderr.write(`[pi-nook] agent dir ${baseAgentDir}${seed.seeded.length ? ` (seeded: ${seed.seeded.join(", ")})` : ""}\n`);
     }
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to prepare agent dir: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -3462,6 +3590,7 @@ app.whenReady().then(async () => {
     nookConfigBridge = new NookConfigBridge({
       service: getNookConfigService(),
       getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
+      getAgentDir: () => getAgentDir(),
       log: (message) => process.stderr.write(`[nook-config] ${message}\n`),
     });
     await nookConfigBridge.start();

@@ -202,6 +202,22 @@ try {
   const noop = service.setEnabled(project, deploy.path, true);
   assert(noop.changed === false && !noop.error, "enabling an already enabled skill is a no-op");
 
+  // PERSIST-06: disabling a symlinked skill persists and applies via canonical matching.
+  const linkedRealDir = path.join(agentDir, "skills", ".real", "linked-skill");
+  writeSkill(linkedRealDir, "---\nname: linked-skill\ndescription: Symlinked user skill for toggle test\n---\nLinked\n");
+  symlinkSync(path.join(".real", "linked-skill"), path.join(agentDir, "skills", "linked-skill"));
+  const linkedBefore = service.listSkills(project).skills.find((skill) => skill.name === "linked-skill");
+  assert(linkedBefore && linkedBefore.enabled === true, "symlinked user skill discovered enabled: " + JSON.stringify(linkedBefore));
+  const linkedDisabled = service.setEnabled(project, linkedBefore.path, false);
+  assert(linkedDisabled.changed === true && !linkedDisabled.error, "disabling symlinked skill succeeds: " + JSON.stringify(linkedDisabled));
+  assert(linkedDisabled.state.skills.find((skill) => skill.name === "linked-skill")?.enabled === false, "symlinked skill disabled in returned state");
+  const linkedRescan = service.listSkills(project).skills.find((skill) => skill.name === "linked-skill");
+  assert(linkedRescan && linkedRescan.enabled === false, "symlinked skill stays disabled after fresh rescan: " + JSON.stringify(linkedRescan));
+  const linkedSettings = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8"));
+  assert(linkedSettings.skills.some((item) => typeof item === "string" && item.startsWith("-") && item.includes("linked-skill")), "symlink exclusion persisted in settings: " + JSON.stringify(linkedSettings.skills));
+  const linkedEnabled = service.setEnabled(project, linkedBefore.path, true);
+  assert(linkedEnabled.changed === true && linkedEnabled.state.skills.find((skill) => skill.name === "linked-skill")?.enabled === true, "symlinked skill re-enable removes canonical exclusion");
+
   // Package skills are read-only in Pi Nook; unknown skills error cleanly.
   const packDisable = service.setEnabled(project, pack.path, false);
   assert(packDisable.changed === false && /read-only/i.test(packDisable.error || ""), "package skill disable blocked: " + JSON.stringify(packDisable));
@@ -270,6 +286,21 @@ try {
   assert(baseEnable.changed === true && baseEnable.state.skills.find((skill) => skill.name === "base-one")?.enabled === true, "base built-in re-enable restores skill");
   const runtimeAfterEnable = skillsMod.builtinRuntimeSkillPaths({ builtinDir, agentDir });
   assert(runtimeAfterEnable.includes(builtinBase.path), "runtime passes re-enabled base built-in via --skill");
+
+  // PERSIST-06: symlinked bundled skill disable applies in catalog and runtime exclusions.
+  const linkedBuiltinReal = path.join(builtinDir, ".real", "linked-base");
+  writeSkill(linkedBuiltinReal, "---\nname: linked-base\ndescription: Symlinked bundled base skill\nlicense: MIT\n---\n# Linked base\n");
+  symlinkSync(path.join(".real", "linked-base"), path.join(builtinDir, "linked-base"));
+  const builtinSymState = builtinService.listSkills(project);
+  const symBase = builtinSymState.skills.find((skill) => skill.name === "linked-base");
+  assert(symBase && symBase.source === "builtin" && symBase.enabled === true, "symlinked builtin skill discovered enabled: " + JSON.stringify(symBase));
+  const symBaseDisable = builtinService.setEnabled(project, symBase.path, false);
+  assert(symBaseDisable.changed === true && !symBaseDisable.error, "disabling symlinked builtin succeeds: " + JSON.stringify(symBaseDisable));
+  assert(symBaseDisable.state.skills.find((skill) => skill.name === "linked-base")?.enabled === false, "symlinked builtin disabled in state");
+  const runtimeSymDisabled = skillsMod.builtinRuntimeSkillPaths({ builtinDir, agentDir });
+  assert(!runtimeSymDisabled.some((skillPath) => path.basename(path.dirname(skillPath)) === "linked-base"), "runtime excludes disabled symlinked builtin: " + JSON.stringify(runtimeSymDisabled));
+  const symBaseEnable = builtinService.setEnabled(project, symBase.path, true);
+  assert(symBaseEnable.changed === true && symBaseEnable.state.skills.find((skill) => skill.name === "linked-base")?.enabled === true, "symlinked builtin re-enable works");
 
   // Even a stale manual exclusion cannot disable an always-on built-in in the Nook catalog or runtime.
   const staleSettings = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8"));

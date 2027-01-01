@@ -11,6 +11,7 @@
  * Pi processes receive it through their environment.
  */
 import crypto from "node:crypto";
+import { statSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import type {
@@ -446,6 +447,36 @@ export class PermissionBridge {
     clearStoreSessionApprovals(sessionId, profileId);
   }
 
+  /** Deny and drop pending requests owned by a profile/agentDir (e.g. profile deletion). */
+  denyPendingForScope(scope: { profileId?: string; agentDir?: string }, reason = "Requesting profile no longer exists"): number {
+    const targetProfile = typeof scope.profileId === "string" ? scope.profileId.trim() : "";
+    const targetDir =
+      typeof scope.agentDir === "string" && scope.agentDir.trim() ? path.resolve(scope.agentDir) : "";
+    let dropped = 0;
+    for (const entry of Array.from(this.pending.values())) {
+      const profileMatch = Boolean(targetProfile && entry.profileId === targetProfile);
+      const dirMatch = Boolean(targetDir && entry.agentDir && path.resolve(entry.agentDir) === targetDir);
+      if (!profileMatch && !dirMatch) continue;
+      dropped += 1;
+      try {
+        entry.finish("deny", reason);
+      } catch {
+        // pending cleanup must not fail profile deletion
+      }
+    }
+    return dropped;
+  }
+
+  private profileDirUsable(agentDir: string | undefined): boolean {
+    const dir = typeof agentDir === "string" ? agentDir.trim() : "";
+    if (!dir) return false;
+    try {
+      return statSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
   notifyChanged(snapshot?: PermissionsSnapshot): void {
     let next = snapshot;
     if (!next) {
@@ -465,6 +496,13 @@ export class PermissionBridge {
     if (!id) return { ok: false, error: "Response id is required" };
     const entry = this.pending.get(id);
     if (!entry) return { ok: false, error: `No pending permission request with id "${id}"` };
+    // Responding to a stale prompt for a deleted profile must fail closed and
+    // never persist rules into (or recreate) the missing directory.
+    const targetAgentDir = entry.agentDir ?? this.agentDir();
+    if (!this.profileDirUsable(targetAgentDir)) {
+      entry.finish("deny", "Requesting profile no longer exists");
+      return { ok: false, error: "Requesting profile no longer exists" };
+    }
 
     if (action === "deny") {
       entry.finish("deny", "Denied by user");
@@ -495,7 +533,7 @@ export class PermissionBridge {
       };
       // Always-allow rules persist to the requester profile only (never the
       // currently active profile when a background profile request is pending).
-      const result = applyPermissionResponse(payload, { agentDir: entry.agentDir ?? this.agentDir() });
+      const result = applyPermissionResponse(payload, { agentDir: targetAgentDir });
       if (!result.ok) return { ok: false, error: result.error || "Failed to persist permission rule" };
       entry.finish("allow", action === "always-allow-tool" ? "Always allowed for this tool" : "Always allowed for this command");
       if ((entry.profileId || this.profileId()) === this.profileId()) this.notifyChanged();

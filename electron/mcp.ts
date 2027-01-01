@@ -542,22 +542,31 @@ export class McpService {
 
   private writeConfigObject(file: string, object: Record<string, any>): void {
     let indent: string | number = 2;
+    let mode = 0o600;
     try {
       if (existsSync(file)) {
-        const size = statSync(file).size;
-        if (size <= MCP_MAX_CONFIG_BYTES) {
-          const existing = stripBom(readFileSync(file, "utf8"));
-          const match = existing.match(/^\{\r?\n([ \t]+)"/);
-          if (match) indent = match[1];
+        const info = statSync(file);
+        if (info.isFile()) {
+          const existingMode = info.mode & 0o777;
+          // Secret-bearing MCP config is always owner-only: never preserve
+          // group/other bits (e.g. 0644), but keep stricter owner-only modes.
+          if ((existingMode & 0o077) === 0 && (existingMode & 0o400) !== 0) mode = existingMode;
+          const size = info.size;
+          if (size <= MCP_MAX_CONFIG_BYTES) {
+            const existing = stripBom(readFileSync(file, "utf8"));
+            const match = existing.match(/^\{\r?\n([ \t]+)"/);
+            if (match) indent = match[1];
+          }
         }
       }
     } catch {
       // ignore
     }
     writeTextAtomic(file, `${JSON.stringify(object, null, indent)}\n`, {
-      mode: 0o600,
-      preserveMode: true,
+      mode,
+      preserveMode: false,
       dirMode: 0o700,
+      chmodDir: true,
     });
   }
 

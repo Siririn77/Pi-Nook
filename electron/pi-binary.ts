@@ -1,6 +1,7 @@
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isPlainRecord, readJsonStore } from "./safe-json-store.ts";
 
 export interface PathPrefs {
   piBinary?: string;
@@ -26,10 +27,16 @@ export function resolveSessionRoot(agentDir: string): string {
   if (process.env.PI_NOOK_SESSION_DIR) return process.env.PI_NOOK_SESSION_DIR;
   const settingsFile = path.join(agentDir, "settings.json");
   try {
-    if (existsSync(settingsFile)) {
-      const settings = JSON.parse(readFileSync(settingsFile, "utf8"));
-      if (typeof settings?.sessionDir === "string" && settings.sessionDir.trim()) {
-        return path.resolve(agentDir, settings.sessionDir);
+    // Bounded, BOM-tolerant read; never quarantine from a read-only resolver.
+    const result = readJsonStore(settingsFile, {
+      maxBytes: 2 * 1024 * 1024,
+      validate: isPlainRecord,
+      quarantine: false,
+    });
+    if (result.status === "ok" && isPlainRecord(result.raw)) {
+      const sessionDir = result.raw.sessionDir;
+      if (typeof sessionDir === "string" && sessionDir.trim()) {
+        return path.resolve(agentDir, sessionDir);
       }
     }
   } catch {

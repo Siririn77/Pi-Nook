@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -229,6 +229,24 @@ try {
   assert(demoDisabled.status === "disabled" && demoDisabled.tools.length === 0, "disabled server reports disabled status");
   const enabledAgain = await service.setEnabled(project, "demo", true);
   assert(enabledAgain.changed === true && enabledAgain.state.servers.find((s) => s.name === "demo").status === "connected", "server re-enabled and reconnects");
+
+  // PERSIST-09: secret-bearing MCP config rewrites enforce 0600/0700 and preserve stricter modes.
+  const mcpPath = path.join(agentDir, "mcp.json");
+  chmodSync(mcpPath, 0o644);
+  chmodSync(agentDir, 0o755);
+  const looseRes = await service.setEnabled(project, "demo", false);
+  assert(looseRes.changed === true, "toggle for 0644->0600 test succeeds: " + JSON.stringify(looseRes));
+  assert((statSync(mcpPath).mode & 0o777) === 0o600, "mcp.json rewritten 0600 from loose 0644: " + (statSync(mcpPath).mode & 0o777).toString(8));
+  assert((statSync(agentDir).mode & 0o777) === 0o700, "mcp config dir enforced 0700: " + (statSync(agentDir).mode & 0o777).toString(8));
+  chmodSync(mcpPath, 0o400);
+  const strictRes = await service.setEnabled(project, "demo", true);
+  assert(strictRes.changed === true && strictRes.state.servers.find((s) => s.name === "demo").status === "connected", "toggle works with restrictive 0400 mode");
+  assert((statSync(mcpPath).mode & 0o777) === 0o400, "restrictive owner-only MCP config mode preserved: " + (statSync(mcpPath).mode & 0o777).toString(8));
+  chmodSync(mcpPath, 0o600);
+  const restoredModeRes = await service.setEnabled(project, "demo", false);
+  assert(restoredModeRes.changed === true, "restore demo disabled state after mode tests");
+  const reenabledModeRes = await service.setEnabled(project, "demo", true);
+  assert(reenabledModeRes.changed === true, "restore demo enabled state after mode tests");
 
   // Probe failure gives a readable error without throwing.
   const badAgent = path.join(tmp, "agent-bad");

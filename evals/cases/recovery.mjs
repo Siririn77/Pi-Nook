@@ -9,6 +9,7 @@
 import { build } from "../../node_modules/esbuild/lib/main.js";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import {
   chmodSync,
   existsSync,
@@ -25,6 +26,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 let checks = 0;
@@ -99,6 +101,10 @@ try {
   const memoryDb = await bundle("memory-db", "agent/extensions/memory-db.ts");
   const profiles = await bundle("profiles", "electron/profiles.ts");
   const providers = await bundle("providers", "electron/providers.ts");
+  const prefs = await bundle("prefs", "electron/prefs.ts");
+  const nookConfig = await bundle("nook-config", "electron/nook-config.ts");
+  const nookConfigBridge = await bundle("nook-config-bridge", "electron/nook-config-bridge.ts");
+  const permissionsBridge = await bundle("permissions-bridge", "electron/permissions-bridge.ts");
   const electronStub = path.join(tmp, "electron-stub.mjs");
   writeFileSync(electronStub, "export const shell = { openExternal: async () => {}, openPath: async () => '' };\n", "utf8");
   const sessions = await bundle("sessions", "electron/sessions.ts", {
@@ -203,7 +209,7 @@ try {
     mkdirSync(path.join(legacy, "memory"), { recursive: true });
     mkdirSync(path.join(legacy, "npm", "node_modules", "legacy-pkg"), { recursive: true });
     mkdirSync(path.join(legacy, "sessions"), { recursive: true });
-    const legacySettings = { defaultProvider: "legacy-provider", defaultModel: "legacy-model", theme: "dark", tuiMode: true, customKeep: { x: 1 } };
+    const legacySettings = { defaultProvider: "legacy-provider", defaultModel: "legacy-model", theme: "dark", tuiMode: true, customKeep: { x: 1 }, sessionDir: path.join(legacy, "sessions") };
     writeFileSync(path.join(legacy, "settings.json"), JSON.stringify(legacySettings, null, 2));
     writeFileSync(path.join(legacy, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "legacy-secret-key-123456" } }), { mode: 0o600 });
     writeFileSync(path.join(legacy, "models.json"), JSON.stringify({ providers: { legacy: { baseUrl: "http://127.0.0.1:1/v1" } } }));
@@ -244,6 +250,9 @@ try {
     ok(seeded.seeded.some((item) => item.startsWith("memory/")), "interrupted seed repairs memory files");
     const seededSettings = readJson(path.join(agentDir, "settings.json"));
     ok(seededSettings.defaultProvider === "legacy-provider" && seededSettings.defaultModel === "legacy-model" && seededSettings.customKeep?.x === 1 && !("theme" in seededSettings) && !("tuiMode" in seededSettings), "default-only settings replaced with sanitized legacy settings");
+    ok(!("sessionDir" in seededSettings), "legacy absolute sessionDir stripped from seeded settings");
+    ok(migration.migrationInfo(agentDir).nookSessionRoot === path.join(agentDir, "sessions"), "Nook session root stays under its own agent dir after legacy seed");
+    ok(existsSync(path.join(agentDir, "sessions")), "Nook session dir created under agent dir after legacy seed");
     ok(readJson(path.join(agentDir, "auth.json")).openai.key === "legacy-secret-key-123456", "truncated auth.json repaired as valid JSON");
     ok(modeOf(path.join(agentDir, "auth.json")) === 0o600, "repaired auth.json mode 0600");
     ok(readJson(path.join(agentDir, "models.json")).providers.legacy.baseUrl === "http://127.0.0.1:1/v1", "zero-byte models.json repaired");
@@ -408,6 +417,31 @@ try {
     ok(truncBackups.some((name) => readFileSync(path.join(truncMem, name)).equals(truncated)), "truncated DB preserved in quarantine");
     memoryDb.closeMemoryDb(truncDir);
 
+    // PERSIST-11: future schema_version is never downgraded or quarantined as corruption.
+    const futureDir = path.join(tmp, "mem-future-schema");
+    const futureMem = path.join(futureDir, "memory");
+    mkdirSync(futureMem, { recursive: true });
+    memoryDb.addFact(futureDir, { title: "Future schema fact", body: "Body", tags: [] });
+    memoryDb.closeMemoryDb(futureDir);
+    const futureDbPath = path.join(futureMem, "memory.db");
+    const rawFuture = new DatabaseSync(futureDbPath);
+    rawFuture.prepare("UPDATE meta SET value = '2' WHERE key = 'schema_version'").run();
+    rawFuture.close();
+    const futureBytes = readFileSync(futureDbPath);
+    let futureListErr = null;
+    try { memoryDb.listFacts(futureDir); } catch (error) { futureListErr = error; }
+    ok(futureListErr instanceof Error && /schema version 2/i.test(futureListErr.message), "future schema read rejects with clear error: " + (futureListErr && futureListErr.message));
+    let futureInitErr = null;
+    try { memoryDb.initializeMemory(futureDir); } catch (error) { futureInitErr = error; }
+    ok(futureInitErr instanceof Error && /schema version 2/i.test(futureInitErr.message), "future schema migration rejects instead of downgrading");
+    const verifyFuture = new DatabaseSync(futureDbPath);
+    const futureVersionRow = verifyFuture.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
+    const futureFactRow = verifyFuture.prepare("SELECT COUNT(*) AS count FROM facts").get();
+    verifyFuture.close();
+    ok(String(futureVersionRow.value) === "2", "future schema_version remains 2");
+    ok(Number(futureFactRow.count) === 1 && readFileSync(futureDbPath).equals(futureBytes), "future schema facts and bytes preserved");
+    ok(!readdirSync(futureMem).some((name) => name.includes(".corrupt-")), "future schema DB not quarantined");
+
     // Repeated corrupt/recover cycles must not leak open file descriptors.
     const fdDir = path.join(tmp, "mem-fd-leak");
     const fdMem = path.join(fdDir, "memory");
@@ -560,8 +594,8 @@ try {
     ok(/resetForProfile\(\)/.test(catchBlock) && /boot\(\)/.test(catchBlock), "renderer switchProfile rehydrates on rollback failure path");
   }
 
-  // 8. DATA-R-9: first provider save in an inherited-auth profile writes through
-  // the symlink target instead of duplicating base secrets into a regular file.
+  // 8. DATA-R-9: first provider save in an inherited-auth profile replaces the
+  // inherited symlink with a profile-local 0600 snapshot; base auth stays untouched.
   {
     const base = path.join(tmp, "auth-base", "agent");
     mkdirSync(path.join(base, "memory"), { recursive: true });
@@ -575,20 +609,329 @@ try {
     const profile = profiles.createProfile(base, { id: "auth-profile", name: "Auth Profile" });
     profiles.prepareProfileRuntime(base, "auth-profile");
     const profileAuth = path.join(profile.agentDir, "auth.json");
+    const baseAuthPath = path.join(base, "auth.json");
     ok(lstatSync(profileAuth).isSymbolicLink(), "profile auth inherited as symlink");
     await providers.saveProviderConfig(
       { agentDir: profile.agentDir, env: {} },
       { providerId: "openai", mode: "api_key", apiKey: "profile-openai-key-2222" },
     );
-    ok(lstatSync(profileAuth).isSymbolicLink(), "auth path remains symlink after provider save");
+    ok(!lstatSync(profileAuth).isSymbolicLink() && lstatSync(profileAuth).isFile(), "provider save replaces inherited auth symlink with regular file");
+    ok(modeOf(profileAuth) === 0o600, "profile-local auth written with 0600 mode");
+    ok(statSync(profileAuth).ino !== statSync(baseAuthPath).ino, "profile auth no longer shares base inode");
     const profileEntries = readdirSync(profile.agentDir);
-    ok(!profileEntries.includes(".auth.json.tmp"), "no leaked auth temp file in profile dir");
-    const baseAuth = readJson(path.join(base, "auth.json"));
-    ok(baseAuth.openai.key === "profile-openai-key-2222" && baseAuth.anthropic.key === "base-anthropic-key-9999", "provider save writes through inherited symlink target without base secret loss");
-    ok(modeOf(path.join(base, "auth.json")) === 0o600, "shared auth target keeps 0600 mode");
-    ok(readJson(profileAuth).anthropic.key === "base-anthropic-key-9999", "profile still sees base secrets through symlink");
-    // No regular profile auth file duplicated secrets: inode of profileAuth resolves to base auth file.
-    ok(statSync(profileAuth).ino === statSync(path.join(base, "auth.json")).ino, "profile auth resolves to shared base inode");
+    ok(!profileEntries.some((name) => /\.tmp/.test(name)), "no leaked auth temp file in profile dir");
+    const baseAuth = readJson(baseAuthPath);
+    ok(baseAuth.openai.key === "base-openai-key-1111" && baseAuth.anthropic.key === "base-anthropic-key-9999", "profile save never mutates shared default auth");
+    ok(modeOf(baseAuthPath) === 0o600, "default auth keeps 0600 mode");
+    const profileAuthData = readJson(profileAuth);
+    ok(profileAuthData.openai.key === "profile-openai-key-2222" && profileAuthData.anthropic.key === "base-anthropic-key-9999", "profile auth snapshot keeps inherited keys plus new key");
+    // Saving in the default profile must not alter the profile-local snapshot.
+    const profileBytesBefore = readFileSync(profileAuth);
+    await providers.saveProviderConfig(
+      { agentDir: base, env: {} },
+      { providerId: "openai", mode: "api_key", apiKey: "base-openai-key-3333" },
+    );
+    ok(readJson(baseAuthPath).openai.key === "base-openai-key-3333", "default provider save updates default auth");
+    ok(readFileSync(profileAuth).equals(profileBytesBefore), "default provider save does not alter profile-local auth");
+    // Removing a provider in the profile leaves the shared base auth intact.
+    await providers.removeProvider({ agentDir: profile.agentDir, env: {} }, "anthropic");
+    const profileAfterRemove = readJson(profileAuth);
+    ok(!("anthropic" in profileAfterRemove) && profileAfterRemove.openai.key === "profile-openai-key-2222", "profile remove drops provider only from profile-local auth");
+    const baseAfterRemove = readJson(baseAuthPath);
+    ok(baseAfterRemove.anthropic?.key === "base-anthropic-key-9999" && baseAfterRemove.openai.key === "base-openai-key-3333", "profile provider remove leaves base auth untouched");
+    // Environment-variable mode in another inherited profile also snapshots locally.
+    const envProfile = profiles.createProfile(base, { id: "auth-env-profile", name: "Auth Env" });
+    profiles.prepareProfileRuntime(base, "auth-env-profile");
+    const envProfileAuth = path.join(envProfile.agentDir, "auth.json");
+    ok(lstatSync(envProfileAuth).isSymbolicLink(), "second profile inherits auth symlink");
+    await providers.saveProviderConfig(
+      { agentDir: envProfile.agentDir, env: {} },
+      { providerId: "openai", mode: "env", envVar: "OPENAI_API_KEY" },
+    );
+    ok(!lstatSync(envProfileAuth).isSymbolicLink() && modeOf(envProfileAuth) === 0o600, "env-mode save replaces inherited symlink with profile-local 0600 file");
+    const envProfileAuthData = readJson(envProfileAuth);
+    ok(!("openai" in envProfileAuthData) && envProfileAuthData.anthropic?.key === "base-anthropic-key-9999", "env-mode profile auth keeps other inherited keys without the provider key");
+    ok(readJson(baseAuthPath).openai?.key === "base-openai-key-3333" && readJson(baseAuthPath).anthropic?.key === "base-anthropic-key-9999", "env-mode profile save leaves base auth untouched");
+  }
+
+  // 9. PERSIST-01/PERSIST-05: startup seeding quarantines damaged configs,
+  // only repairs missing/zero/truncated copies, and never writes DEFAULT_SETTINGS
+  // into named profile dirs before base inheritance.
+  {
+    const savedLegacy = process.env.PI_NOOK_LEGACY_AGENT_DIR;
+    const savedXdg = process.env.XDG_CONFIG_HOME;
+    const runEnsure = (name, setup) => {
+      const xdg = path.join(tmp, `mig-${name}`);
+      const agentDir = path.join(xdg, "pi-nook", "agent");
+      mkdirSync(agentDir, { recursive: true });
+      process.env.XDG_CONFIG_HOME = xdg;
+      process.env.PI_NOOK_LEGACY_AGENT_DIR = path.join(tmp, `mig-${name}-no-legacy`);
+      setup(agentDir);
+      migration.ensurePiNookAgentDir(agentDir);
+      return agentDir;
+    };
+    const corruptBytes = Buffer.from("{broken-settings", "utf8");
+    const corruptDir = runEnsure("corrupt", (dir) => writeFileSync(path.join(dir, "settings.json"), corruptBytes));
+    const corruptBackups = readdirSync(corruptDir).filter((name) => name.startsWith("settings.json.corrupt-"));
+    ok(corruptBackups.length >= 1 && readFileSync(path.join(corruptDir, corruptBackups[0])).equals(corruptBytes), "corrupt non-empty settings quarantined with original bytes");
+    ok(readFileSync(path.join(corruptDir, "settings.json")).equals(corruptBytes), "corrupt non-truncated settings left untouched after quarantine");
+
+    const truncatedText = '{"defaultProvider":"anth';
+    const truncatedDir = runEnsure("trunc", (dir) => writeFileSync(path.join(dir, "settings.json"), truncatedText, "utf8"));
+    const truncBackups = readdirSync(truncatedDir).filter((name) => name.startsWith("settings.json.corrupt-"));
+    ok(truncBackups.length >= 1 && readFileSync(path.join(truncatedDir, truncBackups[0]), "utf8") === truncatedText, "truncated settings quarantined before repair");
+    ok(readJson(path.join(truncatedDir, "settings.json")).defaultProvider === "ollama-cloud", "truncated settings repaired with defaults");
+
+    const nonObjectBytes = Buffer.from("[]", "utf8");
+    const nonObjectDir = runEnsure("nonobj", (dir) => writeFileSync(path.join(dir, "settings.json"), nonObjectBytes));
+    ok(readdirSync(nonObjectDir).some((name) => name.startsWith("settings.json.corrupt-")), "non-object settings quarantined");
+    ok(readFileSync(path.join(nonObjectDir, "settings.json")).equals(nonObjectBytes), "non-object settings left untouched");
+
+    const bomSettings = '\uFEFF{"defaultProvider":"bom-provider","defaultModel":"bom-model"}';
+    const bomDir = runEnsure("bom", (dir) => writeFileSync(path.join(dir, "settings.json"), bomSettings, "utf8"));
+    ok(readFileSync(path.join(bomDir, "settings.json"), "utf8") === bomSettings, "BOM valid settings preserved without overwrite");
+    ok(!readdirSync(bomDir).some((name) => name.startsWith("settings.json.corrupt-")), "valid BOM settings not quarantined");
+
+    const oversizedText = `{"a":1}${' '.repeat(16 * 1024 * 1024 + 32)}`;
+    const oversizedDir = runEnsure("oversized", (dir) => writeFileSync(path.join(dir, "settings.json"), oversizedText, "utf8"));
+    ok(readdirSync(oversizedDir).some((name) => name.startsWith("settings.json.oversized-")), "oversized settings quarantined as .oversized-*");
+    ok(statSync(path.join(oversizedDir, "settings.json")).size === Buffer.byteLength(oversizedText, "utf8"), "oversized settings left untouched after quarantine");
+
+    // Corrupt non-truncated auth is quarantined but not overwritten from legacy.
+    const legacyAuthDir = path.join(tmp, "mig-auth-legacy");
+    mkdirSync(legacyAuthDir, { recursive: true });
+    writeFileSync(path.join(legacyAuthDir, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "legacy-secret" } }));
+    const authXdg = path.join(tmp, "mig-auth-xdg");
+    const authAgent = path.join(authXdg, "pi-nook", "agent");
+    mkdirSync(authAgent, { recursive: true });
+    process.env.XDG_CONFIG_HOME = authXdg;
+    process.env.PI_NOOK_LEGACY_AGENT_DIR = legacyAuthDir;
+    const garbageAuth = "this-is-not-json-garbage";
+    writeFileSync(path.join(authAgent, "auth.json"), garbageAuth, "utf8");
+    migration.ensurePiNookAgentDir(authAgent);
+    const authBackups = readdirSync(authAgent).filter((name) => name.startsWith("auth.json.corrupt-"));
+    ok(authBackups.length >= 1 && readFileSync(path.join(authAgent, authBackups[0]), "utf8") === garbageAuth, "corrupt non-truncated auth quarantined");
+    ok(readFileSync(path.join(authAgent, "auth.json"), "utf8") === garbageAuth, "corrupt non-truncated auth not silently overwritten from legacy");
+
+    // Named profile dir gets no hardcoded defaults before inheritance; missing
+    // settings inherit the base profile settings.
+    const base = path.join(tmp, "startup-base", "agent");
+    mkdirSync(path.join(base, "memory"), { recursive: true });
+    process.env.PI_NOOK_LEGACY_AGENT_DIR = path.join(tmp, "startup-no-legacy");
+    writeFileSync(path.join(base, "settings.json"), JSON.stringify({ defaultProvider: "custom-base", defaultModel: "base-model" }, null, 2));
+    const named = profiles.createProfile(base, { id: "named-startup", name: "Named Startup" });
+    profiles.setActiveProfile(base, "named-startup");
+    migration.ensurePiNookAgentDir(base);
+    // Simulate main startup sequence: base seeded first, then active profile prepared.
+    migration.ensurePiNookAgentDir(named.agentDir);
+    ok(!existsSync(path.join(named.agentDir, "settings.json")), "ensurePiNookAgentDir does not write defaults into named profile dir");
+    profiles.prepareProfileRuntime(base, "named-startup");
+    const inherited = readJson(path.join(named.agentDir, "settings.json"));
+    ok(inherited.defaultProvider === "custom-base" && inherited.defaultModel === "base-model", "named profile missing settings inherits base settings instead of hardcoded defaults");
+
+    // Full P2-2 sequence: active named profile with missing settings, legacy Pi
+    // dir provides base settings/auth; startup seeds base first, then profile inherits.
+    const legacyStartup = path.join(tmp, "legacy-startup");
+    mkdirSync(path.join(legacyStartup, "sessions"), { recursive: true });
+    writeFileSync(path.join(legacyStartup, "settings.json"), JSON.stringify({
+      defaultProvider: "legacy-startup-provider",
+      defaultModel: "legacy-startup-model",
+      sessionDir: path.join(legacyStartup, "sessions"),
+    }, null, 2));
+    writeFileSync(path.join(legacyStartup, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "legacy-startup-key" } }));
+    const startupXdg = path.join(tmp, "startup-default-xdg");
+    const startupBase = path.join(startupXdg, "pi-nook", "agent");
+    process.env.XDG_CONFIG_HOME = startupXdg;
+    process.env.PI_NOOK_LEGACY_AGENT_DIR = legacyStartup;
+    const legacyNamed = profiles.createProfile(startupBase, { id: "named-legacy", name: "Named Legacy" });
+    profiles.setActiveProfile(startupBase, "named-legacy");
+    migration.ensurePiNookAgentDir(startupBase);
+    profiles.prepareProfileRuntime(startupBase, "named-legacy");
+    const startupBaseSettings = readJson(path.join(startupBase, "settings.json"));
+    ok(startupBaseSettings.defaultProvider === "legacy-startup-provider" && !("sessionDir" in startupBaseSettings), "base/default dir seeded from legacy settings with sessionDir stripped");
+    ok(readJson(path.join(startupBase, "auth.json")).openai.key === "legacy-startup-key", "base/default dir seeded auth from legacy");
+    const legacyNamedSettings = readJson(path.join(legacyNamed.agentDir, "settings.json"));
+    ok(legacyNamedSettings.defaultProvider === "legacy-startup-provider" && legacyNamedSettings.defaultModel === "legacy-startup-model", "active named profile inherits seeded base legacy settings");
+    const legacyNamedAuth = path.join(legacyNamed.agentDir, "auth.json");
+    ok(lstatSync(legacyNamedAuth).isSymbolicLink() && readJson(legacyNamedAuth).openai.key === "legacy-startup-key", "active named profile inherits base legacy auth symlink");
+    process.env.XDG_CONFIG_HOME = savedXdg;
+    if (savedLegacy === undefined) delete process.env.PI_NOOK_LEGACY_AGENT_DIR;
+    else process.env.PI_NOOK_LEGACY_AGENT_DIR = savedLegacy;
+  }
+
+  // 10. P2-5/P2-8: per-profile prefs cleanup on delete/recreate and legacy
+  // ui.themeId migration before the next prefs write.
+  {
+    const savedXdg = process.env.XDG_CONFIG_HOME;
+    const xdg = path.join(tmp, "prefs-xdg");
+    const dir = path.join(xdg, "pi-nook");
+    mkdirSync(dir, { recursive: true });
+    process.env.XDG_CONFIG_HOME = xdg;
+    const prefsFile = path.join(dir, "prefs.json");
+    writeFileSync(prefsFile, JSON.stringify({ ui: { themeId: "theme-ocean", uiLanguage: "en" }, profiles: {} }, null, 2), "utf8");
+    const loaded = prefs.loadPrefs();
+    ok(loaded.profiles?.default?.themeId === "theme-ocean", "legacy ui.themeId exposed as default profile theme on load");
+    ok(prefs.loadUiPrefs("default").themeId === "theme-ocean", "loadUiPrefs default honors migrated legacy theme");
+    prefs.updatePrefs({ lastWorkspace: "/tmp/ws" });
+    const rawAfter = readJson(prefsFile);
+    ok(rawAfter.profiles?.default?.themeId === "theme-ocean", "legacy theme survives prefs write in profiles.default.themeId");
+    ok(!("themeId" in (rawAfter.ui || {})), "legacy global ui.themeId removed after migration");
+    ok(rawAfter.ui?.uiLanguage === "en" && rawAfter.lastWorkspace === "/tmp/ws", "unrelated prefs preserved during legacy theme migration");
+    prefs.updateProfilePrefs("p1", { lastWorkspace: "/tmp/p1", recentWorkspaces: ["/tmp/p1"] });
+    ok(prefs.loadProfilePrefs("p1").lastWorkspace === "/tmp/p1", "named profile prefs saved");
+    const removed = prefs.deleteProfilePrefs("p1");
+    ok(removed === true && !readJson(prefsFile).profiles?.p1, "deleteProfilePrefs removes named profile entry");
+    prefs.updateProfilePrefs("default", { lastWorkspace: "/tmp/def" });
+    const beforeDefault = readFileSync(prefsFile);
+    ok(prefs.deleteProfilePrefs("default") === false, "deleteProfilePrefs refuses default profile");
+    ok(readFileSync(prefsFile).equals(beforeDefault), "default profile prefs untouched by deleteProfilePrefs");
+    const base = path.join(tmp, "delete-recreate", "agent");
+    mkdirSync(path.join(base, "memory"), { recursive: true });
+    profiles.createProfile(base, { id: "recreate-me", name: "Recreate" });
+    prefs.updateProfilePrefs("recreate-me", { themeId: "theme-ocean", lastWorkspace: "/tmp/old", recentWorkspaces: ["/tmp/old"] });
+    profiles.deleteProfile(base, "recreate-me");
+    prefs.deleteProfilePrefs("recreate-me");
+    profiles.createProfile(base, { id: "recreate-me", name: "Recreate" });
+    const fresh = prefs.loadProfilePrefs("recreate-me");
+    const recreatedRaw = readJson(prefsFile);
+    ok(!recreatedRaw.profiles?.["recreate-me"], "deleted profile prefs entry remains absent after recreating same id");
+    ok(fresh.lastWorkspace === undefined && fresh.ui?.themeId !== "theme-ocean", "recreated same-id profile starts with clean prefs");
+    if (savedXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = savedXdg;
+  }
+
+  // 11. P2-7: async profile mutex/serial queue and NookConfigBridge TOCTOU guard
+  // with a paused body read plus captured-target service binding.
+  {
+    const queue = profiles.createSerialQueue();
+    const order = [];
+    let releaseFirst;
+    const first = queue(async () => {
+      order.push("start1");
+      await new Promise((resolve) => { releaseFirst = resolve; });
+      order.push("end1");
+      return 1;
+    });
+    const second = queue(async () => {
+      order.push("start2");
+      return 2;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    ok(order.join(",") === "start1", "profile serial queue blocks second task while first runs");
+    releaseFirst();
+    ok((await first) === 1 && (await second) === 2 && order.join(",") === "start1,end1,start2", "profile serial queue preserves order and results");
+    let queueError = null;
+    try { await queue(() => { throw new Error("boom"); }); } catch (error) { queueError = error; }
+    ok(queueError && queueError.message === "boom", "profile serial queue propagates task errors");
+    ok((await queue(() => "ok4")) === "ok4", "profile serial queue continues after rejection");
+
+    const dirA = path.join(tmp, "bridge-a", "agent");
+    const dirB = path.join(tmp, "bridge-b", "agent");
+    mkdirSync(dirA, { recursive: true });
+    mkdirSync(dirB, { recursive: true });
+    writeFileSync(path.join(dirA, "permissions.json"), JSON.stringify({ mode: "smart" }));
+    writeFileSync(path.join(dirB, "permissions.json"), JSON.stringify({ mode: "smart" }));
+    let activeProfile = "profile-a";
+    let activeDir = dirA;
+    const service = new nookConfig.NookConfigService({
+      getAgentDir: () => activeDir,
+      getActiveProfileId: () => activeProfile,
+      broadcast: () => {},
+    });
+    const bridge = new nookConfigBridge.NookConfigBridge({
+      service,
+      getActiveProfileId: () => activeProfile,
+      getAgentDir: () => activeDir,
+      token: "bridge-test-token",
+    });
+    const info = await bridge.start();
+    try {
+      const bodyText = JSON.stringify({ mode: "never-ask" });
+      const responsePromise = new Promise((resolve, reject) => {
+        const req = httpRequest(
+          info.url + "/permissions/update",
+          {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer bridge-test-token",
+              "x-pi-nook-profile-id": "profile-a",
+              "content-type": "application/json",
+              "content-length": Buffer.byteLength(bodyText),
+            },
+          },
+          (res) => {
+            let text = "";
+            res.on("data", (chunk) => (text += chunk));
+            res.on("end", () => resolve({ status: res.statusCode, payload: JSON.parse(text || "{}") }));
+          },
+        );
+        req.on("error", reject);
+        req.write(bodyText.slice(0, 8));
+        setTimeout(() => {
+          activeProfile = "profile-b";
+          activeDir = dirB;
+          req.end(bodyText.slice(8));
+        }, 60);
+        req.flushHeaders();
+      });
+      const response = await responsePromise;
+      ok(response.status === 409 && response.payload.code === "PROFILE_CHANGED", "bridge rejects paused-body request after profile switch with 409 PROFILE_CHANGED: " + JSON.stringify(response));
+      ok(readJson(path.join(dirA, "permissions.json")).mode === "smart" && readJson(path.join(dirB, "permissions.json")).mode === "smart", "stale bridge request does not mutate either profile permissions");
+
+      // Direct service context binding: captured target wins over mutable active getters.
+      activeProfile = "profile-a";
+      activeDir = dirA;
+      const scoped = service.withContext({ profileId: "profile-a", agentDir: dirA });
+      activeProfile = "profile-b";
+      activeDir = dirB;
+      scoped.permissionsUpdate({ mode: "never-ask" });
+      ok(readJson(path.join(dirA, "permissions.json")).mode === "never-ask", "captured service context writes to the original profile dir");
+      ok(readJson(path.join(dirB, "permissions.json")).mode === "smart", "captured service context never writes to the new active profile dir");
+    } finally {
+      bridge.stop();
+    }
+
+    // Pending permission requests for a deleted profile resolve denied and stale responses fail closed.
+    const permDir = path.join(tmp, "perm-delete", "profiles", "target");
+    mkdirSync(permDir, { recursive: true });
+    writeFileSync(path.join(permDir, "permissions.json"), JSON.stringify({ mode: "always-ask" }));
+    const savedHeadless = process.env.PI_NOOK_EVAL_HEADLESS;
+    delete process.env.PI_NOOK_EVAL_HEADLESS;
+    let permActiveProfile = "target";
+    const permBridge = new permissionsBridge.PermissionBridge({
+      getAgentDir: () => permDir,
+      getProfileId: () => permActiveProfile,
+      getConfigRoot: () => permDir,
+      hasRenderer: () => true,
+      broadcast: () => {},
+    });
+    const pendingCheck = permBridge.check({ toolName: "write", input: { path: path.join(tmp, "unrelated-write.txt"), content: "x" }, timeoutMs: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    ok(permBridge.getPending().length === 1, "permission request becomes pending in target profile");
+    const droppedPending = permBridge.denyPendingForScope({ profileId: "target", agentDir: permDir }, "Profile deleted");
+    ok(droppedPending === 1 && permBridge.getPending().length === 0, "denyPendingForScope drops pending requests for deleted profile");
+    const pendingResult = await pendingCheck;
+    ok(pendingResult.decision === "deny" && /Profile deleted/.test(pendingResult.reason), "dropped pending request resolves denied");
+    const staleCheck = permBridge.check({ toolName: "write", input: { path: path.join(tmp, "unrelated-write-2.txt"), content: "y" }, timeoutMs: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const staleId = permBridge.getPending()[0]?.id;
+    rmSync(permDir, { recursive: true, force: true });
+    const staleResponse = permBridge.respond({ id: staleId, action: "always-allow-tool", toolName: "write" });
+    ok(staleResponse.ok === false && !existsSync(permDir), "stale always-allow response for deleted profile fails closed without recreating dir");
+    permBridge.denyPendingForScope({ profileId: "target", agentDir: permDir }, "Profile deleted");
+    await staleCheck;
+    if (savedHeadless === undefined) delete process.env.PI_NOOK_EVAL_HEADLESS;
+    else process.env.PI_NOOK_EVAL_HEADLESS = savedHeadless;
+  }
+
+  // 12. Static lifecycle wiring assertions for main.ts cleanup/broadcast ordering.
+  {
+    const mainSource = read("electron/main.ts");
+    ok(/ensurePiNookAgentDir\(baseAgentDir\)/.test(mainSource), "startup seeds base agent dir, not active profile dir");
+    ok(mainSource.includes("createSerialQueue") && mainSource.includes("profileMutations("), "main serializes profile mutations");
+    ok(mainSource.includes("denyPendingForScope") && mainSource.includes("cancelForProfile") && mainSource.includes("deleteProfilePrefs"), "profile delete quiesces pending permissions, swarm groups and prefs");
+    ok(mainSource.includes("oldRecall.stopAndWait()") && mainSource.includes("browserManager.stopManager()") && mainSource.includes("--session-dir"), "profile delete closes recall/browser before rm and pins Pi session dir");
+    ok(mainSource.includes('broadcastToWindows("prefs:changed", { reason: "import" })') && mainSource.includes('broadcastToWindows("routines:changed", { reason: "import" })'), "backup import broadcasts restored section changes");
   }
 
   console.log("RECOVERY_OK checks=" + checks);

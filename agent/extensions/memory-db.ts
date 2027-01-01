@@ -323,12 +323,33 @@ function quarantineCorruptMemoryDb(agentDir: string): string | null {
 	return movedBase ? backup : null;
 }
 
+function unsupportedSchemaError(rawVersion: string): Error {
+	return new Error(
+		`Unsupported memory database schema version ${rawVersion} (this build supports schema version ${SCHEMA_VERSION}); refusing to downgrade.`,
+	);
+}
+
+function assertSupportedSchemaVersion(db: DatabaseSync): void {
+	try {
+		const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as any;
+		if (!row || row.value == null) return;
+		const rawValue = String(row.value);
+		const version = Number(rawValue || "0");
+		if (rawValue.trim() !== "" && !Number.isFinite(version)) throw unsupportedSchemaError(rawValue);
+		if (Number.isFinite(version) && version > SCHEMA_VERSION) throw unsupportedSchemaError(rawValue);
+	} catch (error) {
+		if (error instanceof Error && /^Unsupported memory database schema version/.test(error.message)) throw error;
+		// Fresh DB without a meta table yet: normal schema creation follows.
+	}
+}
+
 function openAndInitMemoryDb(agentDir: string): DatabaseSync {
 	const dbPath = memoryDbPath(agentDir);
 	let lastError: unknown = null;
 	for (let attempt = 0; attempt < 120; attempt += 1) {
 		const db = new DatabaseSync(dbPath);
 		try {
+			assertSupportedSchemaVersion(db);
 			ensureSchema(db);
 			return db;
 		} catch (error) {
@@ -752,9 +773,15 @@ function migrateLegacyFiles(db: DatabaseSync, agentDir: string): MigrationResult
 	// processes (app + subagent / two agents) serialize the whole migration.
 	db.exec("BEGIN IMMEDIATE");
 	try {
-		const versionRaw = Number(getMeta(db, "schema_version") || "0");
-		if (versionRaw >= SCHEMA_VERSION) {
-			setMeta(db, "schema_version", String(SCHEMA_VERSION));
+		const versionValue = getMeta(db, "schema_version") || "0";
+		const versionRaw = Number(versionValue);
+		if (versionValue.trim() !== "" && !Number.isFinite(versionRaw)) {
+			throw unsupportedSchemaError(versionValue);
+		}
+		if (Number.isFinite(versionRaw) && versionRaw > SCHEMA_VERSION) {
+			throw unsupportedSchemaError(versionValue);
+		}
+		if (versionRaw === SCHEMA_VERSION) {
 			db.exec("COMMIT");
 			return { migrated: 0, archiveDir: getMeta(db, "migration_archive"), schemaVersion: SCHEMA_VERSION };
 		}

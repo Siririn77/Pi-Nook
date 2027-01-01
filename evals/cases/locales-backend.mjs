@@ -3,6 +3,7 @@
  * export/import, limits and corrupt-file handling.
  */
 import { build } from "../../node_modules/esbuild/lib/main.js";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -348,6 +349,51 @@ try {
   const roundtrip = locales.importLocales(baseRoundtrip, exportedAll.json);
   ok(roundtrip.imported.length === 2 && roundtrip.skipped.length === 0, "exported JSON string imports cleanly");
   ok(roundtrip.custom.some((p) => p.id === "locale-alpha" && p.strings.hello === "Aloha") && roundtrip.custom.some((p) => p.id === "locale-beta"), "roundtrip packs preserved");
+
+  // 11. PERSIST-10: bounded/quarantine-aware reads, locked concurrent saves and atomic modes.
+  {
+    const baseSafe = makeBase("safe");
+    const safeDir = locales.localesDir(baseSafe);
+    mkdirSync(safeDir, { recursive: true });
+    writeFileSync(
+      path.join(safeDir, "locale-oversized.json"),
+      JSON.stringify(pack({ id: "locale-oversized", strings: { "app.title": "x".repeat(spec.MAX_LOCALE_PACK_BYTES + 1024) } })),
+    );
+    writeFileSync(path.join(safeDir, "locale-broken.json"), "{not json");
+    ok(locales.listLocales(baseSafe).custom.length === 0, "oversized and corrupt packs ignored");
+    const safeBackups = readdirSync(safeDir).filter((name) => /\.(corrupt|oversized)-/.test(name));
+    ok(safeBackups.some((name) => name.startsWith("locale-oversized.json.oversized-")), "oversized pack quarantined before parse");
+    ok(safeBackups.some((name) => name.startsWith("locale-broken.json.corrupt-")), "corrupt pack quarantined before parse");
+    locales.listLocales(baseSafe);
+    ok(readdirSync(safeDir).filter((name) => /\.(corrupt|oversized)-/.test(name)).length === safeBackups.length, "repeated reads do not duplicate quarantine backups");
+
+    const baseConc = makeBase("concurrent");
+    const childScript = path.join(tmp, "save-child.mjs");
+    writeFileSync(
+      childScript,
+      `import { saveLocalePack } from ${JSON.stringify(pathToFileURL(path.join(tmp, "locales.mjs")).href)};\n` +
+        `const [base, index] = process.argv.slice(2);\n` +
+        `try { saveLocalePack(base, { id: "locale-conc-" + index, locale: "eo", name: "Conc " + index, nativeName: "Conc " + index, dir: "ltr", base: "en", version: "1.0.0", strings: { k: "v" } }); } catch (error) { console.error(error && error.message); process.exit(2); }\n`,
+    );
+    const runChild = (index) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [childScript, baseConc, String(index)], { stdio: ["ignore", "pipe", "pipe"] });
+        let stderr = "";
+        child.stderr.on("data", (chunk) => (stderr += chunk));
+        child.on("error", reject);
+        child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`child ${index} failed (${code}): ${stderr}`))));
+      });
+    await Promise.all(Array.from({ length: 10 }, (_, index) => runChild(index + 1)));
+    const concDir = locales.localesDir(baseConc);
+    const concFiles = readdirSync(concDir).filter((name) => name.endsWith(".json")).sort();
+    ok(concFiles.length === 10, "concurrent locked saves preserve all packs: " + concFiles.length);
+    ok(concFiles.every((name) => (statSync(path.join(concDir, name)).mode & 0o777) === 0o600), "concurrent pack files 0600");
+    ok((statSync(concDir).mode & 0o777) === 0o700, "concurrent locales dir 0700");
+    ok(readdirSync(concDir).every((name) => !name.endsWith(".tmp")), "concurrent saves leave no temp files");
+    ok(readdirSync(path.dirname(concDir)).every((name) => !name.includes(".lock")), "concurrent saves clean lock artifacts");
+    const concList = locales.listLocales(baseConc);
+    ok(concList.custom.length === 10 && concList.custom.every((item) => item.strings.k === "v"), "all concurrent packs parse cleanly");
+  }
 
   console.log("LOCALES_BACKEND_OK " + JSON.stringify({ checks, builtins: initial.builtins.length, maxCustom: initial.maxCustom }));
 } finally {

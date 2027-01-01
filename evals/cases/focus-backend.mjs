@@ -212,6 +212,37 @@ try {
   ok(pausedSweep.finalized === null && pausedSweep.active && pausedSweep.active.paused, "paused active session survives sweep");
   stopFocus(restartRoot, base + 500 * MIN);
 
+  // PERSIST-08: expired sessions swept/auto-finalized after downtime end at
+  // endsAt (not reopen wall-clock), keeping day/streak attribution correct.
+  {
+    const boundaryRoot = path.join(tmp, "boundary-config");
+    const lateStart = new Date(2027, 0, 6, 23, 30, 0, 0).getTime();
+    const lateEnds = lateStart + 25 * MIN; // 23:55 same local day
+    const nextMorning = new Date(2027, 0, 7, 9, 0, 0, 0).getTime();
+    startFocus(boundaryRoot, { label: "Late", plannedMinutes: 25 }, lateStart);
+    const boundarySweep = sweepExpiredFocus(boundaryRoot, nextMorning);
+    ok(boundarySweep.finalized && boundarySweep.finalized.completed === true, "day-boundary sweep finalizes expired session");
+    ok(boundarySweep.finalized.endedAt === lateEnds && boundarySweep.finalized.endedAt < nextMorning, "expired sweep uses scheduled endsAt not reopen wall-clock: " + boundarySweep.finalized.endedAt);
+    const boundarySnapshot = getFocusSnapshot(boundaryRoot, nextMorning);
+    ok(boundarySnapshot.history[0].endedAt === lateEnds, "history stores actual end timestamp after sweep");
+    ok(boundarySnapshot.stats.todaySessions === 0 && boundarySnapshot.stats.todayMinutes === 0, "session attributed to ending day, not reopen day");
+    ok(boundarySnapshot.stats.weekSessions === 1 && boundarySnapshot.stats.streakDays === 1, "week/streak count session on ending day: " + JSON.stringify(boundarySnapshot.stats));
+    const endDayStats = getFocusStats(boundaryRoot, { now: lateEnds });
+    ok(endDayStats.todaySessions === 1 && endDayStats.todayMinutes === 25, "ending day stats include completed session");
+
+    const autoRoot = path.join(tmp, "boundary-auto-config");
+    startFocus(autoRoot, { label: "Auto late", plannedMinutes: 25 }, lateStart);
+    const autoRes = startFocus(autoRoot, { label: "Morning", plannedMinutes: 10 }, nextMorning);
+    ok(autoRes.finalized && autoRes.finalized.endedAt === lateEnds, "start auto-finalize uses scheduled endsAt: " + autoRes.finalized?.endedAt);
+    const autoSnap = getFocusSnapshot(autoRoot, nextMorning);
+    ok(autoSnap.stats.todaySessions === 0 && autoSnap.stats.streakDays === 1, "auto-finalized session attributed to ending day");
+
+    const earlyRoot = path.join(tmp, "boundary-early-config");
+    startFocus(earlyRoot, { label: "Early", plannedMinutes: 25 }, base);
+    const earlyFinish = finishFocus(earlyRoot, { completed: true }, base + 7 * MIN);
+    ok(earlyFinish.finalized.endedAt === base + 7 * MIN, "explicit early finish keeps actual finish timestamp");
+  }
+
   // 8. Stats: today/week/streak/abandoned.
   const statsNow = new Date(2027, 0, 6, 18, 0, 0, 0).getTime(); // Wed 2027-01-06 18:00 local
   const statsRoot = path.join(tmp, "stats-config");

@@ -225,6 +225,16 @@ try {
     // symlink creation can be unavailable on some filesystems; non-fatal
   }
   assert(transcriptLib.resolveSwarmTranscriptPath(agentDir, sessionPath) === path.resolve(sessionPath), "resolve valid transcript path");
+  const customAgentDir = path.join(tmp, "custom-agent");
+  const customSwarmDir = path.join(customAgentDir, "custom-sessions", "swarm");
+  mkdirSync(customSwarmDir, { recursive: true });
+  writeFileSync(path.join(customAgentDir, "settings.json"), JSON.stringify({ sessionDir: "custom-sessions" }));
+  const customSession = path.join(customSwarmDir, "custom.jsonl");
+  writeFileSync(customSession, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const customTranscript = transcriptLib.readSwarmTranscript(customAgentDir, customSession);
+  assert(!customTranscript.error && customTranscript.events.length > 0, "swarm transcript honors settings.sessionDir: " + customTranscript.error);
+  const defaultRootForCustom = path.join(customAgentDir, "sessions", "swarm", "custom.jsonl");
+  assert(transcriptLib.readSwarmTranscript(customAgentDir, defaultRootForCustom).error, "non-custom session root rejected when settings.sessionDir is set");
   transcriptLib.resetSwarmTranscriptCache();
   const transcript3 = transcriptLib.readSwarmTranscript(agentDir, sessionPath);
   assert(transcript3.events.length === transcript2.events.length, "reset cache re-reads full transcript deterministically");

@@ -314,6 +314,8 @@ let statsFetchSeq = 0;
 let contextBreakdownSeq = 0;
 let sessionsRefreshInFlight: Promise<void> | null = null;
 let sessionsRefreshAgain = false;
+let backupPreviewRequestSeq = 0;
+let backupPreviewInFlight = false;
 
 async function rpcCommand<T = any>(command: Record<string, unknown>): Promise<T> {
   return await window.piDesktop.rpc.command(command);
@@ -581,6 +583,7 @@ export interface AppState {
   accessVaultSaving: boolean;
   accessVaultError: string | null;
   backupPreview: BackupPreview | null;
+  backupPreviewInput: { filePath: string; passphrase: string } | null;
   backupBusy: boolean;
   backupError: string | null;
   settings: AppSettings;
@@ -1234,6 +1237,7 @@ export const useApp = create<AppState>((set, get) => ({
   accessVaultSaving: false,
   accessVaultError: null,
   backupPreview: null,
+  backupPreviewInput: null,
   backupBusy: false,
   backupError: null,
   settings: loadLocalSettings(),
@@ -1591,6 +1595,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   resetForProfile: () => {
     stopFocusTicker();
+    backupPreviewRequestSeq += 1;
+    backupPreviewInFlight = false;
     clearPendingStream();
     resetCompactionSettingsDeferrals();
     pendingContextReload = false;
@@ -1624,6 +1630,7 @@ export const useApp = create<AppState>((set, get) => ({
       routerSaving: false,
       routerError: null,
       backupPreview: null,
+      backupPreviewInput: null,
       backupBusy: false,
       backupError: null,
       rpcStatus: "idle",
@@ -4725,18 +4732,27 @@ export const useApp = create<AppState>((set, get) => ({
   previewBackup: async (options) => {
     const api = window.piDesktop?.backup;
     if (!api?.preview) return { ok: false, errorCode: "EINVAL", error: "Backup backend is unavailable in this build." };
-    set({ backupBusy: true, backupError: null });
+    const filePath = typeof options?.filePath === "string" ? options.filePath.trim() : "";
+    const passphrase = typeof options?.passphrase === "string" ? options.passphrase : "";
+    const requestId = ++backupPreviewRequestSeq;
+    backupPreviewInFlight = true;
+    set({ backupBusy: true, backupError: null, backupPreview: null, backupPreviewInput: null });
     try {
-      const result = await api.preview(options);
+      const result = await api.preview({ filePath, passphrase });
+      // A newer preview, input edit (clearBackupPreview) or profile reset superseded this request.
+      if (requestId !== backupPreviewRequestSeq) return { ok: true };
+      backupPreviewInFlight = false;
       if (result?.ok && result.preview) {
-        set({ backupBusy: false, backupError: null, backupPreview: result.preview });
+        set({ backupBusy: false, backupError: null, backupPreview: result.preview, backupPreviewInput: { filePath, passphrase } });
       } else {
-        set({ backupBusy: false, backupError: result?.error || "Could not preview backup", backupPreview: null });
+        set({ backupBusy: false, backupError: result?.error || "Could not preview backup", backupPreview: null, backupPreviewInput: null });
       }
       return result;
     } catch (error) {
+      if (requestId !== backupPreviewRequestSeq) return { ok: true };
+      backupPreviewInFlight = false;
       const message = ipcErrorText(error);
-      set({ backupBusy: false, backupError: message, backupPreview: null });
+      set({ backupBusy: false, backupError: message, backupPreview: null, backupPreviewInput: null });
       return { ok: false, errorCode: "EIO", error: message };
     }
   },
@@ -4749,8 +4765,56 @@ export const useApp = create<AppState>((set, get) => ({
       const result = await api.import(options);
       if (result?.ok) {
         set({ backupBusy: false, backupError: null });
-        void get().loadVault();
-        void get().loadAccessVault();
+        const applied = new Set((Array.isArray(result.applied) ? result.applied : []).map((item) => item.id));
+        if (applied.has("preferences")) {
+          try {
+            const [prefs, prefsUi] = await Promise.all([
+              window.piDesktop?.prefs?.get ? Promise.resolve(window.piDesktop.prefs.get()).catch(() => null) : Promise.resolve(null),
+              window.piDesktop?.prefs?.ui?.get ? Promise.resolve(window.piDesktop.prefs.ui.get()).catch(() => null) : Promise.resolve(null),
+            ]);
+            const patch: Partial<AppState> = {};
+            if (prefs) patch.prefs = prefs;
+            if (prefsUi) {
+              const uiPrefs = normalizeUiPrefs(prefsUi);
+              const settings = {
+                ...get().settings,
+                notifications: uiPrefs.notifications,
+                reducedMotion: uiPrefs.reducedMotion,
+                fontScale: uiPrefs.fontScale,
+              };
+              saveLocalSettings(settings);
+              saveLocalReadingPrefs(uiPrefs);
+              patch.uiPrefs = uiPrefs;
+              patch.settings = settings;
+            }
+            if (Object.keys(patch).length > 0) set(patch);
+            const language = get().uiPrefs.uiLanguage;
+            if (language !== getI18nLanguage()) {
+              setI18nLanguage(language);
+              applyLocaleToDocument();
+            }
+          } catch {
+            // best-effort preferences refresh after import
+          }
+        }
+        const refreshes: Array<Promise<unknown>> = [get().loadVault(), get().loadAccessVault()];
+        if (applied.has("themes") || applied.has("preferences")) refreshes.push(get().refreshThemes());
+        if (applied.has("locales") || applied.has("preferences")) refreshes.push(get().refreshLocales());
+        if (applied.has("inbox")) refreshes.push(get().loadInbox());
+        if (applied.has("routines")) {
+          refreshes.push(get().loadRoutines());
+          refreshes.push(get().loadRoutinesHistory());
+        }
+        if (applied.has("focus")) {
+          refreshes.push(get().loadFocus());
+          refreshes.push(get().loadFocusHistory());
+        }
+        if (applied.has("router")) {
+          refreshes.push(get().loadRouterConfig());
+          refreshes.push(get().loadRouterUsage());
+        }
+        if (applied.has("plugins")) refreshes.push(get().refreshPlugins());
+        await Promise.allSettled(refreshes);
       } else {
         set({ backupBusy: false, backupError: result?.error || "Could not import backup" });
       }
@@ -4762,7 +4826,17 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  clearBackupPreview: () => set({ backupPreview: null, backupError: null }),
+  clearBackupPreview: () => {
+    backupPreviewRequestSeq += 1;
+    const wasPreviewInFlight = backupPreviewInFlight;
+    backupPreviewInFlight = false;
+    set({
+      backupPreview: null,
+      backupPreviewInput: null,
+      backupError: null,
+      ...(wasPreviewInFlight ? { backupBusy: false } : {}),
+    });
+  },
 
   loadRouterConfig: async () => {
     const api = window.piDesktop?.router;

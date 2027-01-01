@@ -97,6 +97,7 @@ export class RecallService {
   private indexing = false;
   private lastProgress: RecallProgress | null = null;
   private stopped = false;
+  private stopPromise: Promise<void> | null = null;
 
   constructor(options: RecallServiceOptions) {
     this.agentDir = options.agentDir;
@@ -298,15 +299,36 @@ export class RecallService {
       this.stopWatch = null;
     }
     if (this.worker) {
-      try {
-        this.worker.postMessage({ type: "stop" });
-      } catch {}
-      try {
-        void this.worker.terminate();
-      } catch {}
+      const worker = this.worker;
       this.worker = null;
+      try {
+        worker.postMessage({ type: "stop" });
+      } catch {}
+      try {
+        this.stopPromise = worker.terminate().then(() => undefined, () => undefined);
+      } catch {
+        this.stopPromise = Promise.resolve();
+      }
     }
     closeRecallDb(this.db);
     this.db = null;
+  }
+
+  /** Stop and wait for the indexing worker to exit (used before deleting a profile dir). */
+  async stopAndWait(): Promise<void> {
+    this.stop();
+    if (!this.stopPromise) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.stopPromise,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 2500);
+          if (typeof timer.unref === "function") timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 }

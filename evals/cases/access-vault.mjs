@@ -612,6 +612,61 @@ try {
   const directSsh = directVault.list().find((connection) => connection.label === "Backup SSH");
   directVault.copySecretToClipboard(directSsh.id, "password", { writeText: (t) => directCopied.push(t) });
   ok(directCopied[0] === SECRET_PW, "overwrite replaced existing password with backup value");
+
+  // P1-3: duplicate natural keys with distinct ids/secrets survive import + backup apply.
+  const dupSrcRoot = path.join(tmp, "dup-natural-src", "pi-nook");
+  const dupSrcVault = new AccessVault({ configRoot: dupSrcRoot, box, now: () => now });
+  const dupConn1 = dupSrcVault.saveConnection({ protocol: "ssh", label: "Dup One", host: "dup.example.com", port: 22, username: "ops", authMethod: "password", password: SECRET_PW });
+  const dupConn2 = dupSrcVault.saveConnection({ protocol: "ssh", label: "Dup Two", host: "dup.example.com", port: 22, username: "ops", authMethod: "password", password: SECRET_PW_2 });
+  ok(dupConn1.id !== dupConn2.id, "source vault keeps two connections sharing a natural key");
+  const dupEntries = dupSrcVault.exportConnectionsForBackup().entries;
+  ok(dupEntries.length === 2 && dupEntries.every((entry) => typeof entry.id === "string") && dupEntries[0].id !== dupEntries[1].id, "export preserves both duplicate-natural-key entries with distinct ids");
+  const dupDstRoot = path.join(tmp, "dup-natural-dst", "pi-nook");
+  const dupDstVault = new AccessVault({ configRoot: dupDstRoot, box, now: () => now });
+  const dupImport = dupDstVault.importConnectionsFromBackup(dupEntries, { overwrite: true });
+  ok(dupImport.imported === 2 && dupImport.skipped === 0 && dupImport.total === 2, "duplicate natural-key import reports both imported");
+  const dupList = dupDstVault.list();
+  ok(
+    dupList.length === 2 &&
+      dupList.some((connection) => connection.id === dupConn1.id && connection.label === "Dup One") &&
+      dupList.some((connection) => connection.id === dupConn2.id && connection.label === "Dup Two"),
+    "both duplicate-natural-key connections survive with distinct ids",
+  );
+  const dupCopied = [];
+  dupDstVault.copySecretToClipboard(dupConn1.id, "password", { writeText: (t) => dupCopied.push(t) });
+  dupDstVault.copySecretToClipboard(dupConn2.id, "password", { writeText: (t) => dupCopied.push(t) });
+  ok(dupCopied[0] === SECRET_PW && dupCopied[1] === SECRET_PW_2, "both duplicate-natural-key secrets survive import");
+  // Same via encrypted backup apply roundtrip.
+  const dupBackupFile = path.join(backupsDir, "dup-natural.nookbackup");
+  exportBackup(
+    { configRoot: dupSrcRoot, targetPath: dupBackupFile, passphrase: backupPassphrase, includeSecrets: true, sections: ["access-vault"] },
+    { now: () => nowMs + 500, vault: fakeVault(true), accessVault: dupSrcVault },
+  );
+  const dupBackupDstRoot = path.join(tmp, "dup-natural-backup-dst", "pi-nook");
+  const dupBackupDstVault = new AccessVault({ configRoot: dupBackupDstRoot, box, now: () => now });
+  const dupApplied = applyBackup(
+    readFileSync(dupBackupFile),
+    backupPassphrase,
+    { configRoot: dupBackupDstRoot, sections: ["access-vault"], overwriteSecrets: true },
+    { now: () => nowMs + 600, vault: fakeVault(true), accessVault: dupBackupDstVault },
+  );
+  ok(dupApplied.ok === true && dupApplied.accessVaultImported === true && dupBackupDstVault.list().length === 2, "encrypted backup apply restores both duplicate-natural-key connections");
+  const dupBackupCopied = [];
+  dupBackupDstVault.copySecretToClipboard(dupConn1.id, "password", { writeText: (t) => dupBackupCopied.push(t) });
+  dupBackupDstVault.copySecretToClipboard(dupConn2.id, "password", { writeText: (t) => dupBackupCopied.push(t) });
+  ok(dupBackupCopied[0] === SECRET_PW && dupBackupCopied[1] === SECRET_PW_2, "backup-restored duplicate-natural-key secrets both intact");
+  // Id-less fallback only matches pre-existing untouched destination entries.
+  const idlessVaultRoot = path.join(tmp, "idless-natural", "pi-nook");
+  const idlessVault = new AccessVault({ configRoot: idlessVaultRoot, box, now: () => now });
+  const preexisting = idlessVault.saveConnection({ protocol: "ssh", label: "Existing Dup", host: "dup.example.com", port: 22, username: "ops", authMethod: "password", password: "SENTINEL_PREEXISTING_PW" });
+  const idlessEntries = dupEntries.map(({ id, ...rest }) => rest);
+  const idlessResult = idlessVault.importConnectionsFromBackup(idlessEntries, { overwrite: true });
+  const idlessList = idlessVault.list();
+  ok(idlessResult.imported === 2 && idlessList.length === 2, "id-less duplicate-natural-key entries keep both connections (one pre-existing matched, one created)");
+  ok(
+    idlessList.some((connection) => connection.id === preexisting.id) && idlessList.some((connection) => connection.id !== preexisting.id),
+    "id-less natural fallback matches pre-existing untouched entry and creates a separate one for the second",
+  );
   // Invalid backup import entries rejected before touching storage.
   const beforeBadImport = readFileSync(accessVaultSecretsPath(directRoot), "utf8");
   expectThrow(() => directVault.importConnectionsFromBackup([{ protocol: "ssh", label: "OK", host: "ok.example.com", username: "u", authMethod: "password", password: "x" }, { protocol: "ftp", label: "Bad", host: "bad.example.com", username: "u", authMethod: "privateKey", privateKey: "k" }], { overwrite: true }), "EINVAL", "invalid import entry rejects whole batch");

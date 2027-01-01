@@ -12,6 +12,36 @@ export const BACKUP_IMPORT_NON_SECRET_SECTIONS: BackupNonSecretSectionId[] = [
   "plugins",
 ];
 
+/** Renderer-side mirror of the backend path-shape guard (absolute POSIX, Windows drive or UNC, no parent segments/NUL, bounded length). */
+export function isAbsoluteBackupPath(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const raw = value.trim();
+  if (!raw || raw.length > 1024 || raw.includes("\0")) return false;
+  if (raw.split(/[\\/]+/).includes("..")) return false;
+  const isPosix = raw.startsWith("/");
+  const isDrive = /^[A-Za-z]:[\\/]/.test(raw);
+  const isUnc = /^\\\\[^\\/]+[\\/][^\\/]+/.test(raw);
+  if (!isPosix && !isDrive && !isUnc) return false;
+  if (raw === "/") return false;
+  if (/^[A-Za-z]:[\\/]+$/.test(raw)) return false;
+  return true;
+}
+
+export interface BackupPreviewInputBinding {
+  filePath: string;
+  passphrase: string;
+}
+
+/** True only when the preview was produced for the exact current path/passphrase inputs. */
+export function backupPreviewMatchesInputs(
+  binding: BackupPreviewInputBinding | null | undefined,
+  filePath: string,
+  passphrase: string,
+): boolean {
+  if (!binding) return false;
+  return binding.filePath.trim() === filePath.trim() && binding.passphrase === passphrase;
+}
+
 /**
  * Resolve the backup import selection sent over IPC. Secret sections are only
  * included when the user explicitly confirms overwrite, the vault is

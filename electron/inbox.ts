@@ -280,6 +280,7 @@ function isValidIso(value: unknown): value is string {
 
 const INBOX_ITEM_EXTRA = Symbol("inboxItemExtra");
 const INBOX_FILE_EXTRA = Symbol("inboxFileExtra");
+const INBOX_FILE_META = Symbol("inboxFileMeta");
 const INBOX_ITEM_KEYS = new Set([
   "id",
   "kind",
@@ -308,6 +309,28 @@ function attachExtra<T extends object>(target: T, symbol: symbol, extra: Record<
   return target;
 }
 
+function getFileMeta(items: InboxItem[]): { version: number; unsupportedVersion?: unknown } | undefined {
+  const meta = (items as any)?.[INBOX_FILE_META];
+  return isPlainRecord(meta) ? (meta as { version: number; unsupportedVersion?: unknown }) : undefined;
+}
+
+function attachFileMeta<T extends InboxItem[]>(items: T, meta: { version: number; unsupportedVersion?: unknown }): T {
+  Object.defineProperty(items, INBOX_FILE_META, {
+    value: { version: meta.version, ...(meta.unsupportedVersion !== undefined ? { unsupportedVersion: meta.unsupportedVersion } : {}) },
+    enumerable: false,
+    configurable: true,
+  });
+  return items;
+}
+
+function carryInboxFileMeta<T extends InboxItem[]>(source: InboxItem[], target: T): T {
+  const extra = getExtra(source, INBOX_FILE_EXTRA);
+  attachExtra(target, INBOX_FILE_EXTRA, extra);
+  const meta = getFileMeta(source);
+  if (meta) attachFileMeta(target, meta);
+  return target;
+}
+
 function cloneItem(item: InboxItem): InboxItem {
   return attachExtra(
     {
@@ -320,6 +343,13 @@ function cloneItem(item: InboxItem): InboxItem {
 }
 
 /** Lenient parser used only when reading the stored file: invalid entries are skipped. */
+function assertInboxWritable(items: InboxItem[]): void {
+  const meta = getFileMeta(items);
+  if (meta && meta.unsupportedVersion !== undefined) {
+    throw new InboxError(`Unsupported inbox store schema version ${String(meta.unsupportedVersion)}; refusing to overwrite`, "EINVAL");
+  }
+}
+
 function parseStoredItem(raw: unknown): InboxItem | null {
   if (!isPlainObject(raw)) return null;
   try {
@@ -382,10 +412,23 @@ function loadInbox(configRoot: string): StoredInbox {
   const file = inboxFilePath(configRoot);
   const result = readJsonStore(file, {
     maxBytes: INBOX_MAX_FILE_BYTES,
-    validate: (raw) => isPlainRecord(raw) && (raw.items === undefined || Array.isArray(raw.items)),
+    validate: (raw) =>
+      isPlainRecord(raw) &&
+      (raw.items === undefined ||
+        Array.isArray(raw.items) ||
+        (raw.version !== undefined && raw.version !== INBOX_SCHEMA_VERSION)),
   });
   if (result.status !== "ok" || !isPlainRecord(result.raw)) return { version: INBOX_SCHEMA_VERSION, items: [] };
   const parsed = result.raw;
+  const extra = unknownKeys(parsed, INBOX_FILE_KEYS);
+  if (parsed.version !== undefined && parsed.version !== INBOX_SCHEMA_VERSION) {
+    const items: InboxItem[] = attachExtra([], INBOX_FILE_EXTRA, extra);
+    attachFileMeta(items, {
+      version: INBOX_SCHEMA_VERSION,
+      unsupportedVersion: parsed.version,
+    });
+    return { version: INBOX_SCHEMA_VERSION, items };
+  }
   const list = Array.isArray(parsed.items) ? parsed.items : [];
   const items: InboxItem[] = [];
   const seen = new Set<string>();
@@ -396,7 +439,8 @@ function loadInbox(configRoot: string): StoredInbox {
     seen.add(item.id);
     items.push(item);
   }
-  attachExtra(items, INBOX_FILE_EXTRA, unknownKeys(parsed, INBOX_FILE_KEYS));
+  attachExtra(items, INBOX_FILE_EXTRA, extra);
+  attachFileMeta(items, { version: INBOX_SCHEMA_VERSION });
   return { version: INBOX_SCHEMA_VERSION, items };
 }
 
@@ -430,6 +474,10 @@ function ensureInboxDir(configRoot: string): string {
 }
 
 function saveInbox(configRoot: string, items: InboxItem[], fileExtra?: Record<string, unknown>): void {
+  const meta = getFileMeta(items);
+  if (meta && meta.unsupportedVersion !== undefined) {
+    throw new InboxError(`Unsupported inbox store schema version ${String(meta.unsupportedVersion)}; refusing to overwrite`, "EINVAL");
+  }
   const dir = ensureInboxDir(configRoot);
   const file = path.join(dir, "inbox.json");
   const extra = fileExtra ?? getExtra(items, INBOX_FILE_EXTRA);
@@ -569,6 +617,7 @@ export function addInboxItem(configRoot: string, input: InboxAddInput): InboxIte
 
   return withFileLockSync(inboxFilePath(configRoot), () => {
   const stored = loadInbox(configRoot);
+  assertInboxWritable(stored.items);
   if (stored.items.length >= INBOX_MAX_ITEMS) {
     throw new InboxError(`Inbox is full (max ${INBOX_MAX_ITEMS} items)`, "EFULL");
   }
@@ -609,6 +658,7 @@ export function updateInboxItem(configRoot: string, idInput: unknown, patch: Inb
   assertKnownKeys(patch, UPDATE_KEYS, "inbox update");
   return withFileLockSync(inboxFilePath(configRoot), () => {
   const stored = loadInbox(configRoot);
+  assertInboxWritable(stored.items);
   const index = stored.items.findIndex((item) => item.id === id);
   if (index < 0) throw new InboxError("Inbox item not found", "ENOENT");
   const current = stored.items[index];
@@ -647,6 +697,7 @@ export function toggleInboxItem(configRoot: string, idInput: unknown, done?: unk
   if (done !== undefined && typeof done !== "boolean") throw new InboxError("Inbox done flag must be a boolean", "EINVAL");
   return withFileLockSync(inboxFilePath(configRoot), () => {
   const stored = loadInbox(configRoot);
+  assertInboxWritable(stored.items);
   const index = stored.items.findIndex((item) => item.id === id);
   if (index < 0) throw new InboxError("Inbox item not found", "ENOENT");
   const current = stored.items[index];
@@ -664,6 +715,7 @@ export function archiveInboxItem(configRoot: string, idInput: unknown, archived:
   if (typeof archived !== "boolean") throw new InboxError("Inbox archived flag must be a boolean", "EINVAL");
   return withFileLockSync(inboxFilePath(configRoot), () => {
   const stored = loadInbox(configRoot);
+  assertInboxWritable(stored.items);
   const index = stored.items.findIndex((item) => item.id === id);
   if (index < 0) throw new InboxError("Inbox item not found", "ENOENT");
   const current = stored.items[index];
@@ -680,6 +732,7 @@ export function deleteInboxItem(configRoot: string, idInput: unknown): InboxDele
   const id = normalizeId(idInput);
   return withFileLockSync(inboxFilePath(configRoot), () => {
   const stored = loadInbox(configRoot);
+  assertInboxWritable(stored.items);
   const index = stored.items.findIndex((item) => item.id === id);
   if (index < 0) return { removed: false, id };
   stored.items.splice(index, 1);
@@ -691,10 +744,10 @@ export function deleteInboxItem(configRoot: string, idInput: unknown): InboxDele
 export function clearArchivedInbox(configRoot: string): InboxClearArchivedResult {
   return withFileLockSync(inboxFilePath(configRoot), () => {
     const stored = loadInbox(configRoot);
-    const kept = attachExtra(
+    assertInboxWritable(stored.items);
+    const kept = carryInboxFileMeta(
+      stored.items,
       stored.items.filter((item) => !item.archived),
-      INBOX_FILE_EXTRA,
-      getExtra(stored.items, INBOX_FILE_EXTRA),
     );
     const removed = stored.items.length - kept.length;
     if (removed > 0) saveInbox(configRoot, kept);

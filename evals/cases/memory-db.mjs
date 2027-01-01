@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
 
 const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); };
@@ -146,4 +147,31 @@ const ev2 = { systemPromptOptions: { sections: {} } };
 const snapshots2 = [];
 for (const h of hooks.before_agent_start || []) { const r = await h(ev2, ctx); if (r?.message) snapshots2.push(r.message); }
 assert(snapshots2.map((m) => m.content).join("\n").includes("UPDATED_USER_FULL"), "updated doc in next prompt snapshot");
-console.log("MEMORY_EXTENSION_OK");
+  const futureDir = path.join(tmp, "future-schema-agent");
+  mkdirSync(path.join(futureDir, "memory"), { recursive: true });
+  db.addFact(futureDir, { title: "Future fact", body: "FUTURE_BODY", tags: ["future"] });
+  db.closeMemoryDb(futureDir);
+  const futureDbPath = path.join(futureDir, "memory", "memory.db");
+  const rawFutureDb = new DatabaseSync(futureDbPath);
+  rawFutureDb.prepare("UPDATE meta SET value = '2' WHERE key = 'schema_version'").run();
+  rawFutureDb.close();
+  const futureDbBytes = readFileSync(futureDbPath);
+  let futureListErr = null;
+  try { db.listFacts(futureDir); } catch (error) { futureListErr = error; }
+  assert(futureListErr instanceof Error && /schema version 2/i.test(futureListErr.message), "future schema rejects reads clearly: " + (futureListErr && futureListErr.message));
+  let futureInitErr = null;
+  try { db.initializeMemory(futureDir); } catch (error) { futureInitErr = error; }
+  assert(futureInitErr instanceof Error && /schema version 2/i.test(futureInitErr.message), "future schema rejects initialize clearly: " + (futureInitErr && futureInitErr.message));
+  let futureAddErr = null;
+  try { db.addFact(futureDir, { title: "Nope", body: "Nope", tags: [] }); } catch (error) { futureAddErr = error; }
+  assert(futureAddErr instanceof Error && /schema version 2/i.test(futureAddErr.message), "future schema rejects writes clearly: " + (futureAddErr && futureAddErr.message));
+  const verifyFutureDb = new DatabaseSync(futureDbPath);
+  const futureVersion = verifyFutureDb.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
+  const futureFactCount = verifyFutureDb.prepare("SELECT COUNT(*) AS count FROM facts").get();
+  verifyFutureDb.close();
+  assert(String(futureVersion.value) === "2", "schema_version remains 2 after refused operations: " + futureVersion.value);
+  assert(Number(futureFactCount.count) === 1, "future schema facts untouched");
+  assert(readFileSync(futureDbPath).equals(futureDbBytes), "future schema database bytes unchanged");
+  assert(!readdirSync(path.join(futureDir, "memory")).some((name) => name.includes(".corrupt-")), "unsupported future schema not quarantined as corruption");
+
+  console.log("MEMORY_EXTENSION_OK");

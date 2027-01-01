@@ -56,6 +56,39 @@ function isPlainObject(value: unknown): value is Record<string, any> {
 
 const THEME_EXTRA = Symbol("piNookThemeExtra");
 const THEME_STORED_KEYS = new Set(["id", "name", "description", "tokens", "spec", "source", "createdAt", "updatedAt"]);
+const THEMES_FILE_KEYS = new Set(["version", "themes"]);
+const THEMES_FILE_META = Symbol("piNookThemesFileMeta");
+
+interface ThemesFileMeta {
+  extra: Record<string, unknown>;
+  version: number;
+  unsupportedVersion?: unknown;
+}
+
+function attachThemesFileMeta<T extends ThemeRecord[]>(list: T, meta: ThemesFileMeta): T {
+  Object.defineProperty(list, THEMES_FILE_META, {
+    value: { extra: { ...(meta.extra || {}) }, version: meta.version, ...(meta.unsupportedVersion !== undefined ? { unsupportedVersion: meta.unsupportedVersion } : {}) },
+    enumerable: false,
+    configurable: true,
+  });
+  return list;
+}
+
+function themesFileMetaOf(list: ThemeRecord[]): ThemesFileMeta {
+  const meta = (list as any)?.[THEMES_FILE_META];
+  if (isPlainRecord(meta)) {
+    return {
+      extra: isPlainRecord(meta.extra) ? { ...meta.extra } : {},
+      version: typeof meta.version === "number" ? meta.version : THEMES_SCHEMA_VERSION,
+      ...(meta.unsupportedVersion !== undefined ? { unsupportedVersion: meta.unsupportedVersion } : {}),
+    };
+  }
+  return { extra: {}, version: THEMES_SCHEMA_VERSION };
+}
+
+function carryThemesFileMeta<T extends ThemeRecord[]>(source: ThemeRecord[], target: T): T {
+  return attachThemesFileMeta(target, themesFileMetaOf(source));
+}
 
 function getThemeExtra(theme: unknown): Record<string, unknown> | undefined {
   const extra = (theme as any)?.[THEME_EXTRA];
@@ -159,10 +192,29 @@ function readStoredThemes(baseAgentDir: string): ThemeRecord[] {
   const file = themesFile(baseAgentDir);
   const result = readJsonStore(file, {
     maxBytes: THEMES_MAX_FILE_BYTES,
-    validate: (raw) => isPlainObject(raw) && Array.isArray(raw.themes),
+    validate: (raw) =>
+      isPlainObject(raw) &&
+      (Array.isArray(raw.themes) || (raw.version !== undefined && raw.version !== THEMES_SCHEMA_VERSION)),
   });
-  if (result.status !== "ok" || !isPlainObject(result.raw) || !Array.isArray(result.raw.themes)) return [];
+  if (result.status !== "ok" || !isPlainObject(result.raw) || !Array.isArray(result.raw.themes)) {
+    if (result.status === "ok" && isPlainObject(result.raw) && result.raw.version !== undefined && result.raw.version !== THEMES_SCHEMA_VERSION) {
+      return attachThemesFileMeta([], {
+        extra: unknownKeys(result.raw, THEMES_FILE_KEYS),
+        version: typeof result.raw.version === "number" ? result.raw.version : THEMES_SCHEMA_VERSION,
+        unsupportedVersion: result.raw.version,
+      });
+    }
+    return [];
+  }
   const raw = result.raw;
+  const extra = unknownKeys(raw, THEMES_FILE_KEYS);
+  if (raw.version !== undefined && raw.version !== THEMES_SCHEMA_VERSION) {
+    return attachThemesFileMeta([], {
+      extra,
+      version: typeof raw.version === "number" ? raw.version : THEMES_SCHEMA_VERSION,
+      unsupportedVersion: raw.version,
+    });
+  }
   const now = Date.now();
   const out: ThemeRecord[] = [];
   const seen = new Set<string>();
@@ -173,14 +225,19 @@ function readStoredThemes(baseAgentDir: string): ThemeRecord[] {
     seen.add(record.id);
     out.push(record);
   }
-  return out;
+  return attachThemesFileMeta(out, { extra, version: THEMES_SCHEMA_VERSION });
 }
 
 function writeStoredThemes(baseAgentDir: string, themes: ThemeRecord[]): void {
   const file = themesFile(baseAgentDir);
+  const meta = themesFileMetaOf(themes);
+  if (meta.unsupportedVersion !== undefined) {
+    throw new Error(`Unsupported themes store schema version ${String(meta.unsupportedVersion)}; refusing to overwrite`);
+  }
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const payload: StoredThemesFile = {
-    version: THEMES_SCHEMA_VERSION,
+  const payload = {
+    ...meta.extra,
+    version: meta.version,
     themes: themes.slice(0, MAX_CUSTOM_THEMES).map((theme) => {
       const stored: ThemeRecord = {
         ...(getThemeExtra(theme) || {}),
@@ -205,10 +262,19 @@ function allThemes(baseAgentDir: string): ThemeRecord[] {
   return [...builtins, ...stored];
 }
 
+function activeThemeCandidate(profile: string): string | undefined {
+  const prefs = loadPrefs();
+  const profileTheme = prefs.profiles?.[profile]?.themeId;
+  if (typeof profileTheme === "string" && profileTheme.trim()) return profileTheme.trim();
+  // Legacy global ui.themeId fallback until prefs migration writes per-profile values.
+  const legacyTheme = (prefs.ui as { themeId?: unknown } | undefined)?.themeId;
+  if (typeof legacyTheme === "string" && legacyTheme.trim()) return legacyTheme.trim();
+  return undefined;
+}
+
 function activeThemeIdFor(baseAgentDir: string, profileId?: string): string {
   const profile = activeProfileId(baseAgentDir, profileId);
-  const prefs = loadPrefs();
-  const candidate = prefs.profiles?.[profile]?.themeId;
+  const candidate = activeThemeCandidate(profile);
   if (candidate && allThemes(baseAgentDir).some((theme) => theme.id === candidate)) return candidate;
   return "nocturne";
 }
@@ -216,8 +282,7 @@ function activeThemeIdFor(baseAgentDir: string, profileId?: string): string {
 export function listThemes(baseAgentDir: string, profileId?: string): ThemeListResult {
   const profile = activeProfileId(baseAgentDir, profileId);
   const themes = allThemes(baseAgentDir);
-  const prefs = loadPrefs();
-  const candidate = prefs.profiles?.[profile]?.themeId;
+  const candidate = activeThemeCandidate(profile);
   const activeThemeId = candidate && themes.some((theme) => theme.id === candidate) ? candidate : "nocturne";
   return { themes, activeThemeId, activeProfileId: profile };
 }
@@ -320,7 +385,7 @@ export function saveTheme(baseAgentDir: string, inputUnknown: unknown, profileId
   if (spec) record.spec = cloneSpec(spec);
 
   if (existing) attachThemeExtra(record, getThemeExtra(existing));
-  const next = [...stored];
+  const next = carryThemesFileMeta(stored, [...stored]);
   if (existingIndex >= 0) next[existingIndex] = record;
   else next.push(record);
   writeStoredThemes(baseAgentDir, next);
@@ -351,7 +416,7 @@ export function deleteTheme(baseAgentDir: string, idInput: unknown, profileId?: 
     const stored = readStoredThemes(baseAgentDir);
     const index = stored.findIndex((theme) => theme.id === id);
     if (index < 0) return { deleted: false } as const;
-    const next = stored.filter((theme) => theme.id !== id);
+    const next = carryThemesFileMeta(stored, stored.filter((theme) => theme.id !== id));
     writeStoredThemes(baseAgentDir, next);
     return { deleted: true } as const;
   });
@@ -461,7 +526,7 @@ export function importThemes(baseAgentDir: string, payloadUnknown: unknown, prof
 
   return withFileLockSync(themesFile(baseAgentDir), () => {
   const stored = readStoredThemes(baseAgentDir);
-  const next = [...stored];
+  const next = carryThemesFileMeta(stored, [...stored]);
   const builtins = builtinIds();
   const usedIds = new Set<string>([...builtins, ...stored.map((theme) => theme.id)]);
   const imported: ThemeRecord[] = [];

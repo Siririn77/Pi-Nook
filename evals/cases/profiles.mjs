@@ -6,7 +6,8 @@
  * guards and path validation.
  */
 import { build } from "../../node_modules/esbuild/lib/main.js";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -162,6 +163,17 @@ try {
   }
   assert(JSON.stringify(JSON.parse(readFileSync(defaultMetaPath, "utf8")).nook) === JSON.stringify(normalizedNook), "invalid Nook updates leave stored theme intact");
 
+  // Missing/undefined theme must reject and preserve palette; only explicit null resets.
+  for (const [label, invoke] of [
+    ["omitted", () => mod.setProfileNookTheme(base, "default")],
+    ["undefined", () => mod.setProfileNookTheme(base, "default", undefined)],
+  ]) {
+    let missingError = null;
+    try { invoke(); } catch (error) { missingError = error; }
+    assert(missingError && /required/i.test(String(missingError?.message || missingError)), "missing Nook theme rejected (" + label + "): " + String(missingError?.message || missingError));
+  }
+  assert(JSON.stringify(JSON.parse(readFileSync(defaultMetaPath, "utf8")).nook) === JSON.stringify(normalizedNook), "missing Nook theme leaves stored palette intact");
+
   // Clone from a themed profile copies nook into the new profile.
   const themedClone = mod.createProfile(base, { id: "themed-copy", name: "Themed Copy", cloneFrom: "default" });
   assert(themedClone.nookCustom === true && JSON.stringify(themedClone.nook) === JSON.stringify(normalizedNook), "clone from themed profile copies nook: " + JSON.stringify(themedClone.nook));
@@ -223,6 +235,117 @@ try {
   assert((statSync(defaultMetaPath).mode & 0o777) === 0o600, "profile.json remains 0600 after reset");
   const removedThemed = mod.deleteProfile(base, "themed-copy");
   assert(removedThemed.ok && !existsSync(themedClone.agentDir), "deleting a themed profile removes its directory");
+
+  // Reserved Windows device names are rejected before create/import.
+  for (const badId of ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"]) {
+    let createError = null;
+    try { mod.createProfile(base, { id: badId, name: "Reserved" }); } catch (error) { createError = error; }
+    assert(createError, "reserved id rejected on create: " + badId);
+    let importError = null;
+    try { mod.importProfile(base, { schema: 1, profile: { id: badId, name: "Reserved" }, docs: { "SOUL.md": "# Soul\n" } }); } catch (error) { importError = error; }
+    assert(importError, "reserved id rejected on import: " + badId);
+  }
+
+  // Symlinked profile directories are never listed or usable.
+  const linkPath = path.join(tmp, "profiles", "link");
+  symlinkSync(path.join("..", "agent"), linkPath);
+  assert(!mod.listProfiles(base).profiles.some((profile) => profile.id === "link"), "symlinked profile dir hidden from listProfiles");
+  for (const [label, invoke] of [
+    ["set-active", () => mod.setActiveProfile(base, "link")],
+    ["export", () => mod.exportProfile(base, "link")],
+    ["delete", () => mod.deleteProfile(base, "link")],
+    ["prepare", () => mod.prepareProfileRuntime(base, "link")],
+  ]) {
+    let symlinkError = null;
+    try { invoke(); } catch (error) { symlinkError = error; }
+    assert(symlinkError, "symlinked profile rejected by " + label);
+  }
+  rmSync(linkPath);
+
+  // inheritFile uses lstat and never follows dangling/outside symlinks.
+  const danglingProfile = mod.createProfile(base, { id: "dangling-auth", name: "Dangling Auth" });
+  const outsideTarget = path.join(tmp, "outside-auth-target.json");
+  const danglingAuth = path.join(danglingProfile.agentDir, "auth.json");
+  symlinkSync(outsideTarget, danglingAuth);
+  mod.prepareProfileRuntime(base, "dangling-auth");
+  assert(!existsSync(outsideTarget), "dangling auth symlink does not write outside profile");
+  assert(lstatSync(danglingAuth).isSymbolicLink(), "dangling auth symlink left untouched by inheritance");
+  writeFileSync(outsideTarget, "outside-secret-unchanged", "utf8");
+  const linkedProfile = mod.createProfile(base, { id: "linked-auth", name: "Linked Auth" });
+  const linkedAuth = path.join(linkedProfile.agentDir, "auth.json");
+  symlinkSync(outsideTarget, linkedAuth);
+  mod.prepareProfileRuntime(base, "linked-auth");
+  assert(readFileSync(outsideTarget, "utf8") === "outside-secret-unchanged", "existing outside auth symlink target unchanged by inheritance");
+
+  // Inherited settings strip absolute sessionDir and anchor relative resource paths.
+  writeFileSync(path.join(base, "settings.json"), JSON.stringify({
+    defaultProvider: "base-provider",
+    defaultModel: "base-model",
+    sessionDir: path.join(tmp, "shared-sessions"),
+    packages: ["./my-package", "npm:pi-demo"],
+    skills: ["./my-skills", "builtin:mcp"],
+    prompts: ["prompts/custom.md"],
+    themes: ["!./themes/skip"],
+    extensions: ["./my-ext.ts"],
+  }, null, 2));
+  const normProfile = mod.createProfile(base, { id: "inherit-norm", name: "Inherit Norm" });
+  mod.prepareProfileRuntime(base, "inherit-norm");
+  const normSettings = JSON.parse(readFileSync(path.join(normProfile.agentDir, "settings.json"), "utf8"));
+  assert(normSettings.defaultProvider === "base-provider" && normSettings.defaultModel === "base-model", "named profile inherits base settings");
+  assert(!("sessionDir" in normSettings), "inherited settings strip absolute sessionDir");
+  assert(normSettings.packages[0] === path.resolve(base, "my-package") && normSettings.packages[1] === "npm:pi-demo", "relative package path anchored to base dir, npm spec preserved");
+  assert(normSettings.skills[0] === path.resolve(base, "my-skills") && normSettings.skills[1] === "builtin:mcp", "relative skill path anchored, builtin spec preserved");
+  assert(normSettings.prompts[0] === path.resolve(base, "prompts/custom.md"), "relative prompt path anchored");
+  assert(normSettings.themes[0] === "!" + path.resolve(base, "themes/skip"), "exclusion relative theme path anchored");
+  assert(normSettings.extensions[0] === path.resolve(base, "my-ext.ts"), "relative extension path anchored");
+  assert(existsSync(path.join(normProfile.agentDir, "sessions")) && !existsSync(path.join(tmp, "shared-sessions")), "inherited profile sessions stay isolated under profile dir");
+
+  // profiles.json preserves unknown top-level keys and future version markers.
+  const stateFile = path.join(tmp, "profiles.json");
+  writeFileSync(stateFile, JSON.stringify({ version: 2, activeId: "default", futureTop: { keep: true } }, null, 2));
+  mod.setActiveProfile(base, "inherit-norm");
+  let stateRaw = JSON.parse(readFileSync(stateFile, "utf8"));
+  assert(stateRaw.version === 2 && stateRaw.futureTop?.keep === true && stateRaw.activeId === "inherit-norm", "setActive preserves unknown profiles.json keys and version");
+  mod.deleteProfile(base, "inherit-norm");
+  stateRaw = JSON.parse(readFileSync(stateFile, "utf8"));
+  assert(stateRaw.version === 2 && stateRaw.futureTop?.keep === true && stateRaw.activeId === "default", "delete preserves unknown profiles.json keys and version");
+
+  // 31/32-char id collision imports complete within a bounded timeout and allocate distinct valid ids.
+  const collisionScript = `
+    import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+    import os from "node:os";
+    import path from "node:path";
+    import { pathToFileURL } from "node:url";
+    const mod = await import(pathToFileURL(${JSON.stringify("/tmp/profiles-mod.mjs")}).href);
+    const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT: " + msg); };
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "profiles-collision-"));
+    try {
+      const base = path.join(tmp, "agent");
+      mkdirSync(base, { recursive: true });
+      const id32 = "a".repeat(32);
+      mod.createProfile(base, { id: id32, name: "Long Id 32" });
+      const exp32 = mod.exportProfileJson(base, id32);
+      const i1 = mod.importProfile(base, exp32);
+      const i2 = mod.importProfile(base, exp32);
+      for (const id of [i1.id, i2.id]) assert(id !== id32 && id.length <= 32 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(id), "valid distinct 32-char collision id: " + id);
+      assert(i1.id !== i2.id, "32-char id imports allocate distinct ids");
+      const id31 = "b".repeat(31);
+      mod.createProfile(base, { id: id31, name: "Long Id 31" });
+      const exp31 = mod.exportProfileJson(base, id31);
+      const j1 = mod.importProfile(base, exp31);
+      const j2 = mod.importProfile(base, exp31);
+      for (const id of [j1.id, j2.id]) assert(id !== id31 && id.length <= 32 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(id), "valid distinct 31-char collision id: " + id);
+      assert(j1.id !== j2.id, "31-char id imports allocate distinct ids");
+      console.log("COLLISION_OK");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  `;
+  const collisionRun = spawnSync(process.execPath, ["--input-type=module", "-e", collisionScript], {
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert(collisionRun.status === 0 && String(collisionRun.stdout || "").includes("COLLISION_OK"), "31/32-char import collision completes within timeout: " + (collisionRun.error?.message || collisionRun.stderr || collisionRun.stdout));
 
   console.log("PROFILES_OK");
 } finally {

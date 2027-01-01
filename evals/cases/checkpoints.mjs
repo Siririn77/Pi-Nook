@@ -261,6 +261,8 @@ try {
     assert(corruptBackups.length >= 1 && readFileSync(path.join(corruptRoot, corruptBackups[0]), "utf8") === corruptBytes, "corrupt sidecar quarantined with original bytes");
     writeFileSync(path.join(corruptRepo, "a.txt"), "a2\n");
     const cpB = await corruptService.createCheckpoint({ cwd: corruptRepo, sessionId: "sess-corrupt", toolName: "edit", dedupe: false });
+    assert(cpB.ref === "refs/pi-nook/checkpoints/sess-corrupt/2", "next sequence derives from existing hidden refs after sidecar corruption: " + cpB.ref);
+    assert(git(corruptRepo, ["rev-parse", cpA.ref]).trim() === cpA.commit, "existing hidden ref is not overwritten after sidecar corruption");
     const listedAfterCreate = await corruptService.listCheckpoints({ cwd: corruptRepo });
     assert(listedAfterCreate.length === 1 && listedAfterCreate[0].id === cpB.id && !listedAfterCreate.some((c) => c.id === cpA.id), "new checkpoint written after quarantine without stale metadata");
     assert(readdirSync(corruptRoot).some((name) => name.startsWith(`${sidecars[0]}.corrupt-`)), "corrupt sidecar backup survives subsequent create");
@@ -312,6 +314,93 @@ try {
     const pruneSidecar = readdirSync(pruneRoot).find((name) => name.endsWith(".json"));
     const pruneState = JSON.parse(readFileSync(path.join(pruneRoot, pruneSidecar), "utf8"));
     assert(pruneState.checkpoints.length === 5 && pruneState.checkpoints.some((c) => c.id === cp7.id) && !pruneState.checkpoints.some((c) => c.label === "prune-1" || c.label === "prune-6"), "sidecar contains 5 newest checkpoints after prune");
+
+    // PERSIST-07: restoring at capacity must keep the restore target listed and
+    // its hidden ref intact while pruning a different older checkpoint.
+    {
+      const protectRoot = path.join(tmp, "checkpoints-protect");
+      const protectRepo = path.join(tmp, "repo-protect");
+      mkdirSync(protectRoot, { recursive: true });
+      mkdirSync(protectRepo, { recursive: true });
+      git(protectRepo, ["init", "-q"]);
+      git(protectRepo, ["config", "user.name", "Eval"]);
+      git(protectRepo, ["config", "user.email", "eval@example.com"]);
+      writeFileSync(path.join(protectRepo, "p.txt"), "p0\n");
+      git(protectRepo, ["add", "-A"]);
+      git(protectRepo, ["commit", "-qm", "init"]);
+      const protectService = new mod.CheckpointService({ checkpointsDir: protectRoot, maxCheckpointsPerRepo: 5 });
+      const protectCps = [];
+      for (let i = 1; i <= 5; i += 1) {
+        writeFileSync(path.join(protectRepo, "p.txt"), `protect-${i}\n`);
+        protectCps.push(await protectService.createCheckpoint({ cwd: protectRepo, sessionId: "sess-protect", toolName: "edit", label: `protect-${i}`, dedupe: false }));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      const oldest = protectCps[0];
+      const restored = await protectService.restoreCheckpoint(oldest.id, { sessionId: "sess-protect" });
+      assert(restored.restored.id === oldest.id, "restore completes for oldest checkpoint at capacity");
+      const afterRestore = await protectService.listCheckpoints({ cwd: protectRepo });
+      assert(afterRestore.some((c) => c.id === oldest.id), "restore target remains listed after safety snapshot prune: " + JSON.stringify(afterRestore.map((c) => c.label)));
+      assert(afterRestore.some((c) => c.id === restored.safety.id), "safety snapshot listed after restore");
+      const protectRefs = git(protectRepo, ["for-each-ref", "--format=%(refname)", "refs/pi-nook/checkpoints"]).trim().split("\n").filter(Boolean);
+      assert(protectRefs.includes(oldest.ref), "restore target hidden ref intact after restore at capacity");
+      assert(!protectRefs.includes(protectCps[1].ref), "a different older checkpoint was pruned instead of the restore target");
+      assert(afterRestore.length === 5, "restore keeps checkpoint count at configured capacity: " + afterRestore.length);
+    }
+
+    // PERSIST-03: write-side sidecar cap trims oversized metadata deterministically
+    // so the written store stays readable and never self-quarantines.
+    {
+      const capRoot = path.join(tmp, "checkpoints-cap");
+      const capRepo = path.join(tmp, "repo-cap");
+      mkdirSync(capRoot, { recursive: true });
+      mkdirSync(capRepo, { recursive: true });
+      git(capRepo, ["init", "-q"]);
+      git(capRepo, ["config", "user.name", "Eval"]);
+      git(capRepo, ["config", "user.email", "eval@example.com"]);
+      writeFileSync(path.join(capRepo, "c.txt"), "c0\n");
+      git(capRepo, ["add", "-A"]);
+      git(capRepo, ["commit", "-qm", "init"]);
+      const capService = new mod.CheckpointService({ checkpointsDir: capRoot, maxCheckpointsPerRepo: 80 });
+      const seedCp = await capService.createCheckpoint({ cwd: capRepo, sessionId: "sess-cap", label: "seed" });
+      const capSidecar = path.join(capRoot, readdirSync(capRoot).find((name) => name.endsWith(".json")));
+      const capState = JSON.parse(readFileSync(capSidecar, "utf8"));
+      const syntheticFiles = (index) =>
+        Array.from({ length: 500 }, (_, j) => ({
+          path: `dir-${String(index).padStart(2, "0")}/${String(j).padStart(3, "0")}-${"p".repeat(180)}.ts`,
+          status: "M",
+          additions: 1,
+          deletions: 1,
+        }));
+      let syntheticIndex = 0;
+      while (Buffer.byteLength(JSON.stringify(capState), "utf8") < mod.CHECKPOINTS_MAX_SIDECAR_BYTES + 512 * 1024 && capState.checkpoints.length < 80) {
+        capState.checkpoints.push({
+          ...seedCp,
+          id: `cp-synthetic-${syntheticIndex}`,
+          ref: `refs/pi-nook/checkpoints/sess-cap/${syntheticIndex + 10}`,
+          label: `synthetic-${syntheticIndex}`,
+          createdAt: seedCp.createdAt + syntheticIndex + 1,
+          files: syntheticFiles(syntheticIndex),
+          fileCount: 500,
+        });
+        syntheticIndex += 1;
+      }
+      const expectedCount = capState.checkpoints.length;
+      assert(Buffer.byteLength(JSON.stringify(capState), "utf8") > mod.CHECKPOINTS_MAX_SIDECAR_BYTES, "synthetic sidecar state exceeds cap before write");
+      const dropped = capService.writeSidecar(capRepo, capState);
+      assert(Array.isArray(dropped), "writeSidecar returns dropped refs");
+      const rawCapBytes = readFileSync(capSidecar);
+      assert(rawCapBytes.length <= mod.CHECKPOINTS_MAX_SIDECAR_BYTES, "written sidecar stays within cap: " + rawCapBytes.length);
+      assert(!readdirSync(capRoot).some((name) => name.includes(".oversized-")), "write-side cap never triggers oversized quarantine");
+      const capped = JSON.parse(rawCapBytes.toString("utf8"));
+      assert(capped.checkpoints.length === expectedCount, "size trimming keeps checkpoints when metadata trim is enough: " + capped.checkpoints.length);
+      assert(capped.checkpoints.every((c) => Array.isArray(c.files) && c.files.length <= 500) && capped.checkpoints.filter((c) => String(c.label || "").startsWith("synthetic-")).every((c) => c.fileCount === 500), "trimmed checkpoints keep fileCount and bounded files metadata");
+      assert(capped.checkpoints.some((c) => c.files.length < 500), "oversized file lists were deterministically trimmed");
+      const listedCap = await capService.listCheckpoints({ cwd: capRepo });
+      assert(listedCap.length === expectedCount, "capped sidecar remains readable via listCheckpoints: " + listedCap.length);
+      const firstBytes = readFileSync(capSidecar);
+      capService.writeSidecar(capRepo, capState);
+      assert(readFileSync(capSidecar).equals(firstBytes), "repeated sidecar writes are deterministic");
+    }
   }
 
   console.log("CHECKPOINTS_OK");

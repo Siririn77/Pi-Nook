@@ -20,7 +20,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync,
 import http from "node:http";
 import path from "node:path";
 import { piNookConfigDir } from "./pi-binary.ts";
-import { isPlainRecord, readJsonStore, withFileLockAsync, writeJsonAtomic } from "./safe-json-store.ts";
+import { isPlainRecord, readJsonStore, withFileLockAsync, writeTextAtomic } from "./safe-json-store.ts";
 
 export interface CheckpointFileStat {
   path: string;
@@ -335,20 +335,27 @@ export class CheckpointService {
   }
 
   private readSidecar(repoRoot: string): SidecarState {
+    return this.readSidecarDetailed(repoRoot).state;
+  }
+
+  private readSidecarDetailed(repoRoot: string): { state: SidecarState; readable: boolean } {
     const file = this.sidecarPath(repoRoot);
     const result = readJsonStore(file, {
       maxBytes: CHECKPOINTS_MAX_SIDECAR_BYTES,
       validate: (raw) => isPlainRecord(raw) && Array.isArray(raw.checkpoints),
     });
-    if (result.status === "missing") return { version: 1, repoRoot, checkpoints: [] };
+    if (result.status === "missing") return { state: { version: 1, repoRoot, checkpoints: [] }, readable: false };
     if (result.status !== "ok" || !isPlainRecord(result.raw)) {
       this.log?.(`checkpoint sidecar unreadable: ${result.status === "ok" ? "invalid" : result.error}`);
-      return { version: 1, repoRoot, checkpoints: [] };
+      return { state: { version: 1, repoRoot, checkpoints: [] }, readable: false };
     }
     return {
-      version: 1,
-      repoRoot,
-      checkpoints: (result.raw.checkpoints as unknown[]).filter((item: any) => item && typeof item.id === "string") as CheckpointInfo[],
+      state: {
+        version: 1,
+        repoRoot,
+        checkpoints: (result.raw.checkpoints as unknown[]).filter((item: any) => item && typeof item.id === "string") as CheckpointInfo[],
+      },
+      readable: true,
     };
   }
 
@@ -365,10 +372,55 @@ export class CheckpointService {
     };
   }
 
-  private writeSidecar(repoRoot: string, state: SidecarState): void {
+  private writeSidecar(repoRoot: string, state: SidecarState, options: { protectIds?: Set<string> } = {}): string[] {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const file = this.sidecarPath(repoRoot);
-    writeJsonAtomic(file, state, { mode: 0o600, dirMode: 0o700, chmodDir: true });
+    const droppedRefs: string[] = [];
+    const protectedIds = new Set<string>(options.protectIds ? [...options.protectIds] : []);
+    const bytes = () => Buffer.byteLength(JSON.stringify(state), "utf8") + 1; // + trailing newline written below
+    let guard = 0;
+    while (bytes() > CHECKPOINTS_MAX_SIDECAR_BYTES && guard < 10_000) {
+      guard += 1;
+      // Trim diff metadata deterministically (halve the largest file lists first)
+      // before dropping whole checkpoints.
+      let maxFiles = 0;
+      for (const item of state.checkpoints) {
+        maxFiles = Math.max(maxFiles, Array.isArray(item.files) ? item.files.length : 0);
+      }
+      if (maxFiles > 0) {
+        const limit = Math.floor(maxFiles / 2);
+        for (const item of state.checkpoints) {
+          if (Array.isArray(item.files) && item.files.length > limit) item.files = item.files.slice(0, limit);
+        }
+        continue;
+      }
+      let maxRestored = 0;
+      for (const item of state.checkpoints) {
+        maxRestored = Math.max(maxRestored, Array.isArray(item.restoredFiles) ? item.restoredFiles.length : 0);
+      }
+      if (maxRestored > 0) {
+        const limit = Math.floor(maxRestored / 2);
+        for (const item of state.checkpoints) {
+          if (Array.isArray(item.restoredFiles) && item.restoredFiles.length > limit) {
+            item.restoredFiles = item.restoredFiles.slice(0, limit);
+          }
+        }
+        continue;
+      }
+      const sorted = [...state.checkpoints].sort(
+        (a, b) => a.createdAt - b.createdAt || String(a.id).localeCompare(String(b.id)),
+      );
+      const victim = sorted.find((item) => !protectedIds.has(item.id));
+      if (!victim) break;
+      if (victim.ref) droppedRefs.push(victim.ref);
+      state.checkpoints = state.checkpoints.filter((item) => item.id !== victim.id);
+    }
+    const body = JSON.stringify(state);
+    if (Buffer.byteLength(`${body}\n`, "utf8") > CHECKPOINTS_MAX_SIDECAR_BYTES) {
+      throw new Error(`Checkpoint sidecar exceeds size cap (${CHECKPOINTS_MAX_SIDECAR_BYTES} bytes)`);
+    }
+    writeTextAtomic(file, `${body}\n`, { mode: 0o600, dirMode: 0o700, chmodDir: true });
+    return droppedRefs;
   }
 
   private notify(): void {
@@ -470,6 +522,7 @@ export class CheckpointService {
         if (existing) return { ...existing, deduped: true };
       }
       const head = await this.headCommit(repoRoot);
+      const sidecarRead = this.readSidecarDetailed(repoRoot);
       const indexPath = this.tempIndexPath();
       try {
         const readTree = head
@@ -483,7 +536,7 @@ export class CheckpointService {
         const tree = writeTree.stdout.trim();
         if (!tree) throw new Error("git write-tree returned an empty tree id");
 
-        const state = this.readSidecar(repoRoot);
+        const state = sidecarRead.state;
         const latest = state.checkpoints
           .filter((item) => item.sessionId === sessionId)
           .sort((a, b) => b.createdAt - a.createdAt)[0];
@@ -491,7 +544,23 @@ export class CheckpointService {
           return { ...latest, deduped: true };
         }
 
-        const seq = state.checkpoints.reduce((max, item) => Math.max(max, Number(String(item.ref).split("/").pop()) || 0), 0) + 1;
+        let maxSeq = state.checkpoints.reduce((max, item) => Math.max(max, Number(String(item.ref).split("/").pop()) || 0), 0);
+        // The sidecar may be missing or unreadable (e.g. quarantined); hidden
+        // refs survive in Git, so derive the next sequence from them too and
+        // never overwrite an existing checkpoint ref.
+        const refPrefix = `refs/pi-nook/checkpoints/${sessionId}/`;
+        const sessionRefs: string[] = [];
+        const refsResult = await runGitCheckpoint(repoRoot, ["for-each-ref", "--format=%(refname)", "refs/pi-nook/checkpoints"]);
+        if (refsResult.ok) {
+          for (const line of refsResult.stdout.split(/\r?\n/)) {
+            const refName = line.trim();
+            if (!refName.startsWith(refPrefix)) continue;
+            sessionRefs.push(refName);
+            const tail = refName.slice(refPrefix.length);
+            if (/^\d+$/.test(tail)) maxSeq = Math.max(maxSeq, Number(tail));
+          }
+        }
+        const seq = maxSeq + 1;
         const commitArgs = ["commit-tree", tree];
         if (head) commitArgs.push("-p", head);
         commitArgs.push("-m", `pi-nook checkpoint ${sessionId} #${seq}: ${buildLabel(input)}`);
@@ -531,9 +600,21 @@ export class CheckpointService {
         };
         state.checkpoints.push(checkpoint);
         const pruneRefs: string[] = [];
+        const protectIds = new Set<string>([checkpoint.id]);
+        // During restore the safety snapshot is created while the restore target
+        // is still needed; never prune the checkpoint being restored.
+        if (input.restoredFromId) protectIds.add(String(input.restoredFromId).slice(0, 128));
         if (state.checkpoints.length > this.maxPerRepo) {
-          const sorted = [...state.checkpoints].sort((a, b) => a.createdAt - b.createdAt);
-          const remove = sorted.slice(0, state.checkpoints.length - this.maxPerRepo);
+          const excess = state.checkpoints.length - this.maxPerRepo;
+          const sorted = [...state.checkpoints].sort(
+            (a, b) => a.createdAt - b.createdAt || String(a.id).localeCompare(String(b.id)),
+          );
+          const remove: CheckpointInfo[] = [];
+          for (const item of sorted) {
+            if (remove.length >= excess) break;
+            if (protectIds.has(item.id)) continue;
+            remove.push(item);
+          }
           for (const old of remove) {
             if (old.ref) pruneRefs.push(old.ref);
           }
@@ -542,8 +623,19 @@ export class CheckpointService {
         }
         // Persist metadata before pruning refs: a failed sidecar write leaves the
         // old checkpoints and their refs intact instead of dangling entries.
-        this.writeSidecar(repoRoot, state);
-        for (const ref of pruneRefs) {
+        const droppedBySize = this.writeSidecar(repoRoot, state, { protectIds }) || [];
+        pruneRefs.push(...droppedBySize);
+        // When the sidecar was readable, remove hidden refs for this session
+        // that are no longer referenced (e.g. orphans left by a failed write).
+        // Unreadable sidecars keep all refs intact so recovery remains possible.
+        const refsToDelete = new Set(pruneRefs);
+        if (sidecarRead.readable) {
+          const liveRefs = new Set(state.checkpoints.map((item) => item.ref).filter(Boolean));
+          for (const refName of sessionRefs) {
+            if (!liveRefs.has(refName)) refsToDelete.add(refName);
+          }
+        }
+        for (const ref of refsToDelete) {
           try {
             await runGitCheckpoint(repoRoot, ["update-ref", "-d", ref]);
           } catch {

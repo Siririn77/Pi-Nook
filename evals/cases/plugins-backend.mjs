@@ -377,6 +377,22 @@ try {
   const repaired = JSON.parse(readFileSync(plugins.pluginsRegistryFile(baseRegistry), "utf8"));
   ok(same(repaired.enabled, []), "registry mutation writes clean enabled list");
 
+  // P2-10: unknown top-level registry keys survive rewrites; future versions refuse downgrade.
+  const regPath = plugins.pluginsRegistryFile(baseRegistry);
+  const regWithExtra = JSON.parse(readFileSync(regPath, "utf8"));
+  regWithExtra.futureTop = { keep: true };
+  writeFileSync(regPath, JSON.stringify(regWithExtra, null, 2) + "\n", { mode: 0o600 });
+  plugins.setPluginEnabled(baseRegistry, { id: "reg-one", enabled: true });
+  const regAfterExtra = JSON.parse(readFileSync(regPath, "utf8"));
+  ok(regAfterExtra.futureTop?.keep === true && regAfterExtra.version === 1 && same(regAfterExtra.enabled, ["reg-one"]), "plugins.json unknown top-level key preserved on rewrite");
+  const futureRegistry = JSON.stringify({ version: 2, futureTop: "keep", enabled: ["reg-one"] }, null, 2) + "\n";
+  writeFileSync(regPath, futureRegistry, { mode: 0o600 });
+  ok(plugins.listPlugins(baseRegistry).enabled.length === 0, "future plugins registry version ignored for reads");
+  let futureRegistryErr = null;
+  try { plugins.setPluginEnabled(baseRegistry, { id: "reg-one", enabled: true }); } catch (error) { futureRegistryErr = error; }
+  ok(futureRegistryErr && /schema version 2/i.test(futureRegistryErr.message), "future plugins registry version refuses overwrite: " + (futureRegistryErr && futureRegistryErr.message));
+  ok(readFileSync(regPath, "utf8") === futureRegistry, "future plugins registry bytes preserved");
+
   // 5. Export / import.
   const baseExport = makeBase("export");
   plugins.savePlugin(baseExport, {

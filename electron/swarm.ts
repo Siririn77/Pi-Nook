@@ -6,7 +6,7 @@
  * The Electron renderer observes the same state through IPC (swarm:*).
  *
  * Guarantees:
- *  - child Pi processes run with their own sessions under <agentDir>/sessions/swarm
+ *  - child Pi processes run with their own sessions under <sessionRoot>/swarm
  *  - concurrency cap (default 4, max 8), DAG dependencies, depth limit (default 2)
  *  - per-task timeout, token/cost budgets, cascading cancellation
  *  - role policies: readonly roles never receive edit/write tools
@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { PiRpc } from "./pi-rpc.ts";
+import { resolveSessionRoot } from "./pi-binary.ts";
 import type { ResolvedPiRuntime } from "./pi-runtime.ts";
 import { CheckpointService } from "./checkpoints.ts";
 import { READONLY_DELEGATION_ROLES, READONLY_DELEGATION_TOOLS } from "../agent/extensions/ui/runtime-state.ts";
@@ -1316,6 +1317,55 @@ export class SwarmRuntime {
     return any;
   }
 
+  /**
+   * Cancel and stop every swarm group owned by a profile being deleted, wait
+   * for running child processes to exit and drop their tracked history so the
+   * profile directory can be removed cleanly.
+   */
+  async cancelForProfile(agentDir: string, profileId?: string, reason = "Profile deleted"): Promise<number> {
+    this.loadHistory();
+    const targetDir = path.resolve(agentDir);
+    const matches = (group: InternalGroup): boolean =>
+      this.groupDir(group) === targetDir || (Boolean(profileId) && group.profileId === profileId);
+    const affected: InternalGroup[] = [];
+    for (const group of this.groups.values()) {
+      if (!matches(group)) continue;
+      affected.push(group);
+      if (!group._finished) {
+        this.cancelGroupInternal(group, reason);
+        this.recordEvent(group, { recordType: "cancel", message: reason, status: "cancelled" });
+      }
+    }
+    const handles = [...this.running.values()].filter((handle) => matches(handle.group));
+    if (handles.length > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(handles.map((handle) => handle.child.stop())),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 2500);
+            if (typeof timer.unref === "function") timer.unref();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    for (const handle of handles) this.deleteRunningHandle(handle.group.id, handle.agent.id, handle);
+    for (const group of affected) {
+      if (group._stateTimer) {
+        clearTimeout(group._stateTimer);
+        group._stateTimer = undefined;
+      }
+      try {
+        group._response?.end();
+      } catch {}
+      this.groups.delete(group.id);
+    }
+    if (affected.length > 0) this.options.onState?.(this.listGroupsPreview());
+    return affected.length;
+  }
+
   extendDeadline(
     groupId: string,
     agentId?: string,
@@ -2209,7 +2259,7 @@ export class SwarmRuntime {
     const rolePolicy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
     const promptPath = path.join(promptDir, "role.md");
     const args = [...runtime.baseArgs];
-    args.push("--session-dir", path.join(agentDir, "sessions", "swarm"));
+    args.push("--session-dir", path.join(resolveSessionRoot(agentDir), "swarm"));
     args.push("--name", `swarm · ${agent.role}`);
     args.push("--append-system-prompt", promptPath);
     let provider = agent.provider;
@@ -2306,7 +2356,7 @@ export class SwarmRuntime {
       this.completeAgent(group, agent, "failed", reason);
     });
     const agentDir = agent.agentDir || group.agentDir || this.options.getAgentDir();
-    mkdirSync(path.join(agentDir, "sessions", "swarm"), { recursive: true });
+    mkdirSync(path.join(resolveSessionRoot(agentDir), "swarm"), { recursive: true });
     await child.start({
       executable: runtime.executable,
       args,

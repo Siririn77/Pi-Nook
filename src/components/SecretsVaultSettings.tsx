@@ -30,7 +30,7 @@ import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { formatBytes } from "../lib/format";
-import { BACKUP_IMPORT_NON_SECRET_SECTIONS, selectBackupImportSections } from "../lib/backup-import";
+import { BACKUP_IMPORT_NON_SECRET_SECTIONS, backupPreviewMatchesInputs, isAbsoluteBackupPath, selectBackupImportSections } from "../lib/backup-import";
 import type {
   BackupExportOptions,
   BackupImportOptions,
@@ -132,14 +132,6 @@ function passphraseStrength(value: string): "weak" | "fair" | "strong" {
   return "weak";
 }
 
-function isAbsoluteBackupPath(value: string): boolean {
-  const raw = value.trim();
-  if (!raw || raw.length > 1024 || raw.includes("\0")) return false;
-  if (!raw.startsWith("/")) return false;
-  if (raw.split("/").includes("..")) return false;
-  return raw !== "/";
-}
-
 export function SecretsVaultSettings() {
   const { t, language } = useI18n();
   const vaultStatus = useApp((s) => s.vaultStatus);
@@ -148,6 +140,7 @@ export function SecretsVaultSettings() {
   const vaultSaving = useApp((s) => s.vaultSaving);
   const vaultError = useApp((s) => s.vaultError);
   const backupPreview = useApp((s) => s.backupPreview);
+  const backupPreviewInput = useApp((s) => s.backupPreviewInput);
   const backupBusy = useApp((s) => s.backupBusy);
   const backupError = useApp((s) => s.backupError);
   const loadVault = useApp((s) => s.loadVault);
@@ -184,6 +177,7 @@ export function SecretsVaultSettings() {
   const [importVaultOverwrite, setImportVaultOverwrite] = useState(false);
   const [importError, setImportError] = useState("");
   const [importSummary, setImportSummary] = useState("");
+  const previewMatches = backupPreviewMatchesInputs(backupPreviewInput, importPath, importPassphrase);
 
   useEffect(() => {
     if (!confirm) return;
@@ -416,7 +410,7 @@ export function SecretsVaultSettings() {
   const handleImportClick = () => {
     setImportError("");
     setImportSummary("");
-    if (!backupPreview) {
+    if (!backupPreview || !previewMatches) {
       setImportError(t("backup.previewRequired"));
       return;
     }
@@ -513,7 +507,7 @@ export function SecretsVaultSettings() {
     }
     return {
       title: t("backup.importTitle"),
-      desc: t("backup.importDesc"),
+      desc: `${t("backup.importDesc")} ${confirm.options.filePath}`,
       cancel: t("vault.cancel"),
       accept: t("backup.importConfirm"),
       danger: true,
@@ -1084,8 +1078,8 @@ export function SecretsVaultSettings() {
                 <button
                   type="button"
                   className="btn btn-primary btn-small vault-backup-import-btn"
-                  disabled={backupBusy || !backupPreview || importPassphrase.length < MIN_PASSPHRASE_CHARS}
-                  title={!backupPreview ? t("backup.previewRequired") : undefined}
+                  disabled={backupBusy || !backupPreview || !previewMatches || importPassphrase.length < MIN_PASSPHRASE_CHARS}
+                  title={!backupPreview || !previewMatches ? t("backup.previewRequired") : undefined}
                   onClick={handleImportClick}
                 >
                   <IconUpload size={14} /> {backupBusy ? t("backup.importing") : t("backup.importButton")}
@@ -1105,6 +1099,9 @@ export function SecretsVaultSettings() {
             aria-labelledby="vault-confirm-title"
             aria-describedby="vault-confirm-desc"
             data-confirm-kind={confirm.kind}
+            data-confirm-path={
+              confirm.kind === "import" ? confirm.options.filePath : confirm.kind === "overwrite" ? confirm.options.targetPath : undefined
+            }
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
               if (event.key === "Escape") {

@@ -32,7 +32,7 @@ import {
 } from "node:fs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
-import { isPlainRecord, readJsonStore, withFileLockSync } from "./safe-json-store.ts";
+import { isPlainRecord, readJsonStore, unknownKeys, withFileLockSync } from "./safe-json-store.ts";
 
 export const IDE_MAX_READ_BYTES = 2 * 1024 * 1024;
 export const IDE_MAX_WRITE_BYTES = 4 * 1024 * 1024;
@@ -465,7 +465,11 @@ export function saveWorkspaceText(
 interface CommentsFile {
   version: 1;
   comments: IdeComment[];
+  fileExtra?: Record<string, unknown>;
+  unsupportedVersion?: unknown;
 }
+
+const COMMENTS_FILE_KEYS = new Set(["version", "comments"]);
 
 function commentsDir(configRoot: string): string {
   return path.join(path.resolve(String(configRoot || "")), "ide");
@@ -497,10 +501,16 @@ function loadComments(configRoot: string): CommentsFile {
   const file = commentsPath(configRoot);
   const result = readJsonStore(file, {
     maxBytes: IDE_MAX_COMMENTS_FILE_BYTES,
-    validate: (raw) => isPlainRecord(raw) && (raw.comments === undefined || Array.isArray(raw.comments)),
+    validate: (raw) =>
+      isPlainRecord(raw) &&
+      (raw.comments === undefined || Array.isArray(raw.comments) || (raw.version !== undefined && raw.version !== 1)),
   });
   if (result.status !== "ok" || !isPlainRecord(result.raw)) return { version: 1, comments: [] };
   const parsed: any = result.raw;
+  const fileExtra = unknownKeys(parsed, COMMENTS_FILE_KEYS);
+  if (parsed.version !== undefined && parsed.version !== 1) {
+    return { version: 1, comments: [], fileExtra, unsupportedVersion: parsed.version };
+  }
   const list = Array.isArray(parsed?.comments) ? parsed.comments : [];
   const comments: IdeComment[] = [];
   for (const item of list) {
@@ -531,10 +541,13 @@ function loadComments(configRoot: string): CommentsFile {
     }
     if (comments.length >= IDE_MAX_COMMENTS) break;
   }
-  return { version: 1, comments };
+  return { version: 1, comments, fileExtra };
 }
 
 function saveComments(configRoot: string, data: CommentsFile): void {
+  if (data.unsupportedVersion !== undefined) {
+    throw new IdeError(`Unsupported comments store schema version ${String(data.unsupportedVersion)}; refusing to overwrite`, "EINVAL");
+  }
   const dir = commentsDir(configRoot);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
@@ -543,7 +556,7 @@ function saveComments(configRoot: string, data: CommentsFile): void {
     // ignore chmod failures
   }
   const file = commentsPath(configRoot);
-  const body = JSON.stringify({ version: 1, comments: data.comments.slice(0, IDE_MAX_COMMENTS) }, null, 2) + "\n";
+  const body = JSON.stringify({ ...(data.fileExtra || {}), version: 1, comments: data.comments.slice(0, IDE_MAX_COMMENTS) }, null, 2) + "\n";
   if (Buffer.byteLength(body, "utf8") > IDE_MAX_COMMENTS_FILE_BYTES) throw new IdeError("Comments store is too large", "ETOOLARGE");
   const tmp = path.join(dir, `.comments.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   let fd = -1;

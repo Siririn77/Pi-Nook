@@ -430,6 +430,21 @@ try {
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.vault-backup-export .vault-backup-error'))`), 3000);
   const pathErr = await app.evaluate(`document.querySelector('.vault-backup-export .vault-backup-error')?.textContent?.trim() || ''`);
   ok(/Enter an absolute backup file path without parent segments/.test(pathErr) && !existsSync(backup1), "Relative export path rejected inline: " + pathErr);
+  for (const badPath of ["/tmp/../escape.nookbackup", "C:\\Users\\..\\escape.nookbackup", "C:/Users/../escape.nookbackup"]) {
+    await setInput(".vault-backup-path", badPath);
+    await click(".vault-backup-export-btn");
+    await waitFor(() => app.evaluate(`Boolean(document.querySelector('.vault-backup-export .vault-backup-error'))`), 3000);
+    const badErr = await app.evaluate(`document.querySelector('.vault-backup-export .vault-backup-error')?.textContent?.trim() || ''`);
+    ok(/Enter an absolute backup file path without parent segments/.test(badErr), `parent-segment export path rejected on both separators: ${badPath}`);
+  }
+  for (const winPath of ["C:\\Users\\me\\backup.nookbackup", "\\\\server\\share\\backup.nookbackup"]) {
+    await setInput(".vault-backup-path", winPath);
+    await setInput(".vault-backup-passphrase", BACKUP_PASS_SHORT);
+    await setInput(".vault-backup-passphrase-confirm", BACKUP_PASS_SHORT);
+    await click(".vault-backup-export-btn");
+    await waitFor(() => app.evaluate(`(document.querySelector('.vault-backup-export .vault-backup-error')?.textContent || '').includes('at least 8')`), 3000);
+    ok(true, `Windows/UNC export path passes client-side path validation: ${winPath}`);
+  }
 
   // 7b. Short passphrase + mismatch errors.
   await setInput(".vault-backup-path", backup1);
@@ -526,6 +541,33 @@ try {
   await waitFor(() => app.evaluate(`(document.querySelector('.vault-backup-import .vault-backup-error')?.textContent || '').includes('Wrong passphrase or corrupted')`), 5000);
   ok(true, "Tampered backup ciphertext fails closed with wrong-passphrase-or-corrupt error");
 
+  // 8b. P2-11: a late preview response for an old path must not repopulate a stale preview.
+  const staleTarget = path.join(backupsDir, "stale-target.nookbackup");
+  await setInput(".vault-backup-import-path", backup1);
+  await setInput(".vault-backup-import-passphrase", PASSPHRASE);
+  const raceStarted = await app.evaluate(`(() => {
+    const pathInput = document.querySelector('.vault-backup-import-path');
+    const previewBtn = document.querySelector('.vault-backup-preview-btn');
+    if (!pathInput || !previewBtn) return false;
+    previewBtn.click();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(pathInput, ${JSON.stringify(staleTarget)});
+    pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  ok(raceStarted, "stale preview race setup clicked preview then changed path");
+  await sleep(700);
+  const staleState = await app.evaluate(`(() => ({
+    path: document.querySelector('.vault-backup-import-path')?.value || '',
+    preview: Boolean(document.querySelector('.vault-backup-preview')),
+    importDisabled: document.querySelector('.vault-backup-import-btn')?.disabled === true,
+    previewBusy: document.querySelector('.vault-backup-preview-btn')?.disabled === true,
+  }))()`);
+  ok(
+    staleState.path === staleTarget && !staleState.preview && staleState.importDisabled && !staleState.previewBusy,
+    "late preview for previous path is ignored: preview stays null and Import disabled: " + JSON.stringify(staleState),
+  );
+
   // 9. Preview correct + explicit vault overwrite import.
   // Mutate inbox on disk after export to prove restore.
   writeFileSync(inboxFile, JSON.stringify({ version: 1, items: [{ id: "mutated", kind: "note", text: "MUTATED_INBOX", source: "manual", tags: [], createdAt: "2027-01-01T00:00:00.000Z", updatedAt: "2027-01-01T00:00:00.000Z", done: false, archived: false }] }, null, 2) + "\n", { mode: 0o600 });
@@ -555,8 +597,15 @@ try {
   await click(".vault-backup-import-vault");
   await click(".vault-backup-import-btn");
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.vault-confirm-dialog[data-confirm-kind="import"]'))`), 4000);
-  const importDialog = await app.evaluate(`(() => { const d = document.querySelector('.vault-confirm-dialog'); return { role: d?.getAttribute('role'), text: d?.innerText?.replace(/\\s+/g, ' ').trim() || '' }; })()`);
-  ok(importDialog.role === "alertdialog" && /Import encrypted backup/.test(importDialog.text) && /cannot be undone/.test(importDialog.text), "Import requires confirmation alertdialog: " + importDialog.text);
+  const importDialog = await app.evaluate(`(() => { const d = document.querySelector('.vault-confirm-dialog'); return { role: d?.getAttribute('role'), path: d?.getAttribute('data-confirm-path') || '', text: d?.innerText?.replace(/\\s+/g, ' ').trim() || '' }; })()`);
+  ok(
+    importDialog.role === "alertdialog" &&
+      /Import encrypted backup/.test(importDialog.text) &&
+      /cannot be undone/.test(importDialog.text) &&
+      importDialog.text.includes(backup2) &&
+      importDialog.path === backup2,
+    "Import requires confirmation alertdialog naming the target path: " + importDialog.text,
+  );
   await click(".vault-confirm-accept");
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.vault-backup-import .vault-backup-result'))`), 10000);
   await waitFor(() => app.evaluate(`(document.querySelector('.vault-backup-import .vault-backup-result')?.textContent || '').includes('Backup imported')`), 4000);

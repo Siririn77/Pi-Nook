@@ -6,9 +6,10 @@
  * pack in `<config>/pi-nook/locales/<id>.json` (`0700` dir, `0600` file,
  * atomic write, max 32 packs). Corrupt or invalid files are ignored.
  */
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import path from "node:path";
+import { isPlainRecord, readJsonStore, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
 import {
   BUILTIN_LOCALE_IDS,
   BUILTIN_LOCALES,
@@ -93,6 +94,7 @@ function readStoredLocales(baseAgentDir: string): LocalePack[] {
   } catch {
     return [];
   }
+  entries.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const packs: LocalePack[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
@@ -100,53 +102,46 @@ function readStoredLocales(baseAgentDir: string): LocalePack[] {
     if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
     const id = entry.name.slice(0, -".json".length);
     if (!LOCALE_ID_RE.test(id) || seen.has(id)) continue;
+    const file = path.join(dir, entry.name);
+    const result = readJsonStore(file, {
+      maxBytes: MAX_LOCALE_PACK_BYTES,
+      label: "locale pack",
+      validate: (raw) => {
+        if (!isPlainRecord(raw)) return false;
+        try {
+          return Boolean(normalizeLocalePack(raw));
+        } catch {
+          return false;
+        }
+      },
+    });
+    if (result.status !== "ok" || !isPlainRecord(result.raw)) continue;
+    let pack: LocalePack | null = null;
     try {
-      const raw = JSON.parse(readFileSync(path.join(dir, entry.name), "utf8"));
-      const pack = normalizeLocalePack(raw);
-      if (!pack || pack.id !== id) continue;
-      seen.add(pack.id);
-      packs.push(pack);
+      pack = normalizeLocalePack(result.raw);
     } catch {
-      // corrupt or unreadable files are ignored
-      continue;
+      pack = null;
     }
+    if (!pack || pack.id !== id) continue;
+    seen.add(pack.id);
+    packs.push(pack);
   }
   packs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return packs;
 }
 
 function writeLocaleFile(baseAgentDir: string, pack: StoredLocalePack): void {
-  const dir = localesDir(baseAgentDir);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    chmodSync(dir, 0o700);
-  } catch {
-    // best effort
-  }
   const file = localeFile(baseAgentDir, pack.id);
   const payload = storedPack(pack);
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    try {
-      chmodSync(tmp, 0o600);
-    } catch {
-      // best effort
-    }
-    renameSync(tmp, file);
-    try {
-      chmodSync(file, 0o600);
-    } catch {
-      // best effort
-    }
-  } catch (error) {
-    try {
-      if (existsSync(tmp)) unlinkSync(tmp);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw error;
+  const body = `${JSON.stringify(payload, null, 2)}\n`;
+  if (Buffer.byteLength(body, "utf8") > MAX_LOCALE_PACK_BYTES) {
+    throw new Error(`Invalid locale pack: pack is too large (max ${MAX_LOCALE_PACK_BYTES} bytes)`);
   }
+  writeTextAtomic(file, body, { mode: 0o600, dirMode: 0o700, chmodDir: true });
+}
+
+function withLocalesLock<T>(baseAgentDir: string, fn: () => T): T {
+  return withFileLockSync(path.join(configRoot(baseAgentDir), "locales"), fn);
 }
 
 function inferDir(base: string, locale: string): LocaleDir {
@@ -254,20 +249,23 @@ export function saveLocalePack(baseAgentDir: string, inputUnknown: unknown): Loc
     throw new Error(`Invalid locale pack: ${detail || "invalid locale pack"}`);
   }
 
-  const stored = readStoredLocales(baseAgentDir);
-  const existingIds = new Set<string>([...BUILTIN_LOCALES.map((meta) => meta.id), ...stored.map((item) => item.id)]);
-  if (missingId) {
-    pack.id = localeIdFromName(pack.name, existingIds);
-    if (Buffer.byteLength(JSON.stringify(storedPack(pack)), "utf8") > MAX_LOCALE_PACK_BYTES) {
-      throw new Error(`Invalid locale pack: pack is too large (max ${MAX_LOCALE_PACK_BYTES} bytes)`);
+  const resolvedPack: LocalePack = pack;
+  return withLocalesLock(baseAgentDir, () => {
+    const stored = readStoredLocales(baseAgentDir);
+    const existingIds = new Set<string>([...BUILTIN_LOCALES.map((meta) => meta.id), ...stored.map((item) => item.id)]);
+    if (missingId) {
+      resolvedPack.id = localeIdFromName(resolvedPack.name, existingIds);
+      if (Buffer.byteLength(JSON.stringify(storedPack(resolvedPack)), "utf8") > MAX_LOCALE_PACK_BYTES) {
+        throw new Error(`Invalid locale pack: pack is too large (max ${MAX_LOCALE_PACK_BYTES} bytes)`);
+      }
     }
-  }
-  const existingIndex = stored.findIndex((item) => item.id === pack!.id);
-  if (existingIndex < 0 && stored.length >= MAX_CUSTOM_LOCALES) {
-    throw new Error(`Invalid locale pack: custom locale limit reached (${MAX_CUSTOM_LOCALES})`);
-  }
-  writeLocaleFile(baseAgentDir, storedPack(pack));
-  return { pack: clonePack(pack), ...listLocales(baseAgentDir) };
+    const existingIndex = stored.findIndex((item) => item.id === resolvedPack.id);
+    if (existingIndex < 0 && stored.length >= MAX_CUSTOM_LOCALES) {
+      throw new Error(`Invalid locale pack: custom locale limit reached (${MAX_CUSTOM_LOCALES})`);
+    }
+    writeLocaleFile(baseAgentDir, storedPack(resolvedPack));
+    return { pack: clonePack(resolvedPack), ...listLocales(baseAgentDir) };
+  });
 }
 
 export function deleteLocalePack(baseAgentDir: string, idInput: unknown): LocaleDeleteResult {
@@ -276,12 +274,14 @@ export function deleteLocalePack(baseAgentDir: string, idInput: unknown): Locale
   if (BUILTIN_LOCALE_IDS.has(id)) throw new Error(`Built-in locale "${id}" cannot be deleted`);
   if (!LOCALE_ID_RE.test(id)) throw new Error(`Invalid locale id: ${id}`);
   const file = localeFile(baseAgentDir, id);
-  let deleted = false;
-  if (existsSync(file)) {
-    unlinkSync(file);
-    deleted = true;
-  }
-  return { deleted, ...listLocales(baseAgentDir) };
+  return withLocalesLock(baseAgentDir, () => {
+    let deleted = false;
+    if (existsSync(file)) {
+      unlinkSync(file);
+      deleted = true;
+    }
+    return { deleted, ...listLocales(baseAgentDir) };
+  });
 }
 
 export function exportLocales(baseAgentDir: string, payload?: LocaleExportPayload): LocaleExportResult {
@@ -377,6 +377,7 @@ export function importLocales(baseAgentDir: string, payloadUnknown: unknown): Lo
     throw new Error(`Locale import exceeds the limit of ${MAX_CUSTOM_LOCALES} locales`);
   }
 
+  return withLocalesLock(baseAgentDir, () => {
   const stored = readStoredLocales(baseAgentDir);
   const next = [...stored];
   const usedIds = new Set<string>([...BUILTIN_LOCALES.map((meta) => meta.id), ...stored.map((pack) => pack.id)]);
@@ -435,4 +436,5 @@ export function importLocales(baseAgentDir: string, payloadUnknown: unknown): Lo
 
   for (const pack of toWrite.values()) writeLocaleFile(baseAgentDir, storedPack(pack));
   return { imported, skipped, ...listLocales(baseAgentDir) };
+  });
 }

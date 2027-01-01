@@ -1,7 +1,7 @@
 /**
  * Read-only transcript reader for Swarm child sessions.
  *
- * Child Pi sessions live under `<agentDir>/sessions/swarm/*.jsonl` and are
+ * Child Pi sessions live under `<sessionRoot>/swarm/*.jsonl` and are
  * append-only. This reader parses the JSONL incrementally (byte-offset cache)
  * into a compact event list for the Mission Control / Nook Office agent chat
  * drawer. It never executes anything and path-guards every read inside the
@@ -10,6 +10,7 @@
 
 import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { resolveSessionRoot } from "./pi-binary.ts";
 
 export interface SwarmTranscriptEvent {
   id: string;
@@ -80,7 +81,7 @@ export function resetSwarmTranscriptCache(): void {
 }
 
 function swarmSessionRoot(agentDir: string): string {
-  return path.resolve(agentDir, "sessions", "swarm");
+  return path.resolve(resolveSessionRoot(agentDir), "swarm");
 }
 
 /**
@@ -259,7 +260,7 @@ function entriesToEvents(entries: any[], baseTime: number): SwarmTranscriptEvent
 
 /**
  * Read (and incrementally cache) a Swarm child transcript. The session path is
- * validated against `<agentDir>/sessions/swarm`; invalid paths return an error
+ * validated against `<sessionRoot>/swarm`; invalid paths return an error
  * result with no events.
  */
 export function readSwarmTranscript(agentDir: string, sessionPath: unknown): SwarmTranscriptResult {

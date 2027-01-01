@@ -23,6 +23,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 import { defaultPiNookAgentDir, resolveSessionRoot } from "./pi-binary.ts";
+import { isPlainRecord, quarantineStoreFile, readJsonStore } from "./safe-json-store.ts";
 
 export interface MigrationResult {
   source: string;
@@ -272,16 +273,73 @@ function atomicReplaceDir(source: string, destination: string): void {
   }
 }
 
-function readJsonFileObject(file: string): Record<string, unknown> | null {
+type JsonFileInspection =
+  | { status: "ok"; raw: Record<string, unknown>; text: string }
+  | { status: "missing" }
+  | { status: "corrupt" | "oversized" | "unsafe"; error: string; backupPath?: string };
+
+function inspectJsonFile(
+  file: string,
+  options: { quarantine?: boolean; maxBytes?: number } = {},
+): JsonFileInspection {
+  const result = readJsonStore(file, {
+    maxBytes: options.maxBytes ?? MAX_MIGRATION_JSON_BYTES,
+    validate: isPlainRecord,
+    quarantine: options.quarantine !== false,
+  });
+  if (result.status === "ok") return { status: "ok", raw: result.raw as Record<string, unknown>, text: result.text };
+  if (result.status === "missing") return { status: "missing" };
+  return {
+    status: result.status,
+    error: result.error,
+    ...(result.backupPath ? { backupPath: result.backupPath } : {}),
+  };
+}
+
+function jsonTextParseErrorLooksTruncated(text: string): boolean {
+  const cleaned = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   try {
-    const stat = lstatSync(file);
-    const info = stat.isSymbolicLink() ? statSync(file) : stat;
-    if (!info.isFile() || info.size === 0 || info.size > MAX_MIGRATION_JSON_BYTES) return null;
-    const parsed = JSON.parse(readFileSync(file, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return parsed as Record<string, unknown>;
+    JSON.parse(cleaned);
+    // Valid JSON with an unexpected shape (array/string) is not truncation.
+    return false;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/Unexpected end of JSON input|Unterminated string/i.test(message)) return true;
+    const match = /at position (\d+)/i.exec(message);
+    if (!match) return false;
+    const position = Number(match[1]);
+    const trimmedLength = cleaned.trimEnd().length;
+    return Number.isFinite(position) && position >= trimmedLength - 1;
+  }
+}
+
+function isRepairableDamagedJson(
+  file: string,
+  inspection: Exclude<JsonFileInspection, { status: "ok" | "missing" }>,
+  legacySource?: string,
+): boolean {
+  if (inspection.status === "oversized" || inspection.status === "unsafe") return false;
+  let info;
+  try {
+    const lstat = lstatSync(file);
+    if (lstat.isSymbolicLink()) return false;
+    info = lstat;
   } catch {
-    return null;
+    return false;
+  }
+  if (!info.isFile()) return false;
+  if (info.size === 0) return true;
+  if (legacySource && isFile(legacySource)) {
+    try {
+      if (isTruncatedDestination(legacySource, file)) return true;
+    } catch {
+      // fall through to parse-error heuristic
+    }
+  }
+  try {
+    return jsonTextParseErrorLooksTruncated(readFileSync(file, "utf8"));
+  } catch {
+    return false;
   }
 }
 
@@ -372,7 +430,7 @@ function isValidJsonlFile(file: string): boolean {
 function isUsableDestination(source: string, dest: string, kind: "json" | "jsonl" | "file"): boolean {
   if (!isFile(dest)) return false;
   if (isTruncatedDestination(source, dest)) return false;
-  if (kind === "json") return readJsonFileObject(dest) !== null;
+  if (kind === "json") return inspectJsonFile(dest).status === "ok";
   if (kind === "jsonl") return isValidJsonlFile(dest);
   return true;
 }
@@ -384,7 +442,32 @@ function copyFileIfMissingOrInvalid(
   modeOverride?: number,
 ): boolean {
   if (!isFile(source)) return false;
-  if (isUsableDestination(source, destination, kind)) return false;
+  let destinationExists = false;
+  try {
+    const destInfo = lstatSync(destination);
+    destinationExists = destInfo.isFile();
+    if (!destinationExists) return false;
+  } catch {
+    destinationExists = false;
+  }
+  if (destinationExists) {
+    if (isUsableDestination(source, destination, kind)) return false;
+    let repairable = false;
+    if (kind === "json") {
+      const inspection = inspectJsonFile(destination);
+      if (inspection.status === "ok" || inspection.status === "missing") return false;
+      repairable = isRepairableDamagedJson(destination, inspection, source);
+      // Preserve damaged bytes before any fallback or repair rewrite.
+      if (inspection.status === "corrupt" && !inspection.backupPath) quarantineStoreFile(destination, "corrupt");
+      if (inspection.status === "oversized" && !inspection.backupPath) quarantineStoreFile(destination, "oversized");
+    } else {
+      repairable = isTruncatedDestination(source, destination);
+      quarantineStoreFile(destination, "corrupt");
+    }
+    // Only missing/zero-byte/prefix-truncated copies are repaired; other
+    // corrupt or oversized files stay untouched after quarantine.
+    if (!repairable) return false;
+  }
   try {
     copyFileAtomic(source, destination, modeOverride);
     return true;
@@ -436,19 +519,18 @@ function copyDirIfMissingOrIncomplete(source: string, destination: string): bool
 }
 
 function sanitizeLegacySettings(source: string): Record<string, unknown> | null {
-  try {
-    const raw = JSON.parse(readFileSync(source, "utf8"));
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const settings: Record<string, unknown> = { ...raw };
-    // TUI-only / old-Pi bookkeeping fields don't apply to Pi Nook.
-    delete settings.theme;
-    delete settings.tuiMode;
-    delete settings.lastChangelogVersion;
-    delete settings.extensionChangelogVersions;
-    return settings;
-  } catch {
-    return null;
-  }
+  const inspection = inspectJsonFile(source, { quarantine: false });
+  if (inspection.status !== "ok") return null;
+  const settings: Record<string, unknown> = { ...inspection.raw };
+  // TUI-only / old-Pi bookkeeping fields don't apply to Pi Nook.
+  delete settings.theme;
+  delete settings.tuiMode;
+  delete settings.lastChangelogVersion;
+  delete settings.extensionChangelogVersions;
+  // Never point Nook's live session storage at the legacy Pi session directory;
+  // legacyPiSessionRoot() keeps using the original value for explicit imports.
+  delete settings.sessionDir;
+  return settings;
 }
 
 function isSameJsonValue(a: unknown, b: unknown): boolean {
@@ -459,8 +541,14 @@ function isSameJsonValue(a: unknown, b: unknown): boolean {
   }
 }
 
-function writeDefaultSettings(destination: string): void {
-  if (readJsonFileObject(destination) !== null) return;
+function writeDefaultSettings(destination: string, legacySource?: string): void {
+  const inspection = inspectJsonFile(destination);
+  if (inspection.status === "ok") return;
+  if (inspection.status !== "missing") {
+    // readJsonStore quarantined the damaged bytes; only missing/zero/truncated
+    // settings are repaired with defaults, other damaged files stay untouched.
+    if (!isRepairableDamagedJson(destination, inspection, legacySource)) return;
+  }
   try {
     writeBytesAtomic(destination, `${JSON.stringify(DEFAULT_SETTINGS, null, 2)}\n`, 0o600);
   } catch {
@@ -502,7 +590,6 @@ export function ensurePiNookAgentDir(agentDir: string): { created: boolean; seed
   const existed = existsSync(agentDir);
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(path.join(agentDir, "memory"), { recursive: true });
-  mkdirSync(resolveSessionRoot(agentDir), { recursive: true });
 
   const seeded: string[] = [];
   const isDefaultDir = path.resolve(agentDir) === path.resolve(defaultPiNookAgentDir());
@@ -510,10 +597,16 @@ export function ensurePiNookAgentDir(agentDir: string): { created: boolean; seed
   const legacy = legacyPiAgentDir();
 
   if (isDefaultDir && isDir(legacy)) {
-    const legacySettings = sanitizeLegacySettings(path.join(legacy, "settings.json"));
-    const existingSettings = readJsonFileObject(settingsDest);
+    const legacySettingsSource = path.join(legacy, "settings.json");
+    const legacySettings = sanitizeLegacySettings(legacySettingsSource);
+    const existingInspection = inspectJsonFile(settingsDest);
+    const existingSettings = existingInspection.status === "ok" ? existingInspection.raw : null;
     const existingIsAutoDefault = existingSettings !== null && isSameJsonValue(existingSettings, DEFAULT_SETTINGS);
-    if (legacySettings && (!existingSettings || existingIsAutoDefault)) {
+    let canReplaceSettings = false;
+    if (existingInspection.status === "missing") canReplaceSettings = true;
+    else if (existingInspection.status === "ok") canReplaceSettings = existingIsAutoDefault;
+    else canReplaceSettings = isRepairableDamagedJson(settingsDest, existingInspection, legacySettingsSource);
+    if (legacySettings && canReplaceSettings) {
       try {
         writeBytesAtomic(settingsDest, `${JSON.stringify(legacySettings, null, 2)}\n`, 0o600);
         seeded.push("settings.json");
@@ -561,7 +654,13 @@ export function ensurePiNookAgentDir(agentDir: string): { created: boolean; seed
     }
   }
 
-  writeDefaultSettings(settingsDest);
+  // Named profile dirs must never receive hardcoded defaults before
+  // prepareProfileRuntime can inherit the base profile settings.
+  if (isDefaultDir) writeDefaultSettings(settingsDest, path.join(legacy, "settings.json"));
+
+  // Create the session root only after settings seeding/sanitization so a
+  // legacy sessionDir never dictates Nook's storage location.
+  mkdirSync(resolveSessionRoot(agentDir), { recursive: true });
 
   return { created: !existed, seeded };
 }

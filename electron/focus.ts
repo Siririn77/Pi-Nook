@@ -31,7 +31,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { readJsonStore, withFileLockSync } from "./safe-json-store.ts";
+import { readJsonStore, unknownKeys, withFileLockSync } from "./safe-json-store.ts";
 
 export const FOCUS_SCHEMA_VERSION = 1;
 export const FOCUS_MAX_HISTORY = 200;
@@ -154,7 +154,12 @@ interface StoredFocus {
   version: number;
   active?: FocusActiveRecord;
   history: FocusHistoryEntry[];
+  fileExtra?: Record<string, unknown>;
+  fileVersion?: number;
+  unsupportedVersion?: unknown;
 }
+
+const FOCUS_FILE_KEYS = new Set(["version", "active", "history"]);
 
 const SECRET_PATTERNS: RegExp[] = [
   /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/,
@@ -333,10 +338,37 @@ function loadFocus(configRoot: string): StoredFocus {
   const file = focusFilePath(configRoot);
   const result = readJsonStore(file, {
     maxBytes: FOCUS_MAX_FILE_BYTES,
-    validate: (raw) => isPlainObject(raw) && raw.version === FOCUS_SCHEMA_VERSION,
+    validate: (raw) =>
+      isPlainObject(raw) &&
+      (Array.isArray(raw.history) || (raw.version !== undefined && raw.version !== FOCUS_SCHEMA_VERSION)),
   });
   if (result.status !== "ok" || !isPlainObject(result.raw)) return empty;
   const parsed = result.raw;
+  const fileExtra = unknownKeys(parsed, FOCUS_FILE_KEYS);
+  if (!Array.isArray(parsed.history)) {
+    if (parsed.version !== undefined && parsed.version !== FOCUS_SCHEMA_VERSION) {
+      return {
+        version: FOCUS_SCHEMA_VERSION,
+        history: [],
+        fileExtra,
+        unsupportedVersion: parsed.version,
+        ...(typeof parsed.version === "number" ? { fileVersion: parsed.version } : {}),
+      };
+    }
+    return empty;
+  }
+  if (parsed.version !== undefined && parsed.version !== FOCUS_SCHEMA_VERSION) {
+    return {
+      version: FOCUS_SCHEMA_VERSION,
+      history: [],
+      fileExtra,
+      unsupportedVersion: parsed.version,
+      ...(typeof parsed.version === "number" ? { fileVersion: parsed.version } : {}),
+    };
+  }
+  if (parsed.version === undefined) {
+    return { version: FOCUS_SCHEMA_VERSION, history: [], fileExtra };
+  }
   const active = parsed.active !== undefined ? parseActiveRecord(parsed.active) || undefined : undefined;
   const rawHistory = Array.isArray(parsed.history) ? parsed.history : [];
   const history: FocusHistoryEntry[] = [];
@@ -348,7 +380,13 @@ function loadFocus(configRoot: string): StoredFocus {
     seen.add(entry.id);
     history.push(entry);
   }
-  return { version: FOCUS_SCHEMA_VERSION, ...(active ? { active } : {}), history: sortHistory(history) };
+  return {
+    version: FOCUS_SCHEMA_VERSION,
+    ...(active ? { active } : {}),
+    history: sortHistory(history),
+    fileExtra,
+    fileVersion: FOCUS_SCHEMA_VERSION,
+  };
 }
 
 function fsyncDirectory(dir: string): void {
@@ -381,13 +419,18 @@ function ensureFocusDir(configRoot: string): string {
 }
 
 function saveFocus(configRoot: string, state: StoredFocus): void {
+  if (state.unsupportedVersion !== undefined) {
+    throw new FocusError(`Unsupported focus store schema version ${String(state.unsupportedVersion)}; refusing to overwrite`, "EINVAL");
+  }
   const dir = ensureFocusDir(configRoot);
   const file = path.join(dir, "focus-sessions.json");
   let history = sortHistory(state.history).slice(0, FOCUS_MAX_HISTORY);
+  const fileVersion = typeof state.fileVersion === "number" ? state.fileVersion : FOCUS_SCHEMA_VERSION;
   const buildBody = () =>
     `${JSON.stringify(
       {
-        version: FOCUS_SCHEMA_VERSION,
+        ...(state.fileExtra || {}),
+        version: fileVersion,
         ...(state.active ? { active: state.active } : {}),
         history,
       },
@@ -546,10 +589,13 @@ function finalizeRecord(active: FocusActiveRecord, now: number, completed: boole
   const elapsedMs = Math.max(0, stopAt - active.startedAt - active.pausedTotalMs);
   const plannedMs = active.plannedMinutes * 60_000;
   const actualMinutes = completed && elapsedMs >= plannedMs ? active.plannedMinutes : roundMinutes(elapsedMs / 60_000);
+  // A completed session that reached its timer ends at endsAt, not at the
+  // later sweep/reopen wall-clock time (keeps day/week/streak attribution correct).
+  const endedAt = completed && active.pausedAt === undefined && now >= active.endsAt ? stopAt : now;
   const entry: FocusHistoryEntry = {
     id: active.id,
     startedAt: active.startedAt,
-    endedAt: now,
+    endedAt,
     plannedMinutes: active.plannedMinutes,
     actualMinutes,
     completed,

@@ -30,6 +30,7 @@
  */
 import crypto from "node:crypto";
 import http from "node:http";
+import path from "node:path";
 import { NookConfigError, type NookConfigService } from "./nook-config.ts";
 
 const MAX_BRIDGE_BODY = 512 * 1024;
@@ -37,6 +38,7 @@ const MAX_BRIDGE_BODY = 512 * 1024;
 export interface NookConfigBridgeOptions {
   service: NookConfigService;
   getActiveProfileId: () => string;
+  getAgentDir?: () => string;
   log?: (message: string) => void;
   token?: string;
 }
@@ -97,11 +99,13 @@ export class NookConfigBridge {
   private readonly token: string;
   private readonly service: NookConfigService;
   private readonly getActiveProfileId: () => string;
+  private readonly getAgentDir?: () => string;
   private readonly log?: (message: string) => void;
 
   constructor(options: NookConfigBridgeOptions) {
     this.service = options.service;
     this.getActiveProfileId = options.getActiveProfileId;
+    this.getAgentDir = options.getAgentDir;
     this.log = options.log;
     this.token = options.token || crypto.randomBytes(24).toString("hex");
   }
@@ -170,6 +174,34 @@ export class NookConfigBridge {
     });
   }
 
+  private readAgentDir(): string | undefined {
+    try {
+      const value = this.getAgentDir?.();
+      return typeof value === "string" && value.trim() ? path.resolve(value) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private assertProfileUnchanged(expectedId: string, expectedAgentDir?: string): void {
+    const activeId = this.getActiveProfileId();
+    if (activeId !== expectedId) {
+      throw new NookConfigError(
+        `Active profile changed to "${activeId}"; refusing Nook config management from "${expectedId}"`,
+        "PROFILE_CHANGED",
+      );
+    }
+    if (expectedAgentDir) {
+      const current = this.readAgentDir();
+      if (!current || current !== expectedAgentDir) {
+        throw new NookConfigError(
+          "Active profile changed while reading the request; refusing stale Nook config management",
+          "PROFILE_CHANGED",
+        );
+      }
+    }
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (!this.checkAuth(req)) {
       sendJson(res, 401, { ok: false, error: "Unauthorized" });
@@ -188,6 +220,15 @@ export class NookConfigBridge {
       });
       return;
     }
+    const capturedAgentDir = this.readAgentDir();
+    // Bind the service view to the profile/agentDir captured before any await.
+    const service =
+      typeof (this.service as any)?.withContext === "function"
+        ? this.service.withContext({
+            profileId: activeId,
+            ...(capturedAgentDir ? { agentDir: capturedAgentDir } : {}),
+          })
+        : this.service;
 
     const url = new URL(req.url || "/", this.url || "http://127.0.0.1");
     const method = String(req.method || "GET").toUpperCase();
@@ -197,91 +238,102 @@ export class NookConfigBridge {
         return;
       }
       if (method === "GET" && url.pathname === "/providers") {
-        sendJson(res, 200, { ok: true, ...this.service.providersList() });
+        sendJson(res, 200, { ok: true, ...service.providersList() });
         return;
       }
       if (method === "POST" && url.pathname === "/providers/save") {
         const body = await this.readBody(req);
-        const result = await this.service.providersSave(body);
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = await service.providersSave(body);
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
       if (method === "GET" && url.pathname === "/permissions") {
-        sendJson(res, 200, { ok: true, ...this.service.permissionsGet() });
+        sendJson(res, 200, { ok: true, ...service.permissionsGet() });
         return;
       }
       if (method === "POST" && url.pathname === "/permissions/update") {
         const body = await this.readBody(req);
-        const result = this.service.permissionsUpdate(body);
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.permissionsUpdate(body);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
       if (method === "GET" && url.pathname === "/settings") {
-        sendJson(res, 200, { ok: true, ...this.service.settingsGet() });
+        sendJson(res, 200, { ok: true, ...service.settingsGet() });
         return;
       }
       if (method === "POST" && url.pathname === "/settings/update") {
         const body = await this.readBody(req);
-        const result = this.service.settingsUpdate(body);
-        sendJson(res, 200, { ok: true, ...result, ...this.service.settingsGet() });
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.settingsUpdate(body);
+        sendJson(res, 200, { ok: true, ...result, ...service.settingsGet() });
         return;
       }
       if (method === "POST" && url.pathname === "/settings/pi") {
         const body = await this.readBody(req);
-        const result = this.service.settingsUpdate({ pi: body });
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.settingsUpdate({ pi: body });
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
       if (method === "POST" && url.pathname === "/settings/ui") {
         const body = await this.readBody(req);
-        const result = this.service.settingsUpdate({ ui: body });
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.settingsUpdate({ ui: body });
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
       if (method === "GET" && url.pathname === "/skills") {
         const workspace = this.callerWorkspace(req);
-        const state = this.service.skillsList(workspace);
+        const state = service.skillsList(workspace);
         sendJson(res, 200, { ok: true, ...state });
         return;
       }
       if (method === "POST" && url.pathname === "/skills/create") {
         const workspace = this.callerWorkspace(req);
         const body = await this.readBody(req);
-        const result = this.service.skillsCreate(workspace, body);
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.skillsCreate(workspace, body);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
       if (method === "POST" && url.pathname === "/skills/toggle") {
         const workspace = this.callerWorkspace(req);
         const body = await this.readBody(req);
-        const result = this.service.skillsToggle(workspace, body);
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.skillsToggle(workspace, body);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
       if (method === "POST" && url.pathname === "/skills/remove") {
         const workspace = this.callerWorkspace(req);
         const body = await this.readBody(req);
-        const result = this.service.skillsRemove(workspace, body);
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.skillsRemove(workspace, body);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
       if (method === "GET" && url.pathname === "/vault") {
-        sendJson(res, 200, { ok: true, ...this.service.vaultStatus() });
+        sendJson(res, 200, { ok: true, ...service.vaultStatus() });
         return;
       }
       if (method === "GET" && url.pathname === "/vault/secrets") {
-        sendJson(res, 200, { ok: true, ...this.service.vaultList() });
+        sendJson(res, 200, { ok: true, ...service.vaultList() });
         return;
       }
       if (method === "POST" && url.pathname === "/vault/secrets/save") {
         const body = await this.readBody(req);
-        const result = this.service.vaultSet(body);
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.vaultSet(body);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
       if (method === "POST" && url.pathname === "/vault/secrets/delete") {
         const body = await this.readBody(req);
-        const result = this.service.vaultDelete(body);
+        this.assertProfileUnchanged(activeId, capturedAgentDir);
+        const result = service.vaultDelete(body);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }

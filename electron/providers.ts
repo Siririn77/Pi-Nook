@@ -8,14 +8,11 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
-  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmdirSync,
-  statSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
@@ -553,32 +550,23 @@ async function withFileLock<T>(file: string, fn: () => Promise<T> | T): Promise<
 }
 
 /**
- * Inherited profile auth is a symlink to the base agent auth.json. Provider
- * saves/removes write through the link target atomically instead of replacing
- * the symlink with a regular file containing copies of every base secret.
- * This keeps a single shared credential store for inherited profiles.
+ * Inherited profile auth starts as a symlink to the base agent auth.json so a
+ * fresh profile can read shared credentials without copying secrets. The
+ * first profile-local provider write (save / env mode / remove) replaces that
+ * symlink with a regular 0600 profile file containing the merged snapshot;
+ * the shared default auth.json is never mutated through the inherited link.
  */
-function resolveAuthWriteTarget(authFile: string): string {
-  try {
-    if (lstatSync(authFile).isSymbolicLink()) {
-      const target = realpathSync(authFile);
-      if (statSync(target).isFile()) return target;
-    }
-  } catch {
-    // missing or unreadable link: fall back to direct path handling
-  }
-  return authFile;
-}
-
 async function withAuthFileLock<T>(authFile: string, fn: () => Promise<T> | T): Promise<T> {
-  return await withFileLock(resolveAuthWriteTarget(authFile), fn);
+  return await withFileLock(authFile, fn);
 }
 
 function writeAuthFileContents(authFile: string, auth: Record<string, any>): void {
-  const target = resolveAuthWriteTarget(authFile);
-  writeJsonAtomic(target, auth, 0o600);
+  // writeJsonAtomic writes a same-dir temp file then renames over authFile; rename
+  // replaces an inherited symlink itself (never following it), so the profile's
+  // local snapshot swaps in atomically and the shared base auth is untouched.
+  writeJsonAtomic(authFile, auth, 0o600);
   try {
-    chmodSync(target, 0o600);
+    chmodSync(authFile, 0o600);
   } catch {
     // best effort
   }

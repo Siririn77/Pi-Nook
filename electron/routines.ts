@@ -297,6 +297,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 const ROUTINE_EXTRA = Symbol("routineExtra");
 const ROUTINES_FILE_EXTRA = Symbol("routinesFileExtra");
+const ROUTINES_FILE_META = Symbol("routinesFileMeta");
+const ROUTINES_SKIPPED_EXTRA = Symbol("routinesSkippedExtra");
 const ROUTINES_FILE_KEYS = new Set(["version", "routines"]);
 
 function getExtra(value: unknown, symbol: symbol): Record<string, unknown> | undefined {
@@ -309,6 +311,29 @@ function attachExtra<T extends object>(target: T, symbol: symbol, extra: Record<
     Object.defineProperty(target, symbol, { value: { ...extra }, enumerable: false, configurable: true });
   }
   return target;
+}
+
+function getSkippedRaw(list: unknown): unknown[] {
+  const skipped = (list as any)?.[ROUTINES_SKIPPED_EXTRA];
+  return Array.isArray(skipped) ? skipped : [];
+}
+
+function attachSkippedRaw<T extends Routine[]>(list: T, skipped: unknown[]): T {
+  if (skipped.length > 0) {
+    Object.defineProperty(list, ROUTINES_SKIPPED_EXTRA, { value: skipped.slice(), enumerable: false, configurable: true });
+  }
+  return list;
+}
+
+function attachRoutinesFileMeta<T extends Routine[]>(list: T, unsupportedVersion: unknown): T {
+  if (unsupportedVersion !== undefined) {
+    Object.defineProperty(list, ROUTINES_FILE_META, { value: { unsupportedVersion }, enumerable: false, configurable: true });
+  }
+  return list;
+}
+
+function routinesUnsupportedVersion(list: Routine[]): unknown {
+  return (list as any)?.[ROUTINES_FILE_META]?.unsupportedVersion;
 }
 
 function normalizeRoot(configRoot: unknown): string {
@@ -372,7 +397,15 @@ function normalizeDescription(value: unknown): string | undefined {
   return description;
 }
 
-function normalizeWorkspace(value: unknown): string | undefined {
+function workspaceDirectoryExists(resolved: string): boolean {
+  try {
+    return existsSync(resolved) && statSync(resolved).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function normalizeWorkspace(value: unknown, options: { requireExisting?: boolean } = {}): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string") throw new RoutinesError("Routine workspace must be a string", "EINVAL");
   const raw = value.trim();
@@ -384,13 +417,9 @@ function normalizeWorkspace(value: unknown): string | undefined {
     throw new RoutinesError("Routine workspace must not contain parent segments", "EINVAL");
   }
   const resolved = path.normalize(raw);
-  let isDir = false;
-  try {
-    isDir = existsSync(resolved) && statSync(resolved).isDirectory();
-  } catch {
-    isDir = false;
+  if (options.requireExisting !== false && !workspaceDirectoryExists(resolved)) {
+    throw new RoutinesError("Routine workspace must be an existing directory", "EINVAL");
   }
-  if (!isDir) throw new RoutinesError("Routine workspace must be an existing directory", "EINVAL");
   return resolved;
 }
 
@@ -659,18 +688,20 @@ interface StoredRoutines {
   routines: Routine[];
 }
 
-function parseStoredRoutine(raw: unknown, nowMs: number): Routine | null {
-  if (!isPlainObject(raw)) return null;
+function parseStoredRoutine(raw: unknown, nowMs: number): { routine: Routine | null; workspaceUnavailable: boolean } {
+  if (!isPlainObject(raw)) return { routine: null, workspaceUnavailable: false };
   try {
     const id = normalizeId(raw.id);
     const name = normalizeName(raw.name);
     const description = normalizeDescription(raw.description);
     const trigger = normalizeTrigger(raw.trigger);
     const action = normalizeAction(raw.action);
-    const workspace = normalizeWorkspace(raw.workspace);
+    // Shape-only validation for stored records: a temporarily missing workspace
+    // keeps the record preserved on rewrite instead of deleting the definition.
+    const workspace = normalizeWorkspace(raw.workspace, { requireExisting: false });
     assertNoSecrets([name, description, workspace, ...actionSecretValues(action)]);
-    if (typeof raw.enabled !== "boolean") return null;
-    if (!isValidIso(raw.createdAt)) return null;
+    if (typeof raw.enabled !== "boolean") return { routine: null, workspaceUnavailable: false };
+    if (!isValidIso(raw.createdAt)) return { routine: null, workspaceUnavailable: false };
     const createdAt = new Date(raw.createdAt).toISOString();
     const updatedAt = isValidIso(raw.updatedAt) ? new Date(raw.updatedAt).toISOString() : createdAt;
     const routine: Routine = {
@@ -696,9 +727,12 @@ function parseStoredRoutine(raw: unknown, nowMs: number): Routine | null {
         ? new Date(raw.nextRunAt).toISOString()
         : computeNextRunAt(routine.trigger, nowMs);
     }
-    return attachExtra(routine, ROUTINE_EXTRA, unknownKeys(raw, STORED_KEYS));
+    if (workspace && !workspaceDirectoryExists(workspace)) {
+      return { routine: null, workspaceUnavailable: true };
+    }
+    return { routine: attachExtra(routine, ROUTINE_EXTRA, unknownKeys(raw, STORED_KEYS)), workspaceUnavailable: false };
   } catch {
-    return null;
+    return { routine: null, workspaceUnavailable: false };
   }
 }
 
@@ -706,31 +740,62 @@ function loadRoutines(configRoot: string, nowMs: number = Date.now()): Routine[]
   const file = routinesFilePath(configRoot);
   const result = readJsonStore(file, {
     maxBytes: ROUTINES_MAX_FILE_BYTES,
-    validate: (raw) => isPlainObject(raw) && raw.version === ROUTINES_SCHEMA_VERSION && Array.isArray(raw.routines),
+    validate: (raw) =>
+      isPlainObject(raw) &&
+      (Array.isArray(raw.routines) || (raw.version !== undefined && raw.version !== ROUTINES_SCHEMA_VERSION)),
   });
   if (result.status !== "ok" || !isPlainObject(result.raw)) return [];
   const parsed = result.raw;
+  const extra = unknownKeys(parsed, ROUTINES_FILE_KEYS);
+  if (parsed.version !== ROUTINES_SCHEMA_VERSION) {
+    const empty: Routine[] = attachExtra([], ROUTINES_FILE_EXTRA, extra);
+    return attachRoutinesFileMeta(empty, parsed.version !== undefined ? parsed.version : undefined);
+  }
+  if (!Array.isArray(parsed.routines)) return [];
   const list = Array.isArray(parsed.routines) ? parsed.routines : [];
   const routines: Routine[] = [];
+  const skippedRaw: unknown[] = [];
   const seen = new Set<string>();
   for (const raw of list) {
     if (routines.length >= ROUTINES_MAX_ROUTINES) break;
-    const routine = parseStoredRoutine(raw, nowMs);
+    const parsedRoutine = parseStoredRoutine(raw, nowMs);
+    if (parsedRoutine.workspaceUnavailable) {
+      if (skippedRaw.length < ROUTINES_MAX_ROUTINES) skippedRaw.push(raw);
+      continue;
+    }
+    const routine = parsedRoutine.routine;
     if (!routine || seen.has(routine.id)) continue;
     seen.add(routine.id);
     routines.push(routine);
   }
-  return attachExtra(routines, ROUTINES_FILE_EXTRA, unknownKeys(parsed, ROUTINES_FILE_KEYS));
+  attachExtra(routines, ROUTINES_FILE_EXTRA, extra);
+  attachSkippedRaw(routines, skippedRaw);
+  return routines;
 }
 
 function saveRoutines(configRoot: string, routines: Routine[]): void {
+  const unsupportedVersion = routinesUnsupportedVersion(routines);
+  if (unsupportedVersion !== undefined) {
+    throw new RoutinesError(`Unsupported routines store schema version ${String(unsupportedVersion)}; refusing to overwrite`, "EINVAL");
+  }
   const dir = ensureRoutinesDir(configRoot);
   const file = path.join(dir, "routines.json");
   const extra = getExtra(routines, ROUTINES_FILE_EXTRA);
-  const storedRoutines = routines.slice(0, ROUTINES_MAX_ROUTINES).map((routine) => ({
+  const storedRoutines: unknown[] = routines.slice(0, ROUTINES_MAX_ROUTINES).map((routine) => ({
     ...(getExtra(routine, ROUTINE_EXTRA) || {}),
     ...routine,
   }));
+  // Preserve valid-shape records whose workspace directory is temporarily
+  // missing; they stay skipped from list/execution but are never silently lost.
+  const activeIds = new Set(storedRoutines.map((item: any) => (typeof item?.id === "string" ? item.id : "")));
+  const skippedIds = new Set<string>();
+  for (const raw of getSkippedRaw(routines)) {
+    if (storedRoutines.length >= ROUTINES_MAX_ROUTINES * 2) break;
+    if (!isPlainObject(raw) || typeof raw.id !== "string" || !ID_RE.test(raw.id)) continue;
+    if (activeIds.has(raw.id) || skippedIds.has(raw.id)) continue;
+    skippedIds.add(raw.id);
+    storedRoutines.push(raw);
+  }
   const body = JSON.stringify({ ...(extra || {}), version: ROUTINES_SCHEMA_VERSION, routines: storedRoutines }, null, 2) + "\n";
   if (Buffer.byteLength(body, "utf8") > ROUTINES_MAX_FILE_BYTES) {
     throw new RoutinesError("Routines store is too large", "ETOOLARGE");
@@ -1325,7 +1390,11 @@ export class RoutinesService {
     const nowMs = this.now();
     const stored = loadRoutines(root, nowMs);
     const current = stored.find((routine) => routine.id === id);
-    if (!current) throw new RoutinesError("Routine not found", "ENOENT");
+    if (!current) {
+      const unavailable = getSkippedRaw(stored).some((raw) => isPlainObject(raw) && raw.id === id);
+      if (unavailable) throw new RoutinesError("Routine workspace is unavailable", "ENOENT");
+      throw new RoutinesError("Routine not found", "ENOENT");
+    }
 
     const startedAt = new Date(nowMs).toISOString();
     const meta: RoutineHistoryMeta = {

@@ -998,7 +998,10 @@ export class AccessVault {
    * Re-encrypts backup connection entries via the secret box and writes
    * atomically. Validates every entry before touching storage; never returns
    * secret values. Existing connections are matched by id first, then by
-   * protocol+host+port+username; `overwrite: false` skips matches.
+   * protocol+host+port+username only against pre-existing destination entries
+   * that were not matched earlier in the same import. Entries created or
+   * matched during the import never become natural-key targets, so distinct
+   * ids sharing a natural key are all preserved; `overwrite: false` skips matches.
    */
   importConnectionsFromBackup(entries: unknown, options: { overwrite?: unknown } = {}): AccessImportResult {
     if (!isPlainObject(options)) throw new AccessVaultError("Import options must be an object", "EINVAL");
@@ -1089,20 +1092,39 @@ export class AccessVault {
     const nextMetadata = state.metadata.map(cloneMetadata);
     const nextCiphertexts: Record<string, StoredConnectionSecrets> = { ...state.ciphertexts };
     const byId = new Map(nextMetadata.map((entry) => [entry.id, entry]));
+    const backupIds = new Set<string>(normalized.map((item) => item.id).filter((id): id is string => Boolean(id)));
     const naturalKey = (item: { protocol: AccessProtocol; host: string; port: number; username: string }): string =>
       `${item.protocol}|${item.host.toLowerCase()}|${item.port}|${item.username.toLowerCase()}`;
-    const byNatural = new Map<string, AccessConnectionMetadata>();
-    for (const entry of nextMetadata) {
+    // Only pre-existing destination entries are natural-key targets. Entries
+    // created or updated during this import are tracked as touched and never
+    // matched again, so duplicate natural keys with distinct ids all survive.
+    const byNatural = new Map<string, string[]>();
+    for (const entry of state.metadata) {
       const key = naturalKey(entry);
-      if (!byNatural.has(key)) byNatural.set(key, entry);
+      const list = byNatural.get(key);
+      if (list) list.push(entry.id);
+      else byNatural.set(key, [entry.id]);
     }
+    const touchedIds = new Set<string>();
+    const naturalCandidate = (item: { protocol: AccessProtocol; host: string; port: number; username: string }): AccessConnectionMetadata | undefined => {
+      const ids = byNatural.get(naturalKey(item));
+      if (!ids) return undefined;
+      for (const id of ids) {
+        if (touchedIds.has(id)) continue;
+        const entry = byId.get(id);
+        if (entry) return entry;
+      }
+      return undefined;
+    };
     let imported = 0;
     let skipped = 0;
     let projectedCount = nextMetadata.length;
     const pendingWrites: Array<{ metadata: AccessConnectionMetadata; secrets: StoredConnectionSecrets }> = [];
     for (const item of normalized) {
-      const existing = (item.id ? byId.get(item.id) : undefined) || byNatural.get(naturalKey(item));
+      const byIdMatch = item.id ? byId.get(item.id) : undefined;
+      const existing = byIdMatch || naturalCandidate(item);
       if (existing && !overwrite) {
+        touchedIds.add(existing.id);
         skipped += 1;
         continue;
       }
@@ -1131,15 +1153,21 @@ export class AccessVault {
         if (item.notes) updated.notes = item.notes;
         pendingWrites.push({ metadata: updated, secrets });
         byId.set(updated.id, updated);
-        byNatural.set(naturalKey(updated), updated);
+        touchedIds.add(updated.id);
         imported += 1;
         continue;
       }
       if (projectedCount >= ACCESS_MAX_CONNECTIONS) {
         throw new AccessVaultError(`Access vault is full (max ${ACCESS_MAX_CONNECTIONS} connections)`, "EFULL");
       }
-      let id = item.id && ACCESS_ID_RE.test(item.id) && !byId.has(item.id) ? item.id : `conn-${randomBytes(8).toString("hex")}`;
-      while (byId.has(id) || pendingWrites.some((write) => write.metadata.id === id)) id = `conn-${randomBytes(8).toString("hex")}`;
+      let id = "";
+      if (item.id && ACCESS_ID_RE.test(item.id) && !byId.has(item.id)) {
+        id = item.id;
+      } else {
+        do {
+          id = `conn-${randomBytes(8).toString("hex")}`;
+        } while (byId.has(id) || backupIds.has(id));
+      }
       const created: AccessConnectionMetadata = {
         id,
         protocol: item.protocol,
@@ -1157,7 +1185,7 @@ export class AccessVault {
       if (item.notes) created.notes = item.notes;
       pendingWrites.push({ metadata: created, secrets });
       byId.set(created.id, created);
-      byNatural.set(naturalKey(created), created);
+      touchedIds.add(created.id);
       projectedCount += 1;
       imported += 1;
     }

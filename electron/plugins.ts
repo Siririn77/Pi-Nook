@@ -29,7 +29,7 @@ import {
 } from "node:fs";
 import type { Dirent } from "node:fs";
 import path from "node:path";
-import { isPlainRecord, readJsonStore, writeTextAtomic as writeSafeTextAtomic } from "./safe-json-store.ts";
+import { isPlainRecord, readJsonStore, unknownKeys, writeTextAtomic as writeSafeTextAtomic } from "./safe-json-store.ts";
 import {
   MAX_PLUGINS,
   MAX_PLUGIN_ENTRY_BYTES,
@@ -97,6 +97,14 @@ interface StoredPlugin {
 interface EnabledRegistry {
   enabled: string[];
   updatedAt?: number;
+  unsupportedVersion?: unknown;
+}
+
+const PLUGINS_REGISTRY_KEYS = new Set(["version", "enabled", "updatedAt"]);
+
+interface EnabledRegistryData extends EnabledRegistry {
+  extra: Record<string, unknown>;
+  unsupportedVersion?: unknown;
 }
 
 function isPlainObject(value: unknown): value is Record<string, any> {
@@ -279,15 +287,22 @@ function toRecord(stored: StoredPlugin, enabled: boolean): PluginRecord {
   return record;
 }
 
-function readEnabledRegistry(baseAgentDir: string): EnabledRegistry {
+function readEnabledRegistryData(baseAgentDir: string): EnabledRegistryData {
   const file = pluginsRegistryFile(baseAgentDir);
   const result = readJsonStore(file, {
     maxBytes: 256 * 1024,
     rejectSymlink: true,
-    validate: (raw) => isPlainRecord(raw) && raw.version === PLUGIN_SCHEMA_VERSION && Array.isArray(raw.enabled),
+    validate: (raw) =>
+      isPlainRecord(raw) &&
+      (Array.isArray(raw.enabled) || (raw.version !== undefined && raw.version !== PLUGIN_SCHEMA_VERSION)),
   });
-  if (result.status !== "ok" || !isPlainRecord(result.raw)) return { enabled: [] };
+  if (result.status !== "ok" || !isPlainRecord(result.raw)) return { enabled: [], extra: {} };
   const raw = result.raw;
+  const extra = unknownKeys(raw, PLUGINS_REGISTRY_KEYS);
+  if (raw.version !== undefined && raw.version !== PLUGIN_SCHEMA_VERSION) {
+    return { enabled: [], extra, unsupportedVersion: raw.version };
+  }
+  if (raw.version === undefined) return { enabled: [], extra };
   const seen = new Set<string>();
   const enabled: string[] = [];
   const rawEnabled = Array.isArray(raw.enabled) ? raw.enabled : [];
@@ -300,16 +315,30 @@ function readEnabledRegistry(baseAgentDir: string): EnabledRegistry {
     typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0
       ? Math.floor(raw.updatedAt)
       : undefined;
-  return updatedAt === undefined ? { enabled } : { enabled, updatedAt };
+  return { enabled, ...(updatedAt === undefined ? {} : { updatedAt }), extra };
+}
+
+function readEnabledRegistry(baseAgentDir: string): EnabledRegistry {
+  const data = readEnabledRegistryData(baseAgentDir);
+  return {
+    enabled: data.enabled,
+    ...(data.updatedAt === undefined ? {} : { updatedAt: data.updatedAt }),
+    ...(data.unsupportedVersion === undefined ? {} : { unsupportedVersion: data.unsupportedVersion }),
+  };
 }
 
 function writeEnabledRegistry(baseAgentDir: string, enabledIds: string[]): void {
+  const existing = readEnabledRegistryData(baseAgentDir);
+  if (existing.unsupportedVersion !== undefined) {
+    throw new Error(`Unsupported plugins registry schema version ${String(existing.unsupportedVersion)}; refusing to overwrite`);
+  }
   const file = pluginsRegistryFile(baseAgentDir);
   const root = configRoot(baseAgentDir);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   assertNotSymlink(file, "plugins.json");
   const enabled = Array.from(new Set(enabledIds.filter((id) => isValidPluginId(id)))).sort();
   const payload = {
+    ...existing.extra,
     version: PLUGIN_SCHEMA_VERSION,
     enabled,
     updatedAt: Date.now(),
@@ -753,6 +782,9 @@ export function setPluginEnabled(
       throw confirmationError(id, warning, "Enabling");
     }
     const registry = readEnabledRegistry(baseAgentDir);
+    if (registry.unsupportedVersion !== undefined) {
+      throw new Error(`Unsupported plugins registry schema version ${String(registry.unsupportedVersion)}; refusing to overwrite`);
+    }
     const existingIds = new Set(readStoredPlugins(baseAgentDir).map((item) => item.manifest.id));
     const nextSet = new Set(registry.enabled.filter((item) => existingIds.has(item)));
     if (enabled) nextSet.add(id);
