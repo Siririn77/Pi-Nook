@@ -191,6 +191,26 @@ pctx.sessionManager = {
 pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
 assert(pres?.message?.details?.key === "nook/project_context", "project snapshot re-injected after compaction");
 
+// A -> B -> A must re-inject A: compare against the newest snapshot, not any older one.
+const cycleA = "# Project A\n";
+const cycleB = "# Project B\n";
+const cycleCtx = { cwd: repo, sessionManager: { getBranch: () => [] } };
+writeFileSync(path.join(repo, "AGENTS.md"), cycleA);
+let cycleRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, cycleCtx);
+const hashA = cycleRes?.message?.details?.hash;
+assert(typeof hashA === "string", "project cycle: initial snapshot A returned");
+const cycleBranch = [{ type: "custom_message", customType: "nook-context", details: { key: "nook/project_context", hash: hashA } }];
+cycleCtx.sessionManager = { getBranch: () => cycleBranch };
+writeFileSync(path.join(repo, "AGENTS.md"), cycleB);
+cycleRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, cycleCtx);
+const hashB = cycleRes?.message?.details?.hash;
+assert(typeof hashB === "string" && hashB !== hashA, "project cycle: snapshot B returned");
+cycleBranch.push({ type: "custom_message", customType: "nook-context", details: { key: "nook/project_context", hash: hashB } });
+writeFileSync(path.join(repo, "AGENTS.md"), cycleA);
+cycleRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, cycleCtx);
+assert(cycleRes?.message?.details?.hash === hashA, "project cycle: returning to A re-injects a fresh snapshot");
+writeFileSync(path.join(repo, "AGENTS.md"), "# Fixture\n\nUse `npm test` before finishing.\n");
+
 // Cache-prefix stability: persisted turn-start snapshot; no ephemeral mutation across turns/tool rounds.
 runtimeMod.setRuntimeAgentMode("build");
 runtimeMod.setRuntimeDelegation("sole");

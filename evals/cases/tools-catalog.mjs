@@ -50,17 +50,25 @@ const catalog = options.sections.tools_catalog;
 assert(typeof catalog === "string" && catalog.length > 100, "writes tools_catalog section");
 assert(options.sections.existing === "keep me", "preserves existing sections");
 assert(catalog.includes("## read — Read") && catalog.includes("Read file contents from disk."), "includes name, label and full description");
-assert(catalog.includes('Parameters (JSON Schema): {"type":"object","properties":{"path":{"type":"string","description":"File path"}},"required":["path"]}'), "includes complete parameter schema");
-assert(catalog.includes("## browser_open — Open URL") && catalog.includes("newTab"), "includes browser tool full definition");
+assert(catalog.includes("Parameters: path (required)"), "summarizes required parameter names");
+assert(!catalog.includes('"properties"') && !catalog.includes("Parameters (JSON Schema):"), "omits duplicated full JSON schemas");
+assert(catalog.includes("## browser_open — Open URL") && catalog.includes("Parameters: url (required), newTab"), "includes browser tool parameters without bloating schemas");
 assert(catalog.includes("## ghost\n(definition unavailable)"), "reports missing metadata without failing");
 assert(!catalog.includes("## browser_click") && !catalog.includes("## plan") && !catalog.includes("## hidden_tool") && !catalog.includes("## bash"), "lists only active non-hidden tools");
 assert(catalog.includes("Active tool count: 3."), "active count matches listed tools");
+assert(catalog.includes("Full JSON Schemas and declarations are sent in the tool definitions"), "catalog points to tool declarations for schemas");
+
+// Deterministic bytes on repeated runs with the same active tool loadout (prompt-cache safe).
+const repeatOptions = { ...options, sections: {} };
+await hooks.before_agent_start[0]({ systemPromptOptions: repeatOptions });
+assert(repeatOptions.sections.tools_catalog === catalog, "catalog bytes are deterministic across turns");
 
 // The catalog follows runtime tool changes (Ask/Plan/Build, bridge availability, MCP/LSP/Skills).
 activeTools = ["read", "browser_click"];
 const nextOptions = { selectedTools: ["read", "browser_open"], hiddenTools: [], sections: {} };
 await hooks.before_agent_start[0]({ systemPromptOptions: nextOptions });
-assert(nextOptions.sections.tools_catalog.includes("## browser_click") && !nextOptions.sections.tools_catalog.includes("## browser_open"), "catalog updates when active tools change");
+assert(nextOptions.sections.tools_catalog.includes("## browser_click") && nextOptions.sections.tools_catalog.includes("Parameters: ref (required), tabId"), "catalog updates when active tools change");
+assert(!nextOptions.sections.tools_catalog.includes("## browser_open"), "catalog drops removed active tools");
 
 // Falls back to selectedTools when getActiveTools is unavailable.
 const fallbackHooks = {};

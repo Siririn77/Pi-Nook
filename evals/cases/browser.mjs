@@ -117,7 +117,7 @@ try {
   const systemText = String(lastRequest.systemText || "");
   ok(systemText.includes("<tools_catalog>") && systemText.includes("## browser_open"), "system prompt has full tools_catalog section");
   ok(allBrowserTools.every((name) => systemText.includes(`## ${name}`)), "tools_catalog lists every active browser tool");
-  ok(systemText.includes("Parameters (JSON Schema):") && systemText.includes('"url"') && systemText.includes("Open a URL in Pi Nook's embedded browser"), "tools_catalog carries full browser tool definitions and parameter schemas");
+  ok(systemText.includes("Parameters:") && systemText.includes("url (required)") && systemText.includes("Open a URL in Pi Nook's embedded browser"), "tools_catalog carries compact browser tool definitions and parameter names");
 
   // Open the panel: lazy first tab is created without touching the web.
   await app.evaluate(`document.querySelector('.topbar-browser').click()`);

@@ -22,8 +22,8 @@ flowchart LR
 
 ## Context model
 
-- System prompt is compact; `tools_catalog` is rebuilt from active tools.
-- Dynamic context is sent as change-only user-role snapshots (`nook-context`) with persisted `nook-context-marker` entries; compaction/branch summaries reset them.
+- System prompt is compact; `tools_catalog` is rebuilt from active tools as a deterministic compact catalog (name, label, full description, parameter names) and never duplicates the full JSON Schemas already sent in provider tool declarations — keeping the cached prefix small and byte-stable across steady-state turns.
+- Dynamic context is sent as change-only user-role snapshots (`nook-context`) with persisted `nook-context-marker` entries; compaction/branch summaries reset them, and dedupe compares the newest snapshot (so cycling A → B → A re-injects A).
 - Live mode awareness: the authoritative `<runtime_state>` block lives in the system prompt addendum; `prompt.ts` additionally persists one compact turn-start `nook/runtime_state` custom snapshot in `before_agent_start` (change-only `nook-context-marker`, re-injected after compaction/branch summaries, never mutating prior messages or the newest user message — prompt-cache safe). Old history/compaction summaries cannot override the live state.
 - Ask/Plan are strictly read-only: mutating tools (edit/write/bash/background_process/delegation plus `propose_edit`, `plugins`, `theme`, `routines`, `nook_config`) are hidden and blocked in `tool_call`; read-only web research stays available.
 
