@@ -1252,7 +1252,7 @@ export class LocalApiServer {
   private async handleFocusStart(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const body = await this.parseBodyOrError(req, res);
     if (!body) return;
-    const allowed = ["plannedMinutes", "label", "breakMinutes", "taskId", "nextActionId", "sessionPath"];
+    const allowed = ["plannedMinutes", "label", "breakMinutes", "taskId", "sessionPath"];
     const keyError = allowedKeysCheck(body, allowed);
     if (keyError) return this.sendError(res, 400, "EINVAL", keyError);
     const input: JsonRecord = {};

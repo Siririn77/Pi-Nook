@@ -71,7 +71,6 @@ export interface FocusActiveRecord {
   pausedTotalMs: number;
   phase: FocusPhase;
   sessionPath?: string;
-  nextActionId?: string;
 }
 
 export interface FocusActiveView extends FocusActiveRecord {
@@ -86,7 +85,6 @@ export interface FocusHistoryEntry {
   id: string;
   label?: string;
   taskId?: string;
-  nextActionId?: string;
   sessionPath?: string;
   startedAt: number;
   endedAt: number;
@@ -129,7 +127,6 @@ export interface FocusStartInput {
   plannedMinutes?: unknown;
   breakMinutes?: unknown;
   sessionPath?: unknown;
-  nextActionId?: unknown;
 }
 
 export interface FocusFinishInput {
@@ -142,7 +139,6 @@ export interface FocusBreakInput {
   breakMinutes?: unknown;
   long?: unknown;
   sessionPath?: unknown;
-  nextActionId?: unknown;
 }
 
 export interface FocusHistoryQuery {
@@ -273,7 +269,6 @@ function parseActiveRecord(raw: unknown): FocusActiveRecord | null {
         : FOCUS_DEFAULT_BREAK_MINUTES;
     const label = normalizeOptionalText(raw.label, "label", FOCUS_LABEL_MAX_CHARS);
     const taskId = normalizeOptionalText(raw.taskId, "taskId", FOCUS_ID_FIELD_MAX_CHARS);
-    const nextActionId = normalizeOptionalText(raw.nextActionId, "nextActionId", FOCUS_ID_FIELD_MAX_CHARS);
     const sessionPath = normalizeOptionalPath(raw.sessionPath);
     const record: FocusActiveRecord = {
       id,
@@ -287,7 +282,6 @@ function parseActiveRecord(raw: unknown): FocusActiveRecord | null {
     if (raw.pausedAt !== undefined) record.pausedAt = raw.pausedAt as number;
     if (label) record.label = label;
     if (taskId) record.taskId = taskId;
-    if (nextActionId) record.nextActionId = nextActionId;
     if (sessionPath) record.sessionPath = sessionPath;
     return record;
   } catch {
@@ -307,7 +301,6 @@ function parseHistoryEntry(raw: unknown): FocusHistoryEntry | null {
     if (typeof raw.completed !== "boolean") return null;
     const label = normalizeOptionalText(raw.label, "label", FOCUS_LABEL_MAX_CHARS);
     const taskId = normalizeOptionalText(raw.taskId, "taskId", FOCUS_ID_FIELD_MAX_CHARS);
-    const nextActionId = normalizeOptionalText(raw.nextActionId, "nextActionId", FOCUS_ID_FIELD_MAX_CHARS);
     const sessionPath = normalizeOptionalPath(raw.sessionPath);
     const entry: FocusHistoryEntry = {
       id,
@@ -320,7 +313,6 @@ function parseHistoryEntry(raw: unknown): FocusHistoryEntry | null {
     };
     if (label) entry.label = label;
     if (taskId) entry.taskId = taskId;
-    if (nextActionId) entry.nextActionId = nextActionId;
     if (sessionPath) entry.sessionPath = sessionPath;
     if (typeof raw.breakMinutes === "number" && Number.isFinite(raw.breakMinutes) && raw.breakMinutes >= 0) {
       entry.breakMinutes = raw.breakMinutes;
@@ -572,7 +564,6 @@ function finalizeRecord(active: FocusActiveRecord, now: number, completed: boole
   };
   if (active.label) entry.label = active.label;
   if (active.taskId) entry.taskId = active.taskId;
-  if (active.nextActionId) entry.nextActionId = active.nextActionId;
   if (active.sessionPath) entry.sessionPath = active.sessionPath;
   return entry;
 }
@@ -638,13 +629,12 @@ export function startFocus(configRoot: string, input: FocusStartInput = {}, nowI
   if (!isPlainObject(input)) throw new FocusError("Focus start input must be an object", "EINVAL");
   assertKnownKeys(
     input,
-    new Set(["label", "taskId", "plannedMinutes", "breakMinutes", "sessionPath", "nextActionId"]),
+    new Set(["label", "taskId", "plannedMinutes", "breakMinutes", "sessionPath"]),
     "focus start",
   );
   const now = normalizeNow(nowInput);
   const label = normalizeOptionalText(input.label, "label", FOCUS_LABEL_MAX_CHARS);
   const taskId = normalizeOptionalText(input.taskId, "taskId", FOCUS_ID_FIELD_MAX_CHARS);
-  const nextActionId = normalizeOptionalText(input.nextActionId, "nextActionId", FOCUS_ID_FIELD_MAX_CHARS);
   const sessionPath = normalizeOptionalPath(input.sessionPath);
   const plannedMinutes = normalizeMinutes(input.plannedMinutes, FOCUS_DEFAULT_MINUTES, FOCUS_MIN_MINUTES, FOCUS_MAX_MINUTES, "plannedMinutes");
   const breakMinutes = normalizeMinutes(
@@ -675,7 +665,6 @@ export function startFocus(configRoot: string, input: FocusStartInput = {}, nowI
   };
   if (label) active.label = label;
   if (taskId) active.taskId = taskId;
-  if (nextActionId) active.nextActionId = nextActionId;
   if (sessionPath) active.sessionPath = sessionPath;
   state.active = active;
   saveFocus(configRoot, state);
@@ -747,13 +736,12 @@ export function startBreak(configRoot: string, input: FocusBreakInput = {}, nowI
   if (!isPlainObject(input)) throw new FocusError("Focus break input must be an object", "EINVAL");
   assertKnownKeys(
     input,
-    new Set(["label", "taskId", "breakMinutes", "long", "sessionPath", "nextActionId"]),
+    new Set(["label", "taskId", "breakMinutes", "long", "sessionPath"]),
     "focus break",
   );
   const now = normalizeNow(nowInput);
   const label = normalizeOptionalText(input.label, "label", FOCUS_LABEL_MAX_CHARS);
   const taskId = normalizeOptionalText(input.taskId, "taskId", FOCUS_ID_FIELD_MAX_CHARS);
-  const nextActionId = normalizeOptionalText(input.nextActionId, "nextActionId", FOCUS_ID_FIELD_MAX_CHARS);
   const sessionPath = normalizeOptionalPath(input.sessionPath);
   const breakMinutes = normalizeMinutes(
     input.breakMinutes,
@@ -784,7 +772,6 @@ export function startBreak(configRoot: string, input: FocusBreakInput = {}, nowI
   };
   if (label) active.label = label;
   if (taskId) active.taskId = taskId;
-  if (nextActionId) active.nextActionId = nextActionId;
   if (sessionPath) active.sessionPath = sessionPath;
   state.active = active;
   saveFocus(configRoot, state);

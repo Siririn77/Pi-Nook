@@ -51,7 +51,7 @@ const CATEGORIES = [
 const ALL_SECTIONS = [
   "startup", "notifications", "updates",
   "themes", "theme-studio", "nook-style", "density",
-  "next-action", "sessions",
+  "sessions",
   "ui-language", "locale-packs", "formats",
   "composer", "messages", "context-usage", "behavior",
   "delegation", "permissions-summary", "tools", "loop",
@@ -231,7 +231,7 @@ try {
   ok(base.panes.every((pane, index) => pane.title === CATEGORIES[index][1] && pane.desc.length > 8), "every pane has a compact category header and description");
   ok(base.panes.filter((pane) => !pane.hidden).length === 1 && base.panes[0].display === "flex", "only active tabpanel is visible");
   ok(base.paneOverflowY === "auto", "right pane scrolls independently");
-  ok(base.sectionCount === 63 && base.uniqueSections >= 60, `all 63 registry sections rendered (${base.uniqueSections} unique / ${base.sectionCount} anchors; notifications/providers repeat across categories)`);
+  ok(base.sectionCount === 62 && base.uniqueSections >= 60, `all 62 registry sections rendered (${base.uniqueSections} unique / ${base.sectionCount} anchors; notifications/providers repeat across categories)`);
   ok(ALL_SECTIONS.every((id) => base.sections.includes(id)), "every registry section id has a data-settings-section anchor");
   ok(base.docOverflow <= 0 && base.bodyOverflow <= 0, "no horizontal page overflow at 1440x920");
   await shot("settings-v3-general-1440.png");
@@ -440,27 +440,27 @@ try {
   await app.evaluate(`document.querySelector('#settings-panel-appearance button[aria-label="Reduced motion"]')?.click()`);
   await waitFor(() => app.evaluate(`document.documentElement.dataset.reducedMotion === 'false'`), 3000);
 
-  // 5. Focus: real Next Action controls, focus mode live (offline/outline/dim), launchpad, quiet notifications, calm defaults.
+  // 5. Focus: Focus Sessions HUD/Open + focus mode live (offline/outline/dim), launchpad, quiet notifications, calm defaults; no Next Action controls.
   await clickCategory("focus");
   const focusPane = await app.evaluate(`(() => {
     const pane = document.querySelector('#settings-panel-focus');
-    const next = pane?.querySelector('[data-settings-section="next-action"]');
+    const sessions = pane?.querySelector('[data-settings-section="sessions"]');
     return {
-      planned: Boolean(next?.classList.contains('settings-planned') || next?.classList.contains('settings-shell')),
-      hasNextToggle: Boolean(next?.querySelector('[data-focus-next-action-toggle]')),
-      nextPressed: next?.querySelector('[data-focus-next-action-toggle]')?.getAttribute('aria-pressed'),
-      hasBusyToggle: Boolean(next?.querySelector('[data-focus-busy-toggle]')),
-      busyPressed: next?.querySelector('[data-focus-busy-toggle]')?.getAttribute('aria-pressed'),
-      hasHud: Boolean(next?.querySelector('.focus-settings-hud .focus-hud')),
-      hasOpen: Boolean(next?.querySelector('.focus-settings-open')),
+      planned: Boolean(pane?.querySelector('.settings-planned')),
+      hasNextSection: Boolean(pane?.querySelector('[data-settings-section="next-action"]')),
+      hasNextToggle: Boolean(pane?.querySelector('[data-focus-next-action-toggle]')),
+      hasBusyToggle: Boolean(pane?.querySelector('[data-focus-busy-toggle]')),
+      hasNextText: /Next Action/i.test(pane?.innerText || ''),
+      hasHud: Boolean(sessions?.querySelector('.focus-settings-hud .focus-hud')),
+      hasOpen: Boolean(sessions?.querySelector('.focus-settings-open')),
       hasFocusMode: Boolean(pane?.querySelector('[data-focus-mode-option="off"]') && pane?.querySelector('[data-focus-mode-option="outline"]') && pane?.querySelector('[data-focus-mode-option="dim"]')),
       hasLaunchpad: Boolean(pane?.querySelector('button[aria-label="Launchpad visibility"]')),
       hasQuiet: Boolean(pane?.querySelector('button[aria-label="Quiet notifications"]')),
       hasCalm: [...pane.querySelectorAll('button')].some((el) => /Calm defaults/i.test(el.textContent || '')),
     };
   })()`);
-  ok(!focusPane.planned && focusPane.hasNextToggle && focusPane.nextPressed === "true" && focusPane.hasBusyToggle && focusPane.busyPressed === "false", "Focus replaces the planned Next Action shell with live show/busy toggles");
-  ok(focusPane.hasHud && focusPane.hasOpen, "Focus Next Action section exposes the session HUD and Open Focus Coach");
+  ok(!focusPane.planned && !focusPane.hasNextSection && !focusPane.hasNextToggle && !focusPane.hasBusyToggle && !focusPane.hasNextText, "Focus has no Next Action section, toggles or copy");
+  ok(focusPane.hasHud && focusPane.hasOpen, "Focus Sessions section exposes the session HUD and Open Focus Coach");
   ok(focusPane.hasFocusMode && focusPane.hasLaunchpad && focusPane.hasQuiet && focusPane.hasCalm, "Focus exposes focus mode, launchpad, quiet notifications and Calm defaults");
   await shot("settings-v3-focus-1440.png");
 

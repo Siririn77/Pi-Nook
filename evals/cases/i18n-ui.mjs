@@ -273,7 +273,7 @@ try {
     cardName: document.querySelector('.language-pack-card[data-locale-id="${packId}"] .language-pack-native')?.textContent?.trim(),
   }))()`);
   ok(editorState.editorId === packId && editorState.stringValue === "Ship Settings", "editor shows saved pack id and value");
-  ok(editorState.cardName === "Pirate" && /2040/.test(editorState.stringCount || ""), "pack card and string count render");
+  ok(editorState.cardName === "Pirate" && /2050/.test(editorState.stringCount || ""), "pack card and string count render");
 
   // 5. Edit direction to RTL and apply custom pack live.
   await app.evaluate(`document.querySelector('.language-pack-card[data-locale-id="${packId}"] .language-pack-edit')?.click()`);
@@ -380,19 +380,17 @@ try {
   await waitFor(() => app.evaluate(`!document.querySelector('#settings-panel-focus')?.hidden`), 3000);
   const ruFocus = await app.evaluate(`(() => ({
     pill: document.querySelector('#settings-panel-focus .settings-planned-pill')?.textContent?.trim() || '',
-    note: document.querySelector('#settings-panel-focus .settings-inline-desc')?.textContent?.trim() || '',
-    nextToggle: document.querySelector('#settings-panel-focus [data-focus-next-action-toggle]')?.getAttribute('aria-label') || '',
-    busyToggle: document.querySelector('#settings-panel-focus [data-focus-busy-toggle]')?.getAttribute('aria-label') || '',
     openCoach: document.querySelector('#settings-panel-focus .focus-settings-open')?.textContent?.trim() || '',
     buttons: [...document.querySelectorAll('#settings-panel-focus .segmented button')].map((el) => el.textContent.trim()),
     calm: document.querySelector('#settings-panel-focus .settings-calm-defaults')?.textContent?.trim() || '',
     labels: [...document.querySelectorAll('#settings-panel-focus .settings-label')].map((el) => el.textContent.trim()),
     sectionTitle: document.querySelector('#settings-panel-focus .settings-section-title')?.textContent?.trim() || '',
     sectionDesc: document.querySelector('#settings-panel-focus .settings-section-subtitle')?.textContent?.trim() || '',
+    hasNextAction: Boolean(document.querySelector('#settings-panel-focus [data-focus-next-action-toggle], #settings-panel-focus [data-focus-busy-toggle]')) || /Next Action/i.test(document.querySelector('#settings-panel-focus')?.innerText || ''),
   }))()`);
-  ok(ruFocus.pill === "" && ruFocus.nextToggle === "Показывать Next Action" && ruFocus.busyToggle === "Подсказывать во время работы Pi", "Russian Next Action controls localized: " + ruFocus.nextToggle + " / " + ruFocus.busyToggle);
-  ok(/Открыть Focus Coach/.test(ruFocus.openCoach) && /Только локальные эвристики/.test(ruFocus.note), "Russian Focus Coach actions/note localized: " + ruFocus.openCoach + " / " + ruFocus.note.slice(0, 42));
-  ok(ruFocus.sectionTitle === "Следующее действие" && /[А-Яа-я]/.test(ruFocus.sectionDesc), "Russian Settings 3.0 section title/description localized: " + ruFocus.sectionTitle + " — " + ruFocus.sectionDesc.slice(0, 42));
+  ok(ruFocus.pill === "" && !ruFocus.hasNextAction, "Russian Focus pane has no Next Action controls or copy");
+  ok(/Открыть Focus Coach/.test(ruFocus.openCoach), "Russian Focus Coach open action localized: " + ruFocus.openCoach);
+  ok(ruFocus.sectionTitle === "Сессии" && /[А-Яа-я]/.test(ruFocus.sectionDesc), "Russian Settings 3.0 section title/description localized: " + ruFocus.sectionTitle + " — " + ruFocus.sectionDesc.slice(0, 42));
   ok(ruFocus.buttons.includes("Выкл.") && ruFocus.buttons.includes("Контур") && ruFocus.calm === "Спокойные настройки", "Russian focus controls localized: " + ruFocus.buttons.join("/"));
   ok(ruFocus.labels.includes("Тихие уведомления"), "Russian quiet notifications control localized");
   await app.evaluate(`document.querySelector('.settings-tab[data-category="extensions"]')?.click()`);

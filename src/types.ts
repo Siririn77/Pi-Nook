@@ -738,7 +738,6 @@ export interface FocusActiveRecord {
   pausedTotalMs: number;
   phase: FocusPhase;
   sessionPath?: string;
-  nextActionId?: string;
 }
 
 export interface FocusActiveState extends FocusActiveRecord {
@@ -753,7 +752,6 @@ export interface FocusHistoryEntry {
   id: string;
   label?: string;
   taskId?: string;
-  nextActionId?: string;
   sessionPath?: string;
   startedAt: number;
   endedAt: number;
@@ -796,7 +794,6 @@ export interface FocusStartInput {
   plannedMinutes?: number;
   breakMinutes?: number;
   sessionPath?: string;
-  nextActionId?: string;
 }
 
 export interface FocusBreakInput {
@@ -805,7 +802,6 @@ export interface FocusBreakInput {
   breakMinutes?: number;
   long?: boolean;
   sessionPath?: string;
-  nextActionId?: string;
 }
 
 export interface FocusHistoryResult {

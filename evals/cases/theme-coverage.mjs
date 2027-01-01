@@ -266,9 +266,10 @@ try {
   }
   ok(/color-mix\(in srgb, var\(--/.test(pluginsCss), "plugins.css derives tints with color-mix() over theme vars");
   ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(pluginsCss), "plugins.css has no native thin scrollbar overrides");
-  for (const selector of [".focus-coach", ".focus-next-action", ".focus-hud", ".focus-timer", ".focus-stats", ".focus-history-row"]) {
+  for (const selector of [".focus-hud", ".focus-timer", ".focus-stats", ".focus-history-row", ".focus-start-card", ".focus-break-card"]) {
     ok(focusCss.includes(selector), `focus.css covers ${selector}`);
   }
+  ok(!focusCss.includes(".focus-next-action") && !focusCss.includes(".focus-coach"), "focus.css has no Next Action strip selectors left");
   ok(/color-mix\(in srgb, var\(--/.test(focusCss), "focus.css derives tints with color-mix() over theme vars");
   ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(focusCss), "focus.css has no native thin scrollbar overrides");
   ok(focusCss.includes('data-focus-session="true"'), "focus.css dims chrome transiently via data-focus-session");

@@ -20,7 +20,6 @@ export const cases = [
   { name: "inbox", file: "cases/inbox.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "routines-backend", file: "cases/routines-backend.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "routines-tool", file: "cases/routines-tool.mjs", suite: "unit", timeoutMs: 120_000 },
-  { name: "next-action", file: "cases/next-action.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "focus-backend", file: "cases/focus-backend.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "model-router", file: "cases/model-router.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "router-backend", file: "cases/router-backend.mjs", suite: "unit", timeoutMs: 120_000 },

@@ -128,7 +128,6 @@ function categoryDescription(def: SettingsCategoryDef, t: (key: string) => strin
 }
 
 const PLANNED_NOTES: Record<string, [string, string]> = {
-  "Coming in v0.5.0 · Focus Coach — focus strip and suggested next action.": ["settings.v3.comingSoon", "settings.v3.planned.focusCoach"],
   "Planned · Regional date, time and number formats follow the interface language for now.": ["settings.v3.planned", "settings.v3.planned.formats"],
   "Planned · Per-message display options.": ["settings.v3.planned", "settings.v3.planned.perMessage"],
   "Planned · Configurable chat defaults and retry behavior.": ["settings.v3.planned", "settings.v3.planned.chatDefaults"],
@@ -756,15 +755,12 @@ export function SettingsModal() {
         );
       }
       case "focus": {
-        const nextAction = sectionDef("focus", "next-action", t);
         const sessions = sectionDef("focus", "sessions", t);
         const notifications = sectionDef("focus", "notifications", t);
         return (
           <>
-            <RegistrySection id={nextAction.id} title={nextAction.title} description={nextAction.description}>
-              <FocusSettingsSection />
-            </RegistrySection>
             <RegistrySection id={sessions.id} title={sessions.title} description={sessions.description}>
+              <FocusSettingsSection />
               <div className="settings-row">
                 <div>
                   <div className="settings-label">{t("settings.v3.focus.mode")}</div>

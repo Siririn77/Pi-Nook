@@ -303,12 +303,12 @@ try {
 
   // 11. No prompt bodies / secrets stored in active or history.
   const safeRoot = path.join(tmp, "safe-config");
-  startFocus(safeRoot, { label: "Plan session", taskId: "task-42", nextActionId: "todo:pending:1" }, base);
+  startFocus(safeRoot, { label: "Plan session", taskId: "task-42" }, base);
   finishFocus(safeRoot, {}, base + 5 * MIN);
   const safeText = readFileSync(path.join(safeRoot, "focus-sessions.json"), "utf8");
-  ok(/task-42/.test(safeText) || safeText.includes("todo:pending:1"), "metadata ids persisted");
+  ok(/task-42/.test(safeText), "metadata ids persisted");
   ok(!/prompt|messages/i.test(safeText), "no prompt/message body fields in store");
-  ok(getFocusSnapshot(safeRoot, base + 6 * MIN).history[0].taskId === "task-42" && getFocusSnapshot(safeRoot, base + 6 * MIN).history[0].nextActionId === "todo:pending:1", "taskId/nextActionId round-trip");
+  ok(getFocusSnapshot(safeRoot, base + 6 * MIN).history[0].taskId === "task-42", "taskId round-trip");
 
   console.log(`FOCUS_BACKEND_OK ${checks} checks`);
 } finally {

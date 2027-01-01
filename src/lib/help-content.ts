@@ -735,17 +735,17 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     titleKey: "help.topic.focus.title",
     summaryKey: "help.topic.focus.summary",
     title: "Focus Coach",
-    summary: "A local Next Action suggestion and focus timer with breaks, stats and history.",
-    keywords: ["focus", "coach", "next action", "timer", "break", "pomodoro", "session", "productivity"],
+    summary: "A local focus timer with breaks, stats and history.",
+    keywords: ["focus", "coach", "timer", "break", "pomodoro", "session", "history", "productivity"],
     body: [
-      "Focus Coach suggests one deterministic next action based on local signals: blocked tasks, tool errors, active plans, running swarms, pending Inbox tasks or repository changes. No model call and no network are involved.",
-      "Start a focus session with a label and duration (5 to 180 minutes). The timer survives reloads, offers short breaks and tracks today/week statistics and history. While a session runs, Chrome dims gently without overwriting your saved focus-mode preference.",
-      "Next Action suggestions respect quiet rules while the agent is busy and can be snoozed for 30 minutes. Enable suggestions while busy in Settings → Focus & Coach if you want them anyway.",
+      "Focus Coach runs local focus sessions with a label and duration (5 to 180 minutes). The timer survives reloads, offers short breaks and tracks today/week statistics and history. No model call and no network are involved.",
+      "Start a session from Settings → Focus & Coach, the More menu or Spotlight. While a session runs, Chrome dims gently without overwriting your saved focus-mode preference.",
+      "Focus HUD shows the remaining time in the TopBar or Settings, and history stores only bounded session metadata — labels, durations and timestamps — never prompts or message bodies.",
     ],
     steps: [
-      "Use the Next Action strip above the composer: Do it, Next, Not now or collapse.",
       "Start a focus session from Settings → Focus & Coach, the More menu or Spotlight.",
       "Pause, resume, finish early or start a break; review stats and history.",
+      "Open the Focus HUD in the TopBar or Settings to return to the active session.",
     ],
     tips: [
       "Labels stay local and are never sent to the model.",

@@ -62,7 +62,7 @@
 
 > **v0.5.0 “Nook Proactive” (2027-01-01)** · [Full changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 >
-> Spotlight, Quick Capture and a persistent Inbox; local Routines & Automations; Focus Coach (Next Action + Focus Sessions); explicit Visual Context Capture; a transparent local Model Router and Cost Guard; Secrets & Env Vault with encrypted `.nookbackup` files; Accessibility & Reading Mode; Onboarding, What's New and Help Center; the `nook` CLI, loopback API and optional MCP bridge; and fully local-only speech-to-text (Telegram TinyASR + whisper.cpp).
+> Spotlight, Quick Capture and a persistent Inbox; local Routines & Automations; Focus Coach (Focus Sessions); explicit Visual Context Capture; a transparent local Model Router and Cost Guard; Secrets & Env Vault with encrypted `.nookbackup` files; Accessibility & Reading Mode; Onboarding, What's New and Help Center; the `nook` CLI, loopback API and optional MCP bridge; and fully local-only speech-to-text (Telegram TinyASR + whisper.cpp).
 
 ## Screenshots
 
@@ -83,8 +83,8 @@
       <br /><sub><strong>Routines &amp; Automations</strong> — local schedules with restricted, confirmation-gated actions</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/focus-coach.png" width="100%" alt="Pi Nook Focus Coach Next Action suggestions and focus session timer above the composer" />
-      <br /><sub><strong>Focus Coach</strong> — deterministic Next Action suggestions and focus sessions</sub>
+      <img src="docs/screenshots/focus-coach.png" width="100%" alt="Pi Nook Focus Coach focus session timer modal with stats and recent session history" />
+      <br /><sub><strong>Focus Coach</strong> — timestamp-based focus sessions with breaks, stats and history</sub>
     </td>
   </tr>
   <tr>
@@ -181,7 +181,7 @@ The embedded Pi runtime ships inside the app, so a separate `pi` installation is
 - **Spotlight** — `Ctrl/Cmd+K` opens a universal, keyboard-driven palette across actions, commands, chats, Inbox items, files, settings and memory facts, with `>` / `@` / `#` scopes. `F1` keeps the classic Command Deck.
 - **Quick Capture & Inbox** — `Ctrl/Cmd+Shift+Space` opens a compact HUD with automatic URL→link detection, title/tags and `Ctrl/Cmd+Enter` to save. A persistent local Inbox stores notes, tasks, links, ideas and snippets with kind filters, search, done/edit/archive/delete, insert into composer and start chat.
 - **Routines & Automations** — local interval, daily and weekly schedules with restricted actions (`prompt_session` on an existing pooled session, `inbox_note`, `notify`; no shell, exec or network actions). Disabled by default with explicit enable confirmation, an overlap lock and bounded, redacted history.
-- **Focus Coach** — deterministic local Next Action suggestions from todos, plans, swarm state, Inbox, Git and tool errors (no network, LLM or shell; secrets redacted), plus timestamp-based focus sessions (15/25/45/60 presets, breaks, stats and bounded history).
+- **Focus Coach** — timestamp-based focus sessions (15/25/45/60 presets, breaks, stats and bounded history) with TopBar/Settings HUD, transient chrome dimming that never overwrites `focusMode`, and no suggestion strip above the composer.
 - **Visual Context Capture** — explicit user-initiated screen, window or browser-element capture, clipboard paste/import, annotation (rectangle, arrow, pen, highlight, text, opaque redaction), Copy/Save/Attach to composer. Nothing is captured in the background or uploaded; the browser element picker never reads form values and blocks password fields.
 - **Model Router & Cost Guard** — transparent local rules (task, phrase, context, provider/model matching, priority and fallbacks), a local usage ledger and `warn` / `block` / `downgrade` budgets. Both are disabled by default with unlimited budgets; unknown pricing is never fabricated and model switches never bypass Pi permissions.
 
@@ -207,7 +207,7 @@ The embedded Pi runtime ships inside the app, so a separate `pi` installation is
 ### Craft, comfort and accessibility
 
 - **Themes & Theme Studio** — 8 immutable built-in themes (Nocturne default, Neon Arcade, Ember Forge, Glacier Bloom, Sakura Dusk, Forest Terminal, Solar Flare, Deep Ocean) and custom themes with OKLCH math, a 15-check WCAG contrast audit with Auto-fix (Save blocked until pass), library/import/export, live preview and per-profile active themes. Per-profile Nook palette colors and saved presets work as an override, and the `theme` agent tool can preview/apply themes with Keep/Discard and a 10s Undo toast.
-- **12 languages + RTL** — English, `zh-CN`, `hi`, `es`, `fr`, `ar` (RTL), `pt-BR`, `ru`, `bn`, `ur` (RTL), `id` and `de` at exact 2076-key parity, with live switching, Arabic/Urdu RTL layout that keeps code/hex/ID/path inputs LTR, and validated data-only custom locale packs. English default copy and all model-facing prompts stay English.
+- **12 languages + RTL** — English, `zh-CN`, `hi`, `es`, `fr`, `ar` (RTL), `pt-BR`, `ru`, `bn`, `ur` (RTL), `id` and `de` at exact 2050-key parity, with live switching, Arabic/Urdu RTL layout that keeps code/hex/ID/path inputs LTR, and validated data-only custom locale packs. English default copy and all model-facing prompts stay English.
 - **Accessibility & Reading Mode** — dyslexia-friendly local font stack (no external fonts or network), comfortable Reading Mode, full-screen Reader (`Ctrl/Cmd+Shift+M`), Bionic reading, reading ruler, width/line-height/letter-spacing/font-size controls, persisted in `prefs.json` and `localStorage`. Code stays monospace and LTR in RTL locales.
 - **Onboarding, What's New & Help Center** — a six-step first-run onboarding, versioned What's New highlights, and a searchable local Help Center with 22 topics, keyboard shortcut reference, quick actions and Settings deep links (`Ctrl/Cmd+Shift+H`). External links are http(s)-only; headless evals never auto-open modals.
 - **Settings 3.0** — 18 categories / 63 sections with a 240px rail, live search, keyboard results and deep links, plus comfort controls: density, high contrast, focus mode, launchpad visibility, quiet notifications, Calm defaults, font scale and reduced motion. Future backlog areas stay honest `Planned` shells without fake controls.
@@ -406,14 +406,14 @@ Yes. The `nook` CLI and optional `nook-mcp` stdio bridge talk to the loopback AP
 
 | Command | What it checks |
 | --- | --- |
-| `npm run eval:unit` · `npm run eval:runtime` | 77 deterministic unit cases + Swarm subagent runtime execution |
+| `npm run eval:unit` · `npm run eval:runtime` | 76 deterministic unit cases + Swarm subagent runtime execution |
 | `npm run eval:ui` | 46 Electron/CDP UI cases on a local mock provider (headless offscreen by default) |
 | `npm run smoke:rpc` | Embedded RPC runtime smoke (self-contained clean mode) |
 | `npm run perf:smoke` | Idle animation, streaming, typing, scroll and autoscroll regression gate |
 | `npm run eval:modes:real` | Opt-in live 2-model Ask/Plan/Build + Sole/Swarm awareness gate |
 | `npm run packaged:e2e` | Verifies real release artifacts, writes `SHA256SUMS.txt`, launches the Linux AppImage headless |
 
-**Current status (v0.5.0 + SSH & FTP Access Vault, Agentic IDE overhaul and IDE syntax/TopBar follow-ups):** the eval manifest holds **124 cases** — **77 unit, 1 runtime, 46 UI** (every `evals/cases/*.mjs` registered, no duplicates or missing files). Typecheck, build, `git diff --check`, full unit suite (**77/77**), runtime (**1/1**) and `PI_NOOK_SMOKE_CLEAN=1 npm run smoke:rpc` are verified for this release; the live mode-awareness gate passes **76/76 steps** (awareness 56/56, behavior 12/12, zero Sole leaks). Targeted UI cases for the follow-ups (`access-vault-ui`, `ide-ui` 120 checks, `secrets-vault-ui`, `settings-ui`, `onboarding-help-ui`, `i18n-ui`) pass; the latest IDE syntax/TopBar follow-up verified `ide-backend` (169 checks), `ide-ui` (120 checks), `theme-coverage` (435 checks), `i18n` (2076 keys), `native-controls` and `visual-context` (301 checks). The full 46-case UI suite was not re-run in these follow-ups. The previous full UI run (45-case manifest, `PI_NOOK_EVAL_CDP_PORT=9686`) passed **44/45** — the only failure is `browser` on the known offscreen Chromium screenshot/compositing limitation (`screenshot returns PNG base64` / undefined payload); `rich-media` and all v0.5.0 UI cases passed. 12 built-in locales are at exact **2076-key** parity. Reports land in `evals/reports/` (git-ignored).
+**Current status (v0.5.0 + SSH & FTP Access Vault, Agentic IDE follow-ups, and Next Action removal):** the eval manifest holds **123 cases** — **76 unit, 1 runtime, 46 UI** (every `evals/cases/*.mjs` registered, no duplicates or missing files). Typecheck, build, `git diff --check`, full unit suite (**76/76**), runtime (**1/1**) and `PI_NOOK_SMOKE_CLEAN=1 npm run smoke:rpc` are verified for this release; the live mode-awareness gate passes **76/76 steps** (awareness 56/56, behavior 12/12, zero Sole leaks). The Next Action suggestion strip, its engine/settings/i18n keys and `next-action` unit case were removed while Focus Sessions remained; updated `focus-coach-ui`, `focus-backend`, `settings-registry`, `settings-ui`, `i18n-ui`, `visual-context`, `theme-coverage` and `manifest` pass. Targeted UI cases for the follow-ups (`access-vault-ui`, `ide-ui` 120 checks, `secrets-vault-ui`, `settings-ui`, `onboarding-help-ui`, `i18n-ui`) pass; the latest IDE syntax/TopBar follow-up verified `ide-backend` (169 checks), `ide-ui` (120 checks), `theme-coverage` (436 checks), `i18n` (2050 keys), `native-controls` and `visual-context` (301 checks). The full 46-case UI suite was not re-run in these follow-ups. The previous full UI run (45-case manifest, `PI_NOOK_EVAL_CDP_PORT=9686`) passed **44/45** — the only failure is `browser` on the known offscreen Chromium screenshot/compositing limitation (`screenshot returns PNG base64` / undefined payload); `rich-media` and all v0.5.0 UI cases passed. 12 built-in locales are at exact **2050-key** parity. Reports land in `evals/reports/` (git-ignored).
 
 Known headless limits: `browser` may fail on offscreen Chromium screenshot/compositing, and real desktop capture, TinyASR/whisper.cpp and microphone flows are validated on a visible desktop with local binaries/models installed (see [docs/testing.md](docs/testing.md)). Evals CI (`.github/workflows/evals.yml`) runs typecheck, build, unit evals, RPC smoke and perf smoke on Ubuntu, with evals and perf smoke under `xvfb-run`.
 

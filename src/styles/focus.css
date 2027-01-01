@@ -1,115 +1,4 @@
-/* ============ Focus Coach — Next Action strip, Focus Sessions HUD & panel ============ */
-
-.focus-coach {
-  flex: 0 0 auto;
-  padding: 0 18px 6px;
-  max-width: 100%;
-}
-.focus-next-action {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: var(--radius-lg);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--hairline));
-  background: color-mix(in srgb, var(--panel-raised) 82%, var(--accent) 5%);
-  box-shadow: var(--shadow-soft);
-  min-width: 0;
-}
-.focus-next-action-main {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.focus-next-action-icon {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
-}
-.focus-next-action-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.focus-next-action-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.62rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--faint);
-}
-.focus-next-action-kind {
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--hairline);
-  background: color-mix(in srgb, var(--panel) 70%, transparent);
-  color: var(--text-dim);
-  letter-spacing: 0.02em;
-  text-transform: none;
-  font-size: 0.62rem;
-}
-.focus-next-action-title {
-  font-size: 0.86rem;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-.focus-next-action-reason,
-.focus-next-action-detail {
-  font-size: 0.74rem;
-  color: var(--text-dim);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.focus-next-action-detail {
-  color: var(--faint);
-}
-.focus-next-action-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-.focus-next-action-do {
-  min-height: 28px;
-  padding: 0 11px;
-}
-.focus-next-action-next,
-.focus-next-action-dismiss {
-  min-height: 28px;
-  padding: 0 8px;
-  font-size: 0.72rem;
-}
-.focus-next-action-count {
-  margin-inline-start: 5px;
-  font-size: 0.64rem;
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-}
-.focus-next-action-collapse {
-  width: 26px;
-  height: 26px;
-  flex: 0 0 auto;
-}
-.focus-coach.is-collapsed .focus-next-action {
-  padding-block: 6px;
-}
+/* ============ Focus Coach — Focus Sessions HUD, modal & settings ============ */
 
 /* ---------- Active focus session HUD ---------- */
 .focus-hud {
@@ -615,7 +504,7 @@
   line-height: 1.4;
 }
 
-/* ---------- Settings Next Action controls + HUD ---------- */
+/* ---------- Settings Focus Session controls + HUD ---------- */
 .focus-settings {
   display: flex;
   flex-direction: column;
@@ -632,17 +521,6 @@
 }
 
 @media (max-width: 1024px) {
-  .focus-coach {
-    padding-inline: 12px;
-  }
-  .focus-next-action {
-    flex-wrap: wrap;
-    align-items: flex-start;
-  }
-  .focus-next-action-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
   .focus-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

@@ -1,162 +1,26 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  IconAlertTriangle,
-  IconBolt,
-  IconChevronDown,
-  IconChevronRight,
   IconCircle,
   IconCircleCheck,
-  IconClipboardList,
   IconClock,
   IconCoffee,
   IconFlag,
-  IconGitBranch,
-  IconInbox,
-  IconMap,
   IconPlayerPause,
   IconPlayerPlay,
   IconPlayerSkipForward,
   IconPlayerStop,
   IconRefresh,
-  IconShieldLock,
-  IconSitemap,
-  IconSparkles,
   IconTarget,
   IconTrash,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { formatTime } from "../lib/format";
-import { contentToText } from "../lib/messages";
 import { ModalShell } from "./ModalShell";
-import {
-  NEXT_ACTION_DEFAULT_COOLDOWN_MS,
-  buildNextActions,
-  extractPlanSteps,
-  sanitizeNextActionText,
-  type NextAction,
-  type NextActionInput,
-  type NextActionKind,
-  type NextActionPlanStep,
-  type NextActionToolError,
-} from "../lib/next-action";
-import type { FocusHistoryEntry, FocusPhase, TodoItem, ToolExecution, UIMessage } from "../types";
-import type { SwarmGroupState } from "../types";
+import type { FocusHistoryEntry, FocusPhase } from "../types";
 
-const NEXT_ACTION_DISMISS_KEY = "pi-nook-next-action-dismiss-v1";
 const FOCUS_PRESETS = [15, 25, 45, 60] as const;
 const FOCUS_BREAK_MINUTES = 5;
-
-const KIND_LABEL_KEYS: Record<NextActionKind, string> = {
-  blocked_todo: "focus.kind.blocked_todo",
-  in_progress_todo: "focus.kind.in_progress_todo",
-  pending_todo: "focus.kind.pending_todo",
-  tool_error: "focus.kind.tool_error",
-  awaiting_permission: "focus.kind.awaiting_permission",
-  plan_step: "focus.kind.plan_step",
-  active_swarm: "focus.kind.active_swarm",
-  inbox_task: "focus.kind.inbox_task",
-  focus_start: "focus.kind.focus_start",
-  review_git: "focus.kind.review_git",
-  idle: "focus.kind.idle",
-};
-
-function loadSnoozes(): Record<string, number> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(NEXT_ACTION_DISMISS_KEY) || "{}");
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-    const next: Record<string, number> = {};
-    const now = Date.now();
-    for (const [id, until] of Object.entries(raw)) {
-      if (typeof until === "number" && Number.isFinite(until) && until > now) next[id] = until;
-    }
-    return next;
-  } catch {
-    return {};
-  }
-}
-
-function saveSnoozes(value: Record<string, number>): void {
-  try {
-    localStorage.setItem(NEXT_ACTION_DISMISS_KEY, JSON.stringify(value));
-  } catch {
-    // storage failures are non-fatal — the coach still works for this session
-  }
-}
-
-function kindIcon(kind: NextActionKind): React.ReactNode {
-  switch (kind) {
-    case "blocked_todo":
-      return <IconAlertTriangle size={16} />;
-    case "in_progress_todo":
-      return <IconCircle size={16} />;
-    case "pending_todo":
-      return <IconClipboardList size={16} />;
-    case "tool_error":
-      return <IconBolt size={16} />;
-    case "awaiting_permission":
-      return <IconShieldLock size={16} />;
-    case "plan_step":
-      return <IconMap size={16} />;
-    case "active_swarm":
-      return <IconSitemap size={16} />;
-    case "inbox_task":
-      return <IconInbox size={16} />;
-    case "focus_start":
-      return <IconTarget size={16} />;
-    case "review_git":
-      return <IconGitBranch size={16} />;
-    default:
-      return <IconSparkles size={16} />;
-  }
-}
-
-/** Latest failed tool from live executions or restored messages. */
-function deriveLastToolError(messages: UIMessage[], toolExec: Record<string, ToolExecution>): NextActionToolError | null {
-  const execs = Object.values(toolExec || {});
-  for (let index = execs.length - 1; index >= 0; index -= 1) {
-    const entry = execs[index];
-    if (!entry || (entry.status !== "error" && !entry.isError)) continue;
-    const text = entry.resultText || "";
-    if (/^Stopped by user$/i.test(text.trim())) continue;
-    return { toolName: entry.name, message: text || "The tool failed." };
-  }
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message.role !== "toolResult") continue;
-    if (message.isError !== true) continue;
-    const text = contentToText(message.content);
-    return { toolName: message.toolName, message: text || "The tool failed." };
-  }
-  return null;
-}
-
-function deriveSwarm(groups: SwarmGroupState[]): NextActionInput["swarm"] {
-  const active = (groups || []).filter(
-    (group) =>
-      group.status === "running" ||
-      group.awaitingDecision ||
-      group.agents?.some((agent) => agent.awaitingDecision || agent.status === "running" || agent.status === "queued"),
-  );
-  if (!active.length) return null;
-  const first = active[0];
-  let runningAgents = 0;
-  let awaitingDecision = 0;
-  for (const group of active) {
-    if (group.awaitingDecision) awaitingDecision += 1;
-    for (const agent of group.agents || []) {
-      if (agent.awaitingDecision) awaitingDecision += 1;
-      if (agent.status === "running" || agent.status === "queued") runningAgents += 1;
-    }
-  }
-  return {
-    status: "running",
-    runningAgents,
-    awaitingDecision,
-    groupId: first.id,
-    title: first.title,
-  };
-}
 
 function formatFocusTime(ms: number): string {
   const totalSeconds = Math.ceil(Math.max(0, Number(ms) || 0) / 1000);
@@ -175,263 +39,6 @@ function formatHistoryMinutes(entry: FocusHistoryEntry): string {
   const planned = Math.round(Number(entry.plannedMinutes) || 0);
   const actual = Math.round((Number(entry.actualMinutes) || 0) * 10) / 10;
   return `${planned} / ${actual} min`;
-}
-
-function useNextActionSnapshot(): NextActionInput {
-  const activeSessionId = useApp((s) => s.activeSessionId);
-  const rpcStatus = useApp((s) => s.rpcStatus);
-  const busy = useApp((s) => s.busy);
-  const compacting = useApp((s) => s.compacting);
-  const todoItems = useApp((s) => s.todoItems);
-  const planState = useApp((s) => s.planState);
-  const messages = useApp((s) => s.messages);
-  const toolExec = useApp((s) => s.toolExec);
-  const permissionRequests = useApp((s) => s.permissionRequests);
-  const swarmGroups = useApp((s) => s.swarmGroups);
-  const inbox = useApp((s) => s.inbox);
-  const gitInfo = useApp((s) => s.gitInfo);
-  const focusActive = useApp((s) => s.focusActive);
-  const allowDuringBusy = useApp((s) => s.uiPrefs.focusSuggestBusy);
-
-  return useMemo<NextActionInput>(() => {
-    const permission = permissionRequests[0];
-    const sessionStatus: NextActionInput["sessionStatus"] = compacting
-      ? "compacting"
-      : permissionRequests.length > 0
-        ? "awaiting_permission"
-        : rpcStatus === "error" || rpcStatus === "exited"
-          ? "error"
-          : busy
-            ? "busy"
-            : "idle";
-    const planSteps: NextActionPlanStep[] = extractPlanSteps(planState.plan);
-    return {
-      sessionId: activeSessionId || undefined,
-      sessionStatus,
-      busy,
-      compacting,
-      todoItems: (todoItems as TodoItem[]).map((item) => ({
-        id: item.id,
-        title: item.title,
-        status: item.status,
-        details: item.details,
-        report: item.report,
-      })),
-      planSteps,
-      planActive: planState.active,
-      planTitle: planState.title || undefined,
-      lastToolError: deriveLastToolError(messages, toolExec),
-      permissionRequest: permission
-        ? { id: permission.id, toolName: permission.toolName, summary: permission.inputSummary || permission.reason }
-        : null,
-      swarm: deriveSwarm(swarmGroups),
-      inboxOpenTasks: inbox
-        .filter((item) => !item.archived && !item.done && item.kind === "task")
-        .map((item) => ({
-          id: item.id,
-          text: item.text,
-          title: item.title,
-          kind: item.kind,
-          done: item.done,
-          archived: item.archived,
-          createdAt: item.createdAt,
-        })),
-      git: gitInfo?.isRepo
-        ? {
-            dirty: gitInfo.changedCount > 0,
-            changedFiles: gitInfo.changedCount,
-            additions: gitInfo.insertions,
-            deletions: gitInfo.deletions,
-            branch: gitInfo.detached ? "HEAD" : gitInfo.branch,
-          }
-        : null,
-      activeFocus: focusActive
-        ? {
-            active: true,
-            phase: focusActive.phase,
-            paused: focusActive.paused,
-            label: focusActive.label,
-            remainingMs: focusActive.remainingMs,
-          }
-        : null,
-      allowDuringBusy,
-    };
-  }, [
-    activeSessionId,
-    rpcStatus,
-    busy,
-    compacting,
-    todoItems,
-    planState,
-    messages,
-    toolExec,
-    permissionRequests,
-    swarmGroups,
-    inbox,
-    gitInfo,
-    focusActive,
-    allowDuringBusy,
-  ]);
-}
-
-function runNextAction(action: NextAction): void {
-  const state = useApp.getState();
-  switch (action.actionKind) {
-    case "focus_composer":
-      if (state.modal) state.setModal(null);
-      window.setTimeout(() => useApp.getState().setComposerPatch(action.prompt || action.title), 0);
-      return;
-    case "open_inbox":
-      state.setModal({ kind: "inbox", payload: action.itemId ? { itemId: action.itemId } : {} });
-      return;
-    case "open_todo":
-      state.setModal({ kind: "todo" });
-      return;
-    case "open_plan":
-      state.setModal({ kind: "plan" });
-      return;
-    case "open_permissions": {
-      if (state.permissionRequests.length > 0) {
-        const overlay = document.querySelector<HTMLElement>(".permission-card, [data-permission-overlay]");
-        overlay?.scrollIntoView({ block: "center" });
-        const button = overlay?.querySelector<HTMLElement>("button:not([disabled])");
-        button?.focus();
-      } else {
-        state.setModal({ kind: "settings", payload: { category: "permissions" } });
-      }
-      return;
-    }
-    case "open_swarm":
-      state.setModal({ kind: "swarm" });
-      return;
-    case "open_git":
-      state.setModal({ kind: "git" });
-      return;
-    case "start_focus":
-      state.setModal({ kind: "focus" });
-      return;
-    case "resume_session":
-      void state.openSession({ path: state.activeSessionPath, cwd: state.cwd });
-      return;
-    default:
-      window.setTimeout(() => useApp.getState().setComposerPatch(action.prompt || action.title), 0);
-  }
-}
-
-/** Compact proactive Next Action strip shown above the composer. */
-export function FocusCoach() {
-  const { t } = useI18n();
-  const enabled = useApp((s) => s.uiPrefs.focusNextAction);
-  const focusActive = useApp((s) => s.focusActive);
-  const pushToast = useApp((s) => s.pushToast);
-  const snapshot = useNextActionSnapshot();
-  const [snoozes, setSnoozes] = useState<Record<string, number>>(() => loadSnoozes());
-  const [clock, setClock] = useState(() => Date.now());
-  const [cycleIndex, setCycleIndex] = useState(0);
-  const [collapsed, setCollapsed] = useState(false);
-
-  useEffect(() => {
-    if (!Object.keys(snoozes).length) return;
-    const timer = window.setInterval(() => setClock(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [snoozes]);
-
-  const actions = useMemo(
-    () =>
-      enabled && !focusActive
-        ? buildNextActions({
-            ...snapshot,
-            snoozedUntil: snoozes,
-            now: clock,
-          })
-        : [],
-    [enabled, focusActive, snapshot, snoozes, clock],
-  );
-  const anchor = actions.map((action) => action.id).join("|");
-  useEffect(() => {
-    setCycleIndex(0);
-  }, [anchor]);
-
-  if (!enabled || focusActive || actions.length === 0) return null;
-  const action = actions[Math.min(cycleIndex, actions.length - 1)] || actions[0];
-  const hasAlternates = actions.length > 1;
-
-  const doIt = () => {
-    runNextAction(action);
-  };
-  const next = () => {
-    setCycleIndex((index) => (index + 1) % actions.length);
-  };
-  const dismiss = () => {
-    const until = Date.now() + NEXT_ACTION_DEFAULT_COOLDOWN_MS;
-    const updated = { ...snoozes, [action.id]: until };
-    setSnoozes(updated);
-    saveSnoozes(updated);
-    setClock(Date.now());
-    setCycleIndex(0);
-    pushToast(t("focus.dismissed"), "info");
-  };
-
-  return (
-    <div className={`focus-coach ${collapsed ? "is-collapsed" : ""}`} data-next-action-id={action.id} data-kind={action.kind}>
-      <section
-        className="focus-next-action focus-card"
-        aria-label={t("focus.nextAction")}
-        data-kind={action.kind}
-        data-action-kind={action.actionKind}
-        data-priority={action.priority}
-      >
-        <div className="focus-next-action-main">
-          <span className="focus-next-action-icon" aria-hidden="true">
-            {kindIcon(action.kind)}
-          </span>
-          <div className="focus-next-action-text">
-            <div className="focus-next-action-eyebrow">
-              <span>{t("focus.nextAction")}</span>
-              <span className="focus-next-action-kind" data-kind-label={action.kind}>
-                {t(KIND_LABEL_KEYS[action.kind] || "focus.nextAction")}
-              </span>
-            </div>
-            <div className="focus-next-action-title">{action.title}</div>
-            {!collapsed && <div className="focus-next-action-reason">{action.reason}</div>}
-            {!collapsed && action.detail && action.detail !== action.reason && (
-              <div className="focus-next-action-detail">{action.detail}</div>
-            )}
-          </div>
-        </div>
-        <div className="focus-next-action-actions">
-          {!collapsed && (
-            <>
-              <button type="button" className="btn btn-primary btn-small focus-next-action-do" onClick={doIt}>
-                {t("focus.doIt")}
-              </button>
-              {hasAlternates && (
-                <button type="button" className="btn btn-ghost btn-small focus-next-action-next" onClick={next} aria-label={t("focus.next")}>
-                  {t("focus.next")}
-                  <span className="focus-next-action-count" aria-hidden="true">
-                    {Math.min(cycleIndex, actions.length - 1) + 1}/{actions.length}
-                  </span>
-                </button>
-              )}
-              <button type="button" className="btn btn-ghost btn-small focus-next-action-dismiss" onClick={dismiss} aria-label={t("focus.dismiss")}>
-                {t("focus.dismiss")}
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            className="icon-btn focus-next-action-collapse"
-            onClick={() => setCollapsed((value) => !value)}
-            aria-label={collapsed ? t("focus.expand") : t("focus.collapse")}
-            aria-expanded={!collapsed}
-            title={collapsed ? t("focus.expand") : t("focus.collapse")}
-          >
-            {collapsed ? <IconChevronRight size={15} /> : <IconChevronDown size={15} />}
-          </button>
-        </div>
-      </section>
-    </div>
-  );
 }
 
 export interface FocusHudProps {
@@ -823,47 +430,13 @@ export function FocusSessionModal() {
   );
 }
 
-/** Settings → Focus & Coach Next Action controls + compact session HUD. */
+/** Settings → Focus & Coach session controls + compact session HUD. */
 export function FocusSettingsSection() {
   const { t } = useI18n();
-  const uiPrefs = useApp((s) => s.uiPrefs);
-  const updateUiPrefs = useApp((s) => s.updateUiPrefs);
   const setModal = useApp((s) => s.setModal);
 
   return (
     <div className="focus-settings">
-      <div className="settings-row">
-        <div>
-          <div className="settings-label">{t("settings.v3.focus.nextAction")}</div>
-          <div className="settings-desc">{t("settings.v3.focus.nextActionDesc")}</div>
-        </div>
-        <button
-          type="button"
-          className={`toggle ${uiPrefs.focusNextAction ? "is-on" : ""}`}
-          aria-pressed={uiPrefs.focusNextAction}
-          aria-label={t("settings.v3.focus.nextAction")}
-          data-focus-next-action-toggle="true"
-          onClick={() => void updateUiPrefs({ focusNextAction: !uiPrefs.focusNextAction })}
-        >
-          <span />
-        </button>
-      </div>
-      <div className="settings-row">
-        <div>
-          <div className="settings-label">{t("settings.v3.focus.busySuggestions")}</div>
-          <div className="settings-desc">{t("settings.v3.focus.busySuggestionsDesc")}</div>
-        </div>
-        <button
-          type="button"
-          className={`toggle ${uiPrefs.focusSuggestBusy ? "is-on" : ""}`}
-          aria-pressed={uiPrefs.focusSuggestBusy}
-          aria-label={t("settings.v3.focus.busySuggestions")}
-          data-focus-busy-toggle="true"
-          onClick={() => void updateUiPrefs({ focusSuggestBusy: !uiPrefs.focusSuggestBusy })}
-        >
-          <span />
-        </button>
-      </div>
       <div className="focus-settings-hud">
         <div className="settings-label">{t("settings.v3.focus.sessionHud")}</div>
         <FocusHud always variant="settings" />
@@ -872,7 +445,6 @@ export function FocusSettingsSection() {
         <button type="button" className="btn btn-ghost btn-small focus-settings-open" onClick={() => setModal({ kind: "focus" })}>
           <IconTarget size={14} /> {t("settings.v3.focus.openCoach")}
         </button>
-        <span className="settings-desc settings-inline-desc">{t("settings.v3.focus.nextActionNote")}</span>
       </div>
     </div>
   );

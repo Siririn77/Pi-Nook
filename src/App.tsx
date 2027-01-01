@@ -12,7 +12,6 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { MessageList } from "./components/chat/MessageList";
 import { TodoStrip } from "./components/TodoStrip";
-import { FocusCoach } from "./components/FocusCoach";
 import { Composer } from "./components/Composer";
 import { ModalHost } from "./components/ModalHost";
 import { PermissionPrompt } from "./components/PermissionPrompt";
@@ -375,7 +374,6 @@ export default function App() {
           )}
           <TodoStrip />
           <MessageList />
-          <FocusCoach />
           <Composer />
           {terminalEverOpened && (
             <Suspense fallback={null}>

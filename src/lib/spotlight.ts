@@ -500,8 +500,8 @@ export const CORE_SPOTLIGHT_ACTIONS: SpotlightActionDef[] = [
   {
     id: "focus-coach",
     title: "Focus Coach",
-    subtitle: "Next Action suggestions and focus sessions",
-    keywords: ["focus", "coach", "next", "action", "session", "timer", "history", "productivity"],
+    subtitle: "Focus sessions, timer, HUD and history",
+    keywords: ["focus", "coach", "session", "timer", "history", "productivity"],
     action: { type: "open-focus" },
     dataKind: "action",
   },
