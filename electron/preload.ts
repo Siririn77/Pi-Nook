@@ -90,6 +90,19 @@ const api = {
       return () => ipcRenderer.removeListener("router:changed", listener);
     },
   },
+  stt: {
+    status: () => ipcRenderer.invoke("stt:status"),
+    getConfig: () => ipcRenderer.invoke("stt:config:get"),
+    setConfig: (config: Record<string, unknown>) => ipcRenderer.invoke("stt:config:set", config),
+    transcribe: (input: Record<string, unknown>) => ipcRenderer.invoke("stt:transcribe", input || {}),
+    downloadModel: (payload: { pack: string }) => ipcRenderer.invoke("stt:models:download", payload || {}),
+    cancel: () => ipcRenderer.invoke("stt:cancel"),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("stt:changed", listener);
+      return () => ipcRenderer.removeListener("stt:changed", listener);
+    },
+  },
   context: {
     breakdown: (payload?: Record<string, unknown>) => ipcRenderer.invoke("context:breakdown", payload || {}),
   },

@@ -24,6 +24,7 @@ import "./styles/model-router.css";
 import "./styles/secrets-vault.css";
 import "./styles/accessibility.css";
 import "./styles/help.css";
+import "./styles/voice.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
@@ -149,6 +150,15 @@ try {
   });
 } catch {
   // Router bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.stt?.onChanged?.((payload) => {
+    const state = useApp.getState();
+    if (payload?.reason === "config") void state.loadSttConfig();
+    void state.loadSttStatus();
+  });
+} catch {
+  // Local STT bridge is optional in older preloads.
 }
 try {
   window.piDesktop?.spotlight?.onOpen?.(() => {

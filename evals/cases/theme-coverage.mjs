@@ -53,6 +53,7 @@ try {
   const secretsCss = readFileSync("src/styles/secrets-vault.css", "utf8");
   const accessibilityCss = readFileSync("src/styles/accessibility.css", "utf8");
   const helpCss = readFileSync("src/styles/help.css", "utf8");
+  const voiceCss = readFileSync("src/styles/voice.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
 
@@ -70,6 +71,7 @@ try {
   const idxSecrets = mainTsx.indexOf('import "./styles/secrets-vault.css";');
   const idxAccessibility = mainTsx.indexOf('import "./styles/accessibility.css";');
   const idxHelp = mainTsx.indexOf('import "./styles/help.css";');
+  const idxVoice = mainTsx.indexOf('import "./styles/voice.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
   ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
@@ -82,6 +84,7 @@ try {
   ok(idxSecrets > idxModelRouter && idxSecrets < idxCoverage, "secrets-vault.css is imported after model-router.css and before theme-coverage.css");
   ok(idxAccessibility > idxSecrets && idxAccessibility < idxCoverage, "accessibility.css is imported after secrets-vault.css and before theme-coverage.css");
   ok(idxHelp > idxAccessibility && idxHelp < idxCoverage, "help.css is imported after accessibility.css and before theme-coverage.css");
+  ok(idxVoice > idxHelp && idxVoice < idxCoverage, "voice.css is imported after help.css and before theme-coverage.css");
 
   // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
   const vars = themeCss.themeToCssVars(spec.NOCTURNE_TOKEN_DEFAULTS);
@@ -241,6 +244,7 @@ try {
     ["secrets-vault.css", secretsCss],
     ["accessibility.css", accessibilityCss],
     ["help.css", helpCss],
+    ["voice.css", voiceCss],
     ["base.css", baseCss],
   ]) {
     const hits = paletteLiterals(css);
@@ -304,6 +308,14 @@ try {
   ok(/var\(--panel\)/.test(helpCss) && /var\(--accent\)/.test(helpCss) && /var\(--text\)/.test(helpCss), "help.css derives surfaces from theme tokens");
   ok(/direction\s*:\s*ltr/.test(helpCss), "help.css keeps shortcut keys LTR in RTL");
   ok(helpCss.includes('data-reduced-motion="true"'), "help.css respects reduced motion");
+  for (const selector of [".voice-settings", ".voice-hero", ".voice-provider-card", ".voice-status-pill", ".voice-model-card", ".voice-privacy-note", ".composer-voice-btn", ".composer-voice-hud"]) {
+    ok(voiceCss.includes(selector), `voice.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(voiceCss), "voice.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(voiceCss), "voice.css has no native thin scrollbar overrides");
+  ok(/padding-inline|margin-inline|inset-inline|border-inline/.test(voiceCss), "voice.css uses logical properties for RTL");
+  ok(/var\(--panel\)/.test(voiceCss) && /var\(--accent\)/.test(voiceCss) && /var\(--text\)/.test(voiceCss), "voice.css derives surfaces from theme tokens");
+  ok(voiceCss.includes('data-reduced-motion="true"'), "voice.css respects reduced motion");
   for (const selector of [".remote-hero", ".remote-adapter-card", ".remote-pairing-code", ".remote-audit-row", ".remote-confirm-dialog"]) {
     ok(remoteCss.includes(selector), `remote.css covers ${selector}`);
   }

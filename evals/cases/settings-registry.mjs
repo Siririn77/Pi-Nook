@@ -159,8 +159,6 @@ try {
     "extensions/plugins": true,
     "editor/editor-prefs": true,
     "editor/inline-ai": true,
-    "voice/dictation": true,
-    "voice/stt": true,
     "voice/read-aloud": true,
     "remote/accounts": true,
     "remote/pairing": true,

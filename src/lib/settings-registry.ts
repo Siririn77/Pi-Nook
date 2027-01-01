@@ -488,21 +488,19 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDef[] = [
     label: "Voice & Speech",
     description: "Dictation, speech-to-text and read aloud.",
     icon: "microphone",
-    keywords: ["voice", "speech", "dictation", "stt", "tts", "audio"],
+    keywords: ["voice", "speech", "dictation", "stt", "tts", "audio", "local", "tinyasr", "whisper"],
     sections: [
       {
         id: "dictation",
         title: "Dictation",
-        description: "Voice dictation and speech input.",
-        keywords: ["speech", "microphone", "dictation", "input"],
-        shell: true,
+        description: "Local voice dictation, privacy and speech behavior.",
+        keywords: ["speech", "microphone", "dictation", "input", "local", "privacy"],
       },
       {
         id: "stt",
         title: "Speech-to-Text",
-        description: "Speech-to-text providers and models.",
-        keywords: ["stt", "transcription", "whisper", "speech"],
-        shell: true,
+        description: "Local speech-to-text providers and models (TinyASR, whisper.cpp).",
+        keywords: ["stt", "transcription", "tinyasr", "whisper", "speech", "local"],
       },
       {
         id: "read-aloud",

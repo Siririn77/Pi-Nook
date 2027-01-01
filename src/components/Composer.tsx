@@ -11,6 +11,7 @@ import {
   IconLock,
   IconMap,
   IconMessageCircleQuestion,
+  IconMicrophone,
   IconPaperclip,
   IconPencil,
   IconPhoto,
@@ -29,6 +30,8 @@ import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import type { AgentMode, PermissionMode, PromptAttachment, PromptImageAttachment } from "../types";
 import { formatBytes } from "../lib/format";
+import { bytesToBase64 } from "../lib/wav";
+import { startMicrophoneCapture, type VoiceCaptureSession } from "../lib/voice-capture";
 import { promptHistoryFromMessages } from "../lib/prompt-history";
 import {
   MAX_ATTACHMENTS,
@@ -52,6 +55,21 @@ import { NookCompanion } from "./NookCompanion";
 import { Spinner } from "./Spinner";
 
 type ComposerAttachment = PromptImageAttachment | PromptAttachment;
+
+function sanitizeVoiceError(value: unknown): string {
+  return String(value ?? "")
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
+}
+
+function formatVoiceTimer(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
 
 function clampTextBudget(files: PromptAttachment[]): PromptAttachment[] {
   let remaining = MAX_TEXT_TOTAL_CHARS;
@@ -221,6 +239,7 @@ export function Composer() {
   const permissionsSnapshot = useApp((s) => s.permissionsSnapshot);
   const loadPermissions = useApp((s) => s.loadPermissions);
   const setPermissionMode = useApp((s) => s.setPermissionMode);
+  const transcribeStt = useApp((s) => s.transcribeStt);
 
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -228,6 +247,9 @@ export function Composer() {
   const [focused, setFocused] = useState(false);
   const [mention, setMention] = useState<MentionContext | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [voiceState, setVoiceState] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [voiceElapsedMs, setVoiceElapsedMs] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -245,6 +267,11 @@ export function Composer() {
   const sendingRef = useRef(false);
   const filesCacheRef = useRef<{ cwd: string; at: number; files: string[] }>({ cwd: "", at: 0, files: [] });
   const listEpochRef = useRef(0);
+  const voiceSessionRef = useRef<VoiceCaptureSession | null>(null);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceMountedRef = useRef(true);
+  const voiceStateRef = useRef<"idle" | "recording" | "transcribing">("idle");
+  const voiceCancelTokenRef = useRef(0);
 
   useEffect(() => {
     if (composerPatch && composerPatch.seq !== patchSeqRef.current) {
@@ -345,8 +372,85 @@ export function Composer() {
       setAttachments([]);
       setMention(null);
       setMentionIndex(0);
+      if (voiceTimerRef.current !== null) {
+        window.clearInterval(voiceTimerRef.current);
+        voiceTimerRef.current = null;
+      }
+      try {
+        voiceSessionRef.current?.cancel();
+      } catch {
+        // ignore cancel failure
+      }
+      voiceSessionRef.current = null;
+      voiceStateRef.current = "idle";
+      setVoiceState("idle");
+      setVoiceElapsedMs(0);
+      setVoiceError(null);
     }
   }, [activeSessionPath]);
+
+  // Voice recording never outlives the composer: release tracks, close the
+  // AudioContext and cancel any in-flight local transcription on unmount.
+  useEffect(() => {
+    voiceMountedRef.current = true;
+    return () => {
+      voiceMountedRef.current = false;
+      if (voiceTimerRef.current !== null) {
+        window.clearInterval(voiceTimerRef.current);
+        voiceTimerRef.current = null;
+      }
+      try {
+        voiceSessionRef.current?.cancel();
+      } catch {
+        // ignore cancel failure
+      }
+      voiceSessionRef.current = null;
+      if (voiceStateRef.current === "transcribing") {
+        try {
+          void window.piDesktop?.stt?.cancel?.();
+        } catch {
+          // ignore cancel failure
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (voiceState === "idle") return;
+    const onVoiceKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (voiceStateRef.current === "recording") {
+        if (voiceTimerRef.current !== null) {
+          window.clearInterval(voiceTimerRef.current);
+          voiceTimerRef.current = null;
+        }
+        try {
+          voiceSessionRef.current?.cancel();
+        } catch {
+          // ignore cancel failure
+        }
+        voiceSessionRef.current = null;
+        voiceStateRef.current = "idle";
+        setVoiceState("idle");
+        setVoiceElapsedMs(0);
+        setVoiceError(null);
+      } else if (voiceStateRef.current === "transcribing") {
+        voiceCancelTokenRef.current += 1;
+        try {
+          void window.piDesktop?.stt?.cancel?.();
+        } catch {
+          // ignore cancel failure
+        }
+        voiceStateRef.current = "idle";
+        setVoiceState("idle");
+        setVoiceElapsedMs(0);
+      }
+    };
+    window.addEventListener("keydown", onVoiceKeyDown, true);
+    return () => window.removeEventListener("keydown", onVoiceKeyDown, true);
+  }, [voiceState]);
 
   useEffect(() => {
     filesCacheRef.current = { cwd: "", at: 0, files: [] };
@@ -588,9 +692,174 @@ export function Composer() {
     }
   };
 
-  const handleSend = async () => {
+  const clearVoiceTimer = () => {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+  };
+
+  const setVoiceStateSafe = (next: "idle" | "recording" | "transcribing") => {
+    voiceStateRef.current = next;
+    if (voiceMountedRef.current) setVoiceState(next);
+  };
+
+  const voiceErrorText = (error: unknown) => {
+    const code = (error as { code?: string } | null)?.code || "";
+    if (code === "denied") return t("voice.mic.denied");
+    if (code === "unsupported") return t("voice.mic.unsupported");
+    const message = sanitizeVoiceError((error as { message?: unknown } | null)?.message ?? error);
+    if (message === "No audio was recorded.") return t("voice.mic.error", { error: message });
+    return t("voice.mic.error", { error: message || "unknown error" });
+  };
+
+  const insertVoiceTranscript = (transcript: string): string => {
+    const el = textareaRef.current;
+    const current = el ? el.value : text;
+    const start = el && typeof el.selectionStart === "number" ? el.selectionStart : current.length;
+    const end = el && typeof el.selectionEnd === "number" ? el.selectionEnd : current.length;
+    const before = current.slice(0, start);
+    const after = current.slice(end);
+    const separator = before.length > 0 && !/\s$/.test(before) ? " " : "";
+    const insertion = `${separator}${transcript}`;
+    const nextText = `${before}${insertion}${after}`;
+    historyIndexRef.current = -1;
+    historyDraftRef.current = "";
+    suppressMentionRef.current = true;
+    setText(nextText);
+    setMention(null);
+    window.setTimeout(() => {
+      suppressMentionRef.current = false;
+    }, 80);
+    requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      const position = (before + insertion).length;
+      try {
+        ta.setSelectionRange(position, position);
+      } catch {
+        // ignore selection errors
+      }
+    });
+    return nextText;
+  };
+
+  const cancelVoice = () => {
+    voiceCancelTokenRef.current += 1;
+    if (voiceStateRef.current === "recording") {
+      clearVoiceTimer();
+      try {
+        voiceSessionRef.current?.cancel();
+      } catch {
+        // ignore cancel failure
+      }
+      voiceSessionRef.current = null;
+      setVoiceStateSafe("idle");
+      setVoiceElapsedMs(0);
+      setVoiceError(null);
+    } else if (voiceStateRef.current === "transcribing") {
+      try {
+        void window.piDesktop?.stt?.cancel?.();
+      } catch {
+        // ignore cancel failure
+      }
+      setVoiceStateSafe("idle");
+      setVoiceElapsedMs(0);
+    }
+  };
+
+  const stopVoiceAndTranscribe = async () => {
+    const session = voiceSessionRef.current;
+    if (!session || voiceStateRef.current !== "recording") return;
+    const cancelToken = voiceCancelTokenRef.current;
+    voiceSessionRef.current = null;
+    clearVoiceTimer();
+    setVoiceElapsedMs(session.elapsedMs());
+    setVoiceStateSafe("transcribing");
+    try {
+      const { wav } = await session.stop();
+      if (!voiceMountedRef.current || voiceCancelTokenRef.current !== cancelToken) return;
+      const wavBase64 = bytesToBase64(wav);
+      const config = useApp.getState().sttConfig;
+      const language = config?.language && config.language !== "auto" ? config.language : undefined;
+      const result = await transcribeStt({ wavBase64, ...(language ? { language } : {}) });
+      if (!voiceMountedRef.current || voiceCancelTokenRef.current !== cancelToken) return;
+      if (result.ok !== true) {
+        const failed = result as { ok: false; code?: string; error?: string };
+        if (failed.code === "STT_CANCELLED") {
+          setVoiceStateSafe("idle");
+          setVoiceElapsedMs(0);
+          return;
+        }
+        setVoiceError(t("voice.mic.error", { error: sanitizeVoiceError(failed.error) || "local transcription failed" }));
+        setVoiceStateSafe("idle");
+        setVoiceElapsedMs(0);
+        return;
+      }
+      const transcript = result.text.trim();
+      if (!transcript) {
+        setVoiceError(t("voice.mic.error", { error: "empty transcript" }));
+        setVoiceStateSafe("idle");
+        setVoiceElapsedMs(0);
+        return;
+      }
+      const nextText = insertVoiceTranscript(transcript);
+      setVoiceStateSafe("idle");
+      setVoiceElapsedMs(0);
+      const latest = useApp.getState();
+      const autoSendEnabled = Boolean(latest.sttConfig?.autoSend || latest.sttStatus?.autoSend);
+      if (autoSendEnabled && latest.rpcStatus === "ready" && !latest.composerBusySending && nextText.trim()) {
+        window.setTimeout(() => {
+          void handleSend(nextText);
+        }, 0);
+      }
+    } catch (error) {
+      if (!voiceMountedRef.current) return;
+      setVoiceError(voiceErrorText(error));
+      setVoiceStateSafe("idle");
+      setVoiceElapsedMs(0);
+    }
+  };
+
+  const startVoice = async () => {
+    if (voiceStateRef.current !== "idle" || rpcStatus !== "ready") return;
+    voiceCancelTokenRef.current += 1;
+    setVoiceError(null);
+    setVoiceElapsedMs(0);
+    try {
+      const session = await startMicrophoneCapture({
+        maxSeconds: 60,
+        onLimit: () => {
+          window.setTimeout(() => {
+            void stopVoiceAndTranscribe();
+          }, 0);
+        },
+      });
+      if (!voiceMountedRef.current || voiceStateRef.current !== "idle") {
+        session.cancel();
+        return;
+      }
+      voiceSessionRef.current = session;
+      setVoiceStateSafe("recording");
+      clearVoiceTimer();
+      voiceTimerRef.current = window.setInterval(() => {
+        const current = voiceSessionRef.current;
+        if (current) setVoiceElapsedMs(current.elapsedMs());
+      }, 100);
+    } catch (error) {
+      if (!voiceMountedRef.current) return;
+      const code = (error as { code?: string } | null)?.code || "";
+      if (code === "denied") setVoiceError(t("voice.mic.denied"));
+      else if (code === "unsupported") setVoiceError(t("voice.mic.unsupported"));
+      else setVoiceError(voiceErrorText(error));
+      setVoiceStateSafe("idle");
+    }
+  };
+
+  const handleSend = async (textOverride?: string) => {
     if (composerBusySending || rpcStatus !== "ready" || sendingRef.current) return;
-    const trimmed = text.trim();
+    const trimmed = (textOverride ?? text).trim();
     if (!trimmed && attachments.length === 0) return;
     sendingRef.current = true;
     try {
@@ -885,6 +1154,56 @@ export function Composer() {
           </div>
         )}
 
+        {voiceState !== "idle" && (
+          <div className="composer-voice-hud" data-voice-state={voiceState} role="status" aria-live="polite">
+            <span className="composer-voice-pulse" aria-hidden="true" />
+            <span className="composer-voice-label">
+              {voiceState === "recording" ? t("voice.mic.recording") : t("voice.mic.transcribing")}
+            </span>
+            {voiceState === "recording" && (
+              <span className="composer-voice-timer" data-voice-timer="true">
+                {formatVoiceTimer(voiceElapsedMs)}
+              </span>
+            )}
+            <span className="composer-voice-actions">
+              {voiceState === "recording" && (
+                <button
+                  type="button"
+                  className="composer-voice-action is-stop"
+                  onClick={() => void stopVoiceAndTranscribe()}
+                  title={t("voice.mic.stop")}
+                  aria-label={t("voice.mic.stop")}
+                >
+                  <IconPlayerStop size={11} aria-hidden="true" />
+                  {t("voice.mic.stopHint")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="composer-voice-action composer-voice-cancel"
+                onClick={() => cancelVoice()}
+                title={t("voice.mic.cancel")}
+                aria-label={t("voice.mic.cancel")}
+              >
+                {t("voice.mic.cancel")}
+              </button>
+            </span>
+          </div>
+        )}
+        {voiceError && (
+          <div className="composer-voice-error" role="alert" data-voice-error-state="true">
+            <span className="composer-voice-error-text">{voiceError}</span>
+            <button
+              type="button"
+              className="composer-voice-error-dismiss"
+              onClick={() => setVoiceError(null)}
+              aria-label={t("voice.mic.cancel")}
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           className="composer-input"
@@ -1165,6 +1484,20 @@ export function Composer() {
                 aria-label={t("visual.open")}
               >
                 <IconCamera size={16} />
+              </button>
+              <button
+                type="button"
+                className={`composer-icon-btn composer-voice-btn ${voiceState === "recording" ? "is-recording" : voiceState === "transcribing" ? "is-busy" : ""}`.trim()}
+                onClick={() => {
+                  if (voiceStateRef.current === "recording") void stopVoiceAndTranscribe();
+                  else if (voiceStateRef.current === "idle") void startVoice();
+                }}
+                title={voiceState === "recording" ? t("voice.mic.stop") : t("voice.mic.start")}
+                aria-label={voiceState === "recording" ? t("voice.mic.stop") : t("voice.mic.start")}
+                aria-pressed={voiceState === "recording"}
+                disabled={disabled && voiceStateRef.current !== "recording"}
+              >
+                {voiceState === "transcribing" ? <Spinner size={15} /> : <IconMicrophone size={16} />}
               </button>
               <ComposerContextMenu disabled={disabled} />
             </div>

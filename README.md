@@ -180,6 +180,19 @@ The MCP bridge is **opt-in** and not auto-enabled by the desktop app. Run `nook-
 
 Supported MCP methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`; malformed JSON → `-32700`, unknown method → `-32601`, invalid params/arguments → `-32602`, unknown tool → `isError` result. Tools use strict JSON Schemas (`additionalProperties: false`) and wrap only the safe control surface: `nook_status`, `nook_list_sessions`, `nook_inbox_list`, `nook_inbox_add`, `nook_focus_status`, `nook_focus_start`, `nook_focus_stop`, `nook_routines_list`, `nook_routine_run`, `nook_router_preview`, `nook_usage_summary`. No shell/exec/raw tools exist.
 
+## Voice & Speech — fully local dictation
+
+Dictation is **local-only by design**: audio is processed on this PC and never leaves it. There is no cloud, OpenAI-compatible or remote speech-to-text provider, no API-key or endpoint field, no telemetry, and audio/transcripts are never logged or stored.
+
+- **Recognition chain:** Telegram TinyASR (primary, on-device) → local whisper.cpp (optional fallback). If neither local binary/model is ready, transcription fails with a structured local setup error — it never falls back to the network.
+- **No bundled binaries or models, no new npm dependencies:** Pi Nook does not ship `tinyasr`, `whisper.cpp`, or any model weights. Install them yourself:
+  1. **TinyASR:** build or install the local `tinyasr` binary from <https://github.com/dkaraush/tinyasr> (Apache-2.0), then set its path in **Settings → Voice & Speech** (or put it on `PATH`, or set `PI_NOOK_TINYASR_BIN`).
+  2. **TinyASR model packs:** download an official INT4 Zipformer `.tzf.gz` pack (e.g. `en-int4.tzf.gz`) from <https://huggingface.co/TelegramMessenger/TinyASR> into `<config>/stt/models/` — or paste the pack name in Settings and click **Download model** (the only network call in the voice stack; explicit user action only, HTTPS allowlisted Hugging Face hosts, ≤64 MiB, gzip-checked, atomic `0600`).
+  3. **Optional whisper.cpp fallback:** install a local `whisper-cli`/`whisper` binary (or set `PI_NOOK_WHISPER_BIN`) and point at a local ggml `.bin` model path.
+- **Composer dictation:** click the mic button (explicit gesture) to capture 16 kHz mono PCM16 WAV in memory via Web Audio, up to 60 s. A compact HUD shows recording time with Stop & transcribe / Cancel (Esc also cancels); tracks and the `AudioContext` are released on stop, cancel, unmount or error. Transcripts are inserted at the composer cursor for review — **auto-send is off by default** and only sends when you explicitly enable it.
+- **Local storage & cleanup:** settings live in `<config>/stt/config.json` (`0600`, dir `0700`, atomic; corrupt fallback; validation rejects remote/secret fields). Temporary WAVs are written under `<config>/stt/tmp/` (`0700`/`0600`) for the local subprocess call and deleted in `finally` after every transcription.
+- **Attribution:** [Telegram TinyASR](https://github.com/dkaraush/tinyasr) is Apache-2.0 (model packs: [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)); [whisper.cpp](https://github.com/ggml-org/whisper.cpp) is MIT. Neither is bundled; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Architecture
 
 ```mermaid
@@ -188,8 +201,8 @@ flowchart LR
   IPC <--> MAIN["Main process<br/>Electron"]
   MAIN --> RPC["Embedded Pi RPC<br/>vendor/pi"]
   RPC --> EXT["Bundled extensions<br/>agent/extensions"]
-  MAIN --> SVC["Services<br/>providers · doctor · stage<br/>chronicle · profiles · themes · plugins<br/>remote · ide · vision · search"]
-  SVC --> STORE["Agent dir · checkpoints · profiles<br/>themes · plugins · remote · ide · locales"]
+  MAIN --> SVC["Services<br/>providers · doctor · stage<br/>chronicle · profiles · themes · plugins<br/>remote · ide · vision · search · stt"]
+  SVC --> STORE["Agent dir · checkpoints · profiles<br/>themes · plugins · remote · ide · locales · stt"]
 ```
 
 | Data | Location |
@@ -202,6 +215,7 @@ flowchart LR
 | Remote Access | `<config>/remote/` (`config.json`, encrypted `secrets.json`, `audit.jsonl` + `.1`; `0700` dir / `0600` files) |
 | IDE comments | `<config>/ide/comments.json` (`0600`, dir `0700`) |
 | Local API connection | `<config>/local-api.json` (`0600`, dir `0700`, atomic; bearer token rotated per launch; removed on quit; never exposed to renderer/logs) |
+| Local speech-to-text | `<config>/stt/config.json` (`0600`, dir `0700`, atomic), `<config>/stt/models/` (user-downloaded `.tzf.gz` packs), `<config>/stt/tmp/` (temp WAVs `0600` deleted after each run); audio never leaves the machine |
 | File checkpoints | Shadow git refs `refs/pi-nook/checkpoints/...` + sidecar under `checkpoints/` |
 | Stage worktrees | `<userData>/stage/<repoKey>/<takeId>` (promote or discard) |
 | Verbose logs (opt-in) | `<agentDir>/logs/verbose-YYYYMMDD.jsonl` (`0600`, redacted) |

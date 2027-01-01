@@ -126,6 +126,12 @@ import type {
   HelpAutoOpenDecision,
   HelpState,
   HelpStateResult,
+  SttConfig,
+  SttDownloadInput,
+  SttDownloadResult,
+  SttStatus,
+  SttTranscribeInput,
+  SttTranscribeResult,
 } from "../types";
 import {
   contentImages,
@@ -529,6 +535,12 @@ export interface AppState {
   routerLoading: boolean;
   routerSaving: boolean;
   routerError: string | null;
+  sttStatus: SttStatus | null;
+  sttConfig: SttConfig | null;
+  sttLoading: boolean;
+  sttSaving: boolean;
+  sttDownloading: string | null;
+  sttError: string | null;
   vaultStatus: VaultStatus | null;
   vaultSecrets: VaultSecretMetadata[];
   vaultLoading: boolean;
@@ -766,6 +778,11 @@ export interface AppState {
   loadRouterConfig: () => Promise<RouterConfig | null>;
   saveRouterConfig: (config: RouterConfig) => Promise<RouterConfig | null>;
   loadRouterUsage: (sessionId?: string | null) => Promise<RouterUsageSummaryResult | null>;
+  loadSttStatus: () => Promise<SttStatus | null>;
+  loadSttConfig: () => Promise<SttConfig | null>;
+  saveSttConfig: (config: SttConfig) => Promise<SttConfig | null>;
+  downloadSttModel: (pack: SttDownloadInput["pack"]) => Promise<SttDownloadResult>;
+  transcribeStt: (input: SttTranscribeInput) => Promise<SttTranscribeResult>;
   previewRouter: (input: { prompt: string; hasImages?: boolean }) => Promise<RouterRouteResult | null>;
   recordRouterUsage: (input: RouterRecordUsageInput) => Promise<boolean>;
   resetRouterUsage: () => Promise<boolean>;
@@ -1144,6 +1161,12 @@ export const useApp = create<AppState>((set, get) => ({
   routerLoading: false,
   routerSaving: false,
   routerError: null,
+  sttStatus: null,
+  sttConfig: null,
+  sttLoading: false,
+  sttSaving: false,
+  sttDownloading: null,
+  sttError: null,
   vaultStatus: null,
   vaultSecrets: [],
   vaultLoading: false,
@@ -1295,6 +1318,15 @@ export const useApp = create<AppState>((set, get) => ({
             })
             .catch(() => null)
         : Promise.resolve(null);
+      const sttPromise = window.piDesktop?.stt?.status
+        ? Promise.resolve()
+            .then(async () => {
+              const status = await window.piDesktop.stt!.status();
+              const config = await Promise.resolve(window.piDesktop.stt!.getConfig?.()).catch(() => null);
+              return { status, config };
+            })
+            .catch(() => null)
+        : Promise.resolve(null);
       const vaultPromise = window.piDesktop?.vault?.status
         ? Promise.resolve()
             .then(async () => {
@@ -1309,7 +1341,7 @@ export const useApp = create<AppState>((set, get) => ({
             .then(() => window.piDesktop.help!.get())
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration, vaultHydration, helpHydration] = await Promise.all([
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration, sttHydration, vaultHydration, helpHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -1326,6 +1358,7 @@ export const useApp = create<AppState>((set, get) => ({
         focusPromise,
         routinesPromise,
         routerPromise,
+        sttPromise,
         vaultPromise,
         helpPromise,
       ]);
@@ -1419,6 +1452,14 @@ export const useApp = create<AppState>((set, get) => ({
               routerUsageSummary: routerHydration.usage || null,
               routerLoading: false,
               routerError: null,
+            }
+          : {}),
+        ...(sttHydration
+          ? {
+              sttStatus: sttHydration.status || null,
+              sttConfig: sttHydration.config || sttHydration.status?.config || null,
+              sttLoading: false,
+              sttError: null,
             }
           : {}),
         ...(vaultHydration
@@ -4510,6 +4551,98 @@ export const useApp = create<AppState>((set, get) => ({
       const message = ipcErrorText(error);
       set({ routerSaving: false, routerError: message });
       return null;
+    }
+  },
+
+  loadSttStatus: async () => {
+    const api = window.piDesktop?.stt;
+    if (!api?.status) return null;
+    set({ sttLoading: true, sttError: null });
+    try {
+      const status = await api.status();
+      set({
+        sttStatus: status || null,
+        sttConfig: status?.config || get().sttConfig,
+        sttLoading: false,
+        sttError: null,
+      });
+      return status || null;
+    } catch (error) {
+      set({ sttLoading: false, sttError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  loadSttConfig: async () => {
+    const api = window.piDesktop?.stt;
+    if (!api?.getConfig) return null;
+    set({ sttError: null });
+    try {
+      const config = await api.getConfig();
+      set({ sttConfig: config || null, sttError: null });
+      return config || null;
+    } catch (error) {
+      set({ sttError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  saveSttConfig: async (config) => {
+    const api = window.piDesktop?.stt;
+    if (!api?.setConfig) {
+      set({ sttError: "Local speech-to-text backend is unavailable in this build." });
+      return null;
+    }
+    set({ sttSaving: true, sttError: null });
+    try {
+      const saved = await api.setConfig(config);
+      const status = await Promise.resolve(api.status?.()).catch(() => null);
+      set({
+        sttConfig: saved,
+        sttStatus: status || (get().sttStatus ? { ...(get().sttStatus as SttStatus), config: saved } : null),
+        sttSaving: false,
+        sttError: null,
+      });
+      return saved;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ sttSaving: false, sttError: message });
+      return null;
+    }
+  },
+
+  downloadSttModel: async (pack) => {
+    const api = window.piDesktop?.stt;
+    if (!api?.downloadModel) {
+      return { ok: false, code: "STT_UNAVAILABLE", error: "Local speech-to-text backend is unavailable in this build." };
+    }
+    set({ sttDownloading: pack, sttError: null });
+    try {
+      const result = await api.downloadModel({ pack });
+      const status = await Promise.resolve(api.status?.()).catch(() => null);
+      set({
+        sttDownloading: null,
+        sttStatus: status || get().sttStatus,
+        sttConfig: status?.config || get().sttConfig,
+        sttError: result && result.ok === false ? result.error || "Model download failed" : null,
+      });
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ sttDownloading: null, sttError: message });
+      return { ok: false, code: "STT_MODEL_DOWNLOAD_FAILED", error: message };
+    }
+  },
+
+  transcribeStt: async (input) => {
+    const api = window.piDesktop?.stt;
+    if (!api?.transcribe) {
+      return { ok: false, code: "STT_UNAVAILABLE", error: "Local speech-to-text backend is unavailable in this build.", attempts: [] };
+    }
+    try {
+      return await api.transcribe(input);
+    } catch (error) {
+      return { ok: false, code: "STT_FAILED", error: ipcErrorText(error), attempts: [] };
     }
   },
 

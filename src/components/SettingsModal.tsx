@@ -45,6 +45,7 @@ import { SecretsVaultSettings } from "./SecretsVaultSettings";
 import { RoutinesSettings } from "./RoutinesSettings";
 import { ModelRouterSettings } from "./ModelRouterSettings";
 import { AccessibilitySettings } from "./AccessibilitySettings";
+import { VoiceSettings } from "./VoiceSettings";
 import { FocusSettingsSection } from "./FocusCoach";
 import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
@@ -140,9 +141,6 @@ const PLANNED_NOTES: Record<string, [string, string]> = {
   "Coming in v0.5.0 · Vault-backed environment variables for the agent.": ["settings.v3.comingSoon", "settings.v3.planned.env"],
   "Coming in v0.5.0 · Encrypted backup and restore.": ["settings.v3.comingSoon", "settings.v3.planned.backup"],
   "Coming in v0.5.0 · Inline AI completions and editing actions.": ["settings.v3.comingSoon", "settings.v3.planned.inlineAi"],
-  "Coming in v0.5.0 · Voice dictation and speech input.": ["settings.v3.comingSoon", "settings.v3.planned.dictation"],
-  "Coming in v0.5.0 · Speech-to-text providers and models.": ["settings.v3.comingSoon", "settings.v3.planned.stt"],
-  "Coming in v0.5.0 · Text-to-speech and read aloud voices.": ["settings.v3.comingSoon", "settings.v3.planned.readAloud"],
   "Planned · Dyslexia-friendly typography and spacing.": ["settings.v3.planned", "settings.v3.planned.dyslexia"],
   "Planned · Focused reading layout and width.": ["settings.v3.planned", "settings.v3.planned.readingMode"],
   "Coming later in v0.4.0 · Telegram · Matrix · Mattermost · WeCom": ["settings.v3.comingLater", "settings.v3.planned.remoteAccounts"],
@@ -1360,22 +1358,7 @@ export function SettingsModal() {
         );
       }
       case "voice": {
-        return (
-          <>
-            <PlannedSection
-              section={sectionDef("voice", "dictation", t)}
-              note="Coming in v0.5.0 · Voice dictation and speech input."
-            />
-            <PlannedSection
-              section={sectionDef("voice", "stt", t)}
-              note="Coming in v0.5.0 · Speech-to-text providers and models."
-            />
-            <PlannedSection
-              section={sectionDef("voice", "read-aloud", t)}
-              note="Coming in v0.5.0 · Text-to-speech and read aloud voices."
-            />
-          </>
-        );
+        return <VoiceSettings />;
       }
       case "accessibility": {
         const motion = sectionDef("accessibility", "motion", t);

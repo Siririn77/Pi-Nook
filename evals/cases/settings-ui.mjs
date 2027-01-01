@@ -664,7 +664,29 @@ try {
   ok(secrets.planned === 0 && secrets.hero && secrets.backup, "Secrets renders the real SecretsVaultSettings UI, not planned shells");
   ok(["vault", "env", "backup"].every((id) => secrets.sections.includes(id)), "Secrets keeps vault/env/backup registry anchors");
   ok(secrets.nativeSelects === 0 && secrets.controls > 5 && /safeStorage/i.test(secrets.securityNote) && /write-only/i.test(secrets.securityNote), "Secrets security hero states main-process safeStorage + write-only with live controls and zero native selects");
-  ok(await plannedCheck("voice", ["dictation", "stt", "read-aloud"], /v0\.5\.0/), "Voice renders planned shells (v0.5.0) with no fake controls");
+  await clickCategory("voice");
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('#settings-panel-voice .voice-settings'))`), 6000);
+  const voiceUi = await app.evaluate(`(() => {
+    const pane = document.querySelector('#settings-panel-voice');
+    const settings = pane?.querySelector('.voice-settings');
+    const text = pane?.innerText || '';
+    return {
+      planned: pane?.querySelectorAll('.settings-planned').length || 0,
+      sections: [...(pane?.querySelectorAll('[data-settings-section]') || [])].map((el) => el.dataset.settingsSection),
+      hero: Boolean(pane?.querySelector('.voice-hero')),
+      cards: [...(pane?.querySelectorAll('.voice-provider-card') || [])].map((el) => el.dataset.provider),
+      privacy: pane?.querySelector('.voice-privacy-note')?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+      nativeSelects: pane?.querySelectorAll('select').length || 0,
+      autoSend: settings?.dataset.autoSend || '',
+      hasApiKey: /api[_ ]?key/i.test([...pane?.querySelectorAll('.voice-field-label, .voice-input') || []].map((el) => (el.textContent || '') + ' ' + (el.getAttribute('placeholder') || '') + ' ' + (el.id || '')).join(' ')),
+      hasOpenAi: /openai/i.test(text),
+    };
+  })()`);
+  ok(voiceUi.planned === 0 && voiceUi.hero && voiceUi.cards.includes("telegram-tinyasr") && voiceUi.cards.includes("whisper-cpp"), "Voice renders real local-only VoiceSettings (TinyASR + whisper.cpp), not planned shells");
+  ok(["dictation", "stt", "read-aloud"].every((id) => voiceUi.sections.includes(id)), "Voice keeps dictation/stt/read-aloud registry anchors");
+  ok(/Audio is processed locally/.test(voiceUi.privacy) && /audio and transcripts are never uploaded, logged or stored/.test(voiceUi.privacy), "Voice shows local-only privacy note");
+  ok(voiceUi.autoSend === "false", "Voice auto-send defaults OFF");
+  ok(voiceUi.nativeSelects === 0 && !voiceUi.hasApiKey && !voiceUi.hasOpenAi, "Voice has zero native selects and no API key / OpenAI fields");
   await clickCategory("remote");
   await waitFor(() => app.evaluate(`document.querySelectorAll('#settings-panel-remote .remote-adapter-card').length === 4`), 4000).catch(() => {});
   const remote = await app.evaluate(`(() => {

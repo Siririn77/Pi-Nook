@@ -95,6 +95,7 @@ const selectSites = [
   ["src/components/permissions/ToolRulesSection.tsx", 1, ["perm-add-tool-decision"]],
   ["src/components/RecallModal.tsx", 2, ["recall-filter-select", "data-recall-filter"]],
   ["src/components/SwarmPanel.tsx", 2, ["Compare agent A", "Compare agent B"]],
+  ["src/components/VoiceSettings.tsx", 2, ["voice-language-select", "voice-provider-select"]],
 ];
 let totalSites = 0;
 for (const [file, expected, tokens] of selectSites) {
@@ -104,6 +105,6 @@ for (const [file, expected, tokens] of selectSites) {
   assert(count === expected, `${file} uses HarnessSelect ${expected} time(s), found ${count}`);
   for (const token of tokens) assert(text.includes(token), `${file} preserves selector token ${token}`);
 }
-assert(totalSites === 12, "all 12 native select sites were replaced: " + totalSites);
+assert(totalSites === 14, "all 14 native select sites were replaced: " + totalSites);
 
 console.log("NATIVE_CONTROLS_OK");

@@ -15,6 +15,7 @@ import {
   shell,
   session,
 } from "electron";
+import type { WebContents } from "electron";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -82,6 +83,7 @@ import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { VisualContextService, type ClipboardLike, type ClipboardItemCtor } from "./visual-context.ts";
 import { getUsageSummary as getRouterUsageSummary, loadRouterConfig, previewRoute, recordUsage as recordRouterUsage, resetUsage as resetRouterUsage, saveRouterConfig } from "./router.ts";
+import { SttError, createSttService } from "./stt.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 import { StageService } from "./stage.ts";
 import { buildChronicle } from "./chronicle.ts";
@@ -772,6 +774,57 @@ function getVisualContextService(): VisualContextService {
   });
 }
 
+let sttService: ReturnType<typeof createSttService> | null = null;
+
+function getSttService(): ReturnType<typeof createSttService> {
+  if (!sttService) {
+    sttService = createSttService({ configRoot: () => inboxConfigRoot(), env: process.env });
+  }
+  return sttService;
+}
+
+/**
+ * Local microphone permission gate: only audio-only `media` requests from the
+ * app's own renderer are granted (on an explicit user gesture in the UI).
+ * Video capture and other origins are denied; no always-on recording exists.
+ */
+function installAppMediaPermission(win: BrowserWindow): void {
+  try {
+    const ses = win.webContents.session;
+    const isAppContents = (webContents: WebContents | null | undefined) => {
+      const url = (() => {
+        try {
+          return webContents?.getURL?.() || "";
+        } catch {
+          return "";
+        }
+      })();
+      return Boolean(webContents && (webContents === win.webContents || url.startsWith("file://") || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(url)));
+    };
+    ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      if (permission !== "media") {
+        callback(true);
+        return;
+      }
+      try {
+        const mediaTypes = Array.isArray((details as { mediaTypes?: unknown })?.mediaTypes)
+          ? ((details as { mediaTypes: unknown[] }).mediaTypes as string[])
+          : [];
+        callback(isAppContents(webContents) && mediaTypes.includes("audio") && !mediaTypes.includes("video"));
+      } catch {
+        callback(false);
+      }
+    });
+    ses.setPermissionCheckHandler((webContents, permission, _origin, details) => {
+      if (permission !== "media") return true;
+      const mediaType = (details as { mediaType?: unknown } | undefined)?.mediaType;
+      return isAppContents(webContents) && (mediaType === "audio" || !mediaType);
+    });
+  } catch {
+    // best effort: renderer getUserMedia still requires an explicit user gesture
+  }
+}
+
 function safeVisualError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : String(error || "");
   return message.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 200) || fallback;
@@ -1009,6 +1062,7 @@ function createWindow(): void {
 
   if (bounds?.maximized && !HEADLESS_EVAL) mainWindow.maximize();
   Menu.setApplicationMenu(null);
+  installAppMediaPermission(mainWindow);
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -1364,6 +1418,36 @@ function registerIpc(): void {
     broadcastToWindows("router:changed", { reason: "reset" });
     return result;
   });
+
+  // ---- Local speech-to-text (v0.5.0 step 26): audio never leaves this PC ----
+  ipcMain.handle("stt:status", () => getSttService().status());
+  ipcMain.handle("stt:config:get", () => getSttService().getConfig());
+  ipcMain.handle("stt:config:set", (_event, config: unknown) => {
+    const saved = getSttService().setConfig(config);
+    broadcastToWindows("stt:changed", { reason: "config" });
+    return saved;
+  });
+  ipcMain.handle("stt:transcribe", async (_event, input: unknown) => {
+    try {
+      return await getSttService().transcribe(input);
+    } catch (error) {
+      if (error instanceof SttError) {
+        return { ok: false, code: error.code, error: error.message, attempts: error.attempts || [] };
+      }
+      return { ok: false, code: "STT_FAILED", error: "Local speech recognition failed", attempts: [] };
+    }
+  });
+  ipcMain.handle("stt:models:download", async (_event, input: unknown) => {
+    try {
+      const result = await getSttService().downloadModel(input);
+      broadcastToWindows("stt:changed", { reason: "model", pack: result.pack });
+      return result;
+    } catch (error) {
+      if (error instanceof SttError) return { ok: false, code: error.code, error: error.message };
+      return { ok: false, code: "STT_MODEL_DOWNLOAD_FAILED", error: "Could not download the local TinyASR model pack" };
+    }
+  });
+  ipcMain.handle("stt:cancel", () => getSttService().cancel());
 
   // ---- Visual Context Capture (v0.5.0 step 20) ----
   ipcMain.handle("visual:sources", async () => await getVisualContextService().listSources());

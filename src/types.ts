@@ -1089,6 +1089,113 @@ export interface RouterResetUsageResult {
   error?: string;
 }
 
+export type SttProvider = "auto" | "telegram-tinyasr" | "whisper-cpp";
+export type SttConcreteProvider = "telegram-tinyasr" | "whisper-cpp";
+
+export interface SttTinyasrConfig {
+  binPath?: string;
+  modelDir?: string;
+  modelPack?: string;
+}
+
+export interface SttWhisperConfig {
+  binPath?: string;
+  modelPath?: string;
+}
+
+export interface SttConfig {
+  version: 1;
+  provider: SttProvider;
+  fallbackEnabled: boolean;
+  language: string;
+  autoSend: boolean;
+  tinyasr: SttTinyasrConfig;
+  whisper: SttWhisperConfig;
+}
+
+export interface SttAttempt {
+  provider: SttConcreteProvider;
+  ok: boolean;
+  skipped?: boolean;
+  code?: string;
+  error?: string;
+  elapsedMs?: number;
+}
+
+export interface SttTranscribeInput {
+  wavBase64: string;
+  language?: string;
+  providerOverride?: SttConcreteProvider;
+}
+
+export interface SttTranscribeSuccess {
+  ok: true;
+  text: string;
+  provider: SttConcreteProvider;
+  language?: string;
+  durationMs: number;
+  elapsedMs: number;
+  attempts: SttAttempt[];
+}
+
+export interface SttTranscribeFailure {
+  ok: false;
+  code: string;
+  error: string;
+  durationMs?: number;
+  elapsedMs?: number;
+  attempts: SttAttempt[];
+}
+
+export type SttTranscribeResult = SttTranscribeSuccess | SttTranscribeFailure;
+
+export interface SttProviderStatus {
+  id: SttConcreteProvider;
+  label: string;
+  available: boolean;
+  binFound: boolean;
+  binPath?: string;
+  binSource?: "env" | "config" | "path";
+  modelFound: boolean;
+  modelPath?: string;
+  modelDir?: string;
+  modelPack?: string;
+  installedModels?: string[];
+  errorCode?: "TINYASR_UNAVAILABLE" | "WHISPER_UNAVAILABLE" | "MODEL_MISSING";
+  error?: string;
+}
+
+export interface SttStatus {
+  localOnly: true;
+  config: SttConfig;
+  autoSend: boolean;
+  chain: SttConcreteProvider[];
+  activeChain: SttConcreteProvider[];
+  modelsDir: string;
+  tinyasr: SttProviderStatus;
+  whisper: SttProviderStatus;
+}
+
+export interface SttDownloadInput {
+  pack: string;
+}
+
+export interface SttDownloadSuccess {
+  ok: true;
+  pack: string;
+  filePath: string;
+  modelDir: string;
+  bytes: number;
+}
+
+export interface SttDownloadFailure {
+  ok: false;
+  code: string;
+  error: string;
+}
+
+export type SttDownloadResult = SttDownloadSuccess | SttDownloadFailure;
+
 export interface ShortcutRegistrationStatus {
   accelerator: string;
   registered: boolean;
@@ -2526,6 +2633,15 @@ declare global {
         recordUsage: (input: RouterRecordUsageInput) => Promise<RouterRecordUsageResult>;
         resetUsage: () => Promise<RouterResetUsageResult>;
         onChanged: (callback: (payload: { reason?: string } | undefined) => void) => () => void;
+      };
+      stt?: {
+        status: () => Promise<SttStatus>;
+        getConfig: () => Promise<SttConfig>;
+        setConfig: (config: SttConfig) => Promise<SttConfig>;
+        transcribe: (input: SttTranscribeInput) => Promise<SttTranscribeResult>;
+        downloadModel: (input: SttDownloadInput) => Promise<SttDownloadResult>;
+        cancel: () => Promise<{ cancelled: boolean }>;
+        onChanged: (callback: (payload: { reason?: string; pack?: string } | undefined) => void) => () => void;
       };
       visual: {
         sources: () => Promise<VisualSourceListResult>;
