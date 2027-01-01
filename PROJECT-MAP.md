@@ -4,11 +4,11 @@
 
 ## Stack
 
-- **Languages:** TypeScript (140 files, 59617 LOC), JavaScript (82 files, 19412 LOC), CSS (4 files, 6070 LOC), Markdown (7 files, 1371 LOC), HTML (1 files, 329 LOC), JSON (3 files, 85 LOC), YAML (2 files, 73 LOC), Shell (1 files, 43 LOC), Other (2 files, 38 LOC), Binary (4 files, 0 LOC)
+- **Languages:** TypeScript (245 files, 151996 LOC), JavaScript (146 files, 54374 LOC), CSS (21 files, 23046 LOC), Markdown (23 files, 2213 LOC), HTML (1 files, 446 LOC), YAML (6 files, 363 LOC), JSON (3 files, 97 LOC), Shell (1 files, 43 LOC), Other (3 files, 39 LOC), Binary (9 files, 0 LOC)
 - **Frameworks/tools:** Electron, React, Vite, Zustand
-- **Project kind:** electron-desktop, web-frontend
+- **Project kind:** electron-desktop, web-frontend, cli
 - **Package managers:** npm
-- **Size:** 248 files scanned (240 text, 223 source), 87038 LOC, 3247 symbols, 27 dependencies.
+- **Size:** 460 files scanned (447 text, 392 source), 232617 LOC, 6834 symbols, 27 dependencies.
 
 ## Commands
 
@@ -19,6 +19,9 @@
 | `npm run build:renderer` | vite build | `package.json` |
 | `npm run dev` | node scripts/dev.mjs | `package.json` |
 | `npm run dist` | npm run build && electron-builder --linux AppImage | `package.json` |
+| `npm run dist:linux` | npm run build && electron-builder --linux AppImage deb | `package.json` |
+| `npm run dist:mac` | npm run build && electron-builder --mac dmg zip | `package.json` |
+| `npm run dist:win` | npm run build && electron-builder --win nsis zip | `package.json` |
 | `npm run eval` | node evals/run.mjs | `package.json` |
 | `npm run eval:delegation` | node scripts/delegation-eval.mjs | `package.json` |
 | `npm run eval:modes:real` | node scripts/mode-awareness-eval.mjs | `package.json` |
@@ -26,10 +29,12 @@
 | `npm run eval:runtime` | node evals/run.mjs --suite runtime | `package.json` |
 | `npm run eval:ui` | node evals/run.mjs --suite ui | `package.json` |
 | `npm run eval:unit` | node evals/run.mjs --suite unit | `package.json` |
+| `npm run packaged:e2e` | node scripts/packaged-e2e.mjs | `package.json` |
 | `npm run perf:smoke` | node scripts/perf-smoke.mjs | `package.json` |
 | `npm run prebuild` | npm run vendor:pi | `package.json` |
 | `npm run predev` | npm run vendor:pi | `package.json` |
 | `npm run presmoke:rpc` | npm run vendor:pi | `package.json` |
+| `npm run release:gate` | npm run typecheck && npm run build && npm run eval:unit && PI_NOOK_SMOKE_CLEAN=1 npm run… | `package.json` |
 | `npm run smoke:rpc` | node scripts/rpc-smoke.mjs | `package.json` |
 | `npm run smoke:terminal` | node scripts/terminal-smoke.mjs | `package.json` |
 | `npm run start` | electron . --no-sandbox | `package.json` |
@@ -40,64 +45,71 @@
 
 ```text
 pi-nook/
-├── .github/ (1 files, 36 LOC)
-│   └── workflows/ (1 files, 36 LOC)
-├── agent/ (31 files, 14118 LOC)
-│   └── extensions/ (31 files, 14118 LOC)
+├── .github/ (7 files, 306 LOC)
+│   ├── ISSUE_TEMPLATE/ (2 files, 59 LOC)
+│   └── workflows/ (2 files, 224 LOC)
+├── agent/ (37 files, 17703 LOC)
+│   └── extensions/ (37 files, 17703 LOC)
+├── bin/ (4 files, 1261 LOC)
+│   └── lib/ (2 files, 755 LOC)
 ├── build/ (2 files, 0 LOC)
-├── docs/ (6 files, 340 LOC)
+├── docs/ (21 files, 672 LOC)
 │   ├── archive/ (1 files, 213 LOC)
+│   ├── logo-concepts/ (5 files, 0 LOC)
 │   └── screenshots/ (3 files, 0 LOC)
-├── electron/ (36 files, 20130 LOC)
-├── evals/ (75 files, 15500 LOC)
-│   ├── cases/ (63 files, 14315 LOC)
+├── electron/ (72 files, 47115 LOC)
+├── evals/ (134 files, 48927 LOC)
+│   ├── cases/ (122 files, 47677 LOC)
 │   └── lib/ (9 files, 801 LOC)
-├── scripts/ (9 files, 4011 LOC)
-└── src/ (76 files, 31422 LOC)
-    ├── components/ (51 files, 18355 LOC)
-    ├── lib/ (16 files, 2369 LOC)
-    ├── state/ (1 files, 2753 LOC)
-    └── styles/ (4 files, 6070 LOC)
+├── scripts/ (10 files, 4291 LOC)
+└── src/ (156 files, 110207 LOC)
+    ├── components/ (85 files, 40154 LOC)
+    ├── lib/ (32 files, 14297 LOC)
+    ├── locales/ (13 files, 23169 LOC)
+    ├── state/ (1 files, 5839 LOC)
+    └── styles/ (21 files, 23046 LOC)
 ```
-Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LICENSE`, `package-lock.json`, `package.json`, `README.md`, `ROADMAP.md`, `THIRD_PARTY_NOTICES.md`, `tsconfig.json`, `vite.config.ts`
+Root files: `.gitignore`, `AGENTS.md`, `CHANGELOG.md`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `electron-builder.yml`, `index.html`, `LICENSE`, `package-lock.json`, `package.json`, `README.md`, `ROADMAP.md`, `SECURITY.md`, `SUPPORT.md`
 
 ## Manifests & Dependencies
 
 | Manifest | Ecosystem | Name | Workspaces | Dependencies |
 | --- | --- | --- | --- | ---: |
-| `package.json` | npm | pi-nook@0.4.0 | — | 27 |
+| `package.json` | npm | pi-nook@0.5.0 | — | 27 |
 
 ## Key Modules
 
-- `src/state/store.ts` — TypeScript · 2753 LOC · refs in 37 / out 3 · `function workbenchForModal`, `function clampTerminalHeight`, `function loadTerminalHeight`, `function loadLocalSettings`, `function saveLocalSettings`
-- `src/types.ts` — TypeScript · 1618 LOC · refs in 29 / out 0 · `interface WorkbenchTarget`, `interface WorkbenchState`, `interface ModalPayloadMap`, `interface StageTake`, `interface StageTakeListResult`
-- `electron/main.ts` — TypeScript · 1366 LOC · refs in 0 / out 28 · `function getFlightRecorder`, `function getStageService`, `function getAgentDir`, `function describeRpcCommand`, `function truncateLogValue`
-- `src/lib/format.ts` — TypeScript · 72 LOC · refs in 22 / out 0 · `function formatTime`, `function dayGroup`, `function basenameOf`, `function homeShorten`, `function formatBytes`
-- `src/App.tsx` — TypeScript · 210 LOC · refs in 1 / out 13 · `function App`, `const TerminalPanel`, `const BrowserPanel`, `const PANEL_KEYS`
-- `electron/preload.ts` — TypeScript · 291 LOC · refs in 0 / out 0 · `const api`
-- `src/components/Spinner.tsx` — TypeScript · 28 LOC · refs in 10 / out 0 · `function Spinner`
-- `src/main.tsx` — TypeScript · 46 LOC · refs in 1 / out 6 · `const sessionsRefreshTimer`, `const scheduleSessionsRefresh`
-- `src/components/ModalHost.tsx` — TypeScript · 757 LOC · refs in 1 / out 21 · `function ModelPicker`, `function ThinkingPicker`, `function RenameModal`, `function ForkPicker`, `function SettingsModal`
+- `src/state/store.ts` — TypeScript · 5839 LOC · refs in 66 / out 8 · `function workbenchForModal`, `function focusSnapshotPatch`, `function clampTerminalHeight`, `function loadTerminalHeight`, `function loadLocalSettings`
+- `src/types.ts` — TypeScript · 2984 LOC · refs in 45 / out 3 · `interface IdeTreeEntry`, `interface IdeTreeResult`, `interface IdeFileReadResult`, `interface IdeFileSaveResult`, `interface IdeComment`
+- `electron/main.ts` — TypeScript · 3153 LOC · refs in 0 / out 57 · `function getFlightRecorder`, `function getStageService`, `function getBaseAgentDir`, `function isSessionBusyInPool`, `function getPooledRpcForSession`
+- `src/lib/i18n.ts` — TypeScript · 265 LOC · refs in 33 / out 1 · `function notify`, `function builtinPackMeta`, `function resolveActiveMeta`, `function activeStringsFor`, `function chainFor`
+- `src/lib/format.ts` — TypeScript · 72 LOC · refs in 27 / out 0 · `function formatTime`, `function dayGroup`, `function basenameOf`, `function homeShorten`, `function formatBytes`
+- `src/main.tsx` — TypeScript · 277 LOC · refs in 1 / out 27 · `function withTimeout`, `function preloadUiLocale`, `function renderDetachedIde`, `const sessionsRefreshTimer`, `const scheduleSessionsRefresh`
+- `src/components/ModalShell.tsx` — TypeScript · 104 LOC · refs in 15 / out 2 · `function ModalShell`
+- `src/App.tsx` — TypeScript · 440 LOC · refs in 1 / out 21 · `function App`, `const TerminalPanel`, `const BrowserPanel`, `const IdeWorkbench`, `const PANEL_KEYS`
+- `src/components/HarnessSelect.tsx` — TypeScript · 343 LOC · refs in 15 / out 0 · `function HarnessSelect`, `interface HarnessSelectOption`, `interface HarnessSelectProps`, `const MENU_GAP`, `const VIEWPORT_MARGIN`
+- `src/components/Spinner.tsx` — TypeScript · 28 LOC · refs in 15 / out 0 · `function Spinner`
+- `src/components/ModalHost.tsx` — TypeScript · 583 LOC · refs in 1 / out 33 · `function ModelPicker`, `function ThinkingPicker`, `function RenameModal`, `function ForkPicker`, `function ShortcutsModal`
+- `electron/preload.ts` — TypeScript · 589 LOC · refs in 0 / out 0 · `const api`
 - `scripts/delegation-eval.mjs` — JavaScript · 527 LOC · refs in 0 / out 0 · `function readJson`, `function findFreePort`, `function writeIsolatedWorkspace`, `function prepareAgentDir`, `function selectAgent`
-- `scripts/mode-awareness-eval.mjs` — JavaScript · 1185 LOC · refs in 0 / out 0 · `function redactText`, `function truncate`, `function startFakeSwarmBridge`, `function writeFixture`, `function createModelEnv`
+- `scripts/mode-awareness-eval.mjs` — JavaScript · 1326 LOC · refs in 0 / out 0 · `function redactText`, `function truncate`, `function startFakeSwarmBridge`, `function writeFixture`, `function createModelEnv`
+- `src/components/SettingsModal.tsx` — TypeScript · 1765 LOC · refs in 1 / out 16 · `function translatedOr`, `function categoryLabel`, `function categoryDescription`, `function plannedNoteText`, `function sectionDef`
+- `bin/nook.mjs` — JavaScript · 484 LOC · refs in 0 / out 2 · `function isObj`, `function extractGlobalFlags`, `function parseOptions`, `function parseOptionalInt`, `function parseBooleanFilter`
+- `src/components/chat/Markdown.tsx` — TypeScript · 251 LOC · refs in 5 / out 5 · `function escapeHtml`, `function highlightCode`, `function codeText`, `function bionicizeChildren`, `function bionicWrap`
 - `scripts/perf-smoke.mjs` — JavaScript · 1099 LOC · refs in 0 / out 0 · `function log`, `function readTextIfExists`, `function makeFixtureSession`, `function writeIsolatedConfig`, `function startMockProvider`
 - `scripts/terminal-smoke.mjs` — JavaScript · 814 LOC · refs in 0 / out 0 · `function log`, `function assert`, `function approx`, `function makeFixtureSession`, `function writeFixture`
 - `evals/run.mjs` — JavaScript · 256 LOC · refs in 0 / out 2 · `function latestReport`, `function printReport`, `function markdownReport`, `function findFreePort`, `function runCase`
-- `src/components/ModalShell.tsx` — TypeScript · 100 LOC · refs in 7 / out 1 · `function ModalShell`
-- `electron/checkpoints.ts` — TypeScript · 878 LOC · refs in 5 / out 1 · `function gitEnv`, `function runGitCheckpoint`, `function gitOk`, `function resolveGitRepoRoot`, `function sanitizeSessionId`
-- `electron/swarm.ts` — TypeScript · 2726 LOC · refs in 1 / out 6 · `function emptyUsage`, `function num`, `function clamp`, `function normalizeRole`, `function normalizeIsolation`
-- `agent/extensions/init/scan.ts` — TypeScript · 1632 LOC · refs in 3 / out 0 · `function readJsonLoose`, `function escapeRegExp`, `function compileIgnorePattern`, `function loadGitignore`, `function matchIgnore`
-- `src/components/GitPanel.tsx` — TypeScript · 849 LOC · refs in 4 / out 4 · `function splitPath`, `function relativeDate`, `function parseDiffRows`, `function DiffViewer`, `function statusBadge`
-- `agent/extensions/ui/verbose-log.ts` — TypeScript · 230 LOC · refs in 5 / out 0 · `function truthyFlag`, `function verboseAgentDir`, `function isVerboseEnabled`, `function dateStamp`, `function verboseLogFile`
-- `src/components/chat/Markdown.tsx` — TypeScript · 220 LOC · refs in 4 / out 3 · `function escapeHtml`, `function highlightCode`, `function codeText`, `function markdownUrlTransform`, `function MarkdownImageRenderer`
-- `index.html` — HTML · 329 LOC · docs · refs in 0 / out 1
-- `agent/extensions/ui/bridge.ts` — TypeScript · 133 LOC · refs in 5 / out 0 · `function root`, `function getBridge`, `function updateBridge`, `function refreshCockpit`, `function emptyTodoStats`
-- `evals/lib/jiti.mjs` — JavaScript · 44 LOC · refs in 5 / out 1 · `function createRepoJiti`, `function loadRepoModule`, `function makeExtensionRecorder`
-- `src/components/Composer.tsx` — TypeScript · 1097 LOC · refs in 1 / out 10 · `function clampTextBudget`, `function mergeAttachments`, `function queuedLabel`, `function attachmentMatchesMention`, `function insertMentionToken`
-- 212 additional modules omitted (see full facts).
+- `src/lib/settings-registry.ts` — TypeScript · 1166 LOC · refs in 5 / out 0 · `function canonicalSettingsCategory`, `function getSettingsCategory`, `function normalizeSearchText`, `function textMatchScore`, `function listMatchScore`
+- `src/lib/help-content.ts` — TypeScript · 1412 LOC · refs in 4 / out 1 · `function isValidHelpVersion`, `function isValidHelpTimestamp`, `function parseVersionParts`, `function compareVersions`, `function isVersionOlder`
+- `electron/swarm.ts` — TypeScript · 3080 LOC · refs in 1 / out 7 · `function isRetryableSubagentProviderError`, `function emptyUsage`, `function num`, `function clamp`, `function normalizeRole`
+- `src/components/FocusCoach.tsx` — TypeScript · 879 LOC · refs in 4 / out 6 · `function loadSnoozes`, `function saveSnoozes`, `function kindIcon`, `function deriveLastToolError`, `function deriveSwarm`
+- `agent/extensions/ui/verbose-log.ts` — TypeScript · 230 LOC · refs in 6 / out 0 · `function truthyFlag`, `function verboseAgentDir`, `function isVerboseEnabled`, `function dateStamp`, `function verboseLogFile`
+- 409 additional modules omitted (see full facts).
 
 ## Entry Points
 
+- `bin/nook-mcp.mjs` — bin:nook-mcp (package.json bin)
+- `bin/nook.mjs` — bin:nook (package.json bin)
 - `electron/main.ts` — electron main (Electron main process)
 - `electron/preload.ts` — electron preload (Electron preload bridge)
 - `evals/run.mjs` — script (/usr/bin/env node)
@@ -105,6 +117,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 - `scripts/delegation-eval.mjs` — script (/usr/bin/env node)
 - `scripts/install-linux.sh` — script (/bin/sh)
 - `scripts/mode-awareness-eval.mjs` — script (/usr/bin/env node)
+- `scripts/packaged-e2e.mjs` — script (/usr/bin/env node)
 - `scripts/perf-smoke.mjs` — script (/usr/bin/env node)
 - `scripts/terminal-smoke.mjs` — script (/usr/bin/env node)
 - `src/App.tsx` — app root (React root component)
@@ -112,46 +125,46 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 ## Integrations
 
-### IPC channels (251)
+### IPC channels (554)
 
 | Namespace | Channels | Files | Examples |
 | --- | ---: | ---: | --- |
 | `browser` | 39 | 2 | `browser:activate-tab`, `browser:activate-tab`, `browser:bridge-info` |
+| `remote` | 31 | 2 | `remote:adapters:clear-secret`, `remote:adapters:clear-secret`, `remote:adapters:config` |
+| `ide` | 26 | 2 | `ide:changed`, `ide:comments:add`, `ide:comments:add` |
 | `swarm` | 26 | 2 | `swarm:agent-diff`, `swarm:agent-diff`, `swarm:agent-transcript` |
+| `focus` | 23 | 2 | `focus:changed`, `focus:clear-history`, `focus:clear-history` |
+| `routines` | 21 | 4 | `routines:changed`, `routines:create`, `routines:create` |
 | `memory` | 20 | 2 | `memory:facts:add`, `memory:facts:add`, `memory:facts:delete` |
+| `stt` | 20 | 3 | `stt:cancel`, `stt:cancel`, `stt:cancel` |
+| `themes` | 18 | 2 | `themes:applied`, `themes:changed`, `themes:delete` |
+| `plugins` | 17 | 2 | `plugins:changed`, `plugins:delete`, `plugins:delete` |
+| `visual` | 16 | 2 | `visual:cancel-pick`, `visual:cancel-pick`, `visual:capture-source` |
+| `inbox` | 15 | 2 | `inbox:add`, `inbox:add`, `inbox:archive` |
+| `permissions` | 15 | 2 | `permissions:changed`, `permissions:get`, `permissions:get` |
+| `profiles` | 15 | 2 | `profiles:changed`, `profiles:create`, `profiles:create` |
+| `router` | 15 | 3 | `router:changed`, `router:config:get`, `router:config:get` |
 | `stage` | 13 | 2 | `stage:changed`, `stage:compare`, `stage:compare` |
 | `providers` | 12 | 2 | `providers:catalog`, `providers:catalog`, `providers:list` |
 | `rpc` | 12 | 2 | `rpc:command`, `rpc:command`, `rpc:exit` |
+| `${channel}` | 11 | 7 | `${channel}`, `${channel}`, `${channel}` |
 | `checkpoints` | 11 | 2 | `checkpoints:changed`, `checkpoints:delete`, `checkpoints:delete` |
-| `recall` | 11 | 2 | `recall:export`, `recall:export`, `recall:index-progress` |
-| `app` | 10 | 2 | `app:info`, `app:info`, `app:notify` |
-| `search` | 10 | 2 | `search:clear-cache`, `search:clear-cache`, `search:config:get` |
-| `sessions` | 10 | 2 | `sessions:branch-state`, `sessions:branch-state`, `sessions:busy` |
-| `terminal` | 10 | 2 | `terminal:create`, `terminal:create`, `terminal:data` |
-| `git` | 8 | 2 | `git:commit`, `git:commit`, `git:diff` |
-| `mcp` | 8 | 2 | `mcp:open-config`, `mcp:open-config`, `mcp:reload` |
-| `files` | 6 | 2 | `files:list`, `files:list`, `files:read` |
-| `skills` | 6 | 2 | `skills:list`, `skills:list`, `skills:read` |
-| `window` | 6 | 2 | `window:close`, `window:close`, `window:maximize` |
-| `lsp` | 5 | 2 | `lsp:changed`, `lsp:diagnostics`, `lsp:diagnostics` |
-| `flight` | 4 | 2 | `flight:event`, `flight:event`, `flight:timeline` |
-| `migration` | 4 | 2 | `migration:import-sessions`, `migration:import-sessions`, `migration:info` |
 
-- 8 additional IPC namespaces omitted.
+- 29 additional IPC namespaces omitted.
 
 ## Environment
 
 ### Environment variable names (values are never captured)
 
-`CDP_PORT`, `DEBUG_BG`, `DELEGATION_EVAL_AGENT_DIR`, `DELEGATION_EVAL_KEEP`, `DELEGATION_EVAL_MODEL`, `DELEGATION_EVAL_POSITIVE_THRESHOLD`, `DELEGATION_EVAL_PROVIDER`, `DELEGATION_EVAL_RUNS`, `DELEGATION_EVAL_THINKING`, `DELEGATION_EVAL_TIMEOUT_MS`, `ELECTRON_BIN`, `ELECTRON_RUN_AS_NODE`, `HOME`, `MOCK_LSP_NO_DIAGNOSTICS`, `MOCK_MCP_LOG`, `MODE_EVAL_GATE`, `MODE_EVAL_KEEP`, `MODE_EVAL_LIVE_AGENT_DIR`, `MODE_EVAL_MODELS`, `MODE_EVAL_RUNS`, `MODE_EVAL_SCENARIOS`, `MODE_EVAL_THINKING`, `MODE_EVAL_TIMEOUT_MS`, `MODE_EVAL_TRACE_PAYLOAD`, `MY_APP_ENV`, `PATH`, `PERF_ATTEMPTS`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_CHILD`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_BROWSER_TOKEN`, `PI_NOOK_BROWSER_URL`, `PI_NOOK_CHECKPOINT_TOKEN`, `PI_NOOK_CHECKPOINT_URL`, `PI_NOOK_EMBEDDED`, `PI_NOOK_EVAL_ARTIFACTS`, `PI_NOOK_EVAL_CDP_PORT`, `PI_NOOK_EVAL_HEADLESS`, `PI_NOOK_EVAL_ROOT`, `PI_NOOK_EVAL_SAVE_DIR`, `PI_NOOK_EXPOSE_BROWSER_BRIDGE`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_LSP_TOKEN`, `PI_NOOK_LSP_URL`, `PI_NOOK_MCP_CONTROL`, `PI_NOOK_MEDIA_ALLOW_PRIVATE`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `PI_NOOK_TERMINAL_SHELL`, `PI_NOOK_VERBOSE_LOG`, `PI_NOOK_VERBOSE_LOG_STDERR`, `PI_NOOK_VERBOSE_PAYLOAD`, `PORT`, `SHELL`, `TERM`, `TERMINAL_CDP_PORT`, `TERMINAL_SMOKE_KEEP`, `TERMINAL_SMOKE_SCREENSHOT`, `VITE_DEV_SERVER_URL`, `WITH_BRIDGE`, `XDG_CONFIG_HOME`
+`APPIMAGE`, `CDP_PORT`, `DEBUG_BG`, `DELEGATION_EVAL_AGENT_DIR`, `DELEGATION_EVAL_KEEP`, `DELEGATION_EVAL_MODEL`, `DELEGATION_EVAL_POSITIVE_THRESHOLD`, `DELEGATION_EVAL_PROVIDER`, `DELEGATION_EVAL_RUNS`, `DELEGATION_EVAL_THINKING`, `DELEGATION_EVAL_TIMEOUT_MS`, `ELECTRON_BIN`, `ELECTRON_RUN_AS_NODE`, `HOME`, `MOCK_LSP_NO_DIAGNOSTICS`, `MOCK_MCP_LOG`, `MODE_EVAL_GATE`, `MODE_EVAL_KEEP`, `MODE_EVAL_LIVE_AGENT_DIR`, `MODE_EVAL_MODELS`, `MODE_EVAL_RUNS`, `MODE_EVAL_SCENARIOS`, `MODE_EVAL_THINKING`, `MODE_EVAL_TIMEOUT_MS`, `MODE_EVAL_TRACE_PAYLOAD`, `MY_APP_ENV`, `PATH`, `PERF_ATTEMPTS`, `PERF_CDP_PORT`, `PERF_KEEP`, `PERF_SMOKE_CHILD`, `PERF_SMOKE_REPORT`, `PI_CODING_AGENT_DIR`, `PI_DESKTOP_DEVTOOLS`, `PI_DESKTOP_NO_SANDBOX`, `PI_DESKTOP_OZONE`, `PI_DESKTOP_PI_BINARY`, `PI_NOOK_AGENT_DIR`, `PI_NOOK_BROWSER_TOKEN`, `PI_NOOK_BROWSER_URL`, `PI_NOOK_CHECKPOINT_TOKEN`, `PI_NOOK_CHECKPOINT_URL`, `PI_NOOK_EMBEDDED`, `PI_NOOK_EVAL_ARTIFACTS`, `PI_NOOK_EVAL_CDP_PORT`, `PI_NOOK_EVAL_HEADLESS`, `PI_NOOK_EVAL_OFFSCREEN`, `PI_NOOK_EVAL_ROOT`, `PI_NOOK_EVAL_SAVE_DIR`, `PI_NOOK_EXPOSE_BROWSER_BRIDGE`, `PI_NOOK_EXTERNAL_PI`, `PI_NOOK_IDE_TOKEN`, `PI_NOOK_IDE_URL`, `PI_NOOK_IDE_WORKSPACE`, `PI_NOOK_LEGACY_AGENT_DIR`, `PI_NOOK_LSP_TOKEN`, `PI_NOOK_LSP_URL`, `PI_NOOK_MCP_CONTROL`, `PI_NOOK_MEDIA_ALLOW_PRIVATE`, `PI_NOOK_PERMISSION_CWD`, `PI_NOOK_PERMISSION_SESSION_ID`, `PI_NOOK_PERMISSION_TOKEN`, `PI_NOOK_PERMISSION_URL`, `PI_NOOK_PLUGINS_TOKEN`, `PI_NOOK_PLUGINS_URL`, `PI_NOOK_PROFILES`, `PI_NOOK_PROFILE_ID`, `PI_NOOK_ROUTINES_TOKEN`, `PI_NOOK_ROUTINES_URL`, `PI_NOOK_SESSION_DIR`, `PI_NOOK_SMOKE_CLEAN`, `PI_NOOK_SWARM_DEPTH`, `PI_NOOK_SWARM_TOKEN`, `PI_NOOK_SWARM_URL`, `PI_NOOK_TERMINAL_SHELL`, `PI_NOOK_THEME_TOKEN`, `PI_NOOK_THEME_URL`, `PI_NOOK_VERBOSE_LOG`, `PI_NOOK_VERBOSE_LOG_STDERR`, `PI_NOOK_VERBOSE_PAYLOAD`
 
 ### Config files
 
-- `.github/workflows/evals.yml`, `.gitignore`, `electron-builder.yml`, `tsconfig.json`, `vite.config.ts`
+- `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`, `.github/dependabot.yml`, `.github/workflows/evals.yml`, `.github/workflows/release.yml`, `.gitignore`, `electron-builder.yml`, `tsconfig.json`, `vite.config.ts`
 
 ### CI / infrastructure
 
-- `.github/workflows/evals.yml`
+- `.github/workflows/evals.yml`, `.github/workflows/release.yml`
 
 ## Tests
 
@@ -162,7 +175,7 @@ Root files: `.gitignore`, `AGENTS.md`, `electron-builder.yml`, `index.html`, `LI
 
 - Scanner limits: up to 4000 files, text files up to 256 KB, up to 120 symbols per file.
 - Ignored paths: 7 (`.git/`, `dist/`, `dist-electron/`, `evals/reports/`, `node_modules/`, `release/`, `vendor/`).
-- Omitted from this compact view: 27 dependency rows, 212 modules, 0 commands, 0 env vars, 0 config files, 0 test files, 0 endpoints.
+- Omitted from this compact view: 27 dependency rows, 409 modules, 0 commands, 10 env vars, 0 config files, 0 test files, 0 endpoints.
 - Full facts JSON is written outside the repository under the agent cache (`project-maps/`); it is never injected into the system prompt.
 - This map describes the repository `pi-nook`; verify details in source before changing behavior.
 

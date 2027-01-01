@@ -105,7 +105,7 @@ Any separately installed package remains subject to its own license and notices.
 
 ## Telegram TinyASR (optional, not bundled)
 
-Pi Nook can invoke a **user-installed** local `tinyasr` binary as the primary on-device speech-to-text engine when you configure it in Settings → Voice & Speech (or on `PATH` / `PI_NOOK_TINYASR_BIN`). No TinyASR binary, source code, or model weights are bundled or distributed with Pi Nook.
+Pi Nook can invoke a **user-installed** local `tinyasr` binary as the primary on-device speech-to-text engine when you configure it in Settings → Voice & Speech (or on `PATH` / `PI_NOOK_TINYASR_BIN`). No TinyASR binary, source code, or model weights are bundled or distributed with Pi Nook, and TinyASR is not an npm dependency; without it the app remains fully functional and STT reports a local setup error or falls back to local whisper.cpp if configured. Speech-to-text is fully local-only — no cloud or OpenAI-compatible STT provider exists in Pi Nook.
 
 - Project: <https://github.com/dkaraush/tinyasr>
 - Model packs: <https://huggingface.co/TelegramMessenger/TinyASR>
@@ -114,7 +114,7 @@ Pi Nook can invoke a **user-installed** local `tinyasr` binary as the primary on
 
 ## whisper.cpp (optional, not bundled)
 
-Pi Nook can invoke a **user-installed** local `whisper.cpp` binary (`whisper-cli`, `whisper` or `main`) as an optional local fallback speech-to-text engine. No whisper.cpp binary or model weights are bundled or distributed with Pi Nook; you provide a local ggml `.bin` model path.
+Pi Nook can invoke a **user-installed** local `whisper.cpp` binary (`whisper-cli`, `whisper` or `main`) as an optional local fallback speech-to-text engine. No whisper.cpp binary or model weights are bundled or distributed with Pi Nook, and whisper.cpp is not an npm dependency; you provide a local ggml `.bin` model path.
 
 - Project: <https://github.com/ggml-org/whisper.cpp>
 - License: MIT (Copyright (c) 2023-2026 ggml.ai and contributors)

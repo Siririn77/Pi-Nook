@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A calmer way to build.</strong><br />
-  A quiet, themeable desktop harness for the Pi coding agent — settings, themes, languages, plugins, context insight, remote control and an agentic IDE in one calm instrument. No external <code>pi</code> binary required.
+  A quiet, themeable desktop harness for the Pi coding agent — Spotlight & Inbox, routines, focus coach, visual context capture, local-only voice, model routing, themes, languages, plugins, context insight, remote control and an agentic IDE in one calm instrument. No external <code>pi</code> binary required.
 </p>
 
 <p align="center">
@@ -36,16 +36,24 @@
 
 | | |
 | --- | --- |
-| **Pi Nook is** | A local-first desktop harness built on the upstream Pi runtime: strict Ask/Plan/Build modes, Sole/Swarm delegation with real-LLM evals, a secret-safe Provider Hub, Doctor, shadow checkpoints, Stage worktrees, Chronicle, browser + Vision QA, background processes, Agent Profiles v2, Settings 3.0, a theme engine + Theme Studio, 12-language UI with RTL, data-only/code plugins, Context Breakdown, Remote Access, Git line stats and an Agentic IDE Mode — packaged for Linux, Windows and macOS. |
+| **Pi Nook is** | A local-first desktop harness built on the upstream Pi runtime: strict Ask/Plan/Build modes, Sole/Swarm delegation with real-LLM evals, a secret-safe Provider Hub, Doctor, shadow checkpoints, Stage worktrees, Chronicle, browser + Vision QA, background processes, Agent Profiles v2, Settings 3.0, a theme engine + Theme Studio, 12-language UI with RTL, data-only/code plugins, Context Breakdown, Remote Access, Git line stats, an Agentic IDE Mode, a proactive workflow (Spotlight, Quick Capture, Inbox, Routines, Focus Coach), explicit Visual Context Capture, a local Model Router + Cost Guard, a main-process Secrets Vault + encrypted backups, Accessibility & Reading Mode, Help/Onboarding, a local `nook` CLI/API/MCP control surface and **fully local-only speech-to-text** — packaged for Linux, Windows and macOS. |
 | **Pi Nook is not** | A hosted service, cloud IDE, or a sandbox that makes autonomous shell access risk-free. It is not a fork of Pi (`vendor/pi` stays upstream), it does not hide unsigned-build warnings, and roadmap items are marked as backlog — not claimed complete. Remote Access is a control surface only (no raw shell/RDP) and never bypasses Pi permissions; code plugins are not OS-sandboxed. |
 
 ## Highlights
 
+- **Spotlight, Quick Capture & Inbox** — `Ctrl/Cmd+K` opens a universal accessible Spotlight (actions, commands, sessions, inbox, files, settings, memory facts; `>`/`@`/`#` scopes preserved; `F1` still opens Command Deck). `Ctrl/Cmd+Shift+Space` opens a compact Quick Capture HUD (in-app and global shortcut, URL→link detection, title/tags, `Ctrl/Cmd+Enter` save). A persistent local Inbox keeps notes/tasks/links/ideas/snippets with kind filters, search, done/edit/archive/delete, insert into composer and start chat. → [Architecture](docs/architecture.md)
+- **Fully local-only Voice & Speech (STT)** — dictation is processed entirely on this PC: **audio never leaves the machine; there is no cloud/OpenAI-compatible/remote STT provider, no API-key or endpoint field, no telemetry and no audio/transcript logging or storage**. Chain: **Telegram TinyASR (primary, Apache-2.0, on-device)** → **local whisper.cpp (optional fallback, MIT)**. If neither local engine/model is ready, transcription fails with a structured local setup error and never touches the network. No binaries or models are bundled; user-installed local paths (`tinyasr`, `whisper-cli`) and TinyASR `.tzf.gz` model packs from [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) are configured in **Settings → Voice & Speech** (explicit Download model only, HTTPS allowlist, ≤64 MiB). Composer mic captures 16 kHz mono PCM16 in memory after an explicit click, inserts the transcript at the cursor for review, and auto-send is OFF by default. → [Voice & Speech](#voice--speech--fully-local-dictation)
+- **Routines & Automations** — local-first scheduled routines (interval / daily / weekly local time) with restricted actions (`prompt_session` on an existing pooled session, `inbox_note`, `notify`; no shell/exec/network actions). Disabled by default, explicit enable confirmation, 30 s scheduler only while the app is open, overlap lock, bounded redacted history and a `routines` agent tool (Build only, excluded from subagents). → [Architecture](docs/architecture.md)
+- **Focus Coach — Next Action + Focus Sessions** — deterministic local suggestions from todos, plans, swarm, inbox, git and tool errors with secret redaction and quiet rules (no network/LLM/shell), plus a timestamp-derived focus timer (15/25/45/60 presets, pause/resume/finish/stop, breaks, stats and bounded history) in the TopBar/Settings HUD and a focus session modal. Active sessions dim chrome without overwriting your focus-mode preference. → [Design](docs/design.md)
+- **Visual Context Capture** — explicit user-initiated desktop/window capture, clipboard paste/import, annotation (rectangle, arrow, pen, highlight, text, destructive redaction), Copy image, local temp save and Attach to composer; plus an embedded-browser element picker whose safe overlay never reads form values and blocks password fields. Renderer never passes filesystem paths; nothing is uploaded or captured in the background. → [Security](docs/security.md)
+- **Model Router & Usage/Cost Guard** — transparent local rule routing (task/phrase/context/provider/model matching, priority + fallbacks, unknown pricing never fabricated) and a local usage ledger with budget guard (`warn`/`block`/`downgrade`). Both are disabled by default with unlimited budgets; all model switches reuse existing model actions and never bypass Pi permissions. → [Architecture](docs/architecture.md)
+- **Secrets & Env Vault + Encrypted Backup** — write-only main-process vault using OS `safeStorage` (ciphertext-only, fail-closed `VAULT_UNAVAILABLE`, no plaintext fallback, no reveal control, main-process clipboard). Opt-in env injection into the embedded Pi runtime with explicit warning. Passphrase-encrypted `.nookbackup` (scrypt + AES-256-GCM) for preferences/themes/locales/inbox/routines/router/focus/IDE comments/data-only plugins and optionally vault secrets, explicitly excluding sessions, auth, provider secrets, remote tokens and agent docs. → [Security](docs/security.md)
+- **Accessibility & Reading Mode** — dyslexia-friendly local font stack, comfortable Reading Mode, full-screen Reader overlay, Bionic reading, reading ruler, width/line-height/letter-spacing/font-size controls, persisted in `prefs.json` + `localStorage`. No external fonts or network requests; code stays monospace and LTR in RTL locales. → [Design](docs/design.md)
+- **Onboarding, What's New & Help Center** — six-step first-run onboarding, versioned What's New highlights (v0.5.0 + v0.4.0), and a searchable local Help Center with 21 topics, keyboard shortcut reference, quick actions/Settings deep links and safe http(s)-only external links. Headless evals never auto-open modals; `Ctrl/Cmd+Shift+H` opens Help. → [Design](docs/design.md)
 - **Local CLI, loopback API & MCP bridge** — a 127.0.0.1-only control-surface API auto-starts with Pi Nook (bearer token in a `0600` connection file, rotated each launch) and powers the `nook` CLI plus an optional opt-in MCP stdio bridge (`nook-mcp`). Manage inbox/focus/routines, inspect sessions/status, preview router decisions and read usage summaries without raw shell, RPC or filesystem access and without bypassing Pi permissions. → [CLI, local API & MCP](#cli-local-api--mcp-bridge)
-
 - **Settings 3.0 + ADHD controls** — 18-category / 62-section Settings with a 240px rail, live search (category + section title/description, keyboard results, deep links), and practical comfort controls: density (`comfortable`/`compact`/`spacious`), high contrast, outline/dim focus mode, launchpad visibility, quiet notifications, Calm defaults, font scale and reduced motion; legacy categories map to their new homes. Planned areas are labeled `Planned` shells without fake controls. → [Testing](docs/testing.md)
 - **Themes, Theme Studio & Nook authoring** — 8 immutable built-in themes (Nocturne default, Neon Arcade, Ember Forge, Glacier Bloom, Sakura Dusk, Forest Terminal, Solar Flare, Deep Ocean) and custom themes with strict validated tokens, OKLCH math and a 15-check WCAG contrast audit with Auto-fix (Save blocked until pass). Theme Studio handles library/import/export, live preview, seed/style/Nook palette editing and per-profile active themes; per-profile Nook colors remain an override. An agent `theme` tool can create/apply/preview themes through a bearer-guarded bridge with Keep/Discard preview and a 10s Undo toast. → [Design](docs/design.md)
-- **12 languages + RTL** — English plus `zh-CN`, `hi`, `es`, `fr`, `ar` (RTL), `pt-BR`, `ru`, `bn`, `ur` (RTL), `id`, `de` with exact 1027-key parity, live switching, Arabic/Urdu RTL layout with LTR code/hex/ID/path inputs, and strict data-only custom locale packs stored under the Pi Nook config. English default copy and all model-facing prompts stay English. → [Architecture](docs/architecture.md)
+- **12 languages + RTL** — English plus `zh-CN`, `hi`, `es`, `fr`, `ar` (RTL), `pt-BR`, `ru`, `bn`, `ur` (RTL), `id`, `de` with exact 1923-key parity, live switching, Arabic/Urdu RTL layout with LTR code/hex/ID/path inputs, and strict data-only custom locale packs stored under the Pi Nook config. English default copy and all model-facing prompts stay English. → [Architecture](docs/architecture.md)
 - **Plugins & new-chat launchpad** — Data-only plugins bundle reusable skills and slash commands; `extension-tool` plugins can bring local `.ts/.mjs/.js` entry code. Plugins live globally under `<config>/plugins/`, stay disabled by default, never auto-enable on create/import, and enabling code plugins requires an explicit confirmation with a clear warning: they run local code in the Pi runtime and are **not OS-sandboxed**. A launchpad band on empty chats shows real Skills/Plugins/MCP/LSP counts and deep-links to each surface. → [Security](docs/security.md)
 - **Context Breakdown** — A Kimi-style breakdown inside the Context modal: stacked usage bar with autocompact buffer/threshold, system/tools/memory/messages/tool outputs/attachments buckets, estimated badges, expandable items, top tools and largest items, reconciled against exact Pi usage when available. Read-only session extraction never exposes raw message content or secrets. → [Architecture](docs/architecture.md)
 - **Remote Access (control surface)** — Optional remote control with encrypted vault (`safeStorage`, fail-closed, no plaintext fallback), short-lived hashed pairing codes, device tokens, workspace-restricted sessions/prompts, redacted audit log, and security-first Settings UI (master enable OFF, approvals OFF by default with confirmation, write-only secret fields). Adapters: **Telegram** (official Bot API), **Matrix** (E2EE required for encrypted rooms; `matrix-js-sdk` is an optional lazy import, not bundled), **Mattermost** (REST + WebSocket with bounded polling fallback), and **WeCom / WeChat Official Account official paths only** (self-built app or Official Account webhook; unofficial personal WeChat is rejected with `UNOFFICIAL_WECHAT_UNSUPPORTED`). Remote actions reuse Pi permissions/sandbox and never bypass them; creating remote sessions is not available yet (`HOST_UNSUPPORTED`), and there is no raw shell/RDP. → [Security](docs/security.md)
@@ -201,8 +209,8 @@ flowchart LR
   IPC <--> MAIN["Main process<br/>Electron"]
   MAIN --> RPC["Embedded Pi RPC<br/>vendor/pi"]
   RPC --> EXT["Bundled extensions<br/>agent/extensions"]
-  MAIN --> SVC["Services<br/>providers · doctor · stage<br/>chronicle · profiles · themes · plugins<br/>remote · ide · vision · search · stt"]
-  SVC --> STORE["Agent dir · checkpoints · profiles<br/>themes · plugins · remote · ide · locales · stt"]
+  MAIN --> SVC["Services<br/>providers · doctor · stage · chronicle · profiles<br/>themes · plugins · remote · ide · vision · search<br/>inbox · focus · routines · router · vault/backup<br/>captures · help · local-api · stt"]
+  SVC --> STORE["Agent dir · checkpoints · profiles<br/>themes · plugins · remote · ide · locales<br/>inbox · focus · routines · router · vault<br/>captures · stt · local-api"]
 ```
 
 | Data | Location |
@@ -214,6 +222,13 @@ flowchart LR
 | Plugins | `<config>/plugins/<id>/plugin.json` + files (`0700`/`0600`); enabled ids in `<config>/plugins.json` (`0600`); runtime prompt templates in `<config>/plugin-runtime/` |
 | Remote Access | `<config>/remote/` (`config.json`, encrypted `secrets.json`, `audit.jsonl` + `.1`; `0700` dir / `0600` files) |
 | IDE comments | `<config>/ide/comments.json` (`0600`, dir `0700`) |
+| Inbox | `<config>/inbox.json` (`0600`, dir `0700`, atomic, ≤500 items) |
+| Focus sessions | `<config>/focus-sessions.json` (`0600`, dir `0700`, atomic, ≤200 history entries) |
+| Routines | `<config>/routines.json` + redacted `routines-history.jsonl` (`0600`, dir `0700`, `.1` rotation) |
+| Model Router | `<config>/router.json` + `<config>/usage-ledger.json` (`0600`, dir `0700`, atomic, no prompts) |
+| Secrets vault & backups | `<config>/vault/{metadata,secrets}.json` (`0600`, dir `0700`, ciphertext-only via OS `safeStorage`); user-chosen `.nookbackup` files (scrypt + AES-256-GCM, `0600`) |
+| Visual captures | `<config>/captures/cap-*.png` (`0600`, dir `0700`, atomic, ≤100 files / 50 MB oldest-first prune, no metadata sidecars) |
+| Help/onboarding state | `prefs.json` `help` (`onboardingCompletedVersion`, `onboardingCompletedAt`, `whatsNewSeenVersion`; `0600`) |
 | Local API connection | `<config>/local-api.json` (`0600`, dir `0700`, atomic; bearer token rotated per launch; removed on quit; never exposed to renderer/logs) |
 | Local speech-to-text | `<config>/stt/config.json` (`0600`, dir `0700`, atomic), `<config>/stt/models/` (user-downloaded `.tzf.gz` packs), `<config>/stt/tmp/` (temp WAVs `0600` deleted after each run); audio never leaves the machine |
 | File checkpoints | Shadow git refs `refs/pi-nook/checkpoints/...` + sidecar under `checkpoints/` |
@@ -226,24 +241,24 @@ Full layer boundaries and storage notes: [docs/architecture.md](docs/architectur
 
 | Command | What it checks |
 | --- | --- |
-| `npm run eval:unit` · `eval:runtime` | 57 deterministic unit cases + Swarm subagent runtime execution |
-| `npm run eval:ui` | 36 Electron/CDP UI cases on a local mock provider (headless offscreen by default) |
+| `npm run eval:unit` · `eval:runtime` | 76 deterministic unit cases + Swarm subagent runtime execution |
+| `npm run eval:ui` | 45 Electron/CDP UI cases on a local mock provider (headless offscreen by default) |
 | `npm run smoke:rpc` | Embedded RPC runtime smoke (self-contained clean mode) |
 | `npm run perf:smoke` | Idle animation, streaming, typing, scroll and autoscroll regression gate |
 | `npm run eval:modes:real` | Opt-in live 2-model Ask/Plan/Build + Sole/Swarm awareness gate |
 | `npm run packaged:e2e` | Verifies real release artifacts, writes `SHA256SUMS.txt`, launches the Linux AppImage headless |
 
-**Current status (v0.4.0):** eval manifest has 94 cases — 57 unit, 1 runtime, 36 UI. Unit/runtime suite, typecheck and build are verified for this release; the live mode-awareness gate passes 76/76; the Linux AppImage launch is verified by packaged E2E. Full UI run: **35/36** — `browser` depends on Chromium compositing/screenshot payloads in headless mode (verify on a visible display; `rich-media` passed, and `attachments` was aligned with the composer bottom-anchor contract). Worktree isolation is verified (`swarm-ui` green after the release fix exempting `<agentDir>/swarm/worktrees` from the sensitive-path guard; see [docs/testing.md](docs/testing.md)). Reports land in `evals/reports/` (git-ignored).
+**Current status (v0.5.0):** eval manifest has **122 cases** — **76 unit, 1 runtime, 45 UI** (every `evals/cases/*.mjs` registered, no duplicates or missing files). Typecheck, build, `git diff --check`, full unit suite (**76/76**), runtime (**1/1**) and `PI_NOOK_SMOKE_CLEAN=1 npm run smoke:rpc` are verified for this release; the live mode-awareness gate passes 76/76 (`nook --version` → `0.5.0`). Full UI run on `PI_NOOK_EVAL_CDP_PORT=9686`: **44/45 passed** — the only failure is `browser` on the known offscreen Chromium screenshot/compositing limitation (`screenshot returns PNG base64` / undefined payload); `rich-media` and all v0.5.0 UI cases passed. Known headless limits: `browser` may fail on offscreen Chromium screenshot/compositing, and real desktop capture/TinyASR/whisper.cpp/mic flows are validated on a visible desktop with local binaries/models (see [docs/testing.md](docs/testing.md)). 12 built-in locales are at exact 1923-key parity. Reports land in `evals/reports/` (git-ignored).
 
 ## Docs
 
 | | |
 | --- | --- |
-| [Architecture](docs/architecture.md) | Layers, IPC, context model, profiles, v0.4.0 services, storage |
+| [Architecture](docs/architecture.md) | Layers, IPC, context model, profiles, v0.4.0 + v0.5.0 services, storage |
 | [Modes & delegation](docs/modes-and-delegation.md) | Ask/Plan/Build, Sole/Swarm, worktree review, IDE/plugin/theme tool boundaries |
 | [Providers & Doctor](docs/providers.md) | Provider Hub, credentials, model refresh, diagnostics |
 | [Testing](docs/testing.md) · [Development](docs/development.md) | Evals, headless mode, live gates, local dev loop |
-| [Security](docs/security.md) · [Release ops](docs/release-ops.md) | Secrets, guards, plugins/Remote/IDE/theme security, packaging matrix, signing, checksums |
+| [Security](docs/security.md) · [Release ops](docs/release-ops.md) | Secrets, guards, plugins/Remote/IDE/theme security, local-only STT, vault/backup and CLI/API/MCP security, packaging matrix, signing, checksums |
 | [Troubleshooting](docs/troubleshooting.md) · [FAQ](docs/faq.md) · [Design](docs/design.md) | Fixes, platform notes, theme and companion rules |
 | [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Support](SUPPORT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) | History, backlog, reporting, support and licenses |
 
@@ -254,9 +269,14 @@ Full layer boundaries and storage notes: [docs/architecture.md](docs/architectur
 | --- | --- |
 | `Ctrl/Cmd + N` | New chat |
 | `Ctrl/Cmd + B` | Toggle sidebar |
-| `Ctrl/Cmd + K` / `F1` | Command Deck |
+| `Ctrl/Cmd + K` | Spotlight (universal palette; `F1` opens Command Deck) |
+| `Ctrl/Cmd + Shift + Space` | Quick Capture HUD |
+| `Ctrl/Cmd + Shift + 4` | Visual Context Capture |
+| `Ctrl/Cmd + Shift + M` | Reading Mode / Reader |
+| `Ctrl/Cmd + Shift + H` | Help Center |
 | `Ctrl/Cmd + Shift + F` | Total Recall search |
 | `Ctrl/Cmd + Shift + B` | Toggle embedded browser |
+| `F1` | Command Deck |
 | `Ctrl/Cmd + \`` | Toggle terminal dock |
 | `F2` / `F3` / `F4` | Todo modal / toggle Plan–Build / View plan |
 | `F6` | Swarm Mission Control |
