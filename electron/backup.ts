@@ -42,6 +42,8 @@ import {
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import path from "node:path";
 import type { VaultBackupSecretEntry } from "./secrets-vault.ts";
+import type { AccessBackupConnectionEntry } from "./access-vault.ts";
+import { containsAccessSecretPattern } from "./access-vault.ts";
 
 export const BACKUP_FORMAT = "pi-nook-backup";
 export const BACKUP_PAYLOAD_FORMAT = "pi-nook-backup-payload";
@@ -65,6 +67,7 @@ export const BACKUP_SECTION_IDS = [
   "ide-comments",
   "plugins",
   "vault",
+  "access-vault",
 ] as const;
 
 export const BACKUP_NON_SECRET_SECTION_IDS = [
@@ -89,6 +92,7 @@ export type BackupErrorCode =
   | "INVALID_PASSPHRASE"
   | "VAULT_UNAVAILABLE"
   | "EVAULT_OVERWRITE_REQUIRED"
+  | "EACCESS_OVERWRITE_REQUIRED"
   | "EEXIST"
   | "ETOOLARGE"
   | "EINVAL"
@@ -110,10 +114,17 @@ export interface BackupVaultAdapter {
   importSecretsFromBackup(entries: unknown, options?: { overwrite?: boolean }): { imported: number; skipped: number; total: number };
 }
 
+export interface BackupAccessVaultAdapter {
+  available(): boolean;
+  exportConnectionsForBackup(): { entries: AccessBackupConnectionEntry[] };
+  importConnectionsFromBackup(entries: unknown, options?: { overwrite?: boolean }): { imported: number; skipped: number; total: number };
+}
+
 export interface BackupDeps {
   now?: () => number;
   appVersion?: string;
   vault?: BackupVaultAdapter;
+  accessVault?: BackupAccessVaultAdapter;
 }
 
 export interface BackupExportOptions {
@@ -162,6 +173,7 @@ export interface BackupApplyResult {
   skipped: Array<{ section: BackupSectionId; reason: string }>;
   includeSecrets: boolean;
   vaultImported: boolean;
+  accessVaultImported: boolean;
   counts: Partial<Record<BackupSectionId, number>>;
 }
 
@@ -539,6 +551,122 @@ function validateVaultSection(value: unknown): { entries: VaultBackupSecretEntry
   return { entries };
 }
 
+const ACCESS_PROTOCOLS = ["ssh", "sftp", "ftp", "ftps"];
+const ACCESS_AUTH_METHODS = ["password", "privateKey", "agent"];
+const ACCESS_ID_RE = /^conn-[a-z0-9]{8,32}$/;
+const ACCESS_PORT_DEFAULTS: Record<string, number> = { ssh: 22, sftp: 22, ftp: 21, ftps: 21 };
+
+function validateAccessVaultSection(value: unknown): { entries: AccessBackupConnectionEntry[] } {
+  const section = assertSectionObject(value, "access-vault", ["entries"]);
+  if (!Array.isArray(section.entries) || section.entries.length > 200) throw new BackupError("Invalid access vault section", "INVALID_BACKUP");
+  const allowed = new Set([
+    "id",
+    "protocol",
+    "label",
+    "host",
+    "port",
+    "username",
+    "authMethod",
+    "notes",
+    "password",
+    "privateKey",
+    "passphrase",
+    "createdAt",
+    "updatedAt",
+  ]);
+  const ids = new Set<string>();
+  const entries: AccessBackupConnectionEntry[] = [];
+  for (const item of section.entries) {
+    if (!isPlainObject(item)) throw new BackupError("Invalid access vault connection in backup", "INVALID_BACKUP");
+    for (const key of Object.keys(item)) if (!allowed.has(key)) throw new BackupError("Invalid access vault connection field in backup", "INVALID_BACKUP");
+    let id: string | undefined;
+    if (item.id !== undefined) {
+      if (typeof item.id !== "string" || !ACCESS_ID_RE.test(item.id) || ids.has(item.id)) {
+        throw new BackupError("Invalid access vault connection id in backup", "INVALID_BACKUP");
+      }
+      id = item.id;
+      ids.add(id);
+    }
+    if (typeof item.protocol !== "string" || !ACCESS_PROTOCOLS.includes(item.protocol)) {
+      throw new BackupError("Invalid access vault protocol in backup", "INVALID_BACKUP");
+    }
+    const protocol = item.protocol as AccessBackupConnectionEntry["protocol"];
+    if (typeof item.label !== "string" || !item.label.trim() || item.label.length > 80 || /[\u0000-\u001f\u007f]/.test(item.label) || containsAccessSecretPattern(item.label)) {
+      throw new BackupError("Invalid access vault label in backup", "INVALID_BACKUP");
+    }
+    if (typeof item.host !== "string" || !item.host.trim() || item.host.length > 253 || /[\s\u0000-\u001f\u007f/\\@?#]/.test(item.host) || item.host.includes("://") || containsAccessSecretPattern(item.host)) {
+      throw new BackupError("Invalid access vault host in backup", "INVALID_BACKUP");
+    }
+    let port: number;
+    if (item.port === undefined) port = ACCESS_PORT_DEFAULTS[protocol];
+    else if (typeof item.port === "number" && Number.isInteger(item.port) && item.port >= 1 && item.port <= 65535) port = item.port;
+    else throw new BackupError("Invalid access vault port in backup", "INVALID_BACKUP");
+    if (typeof item.username !== "string" || !item.username.trim() || item.username.length > 128 || /[\s\u0000-\u001f\u007f]/.test(item.username) || containsAccessSecretPattern(item.username)) {
+      throw new BackupError("Invalid access vault username in backup", "INVALID_BACKUP");
+    }
+    if (typeof item.authMethod !== "string" || !ACCESS_AUTH_METHODS.includes(item.authMethod)) {
+      throw new BackupError("Invalid access vault auth method in backup", "INVALID_BACKUP");
+    }
+    const authMethod = item.authMethod as AccessBackupConnectionEntry["authMethod"];
+    if ((protocol === "ftp" || protocol === "ftps") && authMethod !== "password") {
+      throw new BackupError("Invalid access vault auth method in backup", "INVALID_BACKUP");
+    }
+    if (item.notes !== undefined) {
+      if (typeof item.notes !== "string" || item.notes.length > 240 || item.notes.includes("\0") || containsAccessSecretPattern(item.notes)) {
+        throw new BackupError("Invalid access vault notes in backup", "INVALID_BACKUP");
+      }
+    }
+    const secretLimits: Array<["password" | "privateKey" | "passphrase", number]> = [
+      ["password", 4096],
+      ["privateKey", 32 * 1024],
+      ["passphrase", 4096],
+    ];
+    const secrets: Partial<Record<"password" | "privateKey" | "passphrase", string>> = {};
+    for (const [field, limit] of secretLimits) {
+      if (item[field] === undefined) continue;
+      if (typeof item[field] !== "string" || item[field].length === 0 || item[field].length > limit || item[field].includes("\0")) {
+        throw new BackupError("Invalid access vault credential in backup", "INVALID_BACKUP");
+      }
+      secrets[field] = item[field];
+    }
+    if (secrets.password !== undefined && authMethod !== "password") {
+      throw new BackupError("Invalid access vault credential in backup", "INVALID_BACKUP");
+    }
+    if ((secrets.privateKey !== undefined || secrets.passphrase !== undefined) && authMethod !== "privateKey") {
+      throw new BackupError("Invalid access vault credential in backup", "INVALID_BACKUP");
+    }
+    if (authMethod === "password" && secrets.password === undefined) {
+      throw new BackupError("Access vault password is missing in backup", "INVALID_BACKUP");
+    }
+    if (authMethod === "privateKey" && secrets.privateKey === undefined) {
+      throw new BackupError("Access vault private key is missing in backup", "INVALID_BACKUP");
+    }
+    if (item.createdAt !== undefined && (typeof item.createdAt !== "number" || !Number.isFinite(item.createdAt) || item.createdAt < 0)) {
+      throw new BackupError("Invalid access vault timestamp in backup", "INVALID_BACKUP");
+    }
+    if (item.updatedAt !== undefined && (typeof item.updatedAt !== "number" || !Number.isFinite(item.updatedAt) || item.updatedAt < 0)) {
+      throw new BackupError("Invalid access vault timestamp in backup", "INVALID_BACKUP");
+    }
+    const entry: AccessBackupConnectionEntry = {
+      protocol,
+      label: item.label,
+      host: item.host,
+      port,
+      username: item.username,
+      authMethod,
+    };
+    if (id) entry.id = id;
+    if (item.notes) entry.notes = item.notes;
+    if (secrets.password !== undefined) entry.password = secrets.password;
+    if (secrets.privateKey !== undefined) entry.privateKey = secrets.privateKey;
+    if (secrets.passphrase !== undefined) entry.passphrase = secrets.passphrase;
+    if (item.createdAt !== undefined) entry.createdAt = Math.floor(item.createdAt);
+    if (item.updatedAt !== undefined) entry.updatedAt = Math.floor(item.updatedAt);
+    entries.push(entry);
+  }
+  return { entries };
+}
+
 function validatePayload(raw: unknown): BackupPayload {
   if (!isPlainObject(raw)) throw new BackupError("Backup payload is invalid", "INVALID_BACKUP");
   if (raw.format !== BACKUP_PAYLOAD_FORMAT) throw new BackupError("Backup payload format is invalid", "INVALID_BACKUP");
@@ -563,6 +691,7 @@ function validatePayload(raw: unknown): BackupPayload {
     if (sectionId === "locales") normalized = validateLocalesSection(value);
     else if (sectionId === "plugins") normalized = validatePluginsSection(value);
     else if (sectionId === "vault") normalized = validateVaultSection(value);
+    else if (sectionId === "access-vault") normalized = validateAccessVaultSection(value);
     else normalized = validateSimpleDataSection(value, sectionId);
     const bytes = Buffer.byteLength(JSON.stringify(normalized), "utf8");
     if (bytes > BACKUP_MAX_SECTION_BYTES) throw new BackupError(`Backup section ${sectionId} is too large`, "INVALID_BACKUP");
@@ -585,6 +714,7 @@ function sectionCount(id: BackupSectionId, section: any): number {
   if (id === "locales") return Array.isArray(section.files) ? section.files.length : 0;
   if (id === "plugins") return Array.isArray(section.plugins) ? section.plugins.length : 0;
   if (id === "vault") return Array.isArray(section.entries) ? section.entries.length : 0;
+  if (id === "access-vault") return Array.isArray(section.entries) ? section.entries.length : 0;
   return 1;
 }
 
@@ -599,7 +729,7 @@ function sectionBytes(section: any): number {
 function normalizeSelectedSections(raw: unknown, includeSecrets: boolean): BackupSectionId[] {
   if (raw === undefined) {
     const selected: BackupSectionId[] = [...BACKUP_NON_SECRET_SECTION_IDS];
-    if (includeSecrets) selected.push("vault");
+    if (includeSecrets) selected.push("vault", "access-vault");
     return selected;
   }
   if (!Array.isArray(raw)) throw new BackupError("Backup sections must be an array", "EINVAL");
@@ -610,9 +740,11 @@ function normalizeSelectedSections(raw: unknown, includeSecrets: boolean): Backu
     }
     const id = item as BackupSectionId;
     if (id === "vault" && !includeSecrets) throw new BackupError("Vault secrets require includeSecrets", "EINVAL");
+    if (id === "access-vault" && !includeSecrets) throw new BackupError("SSH/FTP access profiles require includeSecrets", "EINVAL");
     if (!selected.includes(id)) selected.push(id);
   }
   if (includeSecrets && !selected.includes("vault")) selected.push("vault");
+  if (includeSecrets && !selected.includes("access-vault")) selected.push("access-vault");
   return selected;
 }
 
@@ -824,6 +956,36 @@ function buildExportPayload(
       sections.vault = validateVaultSection({ entries });
       continue;
     }
+    if (id === "access-vault") {
+      if (!includeSecrets) throw new BackupError("SSH/FTP access profiles require includeSecrets", "EINVAL");
+      const accessVault = deps.accessVault;
+      if (!accessVault) {
+        skipped.push({ section: "access-vault", reason: "No SSH/FTP access vault adapter" });
+        continue;
+      }
+      if (!accessVault.available()) {
+        throw new BackupError("Access vault is unavailable; cannot include SSH/FTP connections", "VAULT_UNAVAILABLE");
+      }
+      let exported: unknown;
+      try {
+        exported = accessVault.exportConnectionsForBackup();
+      } catch (error) {
+        if (error instanceof BackupError) throw error;
+        const code = (error as any)?.code === "VAULT_UNAVAILABLE" ? "VAULT_UNAVAILABLE" : "INVALID_BACKUP";
+        throw new BackupError(
+          code === "VAULT_UNAVAILABLE" ? "Access vault is unavailable; cannot include SSH/FTP connections" : "Failed to export SSH/FTP access profiles",
+          code,
+        );
+      }
+      const entries = isPlainObject(exported) && Array.isArray(exported.entries) ? exported.entries : null;
+      if (!entries) throw new BackupError("Access vault export returned invalid data", "INVALID_BACKUP");
+      if (entries.length === 0) {
+        skipped.push({ section: "access-vault", reason: "No SSH/FTP connections found" });
+        continue;
+      }
+      sections["access-vault"] = validateAccessVaultSection({ entries });
+      continue;
+    }
     if (id === "locales") {
       const locales = collectLocales(configRoot);
       if (!locales) skipped.push({ section: "locales", reason: "No custom locale packs found" });
@@ -892,7 +1054,7 @@ export function exportBackup(options: BackupExportOptions, deps: BackupDeps = {}
     path: targetPath,
     sizeBytes: Buffer.byteLength(text),
     sections: BACKUP_SECTION_IDS.filter((id) => Boolean(sections[id])),
-    includeSecrets: Boolean(sections.vault),
+    includeSecrets: Boolean(sections.vault || sections["access-vault"]),
     counts,
     skipped,
   };
@@ -911,7 +1073,7 @@ export function previewBackup(buffer: Buffer | string, passphrase: unknown): Bac
   }
   const preview: BackupPreview = {
     createdAt: payload.createdAt,
-    includeSecrets: Boolean(payload.sections.vault),
+    includeSecrets: Boolean(payload.sections.vault || payload.sections["access-vault"]),
     sections,
     totalBytes,
   };
@@ -1040,6 +1202,7 @@ export function applyBackup(
   if (options.sections === undefined) {
     selected = [...availableNonSecret];
     if (payload.sections.vault && overwriteSecrets) selected.push("vault");
+    if (payload.sections["access-vault"] && overwriteSecrets) selected.push("access-vault");
   } else {
     if (!Array.isArray(options.sections)) throw new BackupError("Backup sections must be an array", "EINVAL");
     selected = [];
@@ -1054,6 +1217,7 @@ export function applyBackup(
   const skipped: Array<{ section: BackupSectionId; reason: string }> = [];
   const toApply: Array<{ id: BackupSectionId; section: any }> = [];
   let vaultEntries: VaultBackupSecretEntry[] | null = null;
+  let accessEntries: AccessBackupConnectionEntry[] | null = null;
   for (const id of selected) {
     const section = payload.sections[id];
     if (!section) {
@@ -1069,6 +1233,17 @@ export function applyBackup(
         throw new BackupError("Secrets vault is unavailable; cannot import vault secrets", "VAULT_UNAVAILABLE");
       }
       vaultEntries = section.entries as VaultBackupSecretEntry[];
+      continue;
+    }
+    if (id === "access-vault") {
+      if (!overwriteSecrets) {
+        throw new BackupError("Importing SSH/FTP access profiles requires explicit overwrite confirmation", "EACCESS_OVERWRITE_REQUIRED");
+      }
+      const accessVault = deps.accessVault;
+      if (!accessVault || !accessVault.available()) {
+        throw new BackupError("Access vault is unavailable; cannot import SSH/FTP connections", "VAULT_UNAVAILABLE");
+      }
+      accessEntries = section.entries as AccessBackupConnectionEntry[];
       continue;
     }
     toApply.push({ id, section });
@@ -1100,6 +1275,23 @@ export function applyBackup(
     }
     applied.push({ id: "vault", count: vaultEntries.length, bytes: sectionBytes(payload.sections.vault) });
   }
+  let accessVaultImported = false;
+  if (accessEntries) {
+    try {
+      const result = deps.accessVault!.importConnectionsFromBackup(accessEntries, { overwrite: true });
+      accessVaultImported = result.total > 0;
+    } catch (error) {
+      // Roll back non-secret writes if access vault import fails.
+      transaction.rollback();
+      const code = (error as any)?.code;
+      if (code === "VAULT_UNAVAILABLE") throw new BackupError("Access vault is unavailable; cannot import SSH/FTP connections", "VAULT_UNAVAILABLE");
+      if (code === "EFULL" || code === "EINVAL" || code === "ESECRET") {
+        throw new BackupError("Backup SSH/FTP access profiles were rejected", "INVALID_BACKUP");
+      }
+      throw error instanceof BackupError ? error : new BackupError("Failed to import SSH/FTP connections", "EIO");
+    }
+    applied.push({ id: "access-vault", count: accessEntries.length, bytes: sectionBytes(payload.sections["access-vault"]) });
+  }
   const counts: Partial<Record<BackupSectionId, number>> = {};
   for (const item of applied) counts[item.id] = item.count;
   return {
@@ -1107,8 +1299,9 @@ export function applyBackup(
     createdAt: payload.createdAt,
     applied: BACKUP_SECTION_IDS.map((id) => applied.find((item) => item.id === id)).filter(Boolean) as BackupPreviewSection[],
     skipped,
-    includeSecrets: Boolean(payload.sections.vault),
+    includeSecrets: Boolean(payload.sections.vault || payload.sections["access-vault"]),
     vaultImported,
+    accessVaultImported,
     counts,
   };
 }

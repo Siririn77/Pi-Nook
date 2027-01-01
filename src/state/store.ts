@@ -117,6 +117,13 @@ import type {
   VaultSetResult,
   VaultDeleteResult,
   VaultCopyResult,
+  AccessConnectionMetadata,
+  AccessVaultStatus,
+  AccessVaultSaveInput,
+  AccessVaultSaveResult,
+  AccessVaultDeleteResult,
+  AccessVaultCopyResult,
+  AccessSecretField,
   BackupPreview,
   BackupExportOptions,
   BackupExportResult,
@@ -546,6 +553,11 @@ export interface AppState {
   vaultLoading: boolean;
   vaultSaving: boolean;
   vaultError: string | null;
+  accessVaultStatus: AccessVaultStatus | null;
+  accessConnections: AccessConnectionMetadata[];
+  accessVaultLoading: boolean;
+  accessVaultSaving: boolean;
+  accessVaultError: string | null;
   backupPreview: BackupPreview | null;
   backupBusy: boolean;
   backupError: string | null;
@@ -790,6 +802,10 @@ export interface AppState {
   saveVaultSecret: (input: VaultSetInput) => Promise<VaultSetResult>;
   deleteVaultSecret: (id: string) => Promise<VaultDeleteResult>;
   copyVaultSecret: (id: string) => Promise<VaultCopyResult>;
+  loadAccessVault: () => Promise<void>;
+  saveAccessConnection: (input: AccessVaultSaveInput) => Promise<AccessVaultSaveResult>;
+  deleteAccessConnection: (id: string) => Promise<AccessVaultDeleteResult>;
+  copyAccessSecret: (id: string, field: AccessSecretField) => Promise<AccessVaultCopyResult>;
   exportBackup: (options: BackupExportOptions) => Promise<BackupExportResult>;
   previewBackup: (options: { filePath: string; passphrase: string }) => Promise<BackupPreviewResult>;
   importBackup: (options: BackupImportOptions) => Promise<BackupImportResult>;
@@ -1172,6 +1188,11 @@ export const useApp = create<AppState>((set, get) => ({
   vaultLoading: false,
   vaultSaving: false,
   vaultError: null,
+  accessVaultStatus: null,
+  accessConnections: [],
+  accessVaultLoading: false,
+  accessVaultSaving: false,
+  accessVaultError: null,
   backupPreview: null,
   backupBusy: false,
   backupError: null,
@@ -1336,12 +1357,21 @@ export const useApp = create<AppState>((set, get) => ({
             })
             .catch(() => null)
         : Promise.resolve(null);
+      const accessVaultPromise = window.piDesktop?.accessVault?.status
+        ? Promise.resolve()
+            .then(async () => {
+              const status = await window.piDesktop.accessVault!.status().catch(() => null);
+              const list = await Promise.resolve(window.piDesktop.accessVault!.list?.()).catch(() => null);
+              return { status, list };
+            })
+            .catch(() => null)
+        : Promise.resolve(null);
       const helpPromise = window.piDesktop?.help?.get
         ? Promise.resolve()
             .then(() => window.piDesktop.help!.get())
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration, sttHydration, vaultHydration, helpHydration] = await Promise.all([
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration, sttHydration, vaultHydration, accessVaultHydration, helpHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -1360,6 +1390,7 @@ export const useApp = create<AppState>((set, get) => ({
         routerPromise,
         sttPromise,
         vaultPromise,
+        accessVaultPromise,
         helpPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
@@ -1468,6 +1499,15 @@ export const useApp = create<AppState>((set, get) => ({
               vaultSecrets: Array.isArray(vaultHydration.list?.secrets) ? vaultHydration.list.secrets : [],
               vaultLoading: false,
               vaultError: vaultHydration.list && vaultHydration.list.ok === false ? vaultHydration.list.error || "Secrets vault is unavailable" : null,
+            }
+          : {}),
+        ...(accessVaultHydration
+          ? {
+              accessVaultStatus: accessVaultHydration.list?.status || accessVaultHydration.status || null,
+              accessConnections: Array.isArray(accessVaultHydration.list?.connections) ? accessVaultHydration.list.connections : [],
+              accessVaultLoading: false,
+              accessVaultError:
+                accessVaultHydration.list && accessVaultHydration.list.ok === false ? accessVaultHydration.list.error || "Access vault is unavailable" : null,
             }
           : {}),
         helpState: helpHydration?.state || get().helpState,
@@ -4463,6 +4503,88 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
+  loadAccessVault: async () => {
+    const api = window.piDesktop?.accessVault;
+    if (!api?.status) return;
+    set({ accessVaultLoading: true, accessVaultError: null });
+    try {
+      const status = await api.status();
+      const list = await Promise.resolve(api.list?.()).catch(() => null);
+      set({
+        accessVaultStatus: list?.status || status || null,
+        accessConnections: Array.isArray(list?.connections) ? list.connections : [],
+        accessVaultLoading: false,
+        accessVaultError: list && list.ok === false ? list.error || "Access vault is unavailable" : null,
+      });
+    } catch (error) {
+      set({ accessVaultLoading: false, accessVaultError: ipcErrorText(error) });
+    }
+  },
+
+  saveAccessConnection: async (input) => {
+    const api = window.piDesktop?.accessVault;
+    if (!api?.save) return { ok: false, errorCode: "VAULT_UNAVAILABLE", error: "Access vault is unavailable in this build." };
+    set({ accessVaultSaving: true, accessVaultError: null });
+    try {
+      const result = await api.save(input);
+      if (result?.ok && result.connection) {
+        set((state) => ({
+          accessVaultSaving: false,
+          accessVaultError: null,
+          ...(result.status ? { accessVaultStatus: result.status } : {}),
+          accessConnections: [...state.accessConnections.filter((item) => item.id !== result.connection!.id), result.connection!].sort(
+            (a, b) => a.label.localeCompare(b.label) || a.host.localeCompare(b.host) || a.id.localeCompare(b.id),
+          ),
+        }));
+      } else {
+        set({ accessVaultSaving: false, accessVaultError: result?.error || "Could not save connection" });
+      }
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ accessVaultSaving: false, accessVaultError: message });
+      return { ok: false, errorCode: "VAULT_ERROR", error: message };
+    }
+  },
+
+  deleteAccessConnection: async (id) => {
+    const api = window.piDesktop?.accessVault;
+    if (!api?.delete) return { ok: false, errorCode: "VAULT_UNAVAILABLE", error: "Access vault is unavailable in this build." };
+    set({ accessVaultSaving: true, accessVaultError: null });
+    try {
+      const result = await api.delete(id);
+      if (result?.ok) {
+        set((state) => ({
+          accessVaultSaving: false,
+          accessVaultError: null,
+          ...(result.status ? { accessVaultStatus: result.status } : {}),
+          accessConnections: result.deleted ? state.accessConnections.filter((item) => item.id !== id) : state.accessConnections,
+        }));
+      } else {
+        set({ accessVaultSaving: false, accessVaultError: result?.error || "Could not delete connection" });
+      }
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ accessVaultSaving: false, accessVaultError: message });
+      return { ok: false, errorCode: "VAULT_ERROR", error: message };
+    }
+  },
+
+  copyAccessSecret: async (id, field) => {
+    const api = window.piDesktop?.accessVault;
+    if (!api?.copy) return { ok: false, errorCode: "VAULT_UNAVAILABLE", error: "Access vault is unavailable in this build." };
+    try {
+      const result = await api.copy(id, field);
+      if (!result?.ok) set({ accessVaultError: result?.error || "Could not copy secret" });
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ accessVaultError: message });
+      return { ok: false, errorCode: "VAULT_ERROR", error: message };
+    }
+  },
+
   exportBackup: async (options) => {
     const api = window.piDesktop?.backup;
     if (!api?.export) return { ok: false, errorCode: "EINVAL", error: "Backup backend is unavailable in this build." };
@@ -4507,6 +4629,7 @@ export const useApp = create<AppState>((set, get) => ({
       if (result?.ok) {
         set({ backupBusy: false, backupError: null });
         void get().loadVault();
+        void get().loadAccessVault();
       } else {
         set({ backupBusy: false, backupError: result?.error || "Could not import backup" });
       }

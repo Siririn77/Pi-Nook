@@ -981,6 +981,79 @@ export interface VaultCopyResult {
   error?: string;
 }
 
+export type AccessProtocol = "ssh" | "sftp" | "ftp" | "ftps";
+export type AccessAuthMethod = "password" | "privateKey" | "agent";
+export type AccessSecretField = "password" | "privateKey" | "passphrase";
+
+export interface AccessConnectionMetadata {
+  id: string;
+  protocol: AccessProtocol;
+  label: string;
+  host: string;
+  port: number;
+  username: string;
+  authMethod: AccessAuthMethod;
+  notes?: string;
+  hasPassword: boolean;
+  hasPrivateKey: boolean;
+  hasPassphrase: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AccessVaultStatus {
+  available: boolean;
+  backend: string;
+  count: number;
+  maxConnections: number;
+  path: string;
+}
+
+export interface AccessVaultSaveInput {
+  id?: string;
+  protocol: AccessProtocol;
+  label: string;
+  host?: string;
+  port?: number;
+  username: string;
+  authMethod?: AccessAuthMethod;
+  notes?: string | null;
+  password?: string;
+  privateKey?: string;
+  passphrase?: string;
+}
+
+export interface AccessVaultListResult {
+  ok?: boolean;
+  connections: AccessConnectionMetadata[];
+  status: AccessVaultStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface AccessVaultSaveResult {
+  ok: boolean;
+  connection?: AccessConnectionMetadata;
+  status?: AccessVaultStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface AccessVaultDeleteResult {
+  ok: boolean;
+  deleted?: boolean;
+  id?: string;
+  status?: AccessVaultStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface AccessVaultCopyResult {
+  ok: boolean;
+  errorCode?: string;
+  error?: string;
+}
+
 export type BackupSectionId =
   | "preferences"
   | "themes"
@@ -991,9 +1064,10 @@ export type BackupSectionId =
   | "focus"
   | "ide-comments"
   | "plugins"
-  | "vault";
+  | "vault"
+  | "access-vault";
 
-export type BackupNonSecretSectionId = Exclude<BackupSectionId, "vault">;
+export type BackupNonSecretSectionId = Exclude<BackupSectionId, "vault" | "access-vault">;
 
 export interface BackupExportOptions {
   targetPath: string;
@@ -1050,6 +1124,7 @@ export interface BackupImportResult {
   skipped?: Array<{ section: BackupSectionId; reason: string }>;
   includeSecrets?: boolean;
   vaultImported?: boolean;
+  accessVaultImported?: boolean;
   counts?: Partial<Record<BackupSectionId, number>>;
   errorCode?: string;
   error?: string;
@@ -2962,6 +3037,14 @@ declare global {
         set: (input: VaultSetInput) => Promise<VaultSetResult>;
         delete: (id: string) => Promise<VaultDeleteResult>;
         copy: (id: string) => Promise<VaultCopyResult>;
+        onChanged: (callback: (payload: { reason?: string; id?: string } | undefined) => void) => () => void;
+      };
+      accessVault?: {
+        status: () => Promise<AccessVaultStatus>;
+        list: () => Promise<AccessVaultListResult>;
+        save: (input: AccessVaultSaveInput) => Promise<AccessVaultSaveResult>;
+        delete: (id: string) => Promise<AccessVaultDeleteResult>;
+        copy: (id: string, field?: AccessSecretField) => Promise<AccessVaultCopyResult>;
         onChanged: (callback: (payload: { reason?: string; id?: string } | undefined) => void) => () => void;
       };
       backup?: {

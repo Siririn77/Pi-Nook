@@ -42,6 +42,7 @@ import { LanguageSettings } from "./LanguageSettings";
 import { PluginsSettings } from "./PluginsSettings";
 import { RemoteAccessSettings } from "./RemoteAccessSettings";
 import { SecretsVaultSettings } from "./SecretsVaultSettings";
+import { AccessVaultSettings } from "./AccessVaultSettings";
 import { RoutinesSettings } from "./RoutinesSettings";
 import { ModelRouterSettings } from "./ModelRouterSettings";
 import { AccessibilitySettings } from "./AccessibilitySettings";
@@ -1080,7 +1081,12 @@ export function SettingsModal() {
       case "permissions":
         return <PermissionsSettings />;
       case "secrets":
-        return <SecretsVaultSettings />;
+        return (
+          <>
+            <SecretsVaultSettings />
+            <AccessVaultSettings />
+          </>
+        );
       case "memory": {
         return (
           <>

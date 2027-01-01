@@ -853,7 +853,8 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     body: [
       "Secrets & Env Vault stores values encrypted by the OS safeStorage key in the main process. The renderer sees metadata only: there is no reveal button. Copying a secret uses the main-process clipboard and values are never logged or sent to prompts automatically.",
       "Environment variables are opt-in per secret and are injected only into embedded Pi spawns; reserved runtime keys always win. If the OS vault is unavailable Pi Nook fails closed and disables secret actions instead of writing plaintext.",
-      "Encrypted Backup exports selected local sections (preferences, themes, locales, inbox, routines, router, focus, comments, plugins and optionally vault secrets) into a passphrase-protected .nookbackup file. Preview first, then import with explicit confirmation; vault secrets require an explicit overwrite opt-in.",
+      "Encrypted Backup exports selected local sections (preferences, themes, locales, inbox, routines, router, focus, comments, plugins and optionally vault secrets plus SSH/FTP access profiles) into a passphrase-protected .nookbackup file. Preview first, then import with explicit confirmation; secrets and SSH/FTP accesses require an explicit overwrite opt-in.",
+      "SSH and FTP access profiles live in a separate write-only Access Vault under Settings → Secrets & Vault → SSH & FTP Access Vault. Passwords, private keys and passphrases are ciphertext-only and can only be copied in the main process; there is no reveal control.",
     ],
     steps: [
       "Open Settings → Secrets & Vault.",
@@ -866,7 +867,37 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     ],
     related: [
       { label: "Open Secrets & Vault settings", action: "open-settings", category: "secrets" },
+      { label: "SSH and FTP access vault", topicId: "ssh-ftp-vault" },
       { label: "Remote Access security", topicId: "remote" },
+    ],
+  },
+  {
+    id: "ssh-ftp-vault",
+    category: "security",
+    icon: "shield",
+    titleKey: "help.topic.ssh-ftp-vault.title",
+    summaryKey: "help.topic.ssh-ftp-vault.summary",
+    title: "SSH and FTP access vault",
+    summary: "Store SSH, SFTP, FTP and FTPS connection profiles write-only with encrypted passwords, keys and passphrases.",
+    keywords: ["ssh", "sftp", "ftp", "ftps", "access vault", "connections", "private key", "passphrase", "password", "write-only"],
+    body: [
+      "The SSH & FTP Access Vault keeps connection metadata (label, protocol, host, port, username, auth method and optional notes) in plain text but stores every password, private key and passphrase as safeStorage ciphertext in the main process. The renderer only receives metadata and stored-secret badges — never values.",
+      "Editing a connection with blank secret fields keeps the existing stored credentials; typing a new value replaces it. Copying a secret or passphrase decrypts in the main process and writes straight to the OS clipboard, so the value never enters the renderer, DOM or logs. There is no reveal or export-to-UI control.",
+      "If OS safeStorage is unavailable the access vault fails closed with VAULT_UNAVAILABLE and disables adding, editing, copying, deleting and secret backups; there is no plaintext fallback. Encrypted backups include access profiles only when you explicitly opt into secrets and confirm overwrite on import.",
+    ],
+    steps: [
+      "Open Settings → Secrets & Vault → SSH & FTP Access Vault.",
+      "Add a connection: choose SSH, SFTP, FTP or FTPS, set host/port/username and authentication, enter the write-only credential and save.",
+      "Use Copy password, Copy private key, Copy passphrase or Copy connection hint — stored values never return to the UI.",
+    ],
+    tips: [
+      "Only put non-secret metadata (label, host, username, notes) in metadata fields; secret-looking values are rejected.",
+      "Replacing a private key clears its stored passphrase unless you enter a new passphrase in the same save.",
+      "Backups include SSH/FTP access profiles only when include secrets is enabled; the .nookbackup file remains scrypt + AES-256-GCM encrypted.",
+    ],
+    related: [
+      { label: "Open SSH & FTP Access Vault", action: "open-settings", category: "secrets", section: "access-vault" },
+      { label: "Secrets vault and encrypted backup", topicId: "vault" },
     ],
   },
   {
@@ -1014,6 +1045,7 @@ export const HELP_QUICK_ACTIONS: readonly HelpQuickActionDef[] = [
   { id: "settings-appearance", labelKey: "help.quick.appearance", icon: "palette", action: "open-settings", category: "appearance" },
   { id: "settings-remote", labelKey: "help.quick.remote", icon: "radio", action: "open-settings", category: "remote" },
   { id: "settings-secrets", labelKey: "help.quick.secrets", icon: "key", action: "open-settings", category: "secrets" },
+  { id: "settings-access-vault", labelKey: "help.quick.accessVault", icon: "shield", action: "open-settings", category: "secrets", section: "access-vault" },
   { id: "settings-accessibility", labelKey: "help.quick.accessibility", icon: "accessible", action: "open-settings", category: "accessibility" },
   { id: "shortcuts", labelKey: "help.quick.shortcuts", icon: "keyboard", action: "open-shortcuts" },
 ];

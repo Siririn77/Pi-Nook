@@ -144,7 +144,7 @@ try {
     routines: ["list", "triggers", "run-history"],
     models: ["defaults", "providers", "routing"],
     permissions: ["mode", "tool-rules", "bash-presets", "sandbox"],
-    secrets: ["vault", "env", "backup"],
+    secrets: ["vault", "env", "backup", "access-vault"],
     memory: ["memory-docs", "facts", "project-map", "context"],
     extensions: ["skills", "plugins", "mcp", "lsp"],
     integrations: ["providers", "browser", "search"],

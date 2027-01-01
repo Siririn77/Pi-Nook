@@ -58,7 +58,7 @@ const ALL_SECTIONS = [
   "list", "triggers", "run-history",
   "defaults", "providers", "routing",
   "mode", "tool-rules", "bash-presets", "sandbox",
-  "vault", "env", "backup",
+  "vault", "env", "backup", "access-vault",
   "memory-docs", "facts", "project-map", "context",
   "skills", "plugins", "mcp", "lsp",
   "browser", "search",
@@ -231,7 +231,7 @@ try {
   ok(base.panes.every((pane, index) => pane.title === CATEGORIES[index][1] && pane.desc.length > 8), "every pane has a compact category header and description");
   ok(base.panes.filter((pane) => !pane.hidden).length === 1 && base.panes[0].display === "flex", "only active tabpanel is visible");
   ok(base.paneOverflowY === "auto", "right pane scrolls independently");
-  ok(base.sectionCount === 62 && base.uniqueSections >= 60, `all 62 registry sections rendered (${base.uniqueSections} unique / ${base.sectionCount} anchors; notifications/providers repeat across categories)`);
+  ok(base.sectionCount === 63 && base.uniqueSections >= 60, `all 63 registry sections rendered (${base.uniqueSections} unique / ${base.sectionCount} anchors; notifications/providers repeat across categories)`);
   ok(ALL_SECTIONS.every((id) => base.sections.includes(id)), "every registry section id has a data-settings-section anchor");
   ok(base.docOverflow <= 0 && base.bodyOverflow <= 0, "no horizontal page overflow at 1440x920");
   await shot("settings-v3-general-1440.png");

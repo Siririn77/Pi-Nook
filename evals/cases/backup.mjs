@@ -141,7 +141,7 @@ try {
   ok(BACKUP_FORMAT === "pi-nook-backup" && BACKUP_PAYLOAD_FORMAT === "pi-nook-backup-payload" && BACKUP_VERSION === 1, "format/version constants");
   ok(BACKUP_MAX_FILE_BYTES === 50 * 1024 * 1024 && BACKUP_MAX_UNCOMPRESSED_BYTES === 20 * 1024 * 1024, "50MB file / 20MB payload bounds");
   ok(BACKUP_MIN_PASSPHRASE_CHARS === 8 && BACKUP_MAX_PASSPHRASE_CHARS === 1024, "passphrase bounds 8..1024");
-  ok(BACKUP_SECTION_IDS.join(",") === "preferences,themes,locales,inbox,routines,router,focus,ide-comments,plugins,vault", "section ids exact");
+  ok(BACKUP_SECTION_IDS.join(",") === "preferences,themes,locales,inbox,routines,router,focus,ide-comments,plugins,vault,access-vault", "section ids exact");
   ok(BACKUP_NON_SECRET_SECTION_IDS.length === 9 && !BACKUP_NON_SECRET_SECTION_IDS.includes("vault"), "9 non-secret sections");
   ok(typeof BackupError === "function", "BackupError exported");
   expectThrow(() => validatePassphrase("short"), "INVALID_PASSPHRASE", "short passphrase rejected");

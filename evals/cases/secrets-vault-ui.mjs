@@ -272,7 +272,7 @@ try {
   const initial = await paneState();
   ok(initial.available === "true" && initial.status === "available" && initial.hero && !initial.failClosed, "Vault available hero/pill render without fail-closed banner");
   ok(/secrets stay in the main process/i.test(initial.heroText) && /safeStorage/i.test(initial.heroNote) && /write-only/i.test(initial.heroNote) && /never shown again/i.test(initial.heroNote), "Security hero copy pins main-process, safeStorage, write-only and never-shown-again");
-  ok(initial.sections.join(",") === "vault,env,backup" && initial.planned === 0 && initial.backupCard, "Secrets renders real vault/env/backup sections (no planned shells)");
+  ok(initial.sections.join(",") === "vault,env,backup,access-vault" && initial.planned === 0 && initial.backupCard, "Secrets renders real vault/env/backup/access-vault sections (no planned shells)");
   ok(initial.nativeSelects === 0 && initial.revealButtons === 0 && initial.rowPasswordInputs === 0, "No native selects, no reveal buttons and no row inputs");
   ok(initial.rows.length === 0, "Vault starts empty");
 

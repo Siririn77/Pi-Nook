@@ -22,6 +22,7 @@ import "./styles/focus.css";
 import "./styles/visual-capture.css";
 import "./styles/model-router.css";
 import "./styles/secrets-vault.css";
+import "./styles/access-vault.css";
 import "./styles/accessibility.css";
 import "./styles/help.css";
 import "./styles/voice.css";
@@ -119,6 +120,13 @@ try {
   });
 } catch {
   // Secrets vault bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.accessVault?.onChanged?.(() => {
+    void useApp.getState().loadAccessVault();
+  });
+} catch {
+  // SSH/FTP access vault bridge is optional in older preloads.
 }
 try {
   window.piDesktop?.inbox?.onChanged?.(() => {

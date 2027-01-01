@@ -336,9 +336,9 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDef[] = [
   {
     id: "secrets",
     label: "Secrets & Vault",
-    description: "Secrets vault, environment and backup.",
+    description: "Secrets vault, environment, SSH/FTP access profiles and backup.",
     icon: "key",
-    keywords: ["secrets", "vault", "keys", "tokens", "credentials", "env", "backup"],
+    keywords: ["secrets", "vault", "keys", "tokens", "credentials", "env", "backup", "ssh", "ftp", "sftp", "ftps", "access vault", "connections"],
     sections: [
       {
         id: "vault",
@@ -357,6 +357,12 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDef[] = [
         title: "Backup",
         description: "Backup and restore secrets safely.",
         keywords: ["export", "import", "restore", "backup"],
+      },
+      {
+        id: "access-vault",
+        title: "SSH & FTP Access Vault",
+        description: "Write-only encrypted SSH, SFTP, FTP and FTPS connection profiles.",
+        keywords: ["ssh", "sftp", "ftp", "ftps", "access vault", "connections", "hosts", "servers", "credentials", "private key", "password", "write-only"],
       },
     ],
   },

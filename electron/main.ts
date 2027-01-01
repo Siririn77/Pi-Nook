@@ -124,6 +124,7 @@ import { getPermissionBridge, setPermissionBridge, startPermissionBridge } from 
 import { RemoteManager } from "./remote-manager.ts";
 import { createSafeStorageSecretBox } from "./remote-vault.ts";
 import { SecretsVault, VaultError, createVaultSecretBox } from "./secrets-vault.ts";
+import { AccessVault, AccessVaultError, createAccessVaultSecretBox } from "./access-vault.ts";
 import { BackupError, applyBackup, exportBackup, previewBackup, readBackupFile } from "./backup.ts";
 import { createRemoteHostBridge } from "./remote-host.ts";
 import { TelegramAdapter } from "./remote-telegram.ts";
@@ -424,6 +425,18 @@ function getSecretsVault(): SecretsVault {
     });
   }
   return secretsVault;
+}
+
+let accessVault: AccessVault | null = null;
+
+function getAccessVault(): AccessVault {
+  if (!accessVault) {
+    accessVault = new AccessVault({
+      configRoot: inboxConfigRoot(),
+      box: createAccessVaultSecretBox(safeStorage),
+    });
+  }
+  return accessVault;
 }
 
 /** Main-only resolver for vault secrets marked `env: true`; fails closed to {}. */
@@ -2707,11 +2720,72 @@ function registerIpc(): void {
       return vaultErrorResponse(error);
     }
   });
+  const accessVaultErrorResponse = (error: unknown) => ({
+    ok: false,
+    errorCode: error instanceof AccessVaultError ? error.code : "EINVAL",
+    error: redactSecretString(error instanceof Error ? error.message : String(error)),
+  });
+  const unavailableAccessVaultStatus = () => ({
+    available: false,
+    backend: "electron-safeStorage",
+    count: 0,
+    maxConnections: 200,
+    path: "",
+  });
+  ipcMain.handle("access-vault:status", () => {
+    try {
+      return getAccessVault().status();
+    } catch {
+      return unavailableAccessVaultStatus();
+    }
+  });
+  ipcMain.handle("access-vault:list", () => {
+    try {
+      const vault = getAccessVault();
+      return { ok: true, connections: vault.list(), status: vault.status() };
+    } catch (error) {
+      return { ...accessVaultErrorResponse(error), connections: [], status: unavailableAccessVaultStatus() };
+    }
+  });
+  ipcMain.handle("access-vault:save", (_event, input: Record<string, unknown> = {}) => {
+    try {
+      const vault = getAccessVault();
+      const connection = vault.saveConnection((input || {}) as any);
+      broadcastToWindows("access-vault:changed", { reason: "save", id: connection.id });
+      return { ok: true, connection, status: vault.status() };
+    } catch (error) {
+      return accessVaultErrorResponse(error);
+    }
+  });
+  ipcMain.handle("access-vault:delete", (_event, payload: { id?: string } | string = {}) => {
+    const id = typeof payload === "string" ? payload : payload?.id;
+    try {
+      const vault = getAccessVault();
+      const result = vault.deleteConnection(id);
+      if (result.deleted) broadcastToWindows("access-vault:changed", { reason: "delete", id: result.id });
+      return { ok: true, ...result, status: vault.status() };
+    } catch (error) {
+      return accessVaultErrorResponse(error);
+    }
+  });
+  ipcMain.handle("access-vault:copy", (_event, payload: { id?: string; field?: string } | string = {}) => {
+    const id = typeof payload === "string" ? payload : payload?.id;
+    const field = typeof payload === "string" ? undefined : payload?.field;
+    try {
+      const vault = getAccessVault();
+      vault.copySecretToClipboard(id, field, {
+        writeText: (text: string) => clipboard.writeText(text),
+      });
+      return { ok: true };
+    } catch (error) {
+      return accessVaultErrorResponse(error);
+    }
+  });
   ipcMain.handle("backup:export", (_event, payload: Record<string, unknown> = {}) => {
     try {
       return exportBackup(
         { ...(payload || {}), configRoot: inboxConfigRoot() } as any,
-        { now: () => Date.now(), appVersion: app.getVersion(), vault: getSecretsVault() },
+        { now: () => Date.now(), appVersion: app.getVersion(), vault: getSecretsVault(), accessVault: getAccessVault() },
       );
     } catch (error) {
       return backupErrorResponse(error);
@@ -2737,9 +2811,10 @@ function registerIpc(): void {
           sections: payload?.sections,
           overwriteSecrets: payload?.overwriteSecrets,
         },
-        { now: () => Date.now(), appVersion: app.getVersion(), vault: getSecretsVault() },
+        { now: () => Date.now(), appVersion: app.getVersion(), vault: getSecretsVault(), accessVault: getAccessVault() },
       );
       if (result.vaultImported) broadcastToWindows("vault:changed", { reason: "import" });
+      if (result.accessVaultImported) broadcastToWindows("access-vault:changed", { reason: "import" });
       return result;
     } catch (error) {
       return backupErrorResponse(error);

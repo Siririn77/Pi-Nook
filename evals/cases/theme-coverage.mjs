@@ -51,6 +51,7 @@ try {
   const visualCss = readFileSync("src/styles/visual-capture.css", "utf8");
   const modelRouterCss = readFileSync("src/styles/model-router.css", "utf8");
   const secretsCss = readFileSync("src/styles/secrets-vault.css", "utf8");
+  const accessCss = readFileSync("src/styles/access-vault.css", "utf8");
   const accessibilityCss = readFileSync("src/styles/accessibility.css", "utf8");
   const helpCss = readFileSync("src/styles/help.css", "utf8");
   const voiceCss = readFileSync("src/styles/voice.css", "utf8");
@@ -69,6 +70,7 @@ try {
   const idxVisual = mainTsx.indexOf('import "./styles/visual-capture.css";');
   const idxModelRouter = mainTsx.indexOf('import "./styles/model-router.css";');
   const idxSecrets = mainTsx.indexOf('import "./styles/secrets-vault.css";');
+  const idxAccessVault = mainTsx.indexOf('import "./styles/access-vault.css";');
   const idxAccessibility = mainTsx.indexOf('import "./styles/accessibility.css";');
   const idxHelp = mainTsx.indexOf('import "./styles/help.css";');
   const idxVoice = mainTsx.indexOf('import "./styles/voice.css";');
@@ -82,6 +84,7 @@ try {
   ok(idxVisual > idxFocus && idxVisual < idxCoverage, "visual-capture.css is imported after focus.css and before theme-coverage.css");
   ok(idxModelRouter > idxVisual && idxModelRouter < idxCoverage, "model-router.css is imported after visual-capture.css and before theme-coverage.css");
   ok(idxSecrets > idxModelRouter && idxSecrets < idxCoverage, "secrets-vault.css is imported after model-router.css and before theme-coverage.css");
+  ok(idxAccessVault > idxSecrets && idxAccessVault < idxCoverage, "access-vault.css is imported after secrets-vault.css and before theme-coverage.css");
   ok(idxAccessibility > idxSecrets && idxAccessibility < idxCoverage, "accessibility.css is imported after secrets-vault.css and before theme-coverage.css");
   ok(idxHelp > idxAccessibility && idxHelp < idxCoverage, "help.css is imported after accessibility.css and before theme-coverage.css");
   ok(idxVoice > idxHelp && idxVoice < idxCoverage, "voice.css is imported after help.css and before theme-coverage.css");
@@ -242,6 +245,7 @@ try {
     ["visual-capture.css", visualCss],
     ["model-router.css", modelRouterCss],
     ["secrets-vault.css", secretsCss],
+    ["access-vault.css", accessCss],
     ["accessibility.css", accessibilityCss],
     ["help.css", helpCss],
     ["voice.css", voiceCss],
@@ -289,6 +293,14 @@ try {
   ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(secretsCss), "secrets-vault.css has no native thin scrollbar overrides");
   ok(/padding-inline|margin-inline|inset-inline|border-inline/.test(secretsCss), "secrets-vault.css uses logical properties for RTL");
   ok(/var\(--panel\)/.test(secretsCss) && /var\(--accent\)/.test(secretsCss) && /var\(--text\)/.test(secretsCss), "secrets-vault.css derives surfaces from theme tokens");
+  for (const selector of [".access-vault-settings", ".access-vault-hero", ".access-vault-row", ".access-vault-form", ".access-vault-confirm-dialog", ".access-vault-fail-closed"]) {
+    ok(accessCss.includes(selector), `access-vault.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(accessCss), "access-vault.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(accessCss), "access-vault.css has no native thin scrollbar overrides");
+  ok(/padding-inline|margin-inline|inset-inline|border-inline/.test(accessCss), "access-vault.css uses logical properties for RTL");
+  ok(/var\(--panel\)/.test(accessCss) && /var\(--accent\)/.test(accessCss) && /var\(--text\)/.test(accessCss), "access-vault.css derives surfaces from theme tokens");
+  ok(/direction\s*:\s*ltr/.test(accessCss), "access-vault.css keeps hosts/keys LTR in RTL");
   for (const selector of [".reader-overlay", ".reader-shell", ".reader-header", ".reader-toolbar", ".reader-article", ".reader-article-wrap", ".reader-message", ".reader-code", ".reader-ruler", ".reader-chip", ".bionic-bold", ".a11y-preview", ".a11y-reading-preview", ".a11y-font-stack", ".a11y-actions"]) {
     ok(accessibilityCss.includes(selector), `accessibility.css covers ${selector}`);
   }

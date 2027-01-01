@@ -1,0 +1,707 @@
+/* ============ SSH & FTP Access Vault (Settings → Secrets & Vault) ============ */
+/* Theme variables / color-mix only. Logical properties for RTL mirroring. */
+
+.access-vault-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  width: 100%;
+  font-size: 0.74rem;
+  color: var(--text);
+}
+
+.access-vault-settings *,
+.access-vault-settings *::before,
+.access-vault-settings *::after {
+  box-sizing: border-box;
+}
+
+.access-vault-section {
+  gap: 12px;
+  min-width: 0;
+}
+.access-vault-section:focus {
+  outline: none;
+}
+
+/* ---------- Security hero ---------- */
+
+.access-vault-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-block: 13px;
+  padding-inline: 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--hairline));
+  background:
+    radial-gradient(420px 180px at 0% 0%, color-mix(in srgb, var(--teal) 9%, transparent), transparent 70%),
+    linear-gradient(160deg, color-mix(in srgb, var(--panel) 74%, transparent), color-mix(in srgb, var(--stage) 64%, transparent));
+  box-shadow: var(--highlight-top);
+  min-width: 0;
+}
+.access-vault-hero.is-available {
+  border-color: color-mix(in srgb, var(--teal) 32%, var(--hairline));
+}
+.access-vault-hero.is-unavailable {
+  border-color: color-mix(in srgb, var(--error) 42%, var(--hairline));
+}
+.access-vault-hero-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.access-vault-hero-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--teal) 34%, transparent);
+  background: color-mix(in srgb, var(--teal) 12%, transparent);
+  color: var(--teal);
+}
+.access-vault-hero-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.access-vault-hero-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--text);
+}
+.access-vault-hero-desc {
+  margin: 0;
+  font-size: 0.71rem;
+  line-height: 1.5;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.access-vault-status-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-block: 3px;
+  padding-inline: 9px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  border: 1px solid var(--hairline-strong);
+  color: var(--dim);
+  background: color-mix(in srgb, var(--panel-raised) 70%, transparent);
+}
+.access-vault-status-pill.is-ok {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 36%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+.access-vault-status-pill.is-blocked {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
+  background: color-mix(in srgb, var(--error) 11%, transparent);
+}
+.access-vault-hero-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.access-vault-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-block: 3px;
+  padding-inline: 8px;
+  border-radius: 8px;
+  font-size: 0.64rem;
+  line-height: 1.35;
+  color: var(--dim);
+  background: color-mix(in srgb, var(--panel-raised) 62%, transparent);
+  border: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+.access-vault-stat svg {
+  flex: 0 0 auto;
+  color: var(--teal);
+}
+
+/* ---------- Fail-closed banner ---------- */
+
+.access-vault-fail-closed {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding-block: 10px;
+  padding-inline: 12px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--error) 45%, var(--hairline));
+  background: color-mix(in srgb, var(--error) 10%, var(--panel));
+  color: var(--text);
+  min-width: 0;
+}
+.access-vault-fail-closed > svg {
+  flex: 0 0 auto;
+  color: var(--error);
+  margin-block-start: 1px;
+}
+.access-vault-fail-closed-copy {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+.access-vault-fail-closed-copy strong {
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.access-vault-fail-closed-copy span {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.access-vault-retry {
+  flex: 0 0 auto;
+}
+
+/* ---------- List header + filter ---------- */
+
+.access-vault-list-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.access-vault-list-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.access-vault-list-title {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.access-vault-list-hint {
+  font-size: 0.65rem;
+  line-height: 1.4;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+.access-vault-add {
+  flex: 0 0 auto;
+}
+.access-vault-inline-error,
+.access-vault-form-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding-block: 7px;
+  padding-inline: 9px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--error) 42%, var(--hairline));
+  background: color-mix(in srgb, var(--error) 9%, transparent);
+  color: var(--error);
+  font-size: 0.68rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.access-vault-inline-error svg,
+.access-vault-form-error svg {
+  flex: 0 0 auto;
+  margin-block-start: 1px;
+}
+.access-vault-search-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.access-vault-search-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--faint);
+  margin-inline-start: 2px;
+}
+.access-vault-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.access-vault-search-clear {
+  flex: 0 0 auto;
+}
+
+/* ---------- Connection list ---------- */
+
+.access-vault-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.access-vault-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-block: 10px;
+  padding-inline: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  border-inline-start: 2px solid color-mix(in srgb, var(--teal) 42%, var(--hairline));
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  min-width: 0;
+}
+.access-vault-row[data-protocol="ftp"],
+.access-vault-row[data-protocol="ftps"] {
+  border-inline-start-color: color-mix(in srgb, var(--accent) 46%, var(--hairline));
+}
+.access-vault-row-main {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.access-vault-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.access-vault-proto-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding-block: 2px;
+  padding-inline: 7px;
+  border-radius: 7px;
+  font-size: 0.61rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid color-mix(in srgb, var(--teal) 36%, transparent);
+  background: color-mix(in srgb, var(--teal) 12%, transparent);
+  color: var(--teal);
+}
+.access-vault-proto-badge.access-vault-proto-ftp,
+.access-vault-proto-badge.access-vault-proto-ftps {
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-strong);
+}
+.access-vault-name {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.access-vault-auth-badge {
+  display: inline-flex;
+  align-items: center;
+  padding-block: 2px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 0.61rem;
+  color: var(--dim);
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--panel-raised) 60%, transparent);
+}
+.access-vault-secret-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.access-vault-secret-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-block: 2px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 0.61rem;
+  font-weight: 600;
+  color: var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 32%, transparent);
+  background: color-mix(in srgb, var(--success) 9%, transparent);
+}
+.access-vault-target {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--text);
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.access-vault-target svg {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+.access-vault-target-sep {
+  color: var(--faint);
+}
+.access-vault-host,
+.access-vault-port {
+  color: var(--text);
+}
+.access-vault-username {
+  color: var(--accent-strong);
+}
+.access-vault-notes {
+  margin: 0;
+  font-size: 0.68rem;
+  line-height: 1.45;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.access-vault-meta {
+  font-size: 0.63rem;
+  color: var(--faint);
+}
+.access-vault-row-actions {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* ---------- Empty states ---------- */
+
+.access-vault-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-block: 22px;
+  padding-inline: 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--hairline-strong);
+  background: color-mix(in srgb, var(--panel) 46%, transparent);
+  text-align: center;
+  min-width: 0;
+}
+.access-vault-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--teal) 28%, transparent);
+  background: color-mix(in srgb, var(--teal) 10%, transparent);
+  color: var(--teal);
+}
+.access-vault-empty-title {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.access-vault-empty-hint {
+  max-width: 440px;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.access-vault-empty-add,
+.access-vault-empty-clear {
+  margin-block-start: 4px;
+}
+
+/* ---------- Editor form ---------- */
+
+.access-vault-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-block: 12px;
+  padding-inline: 13px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--hairline));
+  background: color-mix(in srgb, var(--panel-raised) 52%, transparent);
+  min-width: 0;
+}
+.access-vault-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.access-vault-form-head h4 {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.access-vault-form-close {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+.access-vault-form-close:hover {
+  color: var(--text);
+  border-color: var(--hairline-strong);
+}
+.access-vault-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 10px;
+  min-width: 0;
+}
+.access-vault-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.access-vault-field-wide {
+  grid-column: 1 / -1;
+}
+.access-vault-field-port {
+  max-width: 160px;
+}
+.access-vault-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--dim);
+}
+.access-vault-optional {
+  font-weight: 500;
+  color: var(--faint);
+}
+.access-vault-input {
+  width: 100%;
+  min-width: 0;
+  padding-block: 7px;
+  padding-inline: 9px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  font-family: inherit;
+  outline: none;
+}
+.access-vault-input::placeholder {
+  color: var(--faint);
+}
+.access-vault-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--hairline-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.access-vault-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.access-vault-input[aria-invalid="true"] {
+  border-color: color-mix(in srgb, var(--error) 55%, var(--hairline-strong));
+}
+.access-vault-input[dir="ltr"],
+.access-vault-ltr {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+.access-vault-textarea {
+  resize: vertical;
+  min-height: 86px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+.access-vault-field-hint {
+  font-size: 0.62rem;
+  line-height: 1.4;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+.access-vault-stored-badge {
+  display: inline-flex;
+  align-items: center;
+  padding-block: 1px;
+  padding-inline: 5px;
+  border-radius: 5px;
+  font-size: 0.58rem;
+  font-weight: 600;
+  color: var(--success);
+  border: 1px solid color-mix(in srgb, var(--success) 32%, transparent);
+  background: color-mix(in srgb, var(--success) 9%, transparent);
+}
+.access-vault-select {
+  width: 100%;
+  min-width: 0;
+}
+.access-vault-agent-note,
+.access-vault-writeonly-note {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding-block: 7px;
+  padding-inline: 9px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--teal) 26%, var(--hairline));
+  background: color-mix(in srgb, var(--teal) 8%, transparent);
+  color: var(--dim);
+  font-size: 0.66rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.access-vault-agent-note svg,
+.access-vault-writeonly-note svg {
+  flex: 0 0 auto;
+  color: var(--teal);
+  margin-block-start: 1px;
+}
+.access-vault-metadata-note {
+  font-size: 0.62rem;
+  line-height: 1.4;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+.access-vault-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Confirm alertdialog ---------- */
+
+.access-vault-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: color-mix(in srgb, var(--stage) 74%, transparent);
+  backdrop-filter: blur(3px);
+}
+.access-vault-confirm-dialog {
+  width: min(440px, 100%);
+  max-height: min(80vh, 560px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-block: 15px;
+  padding-inline: 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 36%, var(--hairline));
+  background: var(--panel-raised);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.access-vault-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.access-vault-confirm-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 36%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.access-vault-confirm-title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.access-vault-confirm-desc {
+  margin: 0;
+  font-size: 0.71rem;
+  line-height: 1.5;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.access-vault-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.access-vault-confirm-danger {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 42%, var(--hairline));
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+}
+.access-vault-confirm-danger:hover {
+  background: color-mix(in srgb, var(--error) 20%, transparent);
+}
+
+/* ---------- Responsive (1024x600 settings modal) ---------- */
+
+@media (max-width: 1120px) {
+  .access-vault-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .access-vault-field-port {
+    max-width: none;
+  }
+  .access-vault-hero {
+    padding-block: 11px;
+    padding-inline: 12px;
+  }
+  .access-vault-row {
+    padding-block: 9px;
+    padding-inline: 10px;
+  }
+  .access-vault-row-actions {
+    justify-content: flex-start;
+  }
+}

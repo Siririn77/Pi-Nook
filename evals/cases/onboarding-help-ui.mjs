@@ -429,10 +429,10 @@ try {
   ok(help0.title === "Help Center" && help0.subtitle === "Guides, shortcuts and quick actions", "Help Center modal title/subtitle");
   ok(help0.focused && help0.placeholder === "Search help topics…", "Help Center focuses the search input on open");
   ok(help0.tabs.join("|") === "Topics|Keyboard shortcuts", "Help Center tabs present");
-  ok(help0.quickIds.length === 11 && ["replay-onboarding", "whats-new", "doctor", "settings-general", "settings-providers", "settings-permissions", "settings-appearance", "settings-remote", "settings-secrets", "settings-accessibility", "shortcuts"].every((id) => help0.quickIds.includes(id)), "all quick actions rendered: " + help0.quickIds.join(","));
+  ok(help0.quickIds.length === 12 && ["replay-onboarding", "whats-new", "doctor", "settings-general", "settings-providers", "settings-permissions", "settings-appearance", "settings-remote", "settings-secrets", "settings-access-vault", "settings-accessibility", "shortcuts"].every((id) => help0.quickIds.includes(id)), "all quick actions rendered: " + help0.quickIds.join(","));
   ok(help0.quickLabels.includes("Replay onboarding") && help0.quickLabels.includes("What's new") && help0.quickLabels.includes("Open Doctor") && help0.quickLabels.includes("Providers & Models"), "quick action labels readable");
   ok(help0.categories.length === 7 && help0.categories[0].id === "all" && help0.categories[0].active && help0.categories.some((c) => c.id === "security" && c.label === "Security"), "category filters render with All active");
-  ok(help0.topics.length === 21 && help0.count === "21 topics", "21 topics listed with result count: " + help0.count);
+  ok(help0.topics.length === 22 && help0.count === "22 topics", "22 topics listed with result count: " + help0.count);
   ok(help0.card.w <= 1440 && help0.card.h <= 920 && help0.centerOverflow <= 1 && help0.ltrSearchIcon, "Help Center fits 1440x920 with logical search icon");
   await shot("help-center-1440.png");
 
@@ -456,7 +456,7 @@ try {
   }))()`);
   ok(emptyInfo.title === "No help topics match your search" && /different keyword/i.test(emptyInfo.hint || "") && emptyInfo.clear === "Clear search" && emptyInfo.count === "0 topics", "no-results state shown with hint and clear action");
   await click(".help-empty-clear");
-  await waitFor(() => evaluate(`document.querySelectorAll('.help-topic-card').length === 21 && document.querySelector('.help-search-input')?.value === ''`), 3000);
+  await waitFor(() => evaluate(`document.querySelectorAll('.help-topic-card').length === 22 && document.querySelector('.help-search-input')?.value === ''`), 3000);
   ok(await evaluate(`document.activeElement === document.querySelector('.help-search-input')`), "clearing search restores focus to search input");
 
   // Category filter.
@@ -467,9 +467,9 @@ try {
     topics: [...document.querySelectorAll('.help-topic-card')].map((el) => el.dataset.topicId),
     pressed: document.querySelector('.help-category[data-category="security"]')?.getAttribute('aria-pressed'),
   }))()`);
-  ok(securityInfo.topics.includes("permissions") && securityInfo.topics.includes("remote") && securityInfo.topics.includes("vault") && securityInfo.pressed === "true", "security category filters topics: " + securityInfo.topics.join(","));
+  ok(securityInfo.topics.includes("permissions") && securityInfo.topics.includes("remote") && securityInfo.topics.includes("vault") && securityInfo.topics.includes("ssh-ftp-vault") && securityInfo.pressed === "true", "security category filters topics: " + securityInfo.topics.join(","));
   await click('.help-category[data-category="all"]');
-  await waitFor(() => evaluate(`document.querySelectorAll('.help-topic-card').length === 21`), 3000);
+  await waitFor(() => evaluate(`document.querySelectorAll('.help-topic-card').length === 22`), 3000);
 
   // Article detail: steps, tips, related; Esc returns to list + focus restore.
   await click('.help-topic-card[data-topic-id="getting-started"]');
@@ -498,7 +498,7 @@ try {
     activeTopic: document.activeElement?.dataset?.topicId || '',
     topics: document.querySelectorAll('.help-topic-card').length,
   }))()`);
-  ok(restored.modalOpen && restored.topics === 21, "Esc from article returns to topic list without closing Help Center");
+  ok(restored.modalOpen && restored.topics === 22, "Esc from article returns to topic list without closing Help Center");
   ok(restored.activeTopic === "getting-started", "Esc from article restores focus to the source topic card: " + restored.activeTopic);
 
   // Back button returns + related link navigation.
@@ -535,7 +535,7 @@ try {
   await click(".help-empty-clear");
   await waitFor(() => evaluate(`document.querySelectorAll('.help-shortcut-row').length >= 20 && document.querySelector('.help-search-input')?.value === ''`), 3000);
   await click('.help-tabs .help-tab[data-tab="topics"]');
-  await waitFor(() => evaluate(`document.querySelectorAll('.help-topic-card').length === 21`), 3000);
+  await waitFor(() => evaluate(`document.querySelectorAll('.help-topic-card').length === 22`), 3000);
 
   // 7. Quick actions: replay onboarding, What's new, Doctor, Settings deep link.
   await click('.help-quick-action[data-quick-id="replay-onboarding"]');
@@ -665,7 +665,7 @@ try {
   })()`);
   ok(fit1024.card.left >= -1 && fit1024.card.right <= 1025 && fit1024.card.top >= -1 && fit1024.card.bottom <= 601, "Help Center modal fits inside 1024x600: " + JSON.stringify(fit1024.card));
   ok(fit1024.centerOverflow <= 1 && fit1024.bodyOverflow <= 1 && fit1024.docOverflow <= 1, "Help Center has zero horizontal overflow at 1024x600");
-  ok(fit1024.quickVisible === 11 && fit1024.topics === 21, "Help Center keeps quick actions and topics at 1024x600");
+  ok(fit1024.quickVisible === 12 && fit1024.topics === 22, "Help Center keeps quick actions and topics at 1024x600");
   await shot("help-center-1024.png");
   await click('.help-topic-card[data-topic-id="getting-started"]');
   await waitFor(() => evaluate(`Boolean(document.querySelector('.help-article'))`), 3000);

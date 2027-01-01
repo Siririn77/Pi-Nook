@@ -570,6 +570,18 @@ const api = {
       return () => ipcRenderer.removeListener("vault:changed", listener);
     },
   },
+  accessVault: {
+    status: () => ipcRenderer.invoke("access-vault:status"),
+    list: () => ipcRenderer.invoke("access-vault:list"),
+    save: (input: Record<string, unknown>) => ipcRenderer.invoke("access-vault:save", input || {}),
+    delete: (id: string) => ipcRenderer.invoke("access-vault:delete", { id }),
+    copy: (id: string, field?: string) => ipcRenderer.invoke("access-vault:copy", field === undefined ? { id } : { id, field }),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("access-vault:changed", listener);
+      return () => ipcRenderer.removeListener("access-vault:changed", listener);
+    },
+  },
   backup: {
     export: (options: Record<string, unknown>) => ipcRenderer.invoke("backup:export", options || {}),
     preview: (payload: { filePath: string; passphrase: string }) => ipcRenderer.invoke("backup:preview", payload || {}),
