@@ -2,22 +2,34 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconAlertTriangle,
   IconCheck,
+  IconChevronRight,
+  IconCircleCheck,
+  IconCircleDot,
+  IconCornerDownLeft,
   IconDeviceFloppy,
   IconFileCode,
+  IconFileDiff,
   IconFileText,
+  IconFiles,
+  IconFilter,
   IconFolder,
   IconFolderOpen,
+  IconLayoutSidebarLeftCollapse,
   IconMessage,
+  IconPencil,
   IconPlus,
   IconRefresh,
+  IconSearch,
   IconSend,
   IconSparkles,
+  IconTrash,
   IconWindowMaximize,
   IconX,
 } from "@tabler/icons-react";
 import { useI18n } from "../lib/i18n";
 import type { UiIdePrefs } from "../lib/settings-registry";
 import type { IdeChangedPayload, IdeComment, IdeProposal, IdeProposalEvent, IdeTreeEntry } from "../types";
+import { LogoMark } from "./LogoMark";
 
 export interface IdeWorkbenchProps {
   workspaceRoot: string;
@@ -49,9 +61,105 @@ interface DiffRow {
   newLine?: number;
 }
 
-const FILE_CODE_EXTENSIONS = new Set([
-  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".scss", ".html", ".htm", ".json", ".jsonc", ".py", ".rs", ".go", ".sh", ".bash", ".yml", ".yaml", ".toml", ".xml", ".sql", ".c", ".h", ".cpp", ".java", ".rb", ".php",
-]);
+type FileKind = "ts" | "js" | "css" | "html" | "json" | "md" | "code" | "text";
+
+type RightView = "proposals" | "comments";
+
+const SIDEBAR_WIDTH_KEY = "pi-nook.ide.sidebarWidth";
+const SIDEBAR_MIN = 180;
+const SIDEBAR_MAX = 440;
+const SIDEBAR_DEFAULT = 248;
+const SIDEBAR_NARROW = 188;
+const NARROW_BREAKPOINT = 1080;
+const QUICK_OPEN_LIMIT = 50;
+
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+
+const KIND_BY_EXT: Record<string, FileKind> = {
+  ts: "ts",
+  tsx: "ts",
+  mts: "ts",
+  cts: "ts",
+  js: "js",
+  jsx: "js",
+  mjs: "js",
+  cjs: "js",
+  css: "css",
+  scss: "css",
+  less: "css",
+  html: "html",
+  htm: "html",
+  vue: "html",
+  svelte: "html",
+  json: "json",
+  jsonc: "json",
+  md: "md",
+  mdx: "md",
+  markdown: "md",
+  py: "code",
+  rs: "code",
+  go: "code",
+  sh: "code",
+  bash: "code",
+  zsh: "code",
+  yml: "code",
+  yaml: "code",
+  toml: "code",
+  xml: "code",
+  sql: "code",
+  c: "code",
+  h: "code",
+  cpp: "code",
+  java: "code",
+  rb: "code",
+  php: "code",
+};
+
+const LANGUAGE_BY_EXT: Record<string, string> = {
+  ts: "TypeScript",
+  tsx: "TypeScript JSX",
+  mts: "TypeScript",
+  cts: "TypeScript",
+  js: "JavaScript",
+  jsx: "JavaScript JSX",
+  mjs: "JavaScript",
+  cjs: "JavaScript",
+  json: "JSON",
+  jsonc: "JSON",
+  css: "CSS",
+  scss: "SCSS",
+  less: "Less",
+  html: "HTML",
+  htm: "HTML",
+  md: "Markdown",
+  mdx: "MDX",
+  py: "Python",
+  rs: "Rust",
+  go: "Go",
+  sh: "Shell",
+  bash: "Shell",
+  zsh: "Shell",
+  yml: "YAML",
+  yaml: "YAML",
+  toml: "TOML",
+  xml: "XML",
+  sql: "SQL",
+  c: "C",
+  h: "C",
+  cpp: "C++",
+  java: "Java",
+  rb: "Ruby",
+  php: "PHP",
+  txt: "Plain text",
+};
+
+const INLINE_CHIPS = [
+  { key: "ide.inlineChipExplain", prompt: "Explain this file" },
+  { key: "ide.inlineChipReview", prompt: "Review this file for bugs and edge cases" },
+  { key: "ide.inlineChipRefactor", prompt: "Suggest a focused refactor for this file" },
+  { key: "ide.inlineChipTests", prompt: "Add tests for this file" },
+] as const;
 
 function errorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
@@ -59,17 +167,125 @@ function errorMessage(error: unknown): string {
 }
 
 function basenameOf(filePath: string): string {
-  const parts = filePath.split("/");
+  const parts = String(filePath || "").split("/");
   return parts[parts.length - 1] || filePath;
 }
 
-function lineAtOffset(text: string, offset: number): number {
+function dirnameOf(filePath: string): string {
+  const index = filePath.lastIndexOf("/");
+  return index > 0 ? filePath.slice(0, index) : "";
+}
+
+function extensionOf(name: string): string {
+  const base = basenameOf(name);
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return "";
+  return base.slice(dot + 1).toLowerCase();
+}
+
+function fileKindOf(name: string): FileKind {
+  const ext = extensionOf(name);
+  if (!ext) return "text";
+  return KIND_BY_EXT[ext] || "text";
+}
+
+function languageOf(name: string, plainLabel: string): string {
+  const ext = extensionOf(name);
+  if (!ext) return plainLabel;
+  return LANGUAGE_BY_EXT[ext] || ext.toUpperCase();
+}
+
+function FileGlyph({ kind, size = 15 }: { kind: FileKind; size?: number }) {
+  if (kind === "text" || kind === "md") return <IconFileText size={size} stroke={1.7} />;
+  return <IconFileCode size={size} stroke={1.7} />;
+}
+
+function positionAtOffset(text: string, offset: number): { line: number; column: number } {
   const clamped = Math.max(0, Math.min(text.length, offset));
   let line = 1;
+  let lineStart = 0;
   for (let index = 0; index < clamped; index++) {
-    if (text.charCodeAt(index) === 10) line += 1;
+    if (text.charCodeAt(index) === 10) {
+      line += 1;
+      lineStart = index + 1;
+    }
   }
-  return line;
+  return { line, column: clamped - lineStart + 1 };
+}
+
+function clampSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return SIDEBAR_DEFAULT;
+  return Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)));
+}
+
+function loadSidebarWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    if (raw == null) return SIDEBAR_DEFAULT;
+    const value = Number(raw);
+    return Number.isFinite(value) ? clampSidebarWidth(value) : SIDEBAR_DEFAULT;
+  } catch {
+    return SIDEBAR_DEFAULT;
+  }
+}
+
+function saveSidebarWidth(width: number): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width)));
+  } catch {
+    // localStorage unavailable — keep the in-memory width.
+  }
+}
+
+function fuzzyScore(query: string, target: string): number | null {
+  let qi = 0;
+  let score = 0;
+  let streak = 0;
+  let lastIndex = -1;
+  for (let ti = 0; ti < target.length && qi < query.length; ti++) {
+    if (target[ti] === query[qi]) {
+      streak = lastIndex === ti - 1 ? streak + 1 : 0;
+      score += 1 + streak * 0.5;
+      const prev = ti > 0 ? target[ti - 1] : "";
+      if (ti === 0 || prev === "/" || prev === "." || prev === "-" || prev === "_") score += 2;
+      lastIndex = ti;
+      qi += 1;
+    }
+  }
+  return qi === query.length ? score : null;
+}
+
+function renderHighlighted(text: string, query: string): React.ReactNode {
+  const q = query.trim().toLowerCase();
+  if (!q) return text;
+  const lower = text.toLowerCase();
+  const index = lower.indexOf(q);
+  if (index >= 0) {
+    return (
+      <>
+        {text.slice(0, index)}
+        <mark className="ide-quickopen-match">{text.slice(index, index + q.length)}</mark>
+        {text.slice(index + q.length)}
+      </>
+    );
+  }
+  const nodes: React.ReactNode[] = [];
+  let nodeStart = 0;
+  let qi = 0;
+  for (let index2 = 0; index2 < text.length && qi < q.length; index2++) {
+    if (lower[index2] === q[qi]) {
+      if (index2 > nodeStart) nodes.push(text.slice(nodeStart, index2));
+      nodes.push(
+        <mark key={index2} className="ide-quickopen-match">
+          {text[index2]}
+        </mark>,
+      );
+      nodeStart = index2 + 1;
+      qi += 1;
+    }
+  }
+  if (nodeStart < text.length) nodes.push(text.slice(nodeStart));
+  return <>{nodes}</>;
 }
 
 function buildDiffRows(oldText: string, newText: string): DiffRow[] {
@@ -123,6 +339,7 @@ export function IdeWorkbench({
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [cursorLine, setCursorLine] = useState(1);
+  const [cursorColumn, setCursorColumn] = useState(1);
   const [comments, setComments] = useState<IdeComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
   const [commentError, setCommentError] = useState<string | null>(null);
@@ -133,10 +350,28 @@ export function IdeWorkbench({
   const [proposalError, setProposalError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [savePulse, setSavePulse] = useState(0);
   const [inlinePrompt, setInlinePrompt] = useState("");
   const [inlineStatus, setInlineStatus] = useState<string | null>(null);
   const [inlineSending, setInlineSending] = useState(false);
   const [openingWindow, setOpeningWindow] = useState(false);
+
+  // Workbench chrome state: activity rail, explorer (collapsible + resizable) and side tabs.
+  const [explorerOpen, setExplorerOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSidebarWidth());
+  const [narrow, setNarrow] = useState<boolean>(
+    () => typeof window !== "undefined" && window.innerWidth <= NARROW_BREAKPOINT,
+  );
+  const [resizing, setResizing] = useState(false);
+  const [rightView, setRightView] = useState<RightView>("proposals");
+
+  // Active line highlight measurement.
+  const [activeLineTop, setActiveLineTop] = useState(0);
+
+  // Quick Open palette.
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState("");
+  const [quickIndex, setQuickIndex] = useState(0);
 
   const tabsRef = useRef<EditorTab[]>([]);
   tabsRef.current = tabs;
@@ -145,14 +380,27 @@ export function IdeWorkbench({
   const workspaceRef = useRef(workspaceRoot);
   workspaceRef.current = workspaceRoot;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const inlineInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const activeLineRef = useRef<HTMLDivElement | null>(null);
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
   const selectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
   const openingRef = useRef<Set<string>>(new Set());
   const autoSaveTimerRef = useRef<number | null>(null);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const quickRestoreRef = useRef<HTMLElement | null>(null);
+  const quickOpenOpenRef = useRef(false);
+  quickOpenOpenRef.current = quickOpenOpen;
+  const resizeDragRef = useRef<{ startX: number; startWidth: number; rtl: boolean } | null>(null);
+  const previousProposalIdsRef = useRef<Set<string>>(new Set());
 
   const activeTab = useMemo(() => tabs.find((tab) => tab.path === activePath) || null, [tabs, activePath]);
   const activeComments = useMemo(
-    () => comments.filter((comment) => comment.filePath === activePath).sort((a, b) => a.line - b.line || a.createdAt.localeCompare(b.createdAt)),
+    () =>
+      comments
+        .filter((comment) => comment.filePath === activePath)
+        .sort((a, b) => a.line - b.line || a.createdAt.localeCompare(b.createdAt)),
     [comments, activePath],
   );
   const commentLines = useMemo(() => {
@@ -164,9 +412,89 @@ export function IdeWorkbench({
     }
     return map;
   }, [activeComments]);
-  const activeProposals = useMemo(() => proposals.filter((proposal) => proposal.workspaceRoot === workspaceRoot), [proposals, workspaceRoot]);
+  const activeProposals = useMemo(
+    () => proposals.filter((proposal) => proposal.workspaceRoot === workspaceRoot),
+    [proposals, workspaceRoot],
+  );
   const dirty = activeTab ? activeTab.text !== activeTab.savedText : false;
   const lineCount = activeTab ? activeTab.text.split("\n").length : 1;
+  const renderedSidebarWidth = narrow ? Math.min(sidebarWidth, SIDEBAR_NARROW) : sidebarWidth;
+
+  const treeFiles = useMemo(() => tree.filter((entry) => entry.type === "file"), [tree]);
+  const dirtyPaths = useMemo(
+    () => new Set(tabs.filter((tab) => tab.text !== tab.savedText).map((tab) => tab.path)),
+    [tabs],
+  );
+  const commentCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const comment of comments) {
+      if (comment.resolved) continue;
+      map.set(comment.filePath, (map.get(comment.filePath) || 0) + 1);
+    }
+    return map;
+  }, [comments]);
+
+  const suggestedFiles = useMemo(() => {
+    const byPath = new Map(treeFiles.map((entry) => [entry.path, entry]));
+    const result: IdeTreeEntry[] = [];
+    const seen = new Set<string>();
+    for (const tab of [...tabs].reverse()) {
+      if (seen.has(tab.path)) continue;
+      seen.add(tab.path);
+      const entry =
+        byPath.get(tab.path) ||
+        ({
+          path: tab.path,
+          name: tab.name,
+          type: "file",
+          depth: tab.path.split("/").length - 1,
+        } as IdeTreeEntry);
+      result.push(entry);
+    }
+    for (const entry of treeFiles) {
+      if (result.length >= 6) break;
+      if (seen.has(entry.path) || entry.tooLarge) continue;
+      seen.add(entry.path);
+      result.push(entry);
+    }
+    return result.slice(0, 6);
+  }, [treeFiles, tabs]);
+
+  const crumbs = useMemo(() => {
+    if (!activeTab) return [] as Array<{ name: string; path: string }>;
+    const parts = activeTab.path.split("/").filter(Boolean);
+    return parts.map((name, index) => ({ name, path: parts.slice(0, index + 1).join("/") }));
+  }, [activeTab]);
+
+  const quickResults = useMemo(() => {
+    const query = quickQuery.trim().toLowerCase();
+    if (!query) return treeFiles.slice(0, 40);
+    const scored: Array<{ entry: IdeTreeEntry; score: number }> = [];
+    for (const entry of treeFiles) {
+      const nameLower = entry.name.toLowerCase();
+      const pathLower = entry.path.toLowerCase();
+      const nameIndex = nameLower.indexOf(query);
+      if (nameIndex >= 0) {
+        scored.push({ entry, score: 120 - nameIndex * 2 - (entry.name.length - query.length) * 0.1 });
+        continue;
+      }
+      const pathIndex = pathLower.indexOf(query);
+      if (pathIndex >= 0) {
+        scored.push({ entry, score: 80 - Math.min(30, pathIndex * 0.1) });
+        continue;
+      }
+      const nameFuzzy = fuzzyScore(query, nameLower);
+      if (nameFuzzy !== null) {
+        scored.push({ entry, score: 50 + nameFuzzy - (entry.name.length - query.length) * 0.05 });
+        continue;
+      }
+      const pathFuzzy = fuzzyScore(query, pathLower);
+      if (pathFuzzy !== null) scored.push({ entry, score: 20 + pathFuzzy });
+    }
+    scored.sort((a, b) => b.score - a.score || a.entry.path.localeCompare(b.entry.path));
+    return scored.slice(0, QUICK_OPEN_LIMIT).map((item) => item.entry);
+  }, [treeFiles, quickQuery]);
+  const activeQuickIndex = Math.min(quickIndex, Math.max(0, quickResults.length - 1));
 
   const refreshTree = useCallback(async () => {
     if (!workspaceRoot) {
@@ -246,9 +574,7 @@ export function IdeWorkbench({
       } catch (error) {
         setTabs((prev) =>
           prev.map((item) =>
-            item.path === filePath
-              ? { ...item, loading: false, readOnly: true, error: errorMessage(error) }
-              : item,
+            item.path === filePath ? { ...item, loading: false, readOnly: true, error: errorMessage(error) } : item,
           ),
         );
       } finally {
@@ -282,15 +608,36 @@ export function IdeWorkbench({
       } catch (error) {
         setTabs((prev) =>
           prev.map((item) =>
-            item.path === filePath
-              ? { ...item, loading: false, readOnly: true, error: errorMessage(error) }
-              : item,
+            item.path === filePath ? { ...item, loading: false, readOnly: true, error: errorMessage(error) } : item,
           ),
         );
       }
     },
     [workspaceRoot],
   );
+
+  const openQuickOpen = useCallback(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && !active.classList.contains("ide-quickopen-input")) {
+      quickRestoreRef.current = active;
+    }
+    setQuickQuery("");
+    setQuickIndex(0);
+    setQuickOpenOpen(true);
+  }, []);
+
+  const closeQuickOpen = useCallback(() => {
+    setQuickOpenOpen(false);
+    const restore = quickRestoreRef.current;
+    quickRestoreRef.current = null;
+    requestAnimationFrame(() => {
+      try {
+        restore?.focus?.();
+      } catch {
+        // element may be gone after a tab change
+      }
+    });
+  }, []);
 
   // Initial load and workspace switches.
   useEffect(() => {
@@ -300,6 +647,10 @@ export function IdeWorkbench({
     setProposals([]);
     setFilter("");
     setTreeError(null);
+    setQuickOpenOpen(false);
+    setCursorLine(1);
+    setCursorColumn(1);
+    previousProposalIdsRef.current = new Set();
     void refreshTree();
     void refreshComments();
     void refreshProposals();
@@ -340,14 +691,153 @@ export function IdeWorkbench({
     };
   }, [refreshComments, refreshProposals, refreshTree, reloadTab]);
 
-  const updateActiveTab = useCallback(
-    (updater: (tab: EditorTab) => EditorTab) => {
-      const path = activePathRef.current;
-      if (!path) return;
-      setTabs((prev) => prev.map((tab) => (tab.path === path ? updater(tab) : tab)));
-    },
-    [],
-  );
+  // Auto-focus the new proposal so the review panel is visible when the agent
+  // (or inline AI) proposes an edit.
+  useEffect(() => {
+    const current = new Set(activeProposals.map((proposal) => proposal.id));
+    let hasNew = false;
+    for (const id of current) {
+      if (!previousProposalIdsRef.current.has(id)) hasNew = true;
+    }
+    previousProposalIdsRef.current = current;
+    if (hasNew) setRightView("proposals");
+  }, [activeProposals]);
+
+  // Explorer resize: track window width so 1024px layouts stay usable.
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth <= NARROW_BREAKPOINT);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    saveSidebarWidth(sidebarWidth);
+  }, [sidebarWidth]);
+
+  // Quick Open shortcut (Ctrl/Cmd+P) and focus management.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (quickOpenOpenRef.current) closeQuickOpen();
+        else openQuickOpen();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [closeQuickOpen, openQuickOpen]);
+
+  useEffect(() => {
+    if (!quickOpenOpen) return;
+    const raf = requestAnimationFrame(() => quickInputRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [quickOpenOpen]);
+
+  useEffect(() => {
+    if (!quickOpenOpen) return;
+    const option = document.getElementById(`ide-quickopen-option-${activeQuickIndex}`);
+    option?.scrollIntoView({ block: "nearest" });
+  }, [quickOpenOpen, activeQuickIndex, quickResults.length]);
+
+  // Reset cursor position when switching files / after a tab finishes loading.
+  useEffect(() => {
+    if (!activeTab || activeTab.loading || activeTab.readOnly) return;
+    const raf = requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      selectionRef.current = { start: textarea.selectionStart, end: textarea.selectionEnd };
+      const position = positionAtOffset(textarea.value, textarea.selectionStart);
+      setCursorLine(position.line);
+      setCursorColumn(position.column);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activePath, activeTab?.loading, activeTab?.readOnly]);
+
+  const syncCursor = () => {
+    const textarea = textareaRef.current;
+    if (!textarea || !activeTab) return;
+    selectionRef.current = { start: textarea.selectionStart, end: textarea.selectionEnd };
+    const position = positionAtOffset(textarea.value, textarea.selectionStart);
+    setCursorLine(position.line);
+    setCursorColumn(position.column);
+  };
+
+  const measureActiveLine = useCallback(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || !activeTab || activeTab.loading) return;
+    const styles = window.getComputedStyle(textarea);
+    const padTop = parseFloat(styles.paddingTop) || 0;
+    if (!uiPrefs.wordWrap) {
+      const lineHeight = parseFloat(styles.lineHeight) || uiPrefs.fontSize * 1.6;
+      setActiveLineTop(padTop + (cursorLine - 1) * lineHeight);
+      return;
+    }
+    const mirror = mirrorRef.current;
+    if (!mirror) {
+      const lineHeight = parseFloat(styles.lineHeight) || uiPrefs.fontSize * 1.6;
+      setActiveLineTop(padTop + (cursorLine - 1) * lineHeight);
+      return;
+    }
+    const padLeft = parseFloat(styles.paddingLeft) || 0;
+    const padRight = parseFloat(styles.paddingRight) || 0;
+    const contentWidth = Math.max(40, textarea.clientWidth - padLeft - padRight);
+    mirror.style.width = `${contentWidth}px`;
+    mirror.style.setProperty("font", styles.font);
+    mirror.style.setProperty("font-family", styles.fontFamily);
+    mirror.style.setProperty("font-size", styles.fontSize);
+    mirror.style.setProperty("line-height", styles.lineHeight);
+    mirror.style.setProperty("letter-spacing", styles.letterSpacing);
+    mirror.style.setProperty("tab-size", styles.getPropertyValue("tab-size") || String(uiPrefs.tabSize));
+    mirror.style.setProperty("white-space", styles.whiteSpace);
+    mirror.style.setProperty("overflow-wrap", styles.overflowWrap);
+    mirror.style.setProperty("word-break", styles.wordBreak);
+    mirror.style.setProperty("text-align", "left");
+    mirror.style.setProperty("direction", "ltr");
+    mirror.style.setProperty("padding", "0");
+    mirror.style.setProperty("border", "0");
+    mirror.style.setProperty("box-sizing", "content-box");
+    const lines = activeTab.text.split("\n");
+    const before = lines.slice(0, cursorLine - 1).join("\n");
+    mirror.textContent = "";
+    if (before) {
+      mirror.appendChild(document.createTextNode(before));
+      mirror.appendChild(document.createTextNode("\n"));
+    }
+    const marker = document.createElement("span");
+    marker.textContent = lines[cursorLine - 1] || " ";
+    mirror.appendChild(marker);
+    const top = marker.offsetTop;
+    setActiveLineTop(padTop + (Number.isFinite(top) ? top : 0));
+  }, [activeTab, cursorLine, uiPrefs.fontSize, uiPrefs.tabSize, uiPrefs.wordWrap]);
+
+  useEffect(() => {
+    if (!activeTab || activeTab.loading || activeTab.readOnly) return;
+    const raf = requestAnimationFrame(() => {
+      measureActiveLine();
+      const textarea = textareaRef.current;
+      if (activeLineRef.current && textarea) {
+        activeLineRef.current.style.transform = `translateY(${-textarea.scrollTop}px)`;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [measureActiveLine, activeTab?.loading, activeTab?.readOnly, activeTab?.text]);
+
+  useEffect(() => {
+    if (!activeTab || activeTab.loading || activeTab.readOnly) return;
+    if (typeof ResizeObserver === "undefined") return;
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const observer = new ResizeObserver(() => measureActiveLine());
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [measureActiveLine, activeTab?.path, activeTab?.loading, activeTab?.readOnly]);
+
+  const updateActiveTab = useCallback((updater: (tab: EditorTab) => EditorTab) => {
+    const path = activePathRef.current;
+    if (!path) return;
+    setTabs((prev) => prev.map((tab) => (tab.path === path ? updater(tab) : tab)));
+  }, []);
 
   const saveTab = useCallback(
     async (targetPath?: string) => {
@@ -380,6 +870,7 @@ export function IdeWorkbench({
           ),
         );
         setStatus(t("ide.saved"));
+        setSavePulse((value) => value + 1);
       } catch (error) {
         const message = errorMessage(error);
         setTabs((prev) => prev.map((item) => (item.path === path ? { ...item, saving: false } : item)));
@@ -414,6 +905,89 @@ export function IdeWorkbench({
     }
   };
 
+  const revealInExplorer = (folderPath: string) => {
+    setExplorerOpen(true);
+    setFilter("");
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      const parts = folderPath.split("/");
+      let prefix = "";
+      for (let index = 0; index < parts.length - 1; index++) {
+        prefix = prefix ? `${prefix}/${parts[index]}` : parts[index];
+        next.delete(prefix);
+      }
+      next.delete(folderPath);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      try {
+        const row = document.querySelector<HTMLElement>(
+          `.ide-tree-row[data-path="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(folderPath) : folderPath}"]`,
+        );
+        row?.scrollIntoView({ block: "nearest" });
+        row?.focus();
+      } catch {
+        // ignore lookup errors
+      }
+    });
+  };
+
+  const applySidebarWidth = useCallback((width: number) => {
+    setSidebarWidth(clampSidebarWidth(width));
+  }, []);
+
+  const onResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    resizeDragRef.current = {
+      startX: event.clientX,
+      startWidth: renderedSidebarWidth,
+      rtl: document.documentElement.dir === "rtl",
+    };
+    setResizing(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // pointer capture unsupported
+    }
+  };
+
+  const onResizePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = resizeDragRef.current;
+    if (!drag) return;
+    const delta = (event.clientX - drag.startX) * (drag.rtl ? -1 : 1);
+    applySidebarWidth(drag.startWidth + delta);
+  };
+
+  const onResizePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeDragRef.current) return;
+    resizeDragRef.current = null;
+    setResizing(false);
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const onResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const rtl = document.documentElement.dir === "rtl";
+    let next: number | null = null;
+    if (event.key === "ArrowRight") next = renderedSidebarWidth + (rtl ? -16 : 16);
+    else if (event.key === "ArrowLeft") next = renderedSidebarWidth + (rtl ? 16 : -16);
+    else if (event.key === "Home") next = SIDEBAR_MIN;
+    else if (event.key === "End") next = SIDEBAR_MAX;
+    else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      setExplorerOpen((value) => !value);
+      return;
+    }
+    if (next !== null) {
+      event.preventDefault();
+      applySidebarWidth(next);
+    }
+  };
+
   const visibleEntries = useMemo(() => {
     const query = filter.trim().toLowerCase();
     const result: IdeTreeEntry[] = [];
@@ -438,11 +1012,45 @@ export function IdeWorkbench({
     return result;
   }, [tree, filter, collapsed]);
 
-  const syncCursor = () => {
-    const textarea = textareaRef.current;
-    if (!textarea || !activeTab) return;
-    selectionRef.current = { start: textarea.selectionStart, end: textarea.selectionEnd };
-    setCursorLine(lineAtOffset(textarea.value, textarea.selectionStart));
+  const toggleDir = (path: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const handleTreeKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, entry: IdeTreeEntry) => {
+    const treeEl = event.currentTarget.closest(".ide-tree");
+    if (!treeEl) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const rows = Array.from(treeEl.querySelectorAll<HTMLButtonElement>(".ide-tree-row"));
+      const index = rows.indexOf(event.currentTarget);
+      const nextIndex = Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)));
+      rows[nextIndex]?.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const rows = Array.from(treeEl.querySelectorAll<HTMLButtonElement>(".ide-tree-row"));
+      rows[event.key === "Home" ? 0 : rows.length - 1]?.focus();
+    } else if (event.key === "ArrowRight" && entry.type === "dir") {
+      event.preventDefault();
+      setCollapsed((prev) => {
+        if (!prev.has(entry.path)) return prev;
+        const next = new Set(prev);
+        next.delete(entry.path);
+        return next;
+      });
+    } else if (event.key === "ArrowLeft" && entry.type === "dir") {
+      event.preventDefault();
+      setCollapsed((prev) => {
+        if (prev.has(entry.path)) return prev;
+        const next = new Set(prev);
+        next.add(entry.path);
+        return next;
+      });
+    }
   };
 
   const jumpToLine = (line: number) => {
@@ -456,6 +1064,7 @@ export function IdeWorkbench({
     textarea.setSelectionRange(offset, offset + (lines[line - 1]?.length || 0));
     selectionRef.current = { start: offset, end: offset };
     setCursorLine(line);
+    setCursorColumn(1);
   };
 
   const handleEditorKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -478,11 +1087,45 @@ export function IdeWorkbench({
       updateActiveTab((tab) => ({ ...tab, text: nextValue }));
       const nextOffset = start + spaces.length;
       selectionRef.current = { start: nextOffset, end: nextOffset };
-      setCursorLine(lineAtOffset(nextValue, nextOffset));
+      const position = positionAtOffset(nextValue, nextOffset);
+      setCursorLine(position.line);
+      setCursorColumn(position.column);
       requestAnimationFrame(() => {
         const el = textareaRef.current;
         if (el) el.setSelectionRange(nextOffset, nextOffset);
       });
+    }
+  };
+
+  const handleQuickDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeQuickOpen();
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setQuickIndex((index) => Math.min(Math.max(0, quickResults.length - 1), index + 1));
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setQuickIndex((index) => Math.max(0, index - 1));
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const entry = quickResults[activeQuickIndex];
+      if (entry) {
+        void openFile(entry.path);
+        closeQuickOpen();
+      }
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      quickInputRef.current?.focus();
     }
   };
 
@@ -497,6 +1140,7 @@ export function IdeWorkbench({
         text: commentDraft,
       });
       setCommentDraft("");
+      setRightView("comments");
       await refreshComments();
     } catch (error) {
       setCommentError(errorMessage(error));
@@ -549,7 +1193,11 @@ export function IdeWorkbench({
       setStatus(t("ide.proposalAccepted"));
     } catch (error) {
       const message = errorMessage(error);
-      setProposalError(/changed on disk|already exists|removed since|no longer applies|stale/i.test(message) ? t("ide.proposalConflict") : message);
+      setProposalError(
+        /changed on disk|already exists|removed since|no longer applies|stale/i.test(message)
+          ? t("ide.proposalConflict")
+          : message,
+      );
     } finally {
       setProposalBusyId(null);
     }
@@ -630,18 +1278,31 @@ export function IdeWorkbench({
         {activePath ? <span className="ide-panel-count">{activeComments.length}</span> : null}
       </div>
       {!activePath ? (
-        <div className="ide-empty">{t("ide.openFile")}</div>
+        <div className="ide-empty ide-empty-centered">
+          <IconMessage size={20} />
+          <span>{t("ide.openFile")}</span>
+        </div>
       ) : (
         <>
           <div className="ide-comment-form">
             <div className="ide-comment-form-head">
               <span className="ide-comment-line-tag">{t("ide.commentLine", { line: cursorLine })}</span>
+              <span className="ide-comment-form-file" dir="ltr" title={activeTab?.path}>
+                {activeTab?.name}
+              </span>
             </div>
             <textarea
               className="ide-comment-input"
               value={commentDraft}
               placeholder={t("ide.commentPlaceholder")}
+              aria-label={t("ide.commentPlaceholder")}
               onChange={(event) => setCommentDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                  event.preventDefault();
+                  void addComment();
+                }
+              }}
               rows={2}
               dir="auto"
             />
@@ -661,12 +1322,15 @@ export function IdeWorkbench({
           ) : null}
           <div className="ide-comment-list">
             {!activeComments.length ? (
-              <div className="ide-empty">{t("ide.commentEmpty")}</div>
+              <div className="ide-empty ide-empty-centered ide-comment-empty">
+                <IconMessage size={20} />
+                <span>{t("ide.commentEmpty")}</span>
+              </div>
             ) : (
               activeComments.map((comment) => (
                 <article
                   key={comment.id}
-                  className={`ide-comment ${comment.resolved ? "is-resolved" : ""}`}
+                  className={`ide-comment is-${comment.author} ${comment.resolved ? "is-resolved" : ""}`}
                   data-comment-id={comment.id}
                   data-comment-line={comment.line}
                 >
@@ -688,6 +1352,7 @@ export function IdeWorkbench({
                       <textarea
                         className="ide-comment-input ide-comment-edit-input"
                         value={editingCommentText}
+                        aria-label={t("ide.commentEdit")}
                         onChange={(event) => setEditingCommentText(event.target.value)}
                         rows={3}
                         dir="auto"
@@ -726,7 +1391,7 @@ export function IdeWorkbench({
                             setEditingCommentText(comment.text);
                           }}
                         >
-                          {t("ide.commentEdit")}
+                          <IconPencil size={12} /> {t("ide.commentEdit")}
                         </button>
                         <button
                           type="button"
@@ -740,7 +1405,7 @@ export function IdeWorkbench({
                           className="ide-btn ide-btn-ghost ide-comment-delete"
                           onClick={() => void deleteComment(comment.id)}
                         >
-                          {t("ide.commentDelete")}
+                          <IconTrash size={12} /> {t("ide.commentDelete")}
                         </button>
                       </div>
                     </>
@@ -754,14 +1419,123 @@ export function IdeWorkbench({
     </section>
   );
 
+  const proposalsPanel = (
+    <section className="ide-panel-section ide-proposals-section" aria-label={t("ide.proposals")}>
+      <div className="ide-panel-title">
+        <IconSparkles size={14} /> {t("ide.proposals")}
+        <span className="ide-panel-count">{activeProposals.length}</span>
+      </div>
+      {proposalError ? (
+        <div className="ide-inline-error ide-proposal-conflict" role="alert">
+          <IconAlertTriangle size={14} /> {proposalError}
+        </div>
+      ) : null}
+      <div className="ide-proposal-list">
+        {!activeProposals.length ? (
+          <div className="ide-empty ide-empty-centered ide-proposal-empty">
+            <IconFileDiff size={22} />
+            <span>{t("ide.proposalsEmpty")}</span>
+          </div>
+        ) : (
+          activeProposals.map((proposal) => {
+            const rows = buildDiffRows(proposal.oldText, proposal.newText);
+            const shown = rows.slice(0, 320);
+            const kind = fileKindOf(proposal.filePath);
+            return (
+              <article
+                key={proposal.id}
+                className="ide-proposal"
+                data-proposal-id={proposal.id}
+                data-proposal-file={proposal.filePath}
+              >
+                <div className="ide-proposal-head">
+                  <span className={`ide-proposal-file-icon is-kind-${kind}`} aria-hidden="true">
+                    <FileGlyph kind={kind} size={15} />
+                  </span>
+                  <span className="ide-proposal-file" title={proposal.filePath}>
+                    {proposal.filePath}
+                  </span>
+                  <span className="ide-proposal-source">
+                    {proposal.isNewFile
+                      ? t("ide.proposalNewFile")
+                      : proposal.source === "inline-ai"
+                        ? t("ide.proposalSourceInline")
+                        : t("ide.proposalSourceAgent")}
+                  </span>
+                </div>
+                {proposal.title ? <div className="ide-proposal-title">{proposal.title}</div> : null}
+                <div className="ide-proposal-meta">
+                  <span className="ide-diff-add-count">+{proposal.additions} {t("ide.proposalAdditions")}</span>
+                  <span className="ide-diff-del-count">-{proposal.deletions} {t("ide.proposalDeletions")}</span>
+                </div>
+                <div className="ide-diff" dir="ltr">
+                  {shown.length ? (
+                    shown.map((row, index) => (
+                      <div key={index} className={`ide-diff-row is-${row.type}`}>
+                        <span className="ide-diff-lineno is-old" aria-hidden="true">
+                          {row.oldLine ?? ""}
+                        </span>
+                        <span className="ide-diff-lineno is-new" aria-hidden="true">
+                          {row.newLine ?? ""}
+                        </span>
+                        <span className="ide-diff-sign" aria-hidden="true">
+                          {row.type === "add" ? "+" : row.type === "del" ? "-" : " "}
+                        </span>
+                        <span className="ide-diff-text">
+                          {row.type === "ctx" ? row.text || " " : row.text || " "}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="ide-diff-empty">{t("ide.proposalNoDiff")}</div>
+                  )}
+                  {rows.length > shown.length ? <div className="ide-diff-more">… +{rows.length - shown.length}</div> : null}
+                </div>
+                <div className="ide-proposal-actions">
+                  <button
+                    type="button"
+                    className="ide-btn ide-btn-accent ide-proposal-accept"
+                    onClick={() => void acceptProposal(proposal)}
+                    disabled={proposalBusyId === proposal.id}
+                  >
+                    {proposalBusyId === proposal.id ? t("ide.proposalAccepting") : t("ide.proposalAccept")}
+                  </button>
+                  <button
+                    type="button"
+                    className="ide-btn ide-proposal-reject"
+                    onClick={() => void rejectProposal(proposal)}
+                    disabled={proposalBusyId === proposal.id}
+                  >
+                    {t("ide.proposalReject")}
+                  </button>
+                </div>
+              </article>
+            );
+          })
+        )}
+      </div>
+    </section>
+  );
+
+  const workspaceName = basenameOf(workspaceRoot) || t("ide.noWorkspace");
+  const activeKind = activeTab ? fileKindOf(activeTab.name) : "text";
+  const activeLanguage = activeTab ? languageOf(activeTab.name, t("ide.plainText")) : t("ide.plainText");
+  const gutterDigits = Math.max(2, String(lineCount).length);
+  const quickListId = "ide-quickopen-list";
+  const quickOptionId = (index: number) => `ide-quickopen-option-${index}`;
+
   return (
     <div className={`ide-workbench ${detached ? "is-detached" : ""}`} data-ide-workspace={workspaceRoot}>
-      <header className={`ide-header ${detached ? "ide-drag-region" : ""}`}>
+      <header className={`ide-header ${detached ? "ide-drag-region is-detached" : ""}`}>
         <div className="ide-header-title">
-          <IconFileCode size={16} />
+          <span className="ide-header-mark" aria-hidden="true">
+            <LogoMark size={22} />
+          </span>
           <span className="ide-title">{t("ide.title")}</span>
+          <span className="ide-header-divider" aria-hidden="true" />
           <span className="ide-workspace-label" title={workspaceRoot}>
-            {workspaceRoot}
+            <IconFolder size={12} aria-hidden="true" />
+            <span dir="ltr">{workspaceRoot || t("ide.noWorkspace")}</span>
           </span>
         </div>
         <div className="ide-header-actions">
@@ -778,134 +1552,486 @@ export function IdeWorkbench({
               disabled={openingWindow || !workspaceRoot}
               title={t("ide.detachedOpen")}
             >
-              <IconWindowMaximize size={14} /> {t("ide.detachedOpen")}
+              <IconWindowMaximize size={14} /> <span className="ide-btn-label">{t("ide.detachedOpen")}</span>
             </button>
           ) : null}
-          <button type="button" className="ide-btn ide-btn-ghost ide-close-btn" onClick={handleClose} aria-label={t("ide.close")}>
+          <button
+            type="button"
+            className="ide-btn ide-btn-ghost ide-close-btn"
+            onClick={handleClose}
+            aria-label={t("ide.close")}
+          >
             <IconX size={15} />
-            <span className="ide-close-label">{detached ? t("ide.close") : t("ide.close")}</span>
+            <span className="ide-close-label">{t("ide.close")}</span>
           </button>
         </div>
       </header>
 
       <div className="ide-body">
-        <aside className="ide-sidebar" aria-label={t("ide.files")}>
-          <div className="ide-sidebar-head">
-            <span className="ide-panel-title">
-              <IconFolder size={14} /> {t("ide.files")}
-            </span>
-            <button type="button" className="ide-icon-btn" onClick={() => void refreshTree()} title={t("ide.reload")} aria-label={t("ide.reload")}>
-              <IconRefresh size={14} />
+        <nav className="ide-activity-rail" aria-label={t("ide.activityRail")}>
+          <div className="ide-rail-group">
+            <button
+              type="button"
+              className={`ide-rail-btn ${explorerOpen ? "is-active" : ""}`}
+              onClick={() => setExplorerOpen((value) => !value)}
+              aria-pressed={explorerOpen}
+              aria-label={explorerOpen ? t("ide.collapseExplorer") : t("ide.expandExplorer")}
+              title={`${t("ide.files")} · ${explorerOpen ? t("ide.collapseExplorer") : t("ide.expandExplorer")}`}
+              data-rail="explorer"
+            >
+              <IconFiles size={19} stroke={1.7} />
+              <span className="ide-rail-indicator" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="ide-rail-btn ide-rail-search"
+              onClick={() => openQuickOpen()}
+              aria-label={t("ide.quickOpen")}
+              title={`${t("ide.quickOpen")} (${IS_MAC ? "⌘" : "Ctrl"}+P)`}
+              data-rail="search"
+            >
+              <IconSearch size={18} stroke={1.7} />
+            </button>
+            <button
+              type="button"
+              className={`ide-rail-btn ${rightView === "proposals" ? "is-active" : ""}`}
+              onClick={() => setRightView("proposals")}
+              aria-pressed={rightView === "proposals"}
+              aria-label={t("ide.proposals")}
+              title={t("ide.proposals")}
+              data-rail="proposals"
+            >
+              <IconFileDiff size={18} stroke={1.7} />
+              {activeProposals.length > 0 ? <span className="ide-rail-badge">{activeProposals.length}</span> : null}
+              <span className="ide-rail-indicator" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`ide-rail-btn ${rightView === "comments" ? "is-active" : ""}`}
+              onClick={() => setRightView("comments")}
+              aria-pressed={rightView === "comments"}
+              aria-label={t("ide.comments")}
+              title={t("ide.comments")}
+              data-rail="comments"
+            >
+              <IconMessage size={18} stroke={1.7} />
+              {comments.length > 0 ? <span className="ide-rail-badge">{comments.length}</span> : null}
+              <span className="ide-rail-indicator" aria-hidden="true" />
             </button>
           </div>
-          <input
-            className="ide-filter"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            placeholder={t("ide.filterFiles")}
-            aria-label={t("ide.filterFiles")}
-            spellCheck={false}
-          />
-          <div className="ide-tree" role="tree" aria-label={t("ide.files")}>
-            {treeLoading ? <div className="ide-empty">{t("ide.loading")}</div> : null}
-            {treeError ? (
-              <div className="ide-inline-error" role="alert">
-                <IconAlertTriangle size={14} /> {treeError}
-              </div>
+          <div className="ide-rail-group ide-rail-bottom">
+            {!detached ? (
+              <button
+                type="button"
+                className="ide-rail-btn ide-rail-detach"
+                onClick={() => void openDetachedWindow()}
+                disabled={openingWindow || !workspaceRoot}
+                aria-label={t("ide.detachedOpen")}
+                title={t("ide.detachedOpen")}
+                data-rail="detach"
+              >
+                <IconWindowMaximize size={17} stroke={1.7} />
+              </button>
             ) : null}
-            {!treeLoading && !treeError && !visibleEntries.length ? <div className="ide-empty">{t("ide.treeEmpty")}</div> : null}
-            {visibleEntries.map((entry) => {
-              const isDir = entry.type === "dir";
-              const isOpen = isDir && !collapsed.has(entry.path);
-              const isCode = FILE_CODE_EXTENSIONS.has(`.${entry.name.split(".").pop()?.toLowerCase() || ""}`);
-              return (
-                <button
-                  key={entry.path}
-                  type="button"
-                  role="treeitem"
-                  className={`ide-tree-row ${entry.path === activePath ? "is-active" : ""} ${isDir ? "is-dir" : "is-file"}`}
-                  style={{ paddingInlineStart: `${8 + entry.depth * 12}px` }}
-                  onClick={() => {
-                    if (isDir) {
-                      setCollapsed((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(entry.path)) next.delete(entry.path);
-                        else next.add(entry.path);
-                        return next;
-                      });
-                    } else {
-                      void openFile(entry.path);
-                    }
-                  }}
-                  title={entry.path}
-                  data-path={entry.path}
-                  data-type={entry.type}
-                >
-                  {isDir ? (
-                    isOpen ? (
-                      <IconFolderOpen size={14} />
-                    ) : (
-                      <IconFolder size={14} />
-                    )
-                  ) : isCode ? (
-                    <IconFileCode size={14} />
-                  ) : (
-                    <IconFileText size={14} />
-                  )}
-                  <span className="ide-tree-name">{entry.name}</span>
-                  {!isDir && entry.tooLarge ? <span className="ide-badge-warn">!</span> : null}
-                </button>
-              );
-            })}
-            {treeTruncated ? <div className="ide-empty">{t("ide.tooLarge")}</div> : null}
           </div>
+        </nav>
+
+        <aside
+          className={`ide-sidebar ${explorerOpen ? "" : "is-collapsed"}`}
+          aria-label={t("ide.files")}
+          data-collapsed={explorerOpen ? "false" : "true"}
+          data-resizing={resizing ? "true" : "false"}
+          style={{
+            width: explorerOpen ? `${renderedSidebarWidth}px` : "0px",
+            flexBasis: explorerOpen ? `${renderedSidebarWidth}px` : "0px",
+          }}
+        >
+          {explorerOpen ? (
+            <>
+              <div className="ide-sidebar-head">
+                <div className="ide-workspace-head" title={workspaceRoot}>
+                  <span className="ide-workspace-name">
+                    <IconFolderOpen size={14} aria-hidden="true" />
+                    <span>{workspaceName}</span>
+                  </span>
+                  <span className="ide-workspace-path" dir="ltr">
+                    {workspaceRoot}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="ide-icon-btn"
+                  onClick={() => setExplorerOpen(false)}
+                  title={t("ide.collapseExplorer")}
+                  aria-label={t("ide.collapseExplorer")}
+                  data-explorer-collapse="true"
+                >
+                  <IconLayoutSidebarLeftCollapse size={15} />
+                </button>
+              </div>
+              <div className="ide-sidebar-tools">
+                <div className="ide-filter-wrap">
+                  <IconSearch size={13} className="ide-filter-icon" aria-hidden="true" />
+                  <input
+                    ref={filterInputRef}
+                    className="ide-filter"
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value)}
+                    placeholder={t("ide.filterFiles")}
+                    aria-label={t("ide.filterFiles")}
+                    spellCheck={false}
+                    dir="ltr"
+                  />
+                  {filter ? (
+                    <button
+                      type="button"
+                      className="ide-filter-clear"
+                      onClick={() => {
+                        setFilter("");
+                        filterInputRef.current?.focus();
+                      }}
+                      aria-label={t("ide.clearFilter")}
+                      title={t("ide.clearFilter")}
+                    >
+                      <IconX size={12} />
+                    </button>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="ide-icon-btn"
+                  onClick={() => void refreshTree()}
+                  title={t("ide.reload")}
+                  aria-label={t("ide.reload")}
+                >
+                  <IconRefresh size={14} />
+                </button>
+              </div>
+              <div className="ide-tree-meta">
+                <span className="ide-panel-title">
+                  <IconFolder size={13} /> {t("ide.files")}
+                </span>
+                <span className="ide-panel-count" title={t("ide.fileCount", { count: treeFiles.length })}>
+                  {treeFiles.length}
+                </span>
+              </div>
+              <div className="ide-tree" role="tree" aria-label={t("ide.files")}>
+                {treeLoading ? (
+                  <div className="ide-tree-loading" role="status">
+                    <span className="ide-spinner" aria-hidden="true" />
+                    {t("ide.loading")}
+                  </div>
+                ) : null}
+                {treeError ? (
+                  <div className="ide-inline-error" role="alert">
+                    <IconAlertTriangle size={14} />
+                    <span>{treeError}</span>
+                    <button
+                      type="button"
+                      className="ide-btn ide-btn-ghost ide-tree-retry"
+                      onClick={() => void refreshTree()}
+                    >
+                      {t("ide.reload")}
+                    </button>
+                  </div>
+                ) : null}
+                {!treeLoading && !treeError && !visibleEntries.length ? (
+                  <div className="ide-empty ide-empty-centered">{t("ide.treeEmpty")}</div>
+                ) : null}
+                {visibleEntries.map((entry) => {
+                  const isDir = entry.type === "dir";
+                  const isOpen = isDir && !collapsed.has(entry.path);
+                  const kind = fileKindOf(entry.name);
+                  const isActive = entry.path === activePath;
+                  const isDirtyFile = !isDir && dirtyPaths.has(entry.path);
+                  const fileComments = !isDir ? commentCounts.get(entry.path) || 0 : 0;
+                  return (
+                    <button
+                      key={entry.path}
+                      type="button"
+                      role="treeitem"
+                      aria-level={entry.depth + 1}
+                      aria-selected={isActive}
+                      aria-expanded={isDir ? isOpen : undefined}
+                      className={`ide-tree-row ${isActive ? "is-active" : ""} ${isDir ? "is-dir" : "is-file"} ${
+                        isOpen ? "is-open" : ""
+                      }`}
+                      onClick={() => {
+                        if (isDir) toggleDir(entry.path);
+                        else void openFile(entry.path);
+                      }}
+                      onKeyDown={(event) => handleTreeKeyDown(event, entry)}
+                      title={entry.path}
+                      data-path={entry.path}
+                      data-type={entry.type}
+                    >
+                      {Array.from({ length: entry.depth }).map((_, index) => (
+                        <span key={index} className="ide-tree-guide" aria-hidden="true" />
+                      ))}
+                      <span className="ide-tree-chevron" aria-hidden="true">
+                        {isDir ? <IconChevronRight size={12} /> : null}
+                      </span>
+                      <span className={`ide-tree-icon is-kind-${kind}`} aria-hidden="true">
+                        {isDir ? (
+                          isOpen ? (
+                            <IconFolderOpen size={15} stroke={1.7} />
+                          ) : (
+                            <IconFolder size={15} stroke={1.7} />
+                          )
+                        ) : (
+                          <FileGlyph kind={kind} size={15} />
+                        )}
+                      </span>
+                      <span className="ide-tree-name">{entry.name}</span>
+                      {isDirtyFile ? (
+                        <span className="ide-tree-dirty" title={t("ide.unsaved")} aria-label={t("ide.unsaved")} />
+                      ) : null}
+                      {fileComments > 0 ? (
+                        <span
+                          className="ide-tree-comment"
+                          title={t("ide.comments")}
+                          aria-label={`${t("ide.comments")} (${fileComments})`}
+                        >
+                          <IconMessage size={11} />
+                        </span>
+                      ) : null}
+                      {!isDir && entry.tooLarge ? <span className="ide-badge-warn">!</span> : null}
+                    </button>
+                  );
+                })}
+                {treeTruncated ? <div className="ide-empty">{t("ide.tooLarge")}</div> : null}
+              </div>
+              <div
+                className="ide-resize-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t("ide.resizeExplorer")}
+                aria-valuemin={SIDEBAR_MIN}
+                aria-valuemax={SIDEBAR_MAX}
+                aria-valuenow={Math.round(renderedSidebarWidth)}
+                tabIndex={0}
+                onPointerDown={onResizePointerDown}
+                onPointerMove={onResizePointerMove}
+                onPointerUp={onResizePointerUp}
+                onPointerCancel={onResizePointerUp}
+                onKeyDown={onResizeKeyDown}
+                onDoubleClick={() => applySidebarWidth(SIDEBAR_DEFAULT)}
+                title={t("ide.resizeExplorer")}
+              />
+            </>
+          ) : null}
         </aside>
 
         <main className="ide-main">
-          <div className="ide-tabs" role="tablist" aria-label={t("ide.tabsAria")}>
-            {tabs.map((tab) => {
-              const isActive = tab.path === activePath;
-              const isDirty = tab.text !== tab.savedText;
-              return (
-                <div key={tab.path} className={`ide-tab ${isActive ? "is-active" : ""} ${isDirty ? "is-dirty" : ""}`} role="tab" aria-selected={isActive}>
-                  <button type="button" className="ide-tab-label" onClick={() => setActivePath(tab.path)} title={tab.path} data-tab-path={tab.path}>
-                    <span className="ide-tab-name">{tab.name}</span>
-                    {isDirty ? <span className="ide-tab-dirty" title={t("ide.unsaved")} aria-label={t("ide.unsaved")} /> : null}
-                  </button>
-                  <button type="button" className="ide-tab-close" onClick={() => closeTab(tab.path)} aria-label={t("ide.closeTab")} title={t("ide.closeTab")}>
-                    <IconX size={12} />
-                  </button>
-                </div>
-              );
-            })}
+          <div className="ide-tabs">
+            {tabs.length ? (
+              <div className="ide-tabs-scroll" role="tablist" aria-label={t("ide.tabsAria")}>
+                {tabs.map((tab) => {
+                  const isActive = tab.path === activePath;
+                  const isDirty = tab.text !== tab.savedText;
+                  const kind = fileKindOf(tab.name);
+                  return (
+                    <div
+                      key={tab.path}
+                      className={`ide-tab ${isActive ? "is-active" : ""} ${isDirty ? "is-dirty" : ""}`}
+                      role="tab"
+                      aria-selected={isActive}
+                      data-tab-path={tab.path}
+                    >
+                      <button
+                        type="button"
+                        className="ide-tab-label"
+                        onClick={() => setActivePath(tab.path)}
+                        onAuxClick={(event) => {
+                          if (event.button === 1) closeTab(tab.path);
+                        }}
+                        title={tab.path}
+                        data-tab-path={tab.path}
+                        tabIndex={isActive ? 0 : -1}
+                      >
+                        <span className={`ide-tab-icon is-kind-${kind}`} aria-hidden="true">
+                          <FileGlyph kind={kind} size={14} />
+                        </span>
+                        <span className="ide-tab-name">{tab.name}</span>
+                        {isDirty ? (
+                          <span className="ide-tab-dirty" title={t("ide.unsaved")} aria-label={t("ide.unsaved")} />
+                        ) : isActive && !tab.loading ? (
+                          <span className="ide-tab-saved" title={t("ide.saved")} aria-hidden="true">
+                            <IconCheck size={12} />
+                          </span>
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        className="ide-tab-close"
+                        onClick={() => closeTab(tab.path)}
+                        aria-label={t("ide.closeTab")}
+                        title={t("ide.closeTab")}
+                      >
+                        <IconX size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <span className="ide-tabs-empty">{t("ide.noTabs")}</span>
+            )}
           </div>
 
           {!activeTab ? (
-            <div className="ide-editor-empty">
-              <IconFileCode size={28} />
-              <div>{t("ide.openFile")}</div>
+            <div className="ide-welcome" data-ide-welcome="true">
+              <div className="ide-welcome-inner">
+                <div className="ide-welcome-mark">
+                  <span className="ide-welcome-halo" aria-hidden="true" />
+                  <span className="ide-welcome-ring" aria-hidden="true" />
+                  <LogoMark size={86} />
+                </div>
+                <div className="ide-welcome-kicker">
+                  <span className="ide-welcome-kicker-line" aria-hidden="true" />
+                  Pi Nook · IDE
+                  <span className="ide-welcome-kicker-line" aria-hidden="true" />
+                </div>
+                <h2 className="ide-welcome-title">{t("ide.welcomeTitle")}</h2>
+                <p className="ide-welcome-subtitle">{t("ide.welcomeSubtitle")}</p>
+                <div className="ide-welcome-workspace" title={workspaceRoot}>
+                  <IconFolderOpen size={14} aria-hidden="true" />
+                  <span className="ide-welcome-workspace-name">{workspaceName}</span>
+                  <small dir="ltr">{workspaceRoot}</small>
+                </div>
+                <div className="ide-welcome-actions">
+                  <button
+                    type="button"
+                    className="ide-welcome-action ide-welcome-action-primary"
+                    onClick={() => openQuickOpen()}
+                    data-welcome-action="quick-open"
+                  >
+                    <IconSearch size={15} />
+                    <span>{t("ide.welcomeQuickOpen")}</span>
+                    <kbd>{IS_MAC ? "⌘" : "Ctrl"}</kbd>
+                    <kbd>P</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    className="ide-welcome-action"
+                    onClick={() => {
+                      setExplorerOpen(true);
+                      requestAnimationFrame(() => filterInputRef.current?.focus());
+                    }}
+                    data-welcome-action="filter"
+                  >
+                    <IconFilter size={15} />
+                    <span>{t("ide.welcomeFilterFiles")}</span>
+                  </button>
+                </div>
+                <div className="ide-welcome-shortcuts" aria-label={t("ide.activityRail")}>
+                  <span className="ide-welcome-shortcut">
+                    <kbd>{IS_MAC ? "⌘" : "Ctrl"}</kbd>
+                    <kbd>S</kbd> {t("ide.save")}
+                  </span>
+                  <span className="ide-welcome-shortcut">
+                    <kbd>{IS_MAC ? "⌘" : "Ctrl"}</kbd>
+                    <kbd>P</kbd> {t("ide.quickOpen")}
+                  </span>
+                </div>
+                <div className="ide-welcome-suggested">
+                  <div className="ide-welcome-section-title">{t("ide.welcomeSuggested")}</div>
+                  {suggestedFiles.length ? (
+                    <div className="ide-welcome-suggestions">
+                      {suggestedFiles.map((file) => {
+                        const kind = fileKindOf(file.name);
+                        const dir = dirnameOf(file.path);
+                        return (
+                          <button
+                            key={file.path}
+                            type="button"
+                            className="ide-welcome-suggestion"
+                            onClick={() => void openFile(file.path)}
+                            title={file.path}
+                            data-path={file.path}
+                          >
+                            <span className={`ide-welcome-suggestion-icon is-kind-${kind}`} aria-hidden="true">
+                              <FileGlyph kind={kind} size={15} />
+                            </span>
+                            <span className="ide-welcome-suggestion-name">{file.name}</span>
+                            <span className="ide-welcome-suggestion-path" dir="ltr">
+                              {dir || "./"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="ide-empty">{t("ide.treeEmpty")}</div>
+                  )}
+                </div>
+              </div>
             </div>
           ) : (
             <div className="ide-editor-pane">
               <div className="ide-editor-toolbar">
-                <span className="ide-editor-file" title={activeTab.path}>
-                  {activeTab.path}
-                </span>
-                <span className={`ide-dirty-pill ${dirty ? "is-dirty" : ""}`}>
-                  {activeTab.saving ? t("ide.saving") : dirty ? t("ide.unsaved") : t("ide.saved")}
-                </span>
-                <button
-                  type="button"
-                  className="ide-btn ide-btn-accent ide-save-btn"
-                  onClick={() => void saveTab()}
-                  disabled={!dirty || Boolean(activeTab.readOnly) || Boolean(activeTab.saving)}
-                  title={`${t("ide.save")} (Ctrl/Cmd+S)`}
-                >
-                  <IconDeviceFloppy size={14} /> {activeTab.saving ? t("ide.saving") : t("ide.save")}
-                </button>
-                <button type="button" className="ide-btn ide-btn-ghost ide-reload-btn" onClick={() => void reloadTab(activeTab.path)} title={t("ide.reload")}>
-                  <IconRefresh size={14} /> {t("ide.reload")}
-                </button>
+                <nav className="ide-breadcrumbs ide-editor-file" aria-label={t("ide.breadcrumbs")} dir="ltr">
+                  <button
+                    type="button"
+                    className="ide-crumb ide-crumb-root"
+                    onClick={() => {
+                      setExplorerOpen(true);
+                      setFilter("");
+                      requestAnimationFrame(() => filterInputRef.current?.focus());
+                    }}
+                    title={workspaceRoot}
+                  >
+                    <IconFolder size={13} aria-hidden="true" />
+                    <span>{workspaceName}</span>
+                  </button>
+                  {crumbs.map((crumb, index) => {
+                    const isLast = index === crumbs.length - 1;
+                    return (
+                      <React.Fragment key={crumb.path}>
+                        <span className="ide-crumb-sep" aria-hidden="true">
+                          <IconChevronRight size={12} />
+                        </span>
+                        {isLast ? (
+                          <span className={`ide-crumb is-file is-kind-${activeKind}`} aria-current="page">
+                            <FileGlyph kind={activeKind} size={13} />
+                            <span>{crumb.name}</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ide-crumb is-dir"
+                            onClick={() => revealInExplorer(crumb.path)}
+                            title={crumb.path}
+                          >
+                            {crumb.name}
+                          </button>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </nav>
+                <div className="ide-toolbar-actions">
+                  <span className={`ide-dirty-pill ${dirty ? "is-dirty" : ""}`}>
+                    {activeTab.saving ? t("ide.saving") : dirty ? t("ide.unsaved") : t("ide.saved")}
+                  </span>
+                  <button
+                    type="button"
+                    className="ide-btn ide-btn-accent ide-save-btn"
+                    onClick={() => void saveTab()}
+                    disabled={!dirty || Boolean(activeTab.readOnly) || Boolean(activeTab.saving)}
+                    title={`${t("ide.save")} (${IS_MAC ? "⌘" : "Ctrl"}+S)`}
+                  >
+                    <IconDeviceFloppy size={14} /> {activeTab.saving ? t("ide.saving") : t("ide.save")}
+                  </button>
+                  <button
+                    type="button"
+                    className="ide-btn ide-btn-ghost ide-reload-btn"
+                    onClick={() => void reloadTab(activeTab.path)}
+                    title={t("ide.reload")}
+                  >
+                    <IconRefresh size={14} /> <span className="ide-btn-label">{t("ide.reload")}</span>
+                  </button>
+                </div>
               </div>
               {saveError ? (
                 <div className="ide-banner-error ide-save-error" role="alert">
@@ -913,7 +2039,10 @@ export function IdeWorkbench({
                 </div>
               ) : null}
               {activeTab.loading ? (
-                <div className="ide-editor-empty">{t("ide.loading")}</div>
+                <div className="ide-editor-empty ide-editor-loading" role="status">
+                  <span className="ide-spinner" aria-hidden="true" />
+                  <div>{t("ide.loading")}</div>
+                </div>
               ) : activeTab.readOnly ? (
                 <div className="ide-editor-readonly" role="note">
                   <IconAlertTriangle size={16} />
@@ -928,15 +2057,29 @@ export function IdeWorkbench({
                   data-word-wrap={uiPrefs.wordWrap ? "true" : "false"}
                   data-font-size={String(uiPrefs.fontSize)}
                   data-tab-size={String(uiPrefs.tabSize)}
+                  style={{ "--ide-font-size": `${uiPrefs.fontSize}px` } as React.CSSProperties}
                 >
-                  <div className="ide-lines" ref={gutterRef} dir="ltr" aria-hidden="true" style={{ fontSize: `${uiPrefs.fontSize}px` }}>
+                  <div
+                    className="ide-lines"
+                    ref={gutterRef}
+                    dir="ltr"
+                    aria-hidden="true"
+                    style={
+                      {
+                        fontSize: `${uiPrefs.fontSize}px`,
+                        "--ide-gutter-ch": gutterDigits,
+                      } as React.CSSProperties
+                    }
+                  >
                     {Array.from({ length: lineCount }, (_, index) => {
                       const line = index + 1;
                       const hasComment = commentLines.has(line);
                       return (
                         <div
                           key={line}
-                          className={`ide-line-num ${line === cursorLine ? "is-current" : ""} ${hasComment ? "has-comment" : ""}`}
+                          className={`ide-line-num ${line === cursorLine ? "is-current" : ""} ${
+                            hasComment ? "has-comment" : ""
+                          }`}
                           data-line={line}
                           onClick={() => jumpToLine(line)}
                         >
@@ -946,70 +2089,124 @@ export function IdeWorkbench({
                       );
                     })}
                   </div>
-                  <textarea
-                    ref={textareaRef}
-                    className="ide-editor-textarea"
-                    dir="ltr"
-                    lang="en"
-                    spellCheck={false}
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    wrap={uiPrefs.wordWrap ? "soft" : "off"}
-                    aria-label={t("ide.editorAria")}
-                    value={activeTab.text}
-                    style={{
-                      fontSize: `${uiPrefs.fontSize}px`,
-                      tabSize: String(uiPrefs.tabSize) as any,
-                      whiteSpace: uiPrefs.wordWrap ? "pre-wrap" : "pre",
-                      overflowWrap: uiPrefs.wordWrap ? "anywhere" : "normal",
-                    }}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      const offset = event.target.selectionStart;
-                      selectionRef.current = { start: offset, end: event.target.selectionEnd };
-                      setCursorLine(lineAtOffset(value, offset));
-                      updateActiveTab((tab) => ({ ...tab, text: value }));
-                    }}
-                    onKeyDown={handleEditorKeyDown}
-                    onKeyUp={syncCursor}
-                    onClick={syncCursor}
-                    onSelect={syncCursor}
-                    onScroll={(event) => {
-                      if (gutterRef.current) gutterRef.current.scrollTop = event.currentTarget.scrollTop;
-                    }}
-                  />
+                  <div className="ide-editor-stage">
+                    <div
+                      ref={activeLineRef}
+                      className="ide-active-line"
+                      aria-hidden="true"
+                      style={{ top: `${activeLineTop}px` }}
+                    />
+                    <div ref={mirrorRef} className="ide-editor-mirror" aria-hidden="true" />
+                    <textarea
+                      ref={textareaRef}
+                      className="ide-editor-textarea"
+                      dir="ltr"
+                      lang="en"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      wrap={uiPrefs.wordWrap ? "soft" : "off"}
+                      aria-label={t("ide.editorAria")}
+                      value={activeTab.text}
+                      style={{
+                        fontSize: `${uiPrefs.fontSize}px`,
+                        tabSize: String(uiPrefs.tabSize) as any,
+                        whiteSpace: uiPrefs.wordWrap ? "pre-wrap" : "pre",
+                        overflowWrap: uiPrefs.wordWrap ? "anywhere" : "normal",
+                      }}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        const offset = event.target.selectionStart;
+                        selectionRef.current = { start: offset, end: event.target.selectionEnd };
+                        const position = positionAtOffset(value, offset);
+                        setCursorLine(position.line);
+                        setCursorColumn(position.column);
+                        updateActiveTab((tab) => ({ ...tab, text: value }));
+                      }}
+                      onKeyDown={handleEditorKeyDown}
+                      onKeyUp={syncCursor}
+                      onClick={syncCursor}
+                      onSelect={syncCursor}
+                      onScroll={(event) => {
+                        const scrollTop = event.currentTarget.scrollTop;
+                        if (gutterRef.current) gutterRef.current.scrollTop = scrollTop;
+                        if (activeLineRef.current) {
+                          activeLineRef.current.style.transform = `translateY(${-scrollTop}px)`;
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
               )}
               <div className="ide-inline-ai">
-                <div className="ide-panel-title">
-                  <IconSparkles size={14} /> {t("ide.inlineAiTitle")}
+                <div className="ide-inline-head">
+                  <div className="ide-panel-title">
+                    <IconSparkles size={14} /> {t("ide.inlineAiTitle")}
+                  </div>
+                  {activeTab ? (
+                    <span className="ide-inline-context" title={activeTab.path}>
+                      <span className={`ide-inline-context-icon is-kind-${activeKind}`} aria-hidden="true">
+                        <FileGlyph kind={activeKind} size={13} />
+                      </span>
+                      <span dir="ltr">{activeTab.name}</span>
+                    </span>
+                  ) : null}
                 </div>
-                <textarea
-                  className="ide-inline-input"
-                  value={inlinePrompt}
-                  onChange={(event) => setInlinePrompt(event.target.value)}
-                  placeholder={t("ide.inlineAiPlaceholder")}
-                  rows={2}
-                  aria-label={t("ide.inlineAiTitle")}
-                  dir="auto"
-                />
-                <div className="ide-inline-actions">
-                  <button
-                    type="button"
-                    className="ide-btn ide-inline-ask"
-                    onClick={() => void sendInlineAi("ask")}
-                    disabled={inlineSending || !inlinePrompt.trim() || !activeTab}
-                  >
-                    <IconSend size={13} /> {t("ide.inlineAiSend")}
-                  </button>
-                  <button
-                    type="button"
-                    className="ide-btn ide-btn-accent ide-inline-propose"
-                    onClick={() => void sendInlineAi("propose")}
-                    disabled={inlineSending || !inlinePrompt.trim() || !activeTab}
-                  >
-                    <IconSparkles size={13} /> {t("ide.inlineAiPropose")}
-                  </button>
+                <div className="ide-inline-chips" role="group" aria-label={t("ide.inlineChipsAria")}>
+                  {INLINE_CHIPS.map((chip) => (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      className="ide-inline-chip"
+                      onClick={() => {
+                        setInlinePrompt(chip.prompt);
+                        requestAnimationFrame(() => inlineInputRef.current?.focus());
+                      }}
+                    >
+                      {t(chip.key)}
+                    </button>
+                  ))}
+                </div>
+                <div className="ide-inline-composer">
+                  <textarea
+                    ref={inlineInputRef}
+                    className="ide-inline-input"
+                    value={inlinePrompt}
+                    onChange={(event) => setInlinePrompt(event.target.value)}
+                    onKeyDown={(event) => {
+                      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                        event.preventDefault();
+                        if (!inlineSending && inlinePrompt.trim()) void sendInlineAi("ask");
+                      }
+                    }}
+                    placeholder={t("ide.inlineAiPlaceholder")}
+                    rows={2}
+                    aria-label={t("ide.inlineAiTitle")}
+                    dir="auto"
+                  />
+                  <div className="ide-inline-actions">
+                    <span className="ide-inline-hint">
+                      <kbd>{IS_MAC ? "⌘" : "Ctrl"}</kbd>
+                      <kbd>↵</kbd> {t("ide.inlineHint")}
+                    </span>
+                    <button
+                      type="button"
+                      className="ide-btn ide-inline-ask"
+                      onClick={() => void sendInlineAi("ask")}
+                      disabled={inlineSending || !inlinePrompt.trim() || !activeTab}
+                    >
+                      {inlineSending ? <span className="ide-spinner ide-spinner-sm" aria-hidden="true" /> : <IconSend size={13} />}{" "}
+                      {t("ide.inlineAiSend")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ide-btn ide-btn-accent ide-inline-propose"
+                      onClick={() => void sendInlineAi("propose")}
+                      disabled={inlineSending || !inlinePrompt.trim() || !activeTab}
+                    >
+                      <IconSparkles size={13} /> {t("ide.inlineAiPropose")}
+                    </button>
+                  </div>
                 </div>
                 {inlineStatus ? (
                   <div className="ide-inline-status" role="status">
@@ -1021,85 +2218,217 @@ export function IdeWorkbench({
           )}
         </main>
 
-        <aside className="ide-side" aria-label={t("ide.proposals")}>
-          <section className="ide-panel-section ide-proposals-section" aria-label={t("ide.proposals")}>
-            <div className="ide-panel-title">
-              <IconSparkles size={14} /> {t("ide.proposals")}
+        <aside className="ide-side" aria-label={t("ide.sidePanelAria")}>
+          <div className="ide-side-tabs" role="tablist" aria-label={t("ide.sidePanelAria")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightView === "proposals"}
+              className={`ide-side-tab ${rightView === "proposals" ? "is-active" : ""}`}
+              onClick={() => setRightView("proposals")}
+              data-side-tab="proposals"
+            >
+              <IconFileDiff size={14} aria-hidden="true" />
+              <span>{t("ide.proposalsTab")}</span>
               <span className="ide-panel-count">{activeProposals.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightView === "comments"}
+              className={`ide-side-tab ${rightView === "comments" ? "is-active" : ""}`}
+              onClick={() => setRightView("comments")}
+              data-side-tab="comments"
+            >
+              <IconMessage size={14} aria-hidden="true" />
+              <span>{t("ide.comments")}</span>
+              <span className="ide-panel-count">{activeComments.length}</span>
+            </button>
+          </div>
+          <div className="ide-side-panes">
+            <div
+              className="ide-side-pane"
+              role="tabpanel"
+              hidden={rightView !== "proposals"}
+              data-side-pane="proposals"
+            >
+              {proposalsPanel}
             </div>
-            {proposalError ? (
-              <div className="ide-inline-error ide-proposal-conflict" role="alert">
-                <IconAlertTriangle size={14} /> {proposalError}
-              </div>
-            ) : null}
-            <div className="ide-proposal-list">
-              {!activeProposals.length ? (
-                <div className="ide-empty">{t("ide.proposalsEmpty")}</div>
-              ) : (
-                activeProposals.map((proposal) => {
-                  const rows = buildDiffRows(proposal.oldText, proposal.newText);
-                  const shown = rows.slice(0, 320);
-                  return (
-                    <article key={proposal.id} className="ide-proposal" data-proposal-id={proposal.id} data-proposal-file={proposal.filePath}>
-                      <div className="ide-proposal-head">
-                        <span className="ide-proposal-file" title={proposal.filePath}>
-                          {proposal.filePath}
-                        </span>
-                        <span className="ide-proposal-source">
-                          {proposal.isNewFile
-                            ? t("ide.proposalNewFile")
-                            : proposal.source === "inline-ai"
-                              ? t("ide.proposalSourceInline")
-                              : t("ide.proposalSourceAgent")}
-                        </span>
-                      </div>
-                      {proposal.title ? <div className="ide-proposal-title">{proposal.title}</div> : null}
-                      <div className="ide-proposal-meta">
-                        <span className="ide-diff-add-count">+{proposal.additions} {t("ide.proposalAdditions")}</span>
-                        <span className="ide-diff-del-count">-{proposal.deletions} {t("ide.proposalDeletions")}</span>
-                      </div>
-                      <div className="ide-diff" dir="ltr">
-                        {shown.length ? (
-                          shown.map((row, index) => (
-                            <div key={index} className={`ide-diff-row is-${row.type}`}>
-                              <span className="ide-diff-sign">{row.type === "add" ? "+" : row.type === "del" ? "-" : row.type === "hunk" ? "@@" : " "}</span>
-                              <span className="ide-diff-text">
-                                {row.type === "ctx" ? row.text || " " : row.text || " "}
-                              </span>
-                            </div>
-                          ))
-                        ) : (
-                          <div className="ide-diff-empty">{t("ide.proposalNoDiff")}</div>
-                        )}
-                        {rows.length > shown.length ? <div className="ide-diff-more">… +{rows.length - shown.length}</div> : null}
-                      </div>
-                      <div className="ide-proposal-actions">
-                        <button
-                          type="button"
-                          className="ide-btn ide-btn-accent ide-proposal-accept"
-                          onClick={() => void acceptProposal(proposal)}
-                          disabled={proposalBusyId === proposal.id}
-                        >
-                          {proposalBusyId === proposal.id ? t("ide.proposalAccepting") : t("ide.proposalAccept")}
-                        </button>
-                        <button
-                          type="button"
-                          className="ide-btn ide-proposal-reject"
-                          onClick={() => void rejectProposal(proposal)}
-                          disabled={proposalBusyId === proposal.id}
-                        >
-                          {t("ide.proposalReject")}
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })
-              )}
+            <div
+              className="ide-side-pane"
+              role="tabpanel"
+              hidden={rightView !== "comments"}
+              data-side-pane="comments"
+            >
+              {commentsPanel}
             </div>
-          </section>
-          {commentsPanel}
+          </div>
         </aside>
       </div>
+
+      <footer className="ide-status-bar" aria-label={t("ide.statusBar")}>
+        <div className="ide-status-group">
+          {activeTab ? (
+            <>
+              <span className="ide-status-item ide-status-position" dir="ltr">
+                {t("ide.statusPosition", { line: cursorLine, col: cursorColumn })}
+              </span>
+              <span className="ide-status-sep" aria-hidden="true" />
+              <span className="ide-status-item ide-status-lang">
+                <span className={`ide-status-lang-dot is-kind-${activeKind}`} aria-hidden="true" />
+                {activeLanguage}
+              </span>
+              <span className="ide-status-item ide-status-encoding" dir="ltr">
+                UTF-8
+              </span>
+              <span className="ide-status-item ide-status-indent">
+                {t("ide.statusIndent", { count: uiPrefs.tabSize })}
+              </span>
+              <span className="ide-status-item ide-status-wrap">
+                {uiPrefs.wordWrap ? t("ide.statusWrapOn") : t("ide.statusWrapOff")}
+              </span>
+            </>
+          ) : (
+            <span className="ide-status-item ide-status-idle">{t("ide.noFileOpen")}</span>
+          )}
+        </div>
+        <div className="ide-status-group ide-status-right">
+          {uiPrefs.autoSave ? (
+            <span className="ide-status-item ide-status-autosave">
+              <IconCircleCheck size={12} aria-hidden="true" /> {t("ide.autoSaveOn")}
+            </span>
+          ) : null}
+          {activeTab ? (
+            <span
+              key={savePulse}
+              className={`ide-status-item ide-status-save ${dirty ? "is-dirty" : "is-saved"} ${
+                activeTab.saving ? "is-saving" : ""
+              } ${saveError ? "is-error" : ""} ${savePulse > 0 && !dirty ? "is-pulse" : ""}`}
+              data-save-state={saveError ? "conflict" : dirty ? "unsaved" : "saved"}
+              title={saveError || undefined}
+            >
+              {saveError ? (
+                <IconAlertTriangle size={12} aria-hidden="true" />
+              ) : dirty ? (
+                <IconCircleDot size={12} aria-hidden="true" />
+              ) : (
+                <IconCheck size={12} aria-hidden="true" />
+              )}
+              {activeTab.saving
+                ? t("ide.saving")
+                : saveError
+                  ? saveError === t("ide.conflict")
+                    ? t("ide.statusConflict")
+                    : t("ide.saveFailed")
+                  : dirty
+                    ? t("ide.unsaved")
+                    : t("ide.saved")}
+            </span>
+          ) : null}
+          <span
+            className="ide-status-item ide-status-count"
+            dir="ltr"
+            title={t("ide.fileCount", { count: treeFiles.length })}
+          >
+            {treeFiles.length} {t("ide.files").toLowerCase()}
+          </span>
+        </div>
+      </footer>
+
+      {quickOpenOpen ? (
+        <div
+          className="ide-quickopen-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeQuickOpen();
+          }}
+        >
+          <div
+            className="ide-quickopen"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("ide.quickOpen")}
+            onKeyDown={handleQuickDialogKeyDown}
+          >
+            <div className="ide-quickopen-head">
+              <IconSearch size={16} className="ide-quickopen-icon" aria-hidden="true" />
+              <input
+                ref={quickInputRef}
+                className="ide-quickopen-input"
+                value={quickQuery}
+                onChange={(event) => {
+                  setQuickQuery(event.target.value);
+                  setQuickIndex(0);
+                }}
+                placeholder={t("ide.quickOpenPlaceholder")}
+                role="combobox"
+                aria-expanded="true"
+                aria-controls={quickListId}
+                aria-activedescendant={quickResults.length ? quickOptionId(activeQuickIndex) : undefined}
+                aria-autocomplete="list"
+                aria-label={t("ide.quickOpenPlaceholder")}
+                spellCheck={false}
+                dir="ltr"
+                autoComplete="off"
+                autoFocus
+              />
+              <kbd className="ide-quickopen-esc">Esc</kbd>
+            </div>
+            <div className="ide-quickopen-list" id={quickListId} role="listbox" aria-label={t("ide.quickOpen")}>
+              {quickResults.length ? (
+                quickResults.map((entry, index) => {
+                  const active = index === activeQuickIndex;
+                  const kind = fileKindOf(entry.name);
+                  const dir = dirnameOf(entry.path);
+                  return (
+                    <div
+                      key={entry.path}
+                      id={quickOptionId(index)}
+                      role="option"
+                      aria-selected={active}
+                      className={`ide-quickopen-item ${active ? "is-active" : ""}`}
+                      data-path={entry.path}
+                      onMouseEnter={() => setQuickIndex(index)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        void openFile(entry.path);
+                        closeQuickOpen();
+                      }}
+                    >
+                      <span className={`ide-quickopen-file-icon is-kind-${kind}`} aria-hidden="true">
+                        <FileGlyph kind={kind} size={14} />
+                      </span>
+                      <span className="ide-quickopen-name">{renderHighlighted(entry.name, quickQuery)}</span>
+                      <span className="ide-quickopen-dir" dir="ltr">
+                        {dir || "./"}
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="ide-quickopen-empty" role="status">
+                  <IconSearch size={18} aria-hidden="true" />
+                  <span>{t("ide.quickOpenEmpty")}</span>
+                </div>
+              )}
+            </div>
+            <div className="ide-quickopen-foot">
+              <span>
+                <kbd>↑</kbd>
+                <kbd>↓</kbd> {t("ide.quickOpenNavigate")}
+              </span>
+              <span>
+                <kbd>
+                  <IconCornerDownLeft size={10} aria-hidden="true" />
+                </kbd>{" "}
+                {t("ide.quickOpenOpen")}
+              </span>
+              <span>
+                <kbd>Esc</kbd> {t("ide.quickOpenClose")}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

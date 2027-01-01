@@ -272,6 +272,41 @@ try {
   // 2. Open IDE Mode, tree, read file, prefs applied, editor LTR.
   await openIde();
   ok(await app.evaluate(`!document.querySelector('.modal-settings')`), "opening IDE closes Settings modal");
+  // 2a. Workbench chrome: activity rail, welcome state, status bar.
+  const chromeState = await app.evaluate(`(() => {
+    const rail = document.querySelector('.ide-activity-rail');
+    const welcome = document.querySelector('.ide-welcome');
+    const status = document.querySelector('.ide-status-bar');
+    const sidebar = document.querySelector('.ide-sidebar');
+    return {
+      rail: Boolean(rail),
+      railButtons: [...document.querySelectorAll('.ide-activity-rail [data-rail]')].map((el) => el.dataset.rail),
+      welcome: Boolean(welcome),
+      welcomeMark: Boolean(welcome?.querySelector('.logo-mark')),
+      welcomeSuggestion: Boolean(welcome?.querySelector('.ide-welcome-suggestion[data-path="src/hello.ts"]')),
+      welcomeAction: Boolean(welcome?.querySelector('.ide-welcome-action[data-welcome-action="quick-open"]')),
+      statusBar: Boolean(status),
+      statusText: status?.textContent?.trim() || '',
+      sidebarWidth: Math.round(sidebar?.getBoundingClientRect().width || 0),
+      sidebarName: document.querySelector('.ide-workspace-name')?.textContent?.trim() || '',
+      fileCount: document.querySelector('.ide-tree-meta .ide-panel-count')?.textContent?.trim() || '',
+    };
+  })()`);
+  ok(
+    chromeState.rail && ["explorer", "search", "proposals", "comments"].every((id) => chromeState.railButtons.includes(id)),
+    "activity rail exposes explorer, quick open, proposals and comments actions: " + JSON.stringify(chromeState.railButtons),
+  );
+  ok(
+    chromeState.welcome && chromeState.welcomeMark && chromeState.welcomeAction && chromeState.welcomeSuggestion,
+    "empty editor shows welcome state with Pi Nook mark, quick actions and file suggestions",
+  );
+  ok(chromeState.statusBar && /No file open/.test(chromeState.statusText), "status bar is present in the empty state");
+  ok(
+    chromeState.sidebarWidth >= 180 && chromeState.sidebarName.length > 0 && chromeState.fileCount.length > 0,
+    "explorer sidebar shows workspace header and file count: " + JSON.stringify(chromeState),
+  );
+  const welcomeShot = await shot("ide-overhaul-welcome-1440.png");
+  ok(existsSync(welcomeShot), "ide-overhaul-welcome-1440.png captured");
   const treeState = await app.evaluate(`(() => ({
     paths: [...document.querySelectorAll('.ide-tree-row')].map((el) => el.dataset.path),
     dirs: [...document.querySelectorAll('.ide-tree-row[data-type="dir"]')].map((el) => el.dataset.path),
@@ -300,6 +335,127 @@ try {
   ok(editorState.fontSize === "16px" && editorState.tabSize === "4" && editorState.whiteSpace === "pre-wrap" && editorState.wrapAttr === "true", "editor prefs wordWrap/fontSize/tabSize apply: " + JSON.stringify({ fontSize: editorState.fontSize, tabSize: editorState.tabSize, whiteSpace: editorState.whiteSpace }));
   const shot1 = await shot("ide-1440.png");
   ok(existsSync(shot1), "ide-1440.png captured");
+  const overhaulChrome = await app.evaluate(`(() => {
+    const crumbs = document.querySelector('.ide-breadcrumbs');
+    const status = document.querySelector('.ide-status-bar');
+    const activeLine = document.querySelector('.ide-active-line');
+    const activeRow = document.querySelector('.ide-tree-row[data-path="src/hello.ts"]');
+    const dirRow = document.querySelector('.ide-tree-row[data-path="src"]');
+    return {
+      crumbs: Boolean(crumbs),
+      crumbsText: crumbs?.textContent?.trim() || '',
+      crumbsDir: crumbs ? getComputedStyle(crumbs).direction : '',
+      statusText: status?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+      statusSave: document.querySelector('.ide-status-save')?.textContent?.trim() || '',
+      activeLine: Boolean(activeLine),
+      activeTop: activeLine ? parseFloat(getComputedStyle(activeLine).top) : 0,
+      treeIcon: Boolean(document.querySelector('.ide-tree-icon.is-kind-ts')),
+      treeGuide: Boolean(activeRow?.querySelector('.ide-tree-guide')),
+      treeChevron: Boolean(dirRow?.querySelector('.ide-tree-chevron svg')),
+      activeRow: activeRow?.classList.contains('is-active') || false,
+      railWidth: Math.round(document.querySelector('.ide-activity-rail')?.getBoundingClientRect().width || 0),
+    };
+  })()`);
+  ok(
+    overhaulChrome.crumbs && /src/.test(overhaulChrome.crumbsText) && /hello\.ts/.test(overhaulChrome.crumbsText) && overhaulChrome.crumbsDir === "ltr",
+    "breadcrumbs show the workspace-relative path in LTR: " + overhaulChrome.crumbsText,
+  );
+  ok(overhaulChrome.activeLine && overhaulChrome.activeTop > 0, "editor renders the active line highlight layer: top=" + overhaulChrome.activeTop);
+  ok(
+    /Ln 1, Col 1/.test(overhaulChrome.statusText) &&
+      /TypeScript/.test(overhaulChrome.statusText) &&
+      /UTF-8/.test(overhaulChrome.statusText) &&
+      /Spaces: 4/.test(overhaulChrome.statusText) &&
+      /Wrap: On/.test(overhaulChrome.statusText),
+    "status bar shows live cursor, language, encoding, indent and wrap: " + overhaulChrome.statusText,
+  );
+  ok(overhaulChrome.statusSave === "Saved", "status bar shows saved state");
+  ok(
+    overhaulChrome.treeIcon && overhaulChrome.treeGuide && overhaulChrome.treeChevron && overhaulChrome.activeRow && overhaulChrome.railWidth > 0,
+    "explorer tree uses file-kind icons, indent guides, folder chevrons and active row state",
+  );
+  const overhaulShot = await shot("ide-overhaul-1440.png");
+  ok(existsSync(overhaulShot), "ide-overhaul-1440.png captured");
+
+  // 2b. Explorer controls, quick open and rail views.
+  await setInput(".ide-filter", "hello");
+  await waitFor(
+    () => app.evaluate(`document.querySelectorAll('.ide-tree-row').length === 1 && Boolean(document.querySelector('.ide-tree-row[data-path="src/hello.ts"]'))`),
+    3000,
+  );
+  ok(true, "explorer filter narrows the tree to matching files");
+  await app.evaluate(`document.querySelector('.ide-filter-clear')?.click()`);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.ide-tree-row').length > 1`), 3000);
+  ok(true, "explorer filter clear restores the tree");
+  const widthBefore = await app.evaluate(`Math.round(document.querySelector('.ide-sidebar')?.getBoundingClientRect().width || 0)`);
+  await app.evaluate(`(() => { const h = document.querySelector('.ide-resize-handle'); h?.focus(); h?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); })()`);
+  await sleep(120);
+  const widthAfter = await app.evaluate(`Math.round(document.querySelector('.ide-sidebar')?.getBoundingClientRect().width || 0)`);
+  ok(widthAfter > widthBefore, "explorer resize handle widens the sidebar with keyboard: " + widthBefore + " -> " + widthAfter);
+  await app.evaluate(`document.querySelector('.ide-resize-handle')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))`);
+  await sleep(120);
+  const resizedStored = await app.evaluate(`window.localStorage.getItem('pi-nook.ide.sidebarWidth')`);
+  ok(resizedStored === "248", "explorer width persists in localStorage: " + resizedStored);
+  await app.evaluate(`document.querySelector('.ide-activity-rail [data-rail="explorer"]')?.click()`);
+  await waitFor(
+    () => app.evaluate(`document.querySelector('.ide-sidebar')?.dataset.collapsed === 'true' && (document.querySelector('.ide-sidebar')?.getBoundingClientRect().width || 0) <= 1`),
+    3000,
+  );
+  const collapsedWidth = await app.evaluate(`Math.round(document.querySelector('.ide-sidebar')?.getBoundingClientRect().width || 0)`);
+  ok(collapsedWidth <= 1, "activity rail explorer button collapses the sidebar: " + collapsedWidth);
+  await app.evaluate(`document.querySelector('.ide-activity-rail [data-rail="explorer"]')?.click()`);
+  await waitFor(
+    () => app.evaluate(`document.querySelector('.ide-sidebar')?.dataset.collapsed === 'false' && (document.querySelector('.ide-sidebar')?.getBoundingClientRect().width || 0) > 100`),
+    3000,
+  );
+  ok(true, "activity rail explorer button expands the sidebar again");
+  await app.evaluate(`document.querySelector('.ide-activity-rail [data-rail="comments"]')?.click()`);
+  await waitFor(
+    () => app.evaluate(`document.querySelector('[data-side-pane="comments"]')?.hidden === false && document.querySelector('[data-side-pane="proposals"]')?.hidden === true`),
+    3000,
+  );
+  ok(true, "comments rail action switches the review panel to comments");
+  await app.evaluate(`document.querySelector('.ide-activity-rail [data-rail="proposals"]')?.click()`);
+  await waitFor(() => app.evaluate(`document.querySelector('[data-side-pane="proposals"]')?.hidden === false`), 3000);
+  ok(true, "proposals rail action switches the review panel to proposals");
+  await app.evaluate(`(() => { const ta = document.querySelector('.ide-editor-textarea'); ta?.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true, cancelable: true })); })()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.ide-quickopen'))`), 3000);
+  await waitFor(() => app.evaluate(`document.activeElement === document.querySelector('.ide-quickopen-input')`), 2000);
+  const quickState = await app.evaluate(`(() => ({
+    dialog: document.querySelector('.ide-quickopen')?.getAttribute('role'),
+    inputRole: document.querySelector('.ide-quickopen-input')?.getAttribute('role'),
+    listRole: document.querySelector('.ide-quickopen-list')?.getAttribute('role'),
+    focused: document.activeElement === document.querySelector('.ide-quickopen-input'),
+    count: document.querySelectorAll('.ide-quickopen-item').length,
+  }))()`);
+  ok(
+    quickState.dialog === "dialog" && quickState.inputRole === "combobox" && quickState.listRole === "listbox" && quickState.focused && quickState.count >= 2,
+    "Ctrl+P opens an accessible Quick Open combobox/listbox: " + JSON.stringify(quickState),
+  );
+  await setInput(".ide-quickopen-input", "notes");
+  await waitFor(
+    () => app.evaluate(`document.querySelectorAll('.ide-quickopen-item').length === 1 && Boolean(document.querySelector('.ide-quickopen-item[data-path="notes.md"]'))`),
+    3000,
+  );
+  ok(await app.evaluate(`Boolean(document.querySelector('.ide-quickopen-item[data-path="notes.md"] .ide-quickopen-match'))`), "quick open filters files and highlights the match");
+  await app.evaluate(`document.querySelector('.ide-quickopen-input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+  await waitFor(
+    () => app.evaluate(`!document.querySelector('.ide-quickopen') && Boolean(document.querySelector('.ide-tab-label[data-tab-path="notes.md"]'))`),
+    4000,
+  );
+  ok(await app.evaluate(`document.querySelector('.ide-tab.is-active')?.dataset.tabPath === 'notes.md'`), "Quick Open Enter opens the selected file in a tab");
+  await app.evaluate(`document.querySelector('.ide-tab.is-active .ide-tab-close')?.click()`);
+  await waitFor(
+    () => app.evaluate(`!document.querySelector('.ide-tab-label[data-tab-path="notes.md"]') && document.querySelector('.ide-tab.is-active')?.dataset.tabPath === 'src/hello.ts'`),
+    4000,
+  );
+  ok(true, "closing the quick-opened tab returns to the previous file");
+  await app.evaluate(`(() => { const ta = document.querySelector('.ide-editor-textarea'); ta?.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true, cancelable: true })); })()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.ide-quickopen-input'))`), 3000);
+  await app.evaluate(`document.querySelector('.ide-quickopen-input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.ide-quickopen')`), 3000);
+  await sleep(120);
+  ok(await app.evaluate(`document.activeElement === document.querySelector('.ide-editor-textarea')`), "Quick Open Escape closes the palette and restores focus to the editor");
 
   // 3. Edit + save (atomic, dirty indicator).
   await setEditorValue("export const x = 100;\nexport const y = 7;\n");
@@ -310,10 +466,12 @@ try {
     saveDisabled: Boolean(document.querySelector('.ide-save-btn')?.disabled),
   }))()`);
   ok(dirtyState.pill === "Unsaved changes" && dirtyState.dirtyDot && dirtyState.saveDisabled === false, "dirty indicator and Save button react to edits");
+  ok(await app.evaluate(`document.querySelector('.ide-status-save')?.classList.contains('is-dirty')`), "status bar reflects unsaved state");
   ok(readFileSync(workspaceFile, "utf8") === helloOriginal, "unsaved edits do not touch disk");
   await app.evaluate(`document.querySelector('.ide-save-btn')?.click()`);
   ok(await waitDisk(() => readFileSync(workspaceFile, "utf8") === "export const x = 100;\nexport const y = 7;\n"), "atomic save writes new content to disk");
   await waitFor(() => app.evaluate(`document.querySelector('.ide-dirty-pill')?.textContent?.trim() === 'Saved'`), 4000);
+  ok(await app.evaluate(`document.querySelector('.ide-status-save')?.classList.contains('is-saved')`), "status bar reflects saved state after Save");
   ok(!readdirSync(path.dirname(workspaceFile)).some((name) => name.endsWith(".tmp")), "atomic save leaves no temp files");
   ok((statSync(workspaceFile).mode & 0o777) === 0o644, "existing file mode preserved");
 
@@ -325,6 +483,11 @@ try {
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.ide-save-error'))`), 4000);
   const conflict = await app.evaluate(`(() => ({ error: document.querySelector('.ide-save-error')?.textContent?.trim() || '', value: document.querySelector('.ide-editor-textarea')?.value || '' }))()`);
   ok(/File changed on disk/.test(conflict.error), "stale save shows conflict error: " + conflict.error);
+  ok(
+    (await app.evaluate(`document.querySelector('.ide-status-save')?.dataset.saveState === 'conflict'`)) &&
+      /Conflict/.test(await app.evaluate(`document.querySelector('.ide-status-save')?.textContent || ''`)),
+    "status bar reports conflict state",
+  );
   ok(readFileSync(workspaceFile, "utf8") === "external write\n", "stale save leaves disk content unchanged");
   await app.evaluate(`document.querySelector('.ide-reload-btn')?.click()`);
   await waitFor(() => app.evaluate(`document.querySelector('.ide-editor-textarea')?.value === 'external write\\n'`), 4000);
@@ -343,9 +506,26 @@ try {
     ta.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   })()`);
   await waitFor(() => app.evaluate(`/Line 2/.test(document.querySelector('.ide-comment-line-tag')?.textContent || '')`), 3000);
+  ok(
+    await app.evaluate(`/Ln 2, Col 1/.test(document.querySelector('.ide-status-position')?.textContent || '')`),
+    "status bar cursor position updates live: " + (await app.evaluate(`document.querySelector('.ide-status-position')?.textContent?.trim() || ''`)),
+  );
+  const activeTopAfter = await app.evaluate(`parseFloat(getComputedStyle(document.querySelector('.ide-active-line')).top)`);
+  ok(
+    activeTopAfter > overhaulChrome.activeTop + 4 && (await app.evaluate(`Boolean(document.querySelector('.ide-line-num[data-line="2"].is-current'))`)),
+    "active line highlight and gutter marker follow the cursor: " + overhaulChrome.activeTop + " -> " + activeTopAfter,
+  );
   await setInput(".ide-comment-form .ide-comment-input", "Clarify y");
   await app.evaluate(`document.querySelector('.ide-comment-post')?.click()`);
   await waitFor(() => app.evaluate(`[...document.querySelectorAll('.ide-comment-text')].some((el) => el.textContent === 'Clarify y')`), 4000);
+  ok(
+    await app.evaluate(`document.querySelector('[data-side-pane="comments"]')?.hidden === false && document.querySelector('[data-side-pane="proposals"]')?.hidden === true`),
+    "adding a comment reveals the comments pane",
+  );
+  ok(
+    await app.evaluate(`Boolean(document.querySelector('.ide-tree-row[data-path="src/hello.ts"] .ide-tree-comment'))`),
+    "explorer row shows a comment indicator for commented files",
+  );
   ok(await waitDisk(() => existsSync(commentsFile) && readJson(commentsFile).comments.some((c) => c.text === "Clarify y" && c.line === 2 && c.filePath === "src/hello.ts")), "comment persisted to configRoot/ide/comments.json");
   ok((statSync(commentsFile).mode & 0o777) === 0o600, "comments store is 0600");
   ok(await app.evaluate(`Boolean(document.querySelector('.ide-line-num[data-line="2"].has-comment .ide-line-comment-dot'))`), "gutter shows comment marker on commented line");
@@ -408,6 +588,13 @@ try {
   ok(proposalState.adds >= 1 && proposalState.dels >= 1 && proposalState.dirText === "export const x = 200;" && proposalState.diffDir === "ltr", "proposal renders unified diff with LTR code");
   const shot3 = await shot("ide-proposal-1440.png");
   ok(existsSync(shot3), "ide-proposal-1440.png captured");
+  ok(
+    (await app.evaluate(`document.querySelectorAll('.ide-proposal .ide-diff-lineno').length > 0`)) &&
+      (await app.evaluate(`document.querySelector('[data-side-pane="proposals"]')?.hidden === false`)),
+    "proposal diff renders line numbers and opens in the proposals pane",
+  );
+  const proposalOverhaulShot = await shot("ide-overhaul-proposal-1440.png");
+  ok(existsSync(proposalOverhaulShot), "ide-overhaul-proposal-1440.png captured");
   await app.evaluate(`document.querySelector('.ide-proposal-accept')?.click()`);
   await waitFor(() => readFileSync(workspaceFile, "utf8") === "export const x = 200;\nexport const y = 7;\n", 5000).catch(() => {});
   ok(await waitDisk(() => readFileSync(workspaceFile, "utf8") === "export const x = 200;\nexport const y = 7;\n"), "Accept applies proposal atomically");
@@ -526,6 +713,22 @@ try {
   })()`);
   ok(fit.overflowX <= 0 && fit.wb && fit.wb.w <= 1024 && fit.wb.h <= 600 && fit.wb.left >= 0 && fit.wb.top >= 0, "main IDE fits 1024×600 without horizontal overflow: " + JSON.stringify(fit));
   ok(fit.sidebar >= 140 && fit.main >= 280 && fit.sidePanel >= 200 && fit.editorW >= 200 && fit.editorH >= 80, "IDE panes and editor remain usable at 1024×600: " + JSON.stringify(fit));
+  const narrowChrome = await app.evaluate(`(() => {
+    const rail = document.querySelector('.ide-activity-rail')?.getBoundingClientRect();
+    const status = document.querySelector('.ide-status-bar')?.getBoundingClientRect();
+    const crumbs = document.querySelector('.ide-breadcrumbs')?.getBoundingClientRect();
+    return {
+      railW: rail ? Math.round(rail.width) : 0,
+      statusH: status ? Math.round(status.height) : 0,
+      crumbsW: crumbs ? Math.round(crumbs.width) : 0,
+    };
+  })()`);
+  ok(
+    narrowChrome.railW >= 36 && narrowChrome.statusH >= 20 && narrowChrome.crumbsW > 40,
+    "1024×600 keeps rail, breadcrumbs and status bar fitted: " + JSON.stringify(narrowChrome),
+  );
+  const narrowShot = await shot("ide-overhaul-1024.png");
+  ok(existsSync(narrowShot), "ide-overhaul-1024.png captured");
   await metrics(1440, 920);
   await sleep(150);
 
@@ -573,6 +776,25 @@ try {
   ok(rtl.docDir === "rtl" && rtl.taDir === "ltr" && rtl.taDirection === "ltr" && rtl.taAlign === "left", "RTL UI keeps the editor textarea LTR: " + JSON.stringify(rtl));
   ok(rtl.wrapDirection === "ltr" && rtl.paneDirection === "ltr", "RTL UI keeps editor wrapper/pane LTR");
   ok(rtl.title && rtl.title !== "IDE Mode", "IDE chrome localizes in Arabic: " + rtl.title);
+  const rtlChrome = await app.evaluate(`(() => {
+    const crumbs = document.querySelector('.ide-breadcrumbs');
+    const position = document.querySelector('.ide-status-position');
+    return {
+      crumbsDir: crumbs ? getComputedStyle(crumbs).direction : '',
+      positionDir: position ? getComputedStyle(position).direction : '',
+      rail: Boolean(document.querySelector('.ide-activity-rail')),
+      statusBar: Boolean(document.querySelector('.ide-status-bar')),
+      activeLine: Boolean(document.querySelector('.ide-active-line')),
+    };
+  })()`);
+  ok(
+    rtlChrome.rail && rtlChrome.statusBar && rtlChrome.activeLine && rtlChrome.crumbsDir === "ltr" && rtlChrome.positionDir === "ltr",
+    "RTL keeps rail/status chrome while breadcrumbs and cursor stay LTR: " + JSON.stringify(rtlChrome),
+  );
+  const rtlShot = artifactPath("ide-overhaul-rtl.png");
+  await app.screenshot(rtlShot);
+  console.log("ARTIFACT", rtlShot);
+  ok(existsSync(rtlShot), "ide-overhaul-rtl.png captured");
   await app.evaluate(`document.querySelector('.ide-close-btn')?.click()`);
   await waitFor(() => app.evaluate(`!document.querySelector('.ide-workbench')`), 4000);
   await openSettings();

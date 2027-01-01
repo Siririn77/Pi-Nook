@@ -127,6 +127,16 @@
       <br /><sub><strong>Command Deck</strong> — the classic <code>F1</code> launcher for actions, chats, files and facts</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/access-vault.png" width="100%" alt="Pi Nook SSH and FTP Access Vault with write-only encrypted connection profiles and stored-secret badges" />
+      <br /><sub><strong>SSH &amp; FTP Access Vault</strong> — write-only encrypted connection profiles with copy-in-main</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/ide-mode.png" width="100%" alt="Pi Nook Agentic IDE Mode with activity rail, explorer, tabs, breadcrumbs, inline AI and proposal diff review" />
+      <br /><sub><strong>Agentic IDE Mode</strong> — activity rail, explorer, breadcrumbs, quick open, inline AI and proposal review</sub>
+    </td>
+  </tr>
 </table>
 
 ## Quick start
