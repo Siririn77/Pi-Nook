@@ -11,6 +11,10 @@
   "desktopName": "pi-nook.desktop",
   "type": "module",
   "main": "dist-electron/main.mjs",
+  "bin": {
+    "nook": "bin/nook.mjs",
+    "nook-mcp": "bin/nook-mcp.mjs"
+  },
   "scripts": {
     "build:renderer": "vite build",
     "build:electron": "node scripts/build-electron.mjs",

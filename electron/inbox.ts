@@ -39,7 +39,7 @@ export const INBOX_MAX_PATH_CHARS = 1024;
 export const INBOX_MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 export const INBOX_KINDS = ["note", "task", "link", "idea", "snippet"] as const;
-export const INBOX_SOURCES = ["quick-capture", "spotlight", "manual", "assistant", "routine"] as const;
+export const INBOX_SOURCES = ["quick-capture", "spotlight", "manual", "assistant", "routine", "cli", "api"] as const;
 
 export type InboxKind = (typeof INBOX_KINDS)[number];
 export type InboxSource = (typeof INBOX_SOURCES)[number];

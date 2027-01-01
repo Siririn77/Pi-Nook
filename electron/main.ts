@@ -75,6 +75,7 @@ import {
 import { PluginsBridge } from "./plugins-bridge.ts";
 import { RoutinesService, RoutinesError, type Routine } from "./routines.ts";
 import { RoutinesBridge } from "./routines-bridge.ts";
+import { LocalApiServer } from "./local-api.ts";
 import { IdeBridge } from "./ide-bridge.ts";
 import { IdeService, resolveWorkspaceRoot } from "./ide.ts";
 import { scrapePage } from "./scrape.ts";
@@ -177,6 +178,7 @@ let themeBridge: ThemeBridge | null = null;
 let pluginsBridge: PluginsBridge | null = null;
 let routinesService: RoutinesService | null = null;
 let routinesBridge: RoutinesBridge | null = null;
+let localApiServer: LocalApiServer | null = null;
 let ideService: IdeService | null = null;
 let ideBridge: IdeBridge | null = null;
 let ideWindow: BrowserWindow | null = null;
@@ -884,6 +886,61 @@ function getRoutinesService(): RoutinesService {
     });
   }
   return routinesService;
+}
+
+function createLocalApiServer(): LocalApiServer {
+  return new LocalApiServer({
+    version: app.getVersion(),
+    configRoot: () => inboxConfigRoot(),
+    now: () => Date.now(),
+    log: (message) => process.stderr.write(`[local-api] ${message}\n`),
+    services: {
+      inbox: {
+        list: (filter) => {
+          const result = listInbox(inboxConfigRoot(), {
+            ...(filter.kind !== undefined ? { kind: filter.kind as any } : {}),
+            ...(filter.archived !== undefined ? { archived: filter.archived as any } : {}),
+            ...(filter.done !== undefined ? { done: filter.done as any } : {}),
+            ...(filter.query !== undefined ? { query: filter.query } : {}),
+          });
+          if (filter.limit && result.items.length > filter.limit) {
+            return { ...result, items: result.items.slice(0, filter.limit) };
+          }
+          return result;
+        },
+        add: (input) => addInboxItem(inboxConfigRoot(), input as any),
+        setDone: (id, done) => toggleInboxItem(inboxConfigRoot(), id, done),
+        setArchived: (id, archived) => archiveInboxItem(inboxConfigRoot(), id, archived),
+        remove: (id) => deleteInboxItem(inboxConfigRoot(), id),
+      },
+      focus: {
+        snapshot: () => sweepExpiredFocus(inboxConfigRoot()),
+        start: (input) => startFocus(inboxConfigRoot(), input as any),
+        pause: () => pauseFocus(inboxConfigRoot()),
+        resume: () => resumeFocus(inboxConfigRoot()),
+        finish: (input) => finishFocus(inboxConfigRoot(), input as any),
+        stop: () => stopFocus(inboxConfigRoot()),
+      },
+      routines: {
+        list: () => getRoutinesService().list(),
+        run: (id) => getRoutinesService().runRoutine(id, { manual: true }),
+      },
+      router: {
+        preview: (input) => previewRoute(inboxConfigRoot(), input as any),
+        usage: (input) => getRouterUsageSummary(inboxConfigRoot(), input.sessionId ? { sessionId: input.sessionId } : {}),
+      },
+      sessions: {
+        list: () =>
+          listSessions(getAgentDir()).map((info) => ({
+            id: info.id,
+            title: info.title || info.name || "Untitled",
+            workspace: info.cwd || "",
+            busy: isSessionBusyInPool(info.path),
+            updatedAt: info.updatedAt,
+          })),
+      },
+    },
+  });
 }
 
 function showMainWindow(): void {
@@ -2899,6 +2956,12 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start routines scheduler: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    localApiServer = createLocalApiServer();
+    await localApiServer.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start local API: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   registerIpc();
   createWindow();
   registerQuickCaptureShortcut();
@@ -2950,6 +3013,10 @@ app.on("before-quit", () => {
   if (routinesService) {
     routinesService.stop();
     routinesService = null;
+  }
+  if (localApiServer) {
+    void localApiServer.stop();
+    localApiServer = null;
   }
   if (ideBridge) {
     ideBridge.stop();

@@ -41,6 +41,8 @@
 
 ## Highlights
 
+- **Local CLI, loopback API & MCP bridge** — a 127.0.0.1-only control-surface API auto-starts with Pi Nook (bearer token in a `0600` connection file, rotated each launch) and powers the `nook` CLI plus an optional opt-in MCP stdio bridge (`nook-mcp`). Manage inbox/focus/routines, inspect sessions/status, preview router decisions and read usage summaries without raw shell, RPC or filesystem access and without bypassing Pi permissions. → [CLI, local API & MCP](#cli-local-api--mcp-bridge)
+
 - **Settings 3.0 + ADHD controls** — 18-category / 62-section Settings with a 240px rail, live search (category + section title/description, keyboard results, deep links), and practical comfort controls: density (`comfortable`/`compact`/`spacious`), high contrast, outline/dim focus mode, launchpad visibility, quiet notifications, Calm defaults, font scale and reduced motion; legacy categories map to their new homes. Planned areas are labeled `Planned` shells without fake controls. → [Testing](docs/testing.md)
 - **Themes, Theme Studio & Nook authoring** — 8 immutable built-in themes (Nocturne default, Neon Arcade, Ember Forge, Glacier Bloom, Sakura Dusk, Forest Terminal, Solar Flare, Deep Ocean) and custom themes with strict validated tokens, OKLCH math and a 15-check WCAG contrast audit with Auto-fix (Save blocked until pass). Theme Studio handles library/import/export, live preview, seed/style/Nook palette editing and per-profile active themes; per-profile Nook colors remain an override. An agent `theme` tool can create/apply/preview themes through a bearer-guarded bridge with Keep/Discard preview and a 10s Undo toast. → [Design](docs/design.md)
 - **12 languages + RTL** — English plus `zh-CN`, `hi`, `es`, `fr`, `ar` (RTL), `pt-BR`, `ru`, `bn`, `ur` (RTL), `id`, `de` with exact 1027-key parity, live switching, Arabic/Urdu RTL layout with LTR code/hex/ID/path inputs, and strict data-only custom locale packs stored under the Pi Nook config. English default copy and all model-facing prompts stay English. → [Architecture](docs/architecture.md)
@@ -112,6 +114,72 @@ flowchart LR
 
 Real-LLM verification: `npm run eval:modes:real` runs 12 scenarios × 2 models (awareness, blocked writes, switches, compaction, restart persistence, Sole guard, Swarm first-action, tiny negative, fresh-session Ask/Plan/Build × Sole/Swarm matrix, delegation switches, natural-language answers). Latest gate: **76/76 steps**, awareness 56/56, behavior 12/12, zero Sole leaks.
 
+## CLI, local API & MCP bridge
+
+Pi Nook exposes a **local-only control surface** for power users: a loopback HTTP API on `127.0.0.1` (ephemeral port, never exposed to the network or renderer), the `nook` CLI and an optional MCP stdio bridge (`nook-mcp`). It is not a remote shell: there are no raw RPC, shell, exec or filesystem-write endpoints, and every action maps to the same inbox/focus/routines/router services the desktop UI uses (Pi permissions and sandbox rules always apply).
+
+### Connection & security model
+
+- The app starts the API after `app.whenReady()` and stops it on `before-quit`. It binds `127.0.0.1` only and writes `<config>/local-api.json` (`0700` dir / `0600` file, atomic): `{version:1,url,port,token,pid,startedAt}`. `token` is 32 random bytes (base64url) and **rotates on every launch**; the info file is removed on clean quit and replaced on the next start. Corrupt/stale files are ignored/replaced.
+- `<config>` is `PI_NOOK_CONFIG_DIR`, else `$XDG_CONFIG_HOME/pi-nook`, else `~/.config/pi-nook`.
+- Every `/v1/*` request requires `Authorization: Bearer <token>` (constant-time compare). Missing/wrong tokens get a structured `401`; the token is never echoed, logged or exposed to the renderer.
+- No CORS headers; any `Origin` header is rejected and the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding protection). Only `GET`/`POST` are allowed, paths/methods are allowlisted, JSON bodies are capped at 1 MB with a 10 s timeout, and requests are rate-limited to 120/min (`429` + `Retry-After`). Errors are structured `{ok:false,error:{code,message}}` with no stack traces or secrets. Router preview prompts stay in memory and are never persisted or echoed; routine/session responses are sanitized (no prompt bodies or message previews).
+
+| Method & path | Purpose |
+| --- | --- |
+| `GET /v1/health` | `ok`, app `version`, uptime |
+| `GET /v1/status` | Safe summary: version, sessions/inbox/focus/routines/router counts & status |
+| `GET /v1/sessions` | Safe session metadata: `{id,title,workspace,busy,updatedAt}` (no message bodies) |
+| `GET /v1/inbox?kind=&archived=&done=&limit=&query=` | List inbox items + counts |
+| `POST /v1/inbox` · `/v1/inbox/done` · `/archive` · `/delete` | Add item (`source: "cli"|"api"`), mark done, archive, delete |
+| `GET /v1/focus` · `POST /v1/focus/start|pause|resume|finish|stop` | Focus status/stats/history and session control |
+| `GET /v1/routines` · `POST /v1/routines/run` | Sanitized routines list and manual run by `{id}` |
+| `POST /v1/router/preview` | In-memory router decision for `{prompt,currentProvider?,currentModelId?,thinking?,sessionId?,contextTokens?,hasImages?}` |
+| `GET /v1/router/usage?sessionId=` | Local usage/cost rollups + guard status |
+
+### `nook` CLI
+
+Both binaries are declared in `package.json` (`"bin": {"nook":"bin/nook.mjs","nook-mcp":"bin/nook-mcp.mjs"}`) and require no extra dependencies. Run them directly with `node bin/nook.mjs …` or link them with `npm link`.
+
+```bash
+nook --help
+nook status
+nook --json sessions
+nook inbox list --kind task --archived all --limit 20
+nook inbox add "Follow up with design" --kind task --title "Design" --tags work,design
+nook inbox done <id>
+nook inbox archive <id>
+nook inbox delete <id>
+nook focus start 25 --label "Deep work"
+nook focus pause   # also: resume | finish | stop | status
+nook routines list
+nook routines run <id>
+nook router preview "Refactor this module" --provider anthropic --model claude-sonnet --thinking high
+nook usage --session <id>
+nook mcp           # delegate to the MCP stdio bridge
+```
+
+- Connection resolution: `PI_NOOK_API_URL` + `PI_NOOK_API_TOKEN` (both set together; loopback `http://127.0.0.1:<port>` or `localhost:<port>`) override the connection file; otherwise the CLI reads `<config>/local-api.json` from `PI_NOOK_CONFIG_DIR` / `$XDG_CONFIG_HOME/pi-nook` / `~/.config/pi-nook`.
+- 10 s HTTP timeout; exit codes `0` success, `1` request/connection error, `2` usage error. Missing/corrupt connection info prints `Pi Nook is not running / local API unavailable` (exit 1). `--json` prints the raw API payload (structured errors go to stderr). The token is never printed in help, output, errors or logs.
+
+### Optional MCP stdio bridge
+
+The MCP bridge is **opt-in** and not auto-enabled by the desktop app. Run `nook-mcp` (or `nook mcp`): newline-delimited JSON-RPC 2.0 over stdio, stdout carries protocol responses only (diagnostics go to stderr), graceful EOF exit. Example MCP client config (no token is stored in the client config — the bridge reads the `0600` connection file at call time, so it survives Pi Nook restarts/token rotation):
+
+```json
+{
+  "mcpServers": {
+    "pi-nook": {
+      "command": "node",
+      "args": ["/absolute/path/to/pi-nook/bin/nook-mcp.mjs"],
+      "env": { "PI_NOOK_CONFIG_DIR": "/home/you/.config/pi-nook" }
+    }
+  }
+}
+```
+
+Supported MCP methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`; malformed JSON → `-32700`, unknown method → `-32601`, invalid params/arguments → `-32602`, unknown tool → `isError` result. Tools use strict JSON Schemas (`additionalProperties: false`) and wrap only the safe control surface: `nook_status`, `nook_list_sessions`, `nook_inbox_list`, `nook_inbox_add`, `nook_focus_status`, `nook_focus_start`, `nook_focus_stop`, `nook_routines_list`, `nook_routine_run`, `nook_router_preview`, `nook_usage_summary`. No shell/exec/raw tools exist.
+
 ## Architecture
 
 ```mermaid
@@ -133,6 +201,7 @@ flowchart LR
 | Plugins | `<config>/plugins/<id>/plugin.json` + files (`0700`/`0600`); enabled ids in `<config>/plugins.json` (`0600`); runtime prompt templates in `<config>/plugin-runtime/` |
 | Remote Access | `<config>/remote/` (`config.json`, encrypted `secrets.json`, `audit.jsonl` + `.1`; `0700` dir / `0600` files) |
 | IDE comments | `<config>/ide/comments.json` (`0600`, dir `0700`) |
+| Local API connection | `<config>/local-api.json` (`0600`, dir `0700`, atomic; bearer token rotated per launch; removed on quit; never exposed to renderer/logs) |
 | File checkpoints | Shadow git refs `refs/pi-nook/checkpoints/...` + sidecar under `checkpoints/` |
 | Stage worktrees | `<userData>/stage/<repoKey>/<takeId>` (promote or discard) |
 | Verbose logs (opt-in) | `<agentDir>/logs/verbose-YYYYMMDD.jsonl` (`0600`, redacted) |
