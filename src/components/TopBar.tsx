@@ -13,6 +13,7 @@ import {
   IconStethoscope,
   IconSearch,
   IconInbox,
+  IconBook2,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, homeShorten } from "../lib/format";
@@ -161,6 +162,14 @@ export function TopBar() {
               {inboxOpen > 99 ? "99+" : inboxOpen}
             </span>
           )}
+        </button>
+        <button
+          className="icon-btn topbar-reader"
+          onClick={() => setModal({ kind: "reader" })}
+          title={`${t("reader.open")} (Ctrl/Cmd+Shift+M)`}
+          aria-label={t("reader.open")}
+        >
+          <IconBook2 size={17} />
         </button>
         <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
           <ContextRing />

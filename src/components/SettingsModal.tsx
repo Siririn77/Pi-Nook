@@ -42,6 +42,7 @@ import { RemoteAccessSettings } from "./RemoteAccessSettings";
 import { SecretsVaultSettings } from "./SecretsVaultSettings";
 import { RoutinesSettings } from "./RoutinesSettings";
 import { ModelRouterSettings } from "./ModelRouterSettings";
+import { AccessibilitySettings } from "./AccessibilitySettings";
 import { FocusSettingsSection } from "./FocusCoach";
 import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
@@ -1346,20 +1347,11 @@ export function SettingsModal() {
         );
       }
       case "accessibility": {
-        const dyslexia = sectionDef("accessibility", "dyslexia", t);
-        const readingMode = sectionDef("accessibility", "reading-mode", t);
         const motion = sectionDef("accessibility", "motion", t);
         const contrast = sectionDef("accessibility", "contrast", t);
         return (
           <>
-            <PlannedSection
-              section={dyslexia}
-              note="Planned · Dyslexia-friendly typography and spacing."
-            />
-            <PlannedSection
-              section={readingMode}
-              note="Planned · Focused reading layout and width."
-            />
+            <AccessibilitySettings />
             <RegistrySection id={motion.id} title={motion.title} description={motion.description}>
               <div className="settings-row">
                 <div>

@@ -62,6 +62,7 @@ import { ProviderHub } from "./ProviderHub";
 import { DoctorModal } from "./DoctorModal";
 import { SettingsModal } from "./SettingsModal";
 import { ThemeStudio } from "./ThemeStudio";
+import { ReaderOverlay } from "./ReaderOverlay";
 
 function ModelPicker() {
   const models = useApp((s) => s.availableModels);
@@ -565,6 +566,8 @@ export function ModalHost() {
       return <ProviderHub />;
     case "doctor":
       return <DoctorModal />;
+    case "reader":
+      return <ReaderOverlay />;
     default:
       return null;
   }

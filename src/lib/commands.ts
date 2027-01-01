@@ -62,6 +62,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { id: "spotlight", label: "Spotlight", keywords: ["spotlight", "search", "command", "palette", "everything", "actions", "settings", "inbox"], shortcut: "Ctrl+K", group: "Search" },
   { id: "quick-capture", label: "Quick Capture", keywords: ["quick", "capture", "note", "task", "link", "idea", "snippet", "inbox", "jot"], shortcut: "Ctrl+Shift+Space", group: "Capture" },
   { id: "inbox", label: "Open Inbox", keywords: ["inbox", "notes", "tasks", "links", "ideas", "snippets", "capture"], group: "Capture" },
+  { id: "reader", label: "Reading Mode", keywords: ["reader", "reading", "read", "bionic", "ruler", "dyslexia", "accessibility", "focus"], shortcut: "Ctrl+Shift+M", group: "View" },
   { id: "workbench", label: "Open Workbench", keywords: ["workbench", "inspector", "files", "changes", "diagnostics", "memory", "history"], group: "Inspect" },
   { id: "workbench-files", label: "Workbench: Files", keywords: ["workbench", "files", "workspace", "browse"], group: "Inspect" },
   { id: "workbench-changes", label: "Workbench: Changes", keywords: ["workbench", "git", "changes", "diff"], group: "Inspect" },

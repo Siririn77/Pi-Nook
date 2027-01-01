@@ -227,6 +227,7 @@ function runCommandId(id: string): void {
     "quick-capture": () => app.setModal({ kind: "quickCapture" }),
     inbox: () => app.setModal({ kind: "inbox" }),
     spotlight: () => app.setModal({ kind: "spotlight" }),
+    reader: () => app.setModal({ kind: "reader" }),
   };
   const handler = handlers[id];
   if (!handler) return;

@@ -5,6 +5,7 @@ import { matchShortcut } from "./lib/keymap";
 import { activeNookTheme, nookThemeStyle } from "./lib/nook-theme";
 import { applyThemeToDocument } from "./lib/theme-css";
 import { applyLocaleToDocument, setCustomLocalePacks, setI18nLanguage, useI18n } from "./lib/i18n";
+import { readingCssAttrs } from "./lib/reading";
 import type { ThemePreviewPayload, ThemeRecord } from "./types";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
@@ -34,6 +35,13 @@ export default function App() {
   const focusSessionActive = useApp((s) => (s.focusActive?.phase === "focus" ? "true" : "false"));
   const fontScale = useApp((s) => s.uiPrefs.fontScale);
   const reducedMotion = useApp((s) => s.uiPrefs.reducedMotion);
+  const dyslexiaFont = useApp((s) => s.uiPrefs.dyslexiaFont);
+  const readingMode = useApp((s) => s.uiPrefs.readingMode);
+  const readingWidth = useApp((s) => s.uiPrefs.readingWidth);
+  const readingLineHeight = useApp((s) => s.uiPrefs.readingLineHeight);
+  const readingLetterSpacing = useApp((s) => s.uiPrefs.readingLetterSpacing);
+  const bionicReading = useApp((s) => s.uiPrefs.bionicReading);
+  const readingRuler = useApp((s) => s.uiPrefs.readingRuler);
   const rpcStatus = useApp((s) => s.rpcStatus);
   const rpcError = useApp((s) => s.rpcError);
   const activeCwd = useApp((s) => s.cwd);
@@ -74,6 +82,19 @@ export default function App() {
     return nook.theme;
   }, [nook, activeTheme]);
   const nookStyle = useMemo(() => nookThemeStyle(effectiveNook), [effectiveNook]);
+  const readingAttrs = useMemo(
+    () =>
+      readingCssAttrs({
+        dyslexiaFont,
+        readingMode,
+        readingWidth,
+        readingLineHeight,
+        readingLetterSpacing,
+        bionicReading,
+        readingRuler,
+      }),
+    [dyslexiaFont, readingMode, readingWidth, readingLineHeight, readingLetterSpacing, bionicReading, readingRuler],
+  );
 
   useEffect(() => {
     if (themePreview) return;
@@ -204,6 +225,13 @@ export default function App() {
   }, [fontScale, reducedMotion, density, contrast, focusMode, focusSessionActive]);
 
   useEffect(() => {
+    const root = document.documentElement;
+    for (const [name, value] of Object.entries(readingAttrs)) {
+      root.setAttribute(name, value);
+    }
+  }, [readingAttrs]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const state = useApp.getState();
       if (state.permissionRequests.length > 0) return;
@@ -271,6 +299,10 @@ export default function App() {
           event.preventDefault();
           if (!event.repeat) state.toggleBrowser();
           break;
+        case "openReader":
+          event.preventDefault();
+          if (!event.repeat) state.setModal({ kind: "reader" });
+          break;
         case "reloadShift":
           event.preventDefault();
           if (!event.repeat) void state.reloadApp();
@@ -315,6 +347,7 @@ export default function App() {
       data-contrast={contrast}
       data-focus-mode={focusMode}
       data-focus-session={focusSessionActive}
+      {...readingAttrs}
     >
       <TitleBar />
       <div className={`app-body ${browserOpen ? "browser-open" : ""}`}>

@@ -144,6 +144,7 @@ import {
   type UiPrefsPatch,
 } from "../lib/settings-registry";
 import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLanguage } from "../lib/i18n";
+import { normalizeReadingPrefs, READING_STORAGE_KEY } from "../lib/reading";
 import { translate as translateText } from "../lib/i18n";
 import {
   formatRouterUsd,
@@ -154,7 +155,7 @@ import {
 import type { LocalePack } from "../lib/locale-spec";
 import type { ContextBreakdownResult } from "../lib/context-breakdown";
 
-export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "visualCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
+export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "visualCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor" | "reader";
 export type ModalState = {
   [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
 }[ModalKind];
@@ -238,6 +239,24 @@ function loadLocalSettings(): AppSettings {
 function saveLocalSettings(settings: AppSettings): void {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function loadLocalReadingPrefs(): ReturnType<typeof normalizeReadingPrefs> | Record<string, never> {
+  try {
+    const raw = localStorage.getItem(READING_STORAGE_KEY);
+    if (!raw) return {};
+    return normalizeReadingPrefs(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalReadingPrefs(prefs: UiPrefs): void {
+  try {
+    localStorage.setItem(READING_STORAGE_KEY, JSON.stringify(normalizeReadingPrefs(prefs)));
   } catch {
     // ignore storage failures
   }
@@ -1120,7 +1139,7 @@ export const useApp = create<AppState>((set, get) => ({
   backupBusy: false,
   backupError: null,
   settings: loadLocalSettings(),
-  uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
+  uiPrefs: normalizeUiPrefs({ ...DEFAULT_UI_PREFS, ...loadLocalReadingPrefs() }),
   ideOpen: false,
   ideFile: null,
   settingsCategory: loadSettingsCategory(),
@@ -3068,6 +3087,7 @@ export const useApp = create<AppState>((set, get) => ({
       fontScale: optimistic.fontScale,
     };
     saveLocalSettings(optimisticSettings);
+    saveLocalReadingPrefs(optimistic);
     set({ uiPrefs: optimistic, settings: optimisticSettings });
     if (optimistic.uiLanguage !== previous.uiLanguage) {
       setI18nLanguage(optimistic.uiLanguage);
@@ -3085,6 +3105,7 @@ export const useApp = create<AppState>((set, get) => ({
         fontScale: next.fontScale,
       };
       saveLocalSettings(nextSettings);
+      saveLocalReadingPrefs(next);
       set({ uiPrefs: next, settings: nextSettings });
       if (next.uiLanguage !== getI18nLanguage()) {
         setI18nLanguage(next.uiLanguage);
@@ -3094,6 +3115,7 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (error) {
       set({ uiPrefs: previous, settings: previousSettings });
       saveLocalSettings(previousSettings);
+      saveLocalReadingPrefs(previous);
       if (previous.uiLanguage !== getI18nLanguage()) {
         setI18nLanguage(previous.uiLanguage);
         applyLocaleToDocument();

@@ -387,6 +387,7 @@ export interface ModalPayloadMap {
   workbench: Loose<{ tab?: WorkbenchTab; target?: WorkbenchTarget }>;
   providers: Loose<{ providerId?: string; add?: boolean }>;
   doctor: Loose<Record<string, any>>;
+  reader: Loose<{ messageKey?: string }>;
 }
 
 export interface NookTheme {

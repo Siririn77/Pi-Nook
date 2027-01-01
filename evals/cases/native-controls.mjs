@@ -66,6 +66,9 @@ assert(!/\.thinking-body\s*\{[^}]*scrollbar-width\s*:\s*thin/s.test(signatureCss
 assert(!/\.composer-attachments\s*\{[^}]*scrollbar-width\s*:\s*thin/s.test(signatureCss), ".composer-attachments does not disable webkit scrollbar styling");
 assert(/scrollbar-width\s*:\s*none/.test(appCss), "app.css keeps intentional scrollbar-width: none hides");
 assert(/scrollbar-width\s*:\s*none/.test(signatureCss), "signature.css keeps intentional scrollbar-width: none hides");
+const accessibilityCss = read(path.join(SRC, "styles", "accessibility.css"));
+assert(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(accessibilityCss), "accessibility.css has no native scrollbar overrides");
+assert(/::-webkit-scrollbar|overflow-y\s*:\s*auto/.test(accessibilityCss), "accessibility.css relies on harness webkit scrollbar styling for reader scroll");
 
 const harnessPath = path.join(SRC, "components", "HarnessSelect.tsx");
 const harness = read(harnessPath);

@@ -942,7 +942,7 @@ try {
   await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-editor button[aria-label="Auto-save"]')?.getAttribute('aria-pressed') === 'false'`), 3000);
   ok(await waitDisk(() => prefsUi().ide?.autoSave === false), "Editor auto-save toggle persisted to prefs.json ui.ide.autoSave");
 
-  // 16. Accessibility: planned dyslexia/reading, motion + contrast + font scale synchronized with Appearance.
+  // 16. Accessibility: live dyslexia/reading controls, motion + contrast + font scale synchronized with Appearance.
   await clickCategory("accessibility");
   const a11y = await app.evaluate(`(() => {
     const pane = document.querySelector('#settings-panel-accessibility');
@@ -952,10 +952,27 @@ try {
       hasContrast: Boolean(pane.querySelector('[data-contrast-option="normal"]') && pane.querySelector('[data-contrast-option="high"]')),
       hasMotion: Boolean(pane.querySelector('button[aria-label="Reduced motion"]')),
       hasFont: Boolean(pane.querySelector('[data-font-scale="large"]')),
+      hasDyslexiaToggle: Boolean(pane.querySelector('[data-reading-toggle="dyslexia-font"]')),
+      hasReadingModeToggle: Boolean(pane.querySelector('[data-reading-toggle="reading-mode"]')),
+      hasBionicToggle: Boolean(pane.querySelector('[data-reading-toggle="bionic"]')),
+      hasRulerToggle: Boolean(pane.querySelector('[data-reading-toggle="ruler"]')),
+      hasWidth: Boolean(pane.querySelector('[data-reading-width="narrow"]') && pane.querySelector('[data-reading-width="wide"]')),
+      hasLineHeight: Boolean(pane.querySelector('[data-reading-line-height="relaxed"]')),
+      hasLetterSpacing: Boolean(pane.querySelector('[data-reading-letter-spacing="wide"]')),
+      hasReaderFont: Boolean(pane.querySelector('[data-reader-font="dec"]') && pane.querySelector('[data-reader-font="inc"]')),
+      hasOpenReader: Boolean(pane.querySelector('[data-reader-open]')),
+      hasResetReading: Boolean(pane.querySelector('[data-reading-reset]')),
+      hasPreview: Boolean(pane.querySelector('[data-a11y-preview="dyslexia"] .a11y-preview-text') && pane.querySelector('[data-a11y-preview="reading"] .a11y-preview-text')),
     };
   })()`);
   ok(["dyslexia", "reading-mode", "motion", "contrast"].every((id) => a11y.sections.includes(id)), "Accessibility anchors dyslexia, reading-mode, motion and contrast");
-  ok(a11y.planned.includes("dyslexia") && a11y.planned.includes("reading-mode") && a11y.hasContrast && a11y.hasMotion && a11y.hasFont, "Accessibility renders planned dyslexia/reading shells plus contrast, motion and font scale controls");
+  ok(a11y.planned.length === 0, "Accessibility replaces planned dyslexia/reading shells with live settings");
+  ok(
+    a11y.hasContrast && a11y.hasMotion && a11y.hasFont && a11y.hasDyslexiaToggle && a11y.hasReadingModeToggle &&
+      a11y.hasBionicToggle && a11y.hasRulerToggle && a11y.hasWidth && a11y.hasLineHeight && a11y.hasLetterSpacing &&
+      a11y.hasReaderFont && a11y.hasOpenReader && a11y.hasResetReading && a11y.hasPreview,
+    "Accessibility renders live reading controls, previews, motion, contrast and font scale controls",
+  );
 
   const contrastBefore = await app.evaluate(`(() => {
     const appEl = document.querySelector('.app');

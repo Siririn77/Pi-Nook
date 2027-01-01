@@ -1112,4 +1112,3 @@ export function applyBackup(
     counts,
   };
 }
-

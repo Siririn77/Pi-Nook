@@ -120,6 +120,12 @@ export function MoreMenu({
           {item(() => setModal({ kind: "focus" }), t("focus.title"), <IconTarget size={14} />)}
           {item(() => setModal({ kind: "focus", payload: { start: true } }), t("focus.session.start"), <IconPlayerPlay size={14} />)}
           {item(() => setModal({ kind: "rename" }), "Rename chat", <IconPencil size={14} />)}
+          {item(
+            () => setModal({ kind: "reader" }),
+            t("reader.open"),
+            <IconBook2 size={14} />,
+            <span className="menu-shortcut">Ctrl Shift M</span>,
+          )}
           <button
             type="button"
             className={`menu-item ${compacting ? "is-busy" : ""}`.trim()}

@@ -51,6 +51,7 @@ try {
   const visualCss = readFileSync("src/styles/visual-capture.css", "utf8");
   const modelRouterCss = readFileSync("src/styles/model-router.css", "utf8");
   const secretsCss = readFileSync("src/styles/secrets-vault.css", "utf8");
+  const accessibilityCss = readFileSync("src/styles/accessibility.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
 
@@ -66,6 +67,7 @@ try {
   const idxVisual = mainTsx.indexOf('import "./styles/visual-capture.css";');
   const idxModelRouter = mainTsx.indexOf('import "./styles/model-router.css";');
   const idxSecrets = mainTsx.indexOf('import "./styles/secrets-vault.css";');
+  const idxAccessibility = mainTsx.indexOf('import "./styles/accessibility.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
   ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
@@ -76,6 +78,7 @@ try {
   ok(idxVisual > idxFocus && idxVisual < idxCoverage, "visual-capture.css is imported after focus.css and before theme-coverage.css");
   ok(idxModelRouter > idxVisual && idxModelRouter < idxCoverage, "model-router.css is imported after visual-capture.css and before theme-coverage.css");
   ok(idxSecrets > idxModelRouter && idxSecrets < idxCoverage, "secrets-vault.css is imported after model-router.css and before theme-coverage.css");
+  ok(idxAccessibility > idxSecrets && idxAccessibility < idxCoverage, "accessibility.css is imported after secrets-vault.css and before theme-coverage.css");
 
   // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
   const vars = themeCss.themeToCssVars(spec.NOCTURNE_TOKEN_DEFAULTS);
@@ -233,6 +236,7 @@ try {
     ["visual-capture.css", visualCss],
     ["model-router.css", modelRouterCss],
     ["secrets-vault.css", secretsCss],
+    ["accessibility.css", accessibilityCss],
     ["base.css", baseCss],
   ]) {
     const hits = paletteLiterals(css);
@@ -277,6 +281,16 @@ try {
   ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(secretsCss), "secrets-vault.css has no native thin scrollbar overrides");
   ok(/padding-inline|margin-inline|inset-inline|border-inline/.test(secretsCss), "secrets-vault.css uses logical properties for RTL");
   ok(/var\(--panel\)/.test(secretsCss) && /var\(--accent\)/.test(secretsCss) && /var\(--text\)/.test(secretsCss), "secrets-vault.css derives surfaces from theme tokens");
+  for (const selector of [".reader-overlay", ".reader-shell", ".reader-header", ".reader-toolbar", ".reader-article", ".reader-article-wrap", ".reader-message", ".reader-code", ".reader-ruler", ".reader-chip", ".bionic-bold", ".a11y-preview", ".a11y-reading-preview", ".a11y-font-stack", ".a11y-actions"]) {
+    ok(accessibilityCss.includes(selector), `accessibility.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(accessibilityCss), "accessibility.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(accessibilityCss), "accessibility.css has no native thin scrollbar overrides");
+  ok(/padding-inline|margin-inline|inset-inline|border-inline/.test(accessibilityCss), "accessibility.css uses logical properties for RTL");
+  ok(/var\(--panel\)/.test(accessibilityCss) && /var\(--accent\)/.test(accessibilityCss) && /var\(--text\)/.test(accessibilityCss), "accessibility.css derives surfaces from theme tokens");
+  ok(accessibilityCss.includes('data-reading-mode="true"') && accessibilityCss.includes('data-dyslexia-font="true"') && accessibilityCss.includes('data-reading-ruler'), "accessibility.css applies reading data attributes");
+  ok(/direction\s*:\s*ltr/.test(accessibilityCss), "accessibility.css keeps code blocks LTR in RTL");
+  ok(/"Atkinson Hyperlegible".*"OpenDyslexic".*"Lexend".*"Verdana"/s.test(accessibilityCss), "accessibility.css defines the local dyslexia font stack");
   for (const selector of [".remote-hero", ".remote-adapter-card", ".remote-pairing-code", ".remote-audit-row", ".remote-confirm-dialog"]) {
     ok(remoteCss.includes(selector), `remote.css covers ${selector}`);
   }

@@ -14,6 +14,8 @@ import {
 } from "../../lib/stream-markdown";
 import { MarkdownImage } from "../MarkdownImage";
 import { MermaidBlock } from "../MermaidBlock";
+import { BionicText } from "../BionicText";
+import { useApp } from "../../state/store";
 
 function escapeHtml(value: string): string {
   return value
@@ -88,7 +90,24 @@ function codeText(children: React.ReactNode): string {
 }
 
 const MarkdownStreamingContext = React.createContext(false);
+const MarkdownBionicContext = React.createContext(false);
 const remarkPlugins = [remarkGfm];
+
+function bionicizeChildren(children: React.ReactNode): React.ReactNode {
+  if (typeof children === "string") return children ? <BionicText text={children} /> : children;
+  if (Array.isArray(children)) {
+    return children.map((child, index) => <React.Fragment key={index}>{bionicizeChildren(child)}</React.Fragment>);
+  }
+  return children;
+}
+
+function bionicWrap(tag: string) {
+  return function BionicMarkdownTag({ children, node: _node, ...rest }: any) {
+    const bionic = useContext(MarkdownBionicContext);
+    const Tag: any = tag;
+    return <Tag {...rest}>{bionic ? bionicizeChildren(children) : children}</Tag>;
+  };
+}
 
 function markdownUrlTransform(url: string, key: string, node?: any): string {
   // Images are classified and resolved by MarkdownImage (SSRF guard, raster-only
@@ -111,6 +130,15 @@ function MarkdownImageRenderer({ src, alt, title }: any) {
 
 const markdownComponents = {
   pre: ({ children }: any) => <>{children}</>,
+  p: bionicWrap("p"),
+  li: bionicWrap("li"),
+  blockquote: bionicWrap("blockquote"),
+  h1: bionicWrap("h1"),
+  h2: bionicWrap("h2"),
+  h3: bionicWrap("h3"),
+  h4: bionicWrap("h4"),
+  h5: bionicWrap("h5"),
+  h6: bionicWrap("h6"),
   img: MarkdownImageRenderer,
   code: ({ className, children }: any) => {
     const streaming = useContext(MarkdownStreamingContext);
@@ -194,6 +222,7 @@ export const Markdown = React.memo(function Markdown({
   animateWords?: boolean;
 }) {
   const source = children || "";
+  const bionicReading = useApp((s) => s.uiPrefs.bionicReading);
   const split = streaming && !animateWords ? splitMarkdownBlocks(source) : null;
   return (
     <div
@@ -201,20 +230,22 @@ export const Markdown = React.memo(function Markdown({
       data-stream-chars={source.length}
       data-streaming={showCaret ? "true" : undefined}
     >
-      <MarkdownStreamingContext.Provider value={streaming}>
-        {animateWords ? (
-          <AnimatedMarkdownChunk key="stream" markdown={source} resetToken={0} />
-        ) : split ? (
-          <>
-            {split.blocks.map((block, index) => (
-              <MarkdownChunk key={index} markdown={block} />
-            ))}
-            {split.tail ? <MarkdownChunk key="tail" markdown={split.tail} /> : null}
-          </>
-        ) : (
-          <MarkdownChunk markdown={source} />
-        )}
-      </MarkdownStreamingContext.Provider>
+      <MarkdownBionicContext.Provider value={bionicReading}>
+        <MarkdownStreamingContext.Provider value={streaming}>
+          {animateWords ? (
+            <AnimatedMarkdownChunk key="stream" markdown={source} resetToken={0} />
+          ) : split ? (
+            <>
+              {split.blocks.map((block, index) => (
+                <MarkdownChunk key={index} markdown={block} />
+              ))}
+              {split.tail ? <MarkdownChunk key="tail" markdown={split.tail} /> : null}
+            </>
+          ) : (
+            <MarkdownChunk markdown={source} />
+          )}
+        </MarkdownStreamingContext.Provider>
+      </MarkdownBionicContext.Provider>
     </div>
   );
 });

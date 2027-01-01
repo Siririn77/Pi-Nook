@@ -1,12 +1,22 @@
 /**
  * Settings registry — pure, renderer-safe canonical model for Pi Nook settings.
  *
- * This module has no imports and no DOM/Node/React dependencies so it can be
- * bundled into both the renderer and the Electron main process. It owns:
+ * This module has no DOM/Node/React dependencies (only the pure reading helpers)
+ * so it can be bundled into both the renderer and the Electron main process. It owns:
  *   - the ordered Settings 3.0 category/section catalog and legacy mappings;
  *   - deterministic category/section search and deep-link validation;
  *   - UiPrefs defaults, lenient load normalization and strict IPC patch parsing.
  */
+import {
+  DEFAULT_READING_PREFS,
+  isReadingLetterSpacing,
+  isReadingLineHeight,
+  isReadingWidth,
+  isValidReaderFontSize,
+  type ReadingLetterSpacing,
+  type ReadingLineHeight,
+  type ReadingWidth,
+} from "./reading";
 
 export type SettingsCategoryId =
   | "general"
@@ -520,8 +530,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDef[] = [
         id: "reading-mode",
         title: "Reading Mode",
         description: "Focused reading layout and width.",
-        keywords: ["reading", "layout", "width", "focus"],
-        shell: true,
+        keywords: ["reading", "layout", "width", "focus", "reader", "bionic", "ruler"],
       },
       {
         id: "motion",
@@ -792,6 +801,14 @@ export type UiPrefs = {
   onboardingVersion: number;
   whatsNewSeenVersion: string;
   ide: UiIdePrefs;
+  dyslexiaFont: boolean;
+  readingMode: boolean;
+  readingWidth: ReadingWidth;
+  readingLineHeight: ReadingLineHeight;
+  readingLetterSpacing: ReadingLetterSpacing;
+  bionicReading: boolean;
+  readingRuler: boolean;
+  readerFontSize: number;
 };
 
 export const DEFAULT_UI_PREFS: UiPrefs = {
@@ -814,6 +831,14 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
     tabSize: 2,
     autoSave: true,
   },
+  dyslexiaFont: DEFAULT_READING_PREFS.dyslexiaFont,
+  readingMode: DEFAULT_READING_PREFS.readingMode,
+  readingWidth: DEFAULT_READING_PREFS.readingWidth,
+  readingLineHeight: DEFAULT_READING_PREFS.readingLineHeight,
+  readingLetterSpacing: DEFAULT_READING_PREFS.readingLetterSpacing,
+  bionicReading: DEFAULT_READING_PREFS.bionicReading,
+  readingRuler: DEFAULT_READING_PREFS.readingRuler,
+  readerFontSize: DEFAULT_READING_PREFS.readerFontSize,
 };
 
 const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -843,6 +868,14 @@ const UI_PREF_KEYS = new Set([
   "onboardingVersion",
   "whatsNewSeenVersion",
   "ide",
+  "dyslexiaFont",
+  "readingMode",
+  "readingWidth",
+  "readingLineHeight",
+  "readingLetterSpacing",
+  "bionicReading",
+  "readingRuler",
+  "readerFontSize",
 ]);
 const IDE_PREF_KEYS = new Set(["wordWrap", "fontSize", "tabSize", "autoSave"]);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -935,6 +968,14 @@ export function normalizeUiPrefs(raw: unknown): UiPrefs {
   if (typeof raw.showNewChatSections === "boolean") next.showNewChatSections = raw.showNewChatSections;
   if (isValidOnboardingVersion(raw.onboardingVersion)) next.onboardingVersion = raw.onboardingVersion;
   if (isValidWhatsNewSeenVersion(raw.whatsNewSeenVersion)) next.whatsNewSeenVersion = raw.whatsNewSeenVersion;
+  if (typeof raw.dyslexiaFont === "boolean") next.dyslexiaFont = raw.dyslexiaFont;
+  if (typeof raw.readingMode === "boolean") next.readingMode = raw.readingMode;
+  if (isReadingWidth(raw.readingWidth)) next.readingWidth = raw.readingWidth;
+  if (isReadingLineHeight(raw.readingLineHeight)) next.readingLineHeight = raw.readingLineHeight;
+  if (isReadingLetterSpacing(raw.readingLetterSpacing)) next.readingLetterSpacing = raw.readingLetterSpacing;
+  if (typeof raw.bionicReading === "boolean") next.bionicReading = raw.bionicReading;
+  if (typeof raw.readingRuler === "boolean") next.readingRuler = raw.readingRuler;
+  if (isValidReaderFontSize(raw.readerFontSize)) next.readerFontSize = raw.readerFontSize;
 
   if (isPlainRecord(raw.ide)) {
     const ide = raw.ide;
@@ -1049,6 +1090,40 @@ export function parseUiPrefsPatch(raw: unknown): UiPrefsPatch {
           throw invalidUiPref(key, "must be a string of at most 40 characters");
         }
         patch.whatsNewSeenVersion = value;
+        break;
+      case "dyslexiaFont":
+        if (typeof value !== "boolean") throw invalidUiPref(key, "must be a boolean");
+        patch.dyslexiaFont = value;
+        break;
+      case "readingMode":
+        if (typeof value !== "boolean") throw invalidUiPref(key, "must be a boolean");
+        patch.readingMode = value;
+        break;
+      case "readingWidth":
+        if (!isReadingWidth(value)) throw invalidUiPref(key, 'must be "narrow", "medium" or "wide"');
+        patch.readingWidth = value;
+        break;
+      case "readingLineHeight":
+        if (!isReadingLineHeight(value)) throw invalidUiPref(key, 'must be "normal", "relaxed" or "loose"');
+        patch.readingLineHeight = value;
+        break;
+      case "readingLetterSpacing":
+        if (!isReadingLetterSpacing(value)) throw invalidUiPref(key, 'must be "normal" or "wide"');
+        patch.readingLetterSpacing = value;
+        break;
+      case "bionicReading":
+        if (typeof value !== "boolean") throw invalidUiPref(key, "must be a boolean");
+        patch.bionicReading = value;
+        break;
+      case "readingRuler":
+        if (typeof value !== "boolean") throw invalidUiPref(key, "must be a boolean");
+        patch.readingRuler = value;
+        break;
+      case "readerFontSize":
+        if (!isValidReaderFontSize(value)) {
+          throw invalidUiPref(key, "must be an integer between 14 and 28");
+        }
+        patch.readerFontSize = value;
         break;
       case "ide": {
         if (!isPlainRecord(value)) {

@@ -162,7 +162,6 @@ try {
     "voice/dictation": true,
     "voice/stt": true,
     "voice/read-aloud": true,
-    "accessibility/reading-mode": true,
     "remote/accounts": true,
     "remote/pairing": true,
     "remote/audit": true,
@@ -276,6 +275,14 @@ try {
     onboardingVersion: 0,
     whatsNewSeenVersion: "",
     ide: { wordWrap: false, fontSize: 14, tabSize: 2, autoSave: true },
+    dyslexiaFont: false,
+    readingMode: false,
+    readingWidth: "medium",
+    readingLineHeight: "normal",
+    readingLetterSpacing: "normal",
+    bionicReading: false,
+    readingRuler: false,
+    readerFontSize: 18,
   };
   eq(registry.DEFAULT_UI_PREFS, expectedDefaults, "DEFAULT_UI_PREFS exact values");
   eq(registry.normalizeUiPrefs(null), expectedDefaults, "normalizeUiPrefs(null) -> defaults");
@@ -299,6 +306,14 @@ try {
     onboardingVersion: 7,
     whatsNewSeenVersion: "0.4.0",
     ide: { wordWrap: true, fontSize: 16, tabSize: 4, autoSave: false },
+    dyslexiaFont: true,
+    readingMode: true,
+    readingWidth: "wide",
+    readingLineHeight: "loose",
+    readingLetterSpacing: "wide",
+    bionicReading: true,
+    readingRuler: false,
+    readerFontSize: 22,
     unknownTop: "drop",
   };
   const rawValidCopy = JSON.stringify(rawValid);
@@ -320,6 +335,14 @@ try {
       onboardingVersion: 7,
       whatsNewSeenVersion: "0.4.0",
       ide: { wordWrap: true, fontSize: 16, tabSize: 4, autoSave: false },
+      dyslexiaFont: true,
+      readingMode: true,
+      readingWidth: "wide",
+      readingLineHeight: "loose",
+      readingLetterSpacing: "wide",
+      bionicReading: true,
+      readingRuler: false,
+      readerFontSize: 22,
     },
     "normalizeUiPrefs merges valid fields",
   );
@@ -345,6 +368,14 @@ try {
     onboardingVersion: -1,
     whatsNewSeenVersion: "x".repeat(41),
     ide: { wordWrap: "true", fontSize: 99, tabSize: 3, autoSave: null, unknown: true },
+    dyslexiaFont: "yes",
+    readingMode: 1,
+    readingWidth: "giant",
+    readingLineHeight: "huge",
+    readingLetterSpacing: "tight",
+    bionicReading: "on",
+    readingRuler: null,
+    readerFontSize: 30,
   });
   eq(normalizedBad, expectedDefaults, "normalizeUiPrefs drops every invalid field");
   const normalizedBoundary = registry.normalizeUiPrefs({
@@ -353,10 +384,15 @@ try {
     onboardingVersion: 100000,
     whatsNewSeenVersion: "x".repeat(40),
     ide: { fontSize: 10, tabSize: 8 },
+    readingWidth: "narrow",
+    readingLineHeight: "relaxed",
+    readingLetterSpacing: "wide",
+    readerFontSize: 28,
   });
   ok(normalizedBoundary.themeId === "a".repeat(64) && normalizedBoundary.uiLanguage === "pt-BR", "normalizeUiPrefs accepts theme/language boundaries");
   ok(normalizedBoundary.onboardingVersion === 100000 && normalizedBoundary.whatsNewSeenVersion.length === 40, "normalizeUiPrefs accepts version/seen-version boundaries");
   ok(normalizedBoundary.ide.fontSize === 10 && normalizedBoundary.ide.tabSize === 8, "normalizeUiPrefs accepts ide boundaries");
+  ok(normalizedBoundary.readingWidth === "narrow" && normalizedBoundary.readingLineHeight === "relaxed" && normalizedBoundary.readingLetterSpacing === "wide" && normalizedBoundary.readerFontSize === 28, "normalizeUiPrefs accepts reading preference values/boundaries");
 
   // 7. parseUiPrefsPatch: strict IPC validation + partial ide + no mutation.
   eq(registry.parseUiPrefsPatch({}), {}, "parseUiPrefsPatch accepts empty object");
@@ -381,6 +417,14 @@ try {
       onboardingVersion: 100000,
       whatsNewSeenVersion: "v".repeat(40),
       ide: { wordWrap: true, fontSize: 24, tabSize: 8, autoSave: false },
+      dyslexiaFont: true,
+      readingMode: true,
+      readingWidth: "narrow",
+      readingLineHeight: "relaxed",
+      readingLetterSpacing: "wide",
+      bionicReading: true,
+      readingRuler: true,
+      readerFontSize: 14,
     }),
     {
       themeId: "t".repeat(64),
@@ -397,6 +441,14 @@ try {
       onboardingVersion: 100000,
       whatsNewSeenVersion: "v".repeat(40),
       ide: { wordWrap: true, fontSize: 24, tabSize: 8, autoSave: false },
+      dyslexiaFont: true,
+      readingMode: true,
+      readingWidth: "narrow",
+      readingLineHeight: "relaxed",
+      readingLetterSpacing: "wide",
+      bionicReading: true,
+      readingRuler: true,
+      readerFontSize: 14,
     },
     "parseUiPrefsPatch accepts full valid boundary patch",
   );
@@ -461,6 +513,17 @@ try {
     ["bad ide.tabSize 16", { ide: { tabSize: 16 } }, /tabSize/],
     ["numeric ide.autoSave", { ide: { autoSave: 1 } }, /autoSave/],
     ["null ide.autoSave", { ide: { autoSave: null } }, /autoSave/],
+    ["string dyslexiaFont", { dyslexiaFont: "true" }, /dyslexiaFont/],
+    ["bad readingMode", { readingMode: 1 }, /readingMode/],
+    ["bad readingWidth", { readingWidth: "giant" }, /readingWidth/],
+    ["bad readingLineHeight", { readingLineHeight: "huge" }, /readingLineHeight/],
+    ["bad readingLetterSpacing", { readingLetterSpacing: "tight" }, /readingLetterSpacing/],
+    ["bad bionicReading", { bionicReading: "on" }, /bionicReading/],
+    ["bad readingRuler", { readingRuler: null }, /readingRuler/],
+    ["low readerFontSize", { readerFontSize: 13 }, /readerFontSize/],
+    ["high readerFontSize", { readerFontSize: 29 }, /readerFontSize/],
+    ["fractional readerFontSize", { readerFontSize: 18.5 }, /readerFontSize/],
+    ["string readerFontSize", { readerFontSize: "18" }, /readerFontSize/],
   ];
   for (const [label, input, pattern] of invalidPatches) {
     throws(() => registry.parseUiPrefsPatch(input), pattern, `parseUiPrefsPatch rejects ${label}`);
