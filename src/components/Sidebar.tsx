@@ -16,12 +16,12 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCommand,
+  IconInbox,
   IconPin,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { basenameOf, formatTime, homeShorten } from "../lib/format";
-import { LogoMark } from "./LogoMark";
 import type { SessionInfo } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ProfileSwitcher } from "./ProfileSwitcher";
@@ -58,6 +58,7 @@ export function Sidebar() {
   const appInfo = useApp((s) => s.appInfo);
   const prefs = useApp((s) => s.prefs);
   const importPiSessions = useApp((s) => s.importPiSessions);
+  const inboxOpen = useApp((s) => s.inboxCounts.open);
   const [importingSessions, setImportingSessions] = useState(false);
 
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -160,7 +161,7 @@ export function Sidebar() {
           aria-busy={working || undefined}
         >
           <span className="session-item-icon">
-            {working ? <LogoMark size={17} active={!active} /> : <IconMessage2 size={15} />}
+            <IconMessage2 size={15} />
           </span>
           <span className="session-item-main">
             <span className="session-item-title-line">
@@ -394,7 +395,6 @@ export function Sidebar() {
                 {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
                 <IconFolder size={12} />
                 <span className="workspace-group-name">{label}</span>
-                {section.working && <LogoMark size={12} active />}
                 <span className="workspace-group-count">{section.items.length}</span>
               </button>
               {open && section.items.map(renderSessionItem)}
@@ -418,10 +418,17 @@ export function Sidebar() {
           <IconSettings size={15} />
           <span>{t("app.settings")}</span>
         </button>
+        <button className="sidebar-bottom-btn sidebar-bottom-inbox" onClick={() => setModal({ kind: "inbox" })}>
+          <IconInbox size={15} />
+          <span>{t("inbox.title")}</span>
+          <span className={`sidebar-inbox-count${inboxOpen > 0 ? " has-items" : ""}`} aria-label={t("inbox.statOpen", { count: inboxOpen })}>
+            {inboxOpen > 99 ? "99+" : inboxOpen}
+          </span>
+        </button>
         <button className="sidebar-bottom-btn sidebar-bottom-command" onClick={() => setModal({ kind: "command" })}>
           <IconCommand size={15} />
           <span>{t("app.commandDeck")}</span>
-          <span className="sidebar-shortcut">Ctrl K</span>
+          <span className="sidebar-shortcut">F1</span>
         </button>
       </div>
 

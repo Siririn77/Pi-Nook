@@ -73,18 +73,9 @@ export function TitleBar() {
           className={`titlebar-status ${busy ? "is-busy" : ""} ${rpcStatus === "error" || rpcStatus === "exited" ? "is-error" : ""}`}
           title={statusTitle}
         >
-          {busy ? (
-            <>
-              <LogoMark size={18} />
-              <span className="titlebar-status-label">{statusLabel}</span>
-              <span className="titlebar-elapsed">{formatElapsed(elapsed)}</span>
-            </>
-          ) : (
-            <>
-              <IconCircleFilled size={7} className="status-dot" />
-              <span className="titlebar-status-label">{statusLabel}</span>
-            </>
-          )}
+          <IconCircleFilled size={7} className="status-dot" />
+          <span className="titlebar-status-label">{statusLabel}</span>
+          {busy && <span className="titlebar-elapsed">{formatElapsed(elapsed)}</span>}
         </span>
       </div>
       <div className="window-controls">

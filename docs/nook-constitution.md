@@ -11,7 +11,7 @@ Nook is not a mascot and not a model. He is the body of the harness: a square th
 
 ## 1. Origin
 
-The Pi Nook mark is six equal cells in a 3×2 grid: lavender, cobalt, teal. Nook is those same six cells folded into one: four are the body, two are the hands. At rest he is one square; in a swarm he unfolds back into the 3×2 mark. He is not a copy of the mark and not its smaller version. He is the mark that looks.
+The Pi Nook mark is the π-shaped elephant: six chiselled facets in lavender, cobalt and teal — two lintel halves and two facets per pillar. Nook is those same six facets folded into one square: four are the body, two are the hands. At rest he is one square; in a swarm he unfolds back into six cells in a 3×2 grid. He is not a copy of the mark and not its smaller version. He is the mark that looks.
 
 ## 2. Anatomy
 

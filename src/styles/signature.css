@@ -1130,7 +1130,7 @@ html[data-reduced-motion="true"] .nook-figure.is-blinking .nook-eye {
   }
 }
 
-/* ---------- Animated logo cubes (activity signal) ---------- */
+/* ---------- Animated Obsidian Pi-gate facets (activity signal) ---------- */
 
 .logo-mark {
   position: relative;
@@ -1138,35 +1138,26 @@ html[data-reduced-motion="true"] .nook-figure.is-blinking .nook-eye {
   flex: 0 0 auto;
   vertical-align: middle;
   line-height: 0;
+  overflow: visible;
   font-size: var(--logo-size, 26px);
 }
 
-.logo-mark .logo-cube,
-.logo-mark .logo-cube-glow {
-  position: absolute;
-  width: 27.667%;
-  height: 35%;
-  border-radius: calc(var(--logo-size, 26px) * 0.0483);
+.logo-mark .logo-facet {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
   pointer-events: none;
 }
 
-.logo-mark .logo-cube {
-  background: linear-gradient(135deg, var(--cube-a), var(--cube-b) 55%, var(--cube-c));
-  transform-origin: 50% 50%;
+.logo-mark .logo-facet-glow {
+  opacity: 0;
+  pointer-events: none;
 }
 
-.logo-mark .logo-cube-glow {
-  background: radial-gradient(ellipse at center, var(--cube-glow) 0%, transparent 72%);
-  opacity: 0.35;
-  transform: scale(1.45);
-  transform-origin: 50% 50%;
-}
-
-.logo-mark.is-active .logo-cube {
+.logo-mark.is-active .logo-facet {
   will-change: transform, opacity;
 }
 
-.logo-mark.is-active .logo-cube-glow {
+.logo-mark.is-active .logo-facet-glow {
   will-change: opacity;
 }
 

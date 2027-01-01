@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo.svg" width="112" alt="Pi Nook logo — a calm desktop harness for the Pi coding agent" />
+  <img src="docs/logo.svg" width="112" alt="Pi Nook logo — the π-shaped elephant mark in lavender, cobalt and teal" />
 </p>
 
 <h1 align="center">Pi Nook</h1>
@@ -119,8 +119,8 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/chat.png" width="100%" alt="Pi Nook chat with tool cards, todo strip and the Nook companion" />
-      <br /><sub><strong>Chat</strong> — session strip, compact tool rows, todo strip and Nook companion</sub>
+      <img src="docs/screenshots/chat.png" width="100%" alt="Pi Nook chat with a release checklist, code sample, workspace sidebar and the Nook companion" />
+      <br /><sub><strong>Chat</strong> — session sidebar, rich Markdown, code blocks and the Nook companion</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/command-deck.png" width="100%" alt="Pi Nook Command Deck with actions, chats, files and memory facts" />

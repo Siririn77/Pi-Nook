@@ -76,14 +76,21 @@ try {
       return {
         busy,
         tag: active?.querySelector('.session-working-tag')?.textContent?.trim() || '',
-        cubes: active?.querySelectorAll('.logo-mark.is-active').length || 0,
+        sessionLogos: active?.querySelectorAll('.logo-mark').length || 0,
+        sidebarLogos: document.querySelectorAll('.sidebar .logo-mark').length || 0,
         status: document.querySelector('.titlebar-status')?.textContent || '',
+        statusLogos: document.querySelectorAll('.titlebar-status .logo-mark').length || 0,
+        busyDot: Boolean(document.querySelector('.titlebar-status.is-busy .status-dot')),
+        brandLogos: document.querySelectorAll('.titlebar-brand .logo-mark').length || 0,
       };
     })()`),
     15000,
   );
   ok(working.busy && working.tag.includes("Working"), "active session shows Working badge");
-  ok(working.cubes >= 0, "active working session has its session icon");
+  ok(working.sessionLogos === 0, "working session item has no LogoMark");
+  ok(working.sidebarLogos === 0, "sidebar working indicators have no LogoMark");
+  ok(working.status.includes("Working") && working.statusLogos === 0 && working.busyDot, "Working pill has status dot and no LogoMark");
+  ok(working.brandLogos === 1, "titlebar brand keeps the LogoMark");
 
   // Switch to the other chat while the first run continues in the background.
   const switched = await app.evaluate(`(async () => {
@@ -104,12 +111,13 @@ try {
       targetTitle: title,
       activeTitle: activeNow?.querySelector('.session-item-title')?.textContent || '',
       workingTitles: workingItems.map((el) => el.querySelector('.session-item-title')?.textContent || ''),
-      backgroundActiveCubes: workingItems.reduce((sum, el) => sum + el.querySelectorAll('.logo-mark.is-active').length, 0),
+      backgroundLogos: workingItems.reduce((sum, el) => sum + el.querySelectorAll('.logo-mark').length, 0),
+      sidebarLogos: document.querySelectorAll('.sidebar .logo-mark').length || 0,
     };
   })()`);
   ok(switched.activeTitle === switched.targetTitle, "switch to the other chat while first is working");
   ok(switched.workingTitles.length >= 1 && !switched.workingTitles.includes(switched.targetTitle), "background chat keeps its Working state: " + JSON.stringify(switched.workingTitles));
-  ok(switched.backgroundActiveCubes > 0, "background working chat animates LogoMark cubes");
+  ok(switched.backgroundLogos === 0 && switched.sidebarLogos === 0, "background working chat has no LogoMark in the sidebar");
   await app.screenshot(artifactPath("sidebar-working.png"));
 
   // Wait for the background run to finish and for the working badge to clear.

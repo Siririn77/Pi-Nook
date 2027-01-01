@@ -1,64 +1,221 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="bg" cx="50%" cy="24%" r="94%">
-      <stop offset="0" stop-color="#1a3260"/>
-      <stop offset="0.5" stop-color="#0d1f3e"/>
-      <stop offset="1" stop-color="#071329"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#122A55"/>
+      <stop offset="0.42" stop-color="#0A1B39"/>
+      <stop offset="1" stop-color="#040D1B"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="43%" cy="36%" r="70%">
+      <stop offset="0" stop-color="#8FB4FF" stop-opacity="0.32"/>
+      <stop offset="0.42" stop-color="#C4A7FF" stop-opacity="0.11"/>
+      <stop offset="1" stop-color="#6FD3D0" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="halo" cx="50%" cy="46%" r="48%">
-      <stop offset="0" stop-color="#8fb4ff" stop-opacity="0.26"/>
-      <stop offset="0.62" stop-color="#8fb4ff" stop-opacity="0.06"/>
-      <stop offset="1" stop-color="#8fb4ff" stop-opacity="0"/>
+    <radialGradient id="vignette" cx="50%" cy="46%" r="64%">
+      <stop offset="0.5" stop-color="#020814" stop-opacity="0"/>
+      <stop offset="1" stop-color="#020814" stop-opacity="0.62"/>
     </radialGradient>
-    <linearGradient id="lav" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#efe6ff"/>
-      <stop offset="0.55" stop-color="#c4a7ff"/>
-      <stop offset="1" stop-color="#a88af0"/>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8FB4FF" stop-opacity="0.16"/>
+      <stop offset="0.48" stop-color="#8FB4FF" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#020814" stop-opacity="0.28"/>
     </linearGradient>
-    <linearGradient id="cob" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#d0e0ff"/>
-      <stop offset="0.55" stop-color="#8fb4ff"/>
-      <stop offset="1" stop-color="#6f96ec"/>
+    <linearGradient id="plateRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#EAF2FF" stop-opacity="0.24"/>
+      <stop offset="0.5" stop-color="#8FB4FF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#6FD3D0" stop-opacity="0.1"/>
     </linearGradient>
-    <linearGradient id="tea" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#bbf7f4"/>
-      <stop offset="0.55" stop-color="#6fd3d0"/>
-      <stop offset="1" stop-color="#4fb6b5"/>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F6FAFF" stop-opacity="0.8"/>
+      <stop offset="0.38" stop-color="#9CBCFF" stop-opacity="0.38"/>
+      <stop offset="0.78" stop-color="#8FB4FF" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#6FD3D0" stop-opacity="0.3"/>
     </linearGradient>
-    <filter id="glow" x="-35%" y="-55%" width="170%" height="210%">
-      <feGaussianBlur stdDeviation="16" result="b"/>
-      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    <linearGradient id="innerLine" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#8FB4FF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#020814" stop-opacity="0.3"/>
+    </linearGradient>
+    <linearGradient id="facetLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="0.22" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="0.52" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="facetDark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0.34" stop-color="#020814" stop-opacity="0"/>
+      <stop offset="0.72" stop-color="#020814" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#020814" stop-opacity="0.56"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="0.22" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="0.5" stop-color="#061123" stop-opacity="0.05"/>
+      <stop offset="0.78" stop-color="#020814" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#020814" stop-opacity="0.68"/>
+    </linearGradient>
+    <linearGradient id="extrude" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#17376A"/>
+      <stop offset="0.5" stop-color="#0A1E40"/>
+      <stop offset="1" stop-color="#020812"/>
+    </linearGradient>
+    <linearGradient id="nRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="0.44" stop-color="#D0E1FF" stop-opacity="0.36"/>
+      <stop offset="1" stop-color="#3A9DA2" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="spec" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="specV" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.12"/>
+    </linearGradient>
+    <filter id="nShadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feGaussianBlur stdDeviation="18" result="blur"/>
+      <feOffset in="blur" dx="0" dy="16" result="offsetBlur"/>
+      <feFlood flood-color="#01040B" flood-opacity="0.78" result="flood"/>
+      <feComposite in="flood" in2="offsetBlur" operator="in" result="shadow"/>
+      <feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
+    <filter id="nGlow" x="-36%" y="-36%" width="172%" height="184%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="softGlow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <clipPath id="tileClip"><rect x="16" y="16" width="480" height="480" rx="112"/></clipPath>
+    <linearGradient id="cobMid" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#B7D2FF"/>
+      <stop offset="0.34" stop-color="#7FA8F5"/>
+      <stop offset="0.7" stop-color="#557EDB"/>
+      <stop offset="1" stop-color="#2E4A9F"/>
+    </linearGradient>
+    <linearGradient id="cobTop" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#C1D9FF"/>
+      <stop offset="0.32" stop-color="#88B1FA"/>
+      <stop offset="0.68" stop-color="#5F87E1"/>
+      <stop offset="1" stop-color="#3552A4"/>
+    </linearGradient>
+    <linearGradient id="lavDeep" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#B496FF"/>
+      <stop offset="0.34" stop-color="#7A75E8"/>
+      <stop offset="0.7" stop-color="#5458C8"/>
+      <stop offset="1" stop-color="#2F348A"/>
+    </linearGradient>
+    <linearGradient id="lavLow" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#CBB0FF"/>
+      <stop offset="0.32" stop-color="#9388F2"/>
+      <stop offset="0.68" stop-color="#686BDC"/>
+      <stop offset="1" stop-color="#3D42A2"/>
+    </linearGradient>
+    <linearGradient id="lavTop" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#F9ECFF"/>
+      <stop offset="0.32" stop-color="#D2B0FF"/>
+      <stop offset="0.68" stop-color="#9F7BEE"/>
+      <stop offset="1" stop-color="#5A40B8"/>
+    </linearGradient>
+    <linearGradient id="teaLow" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#98EBE4"/>
+      <stop offset="0.32" stop-color="#60CECB"/>
+      <stop offset="0.68" stop-color="#39A9AF"/>
+      <stop offset="1" stop-color="#1E7382"/>
+    </linearGradient>
+    <clipPath id="emblemClip"><path d="M94 108 H418 L432 122 V186 L418 200 H388 V396 L376 408 H312 L300 396 V200 H212 V396 L200 408 H136 L124 396 V200 H94 L80 186 V122 Z"/></clipPath>
+    <clipPath id="f-lintelL"><polygon points="78,106 255,106 255,202 78,202"/></clipPath>
+    <clipPath id="f-lintelR"><polygon points="257,106 434,106 434,202 257,202"/></clipPath>
+    <clipPath id="f-legLTop"><polygon points="122,200 214,200 214,304 122,304"/></clipPath>
+    <clipPath id="f-legLLow"><polygon points="122,308 214,308 214,410 122,410"/></clipPath>
+    <clipPath id="f-legRTop"><polygon points="298,200 390,200 390,304 298,304"/></clipPath>
+    <clipPath id="f-legRLow"><polygon points="298,308 390,308 390,410 298,410"/></clipPath>
+    <linearGradient id="doorLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EAF2FF" stop-opacity="0.22"/>
+      <stop offset="0.42" stop-color="#8FB4FF" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#6FD3D0" stop-opacity="0.02"/>
+    </linearGradient>
   </defs>
 
+  <!-- Obsidian Nocturne tile -->
   <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
   <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#halo)"/>
-  <rect x="17" y="17" width="478" height="478" rx="111" fill="none" stroke="#8fb4ff" stroke-opacity="0.32" stroke-width="3"/>
-  <rect x="27" y="27" width="458" height="458" rx="102" fill="none" stroke="#eaf2ff" stroke-opacity="0.05" stroke-width="2"/>
-
-  <!-- Same mark: six equal blocks, 3×2 grid, centered in the 30×18 viewBox. -->
-  <g transform="translate(96.1 160.05) scale(10.66)">
-    <g filter="url(#glow)" opacity="0.5">
-      <rect x="1.15" y="2" width="8.3" height="6.3" rx="1.45" fill="#c4a7ff"/>
-      <rect x="10.85" y="2" width="8.3" height="6.3" rx="1.45" fill="#8fb4ff"/>
-      <rect x="20.55" y="2" width="8.3" height="6.3" rx="1.45" fill="#6fd3d0"/>
-      <rect x="1.15" y="9.7" width="8.3" height="6.3" rx="1.45" fill="#8fb4ff"/>
-      <rect x="10.85" y="9.7" width="8.3" height="6.3" rx="1.45" fill="#c4a7ff"/>
-      <rect x="20.55" y="9.7" width="8.3" height="6.3" rx="1.45" fill="#6fd3d0"/>
+  <g clip-path="url(#tileClip)">
+    <path d="M256 48 L462 256 L256 464 L50 256 Z" fill="url(#plate)"/>
+    <path d="M256 48 L462 256 L256 464 L50 256 Z" fill="none" stroke="url(#plateRim)" stroke-width="2"/>
+    <path d="M256 96 L414 256 L256 416 L98 256 Z" fill="none" stroke="#EAF2FF" stroke-opacity="0.045" stroke-width="1.5"/>
+  </g>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#vignette)"/>
+  <rect x="17.5" y="17.5" width="477" height="477" rx="110.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <rect x="28" y="28" width="456" height="456" rx="100" fill="none" stroke="url(#innerLine)" stroke-width="2"/>
+  <!-- Light from the nook behind the gate -->
+  <g clip-path="url(#tileClip)">
+    <ellipse cx="256" cy="306" rx="86" ry="158" fill="#8FB4FF" opacity="0.12" filter="url(#softGlow)"/>
+    <rect x="222" y="200" width="68" height="208" fill="url(#doorLight)" opacity="0.5"/>
+  </g>
+  <g filter="url(#nGlow)" opacity="0.44"><path d="M94 108 H418 L432 122 V186 L418 200 H388 V396 L376 408 H312 L300 396 V200 H212 V396 L200 408 H136 L124 396 V200 H94 L80 186 V122 Z" fill="#6C93EC"/></g>
+  <g filter="url(#nShadow)">
+    <path d="M94 108 H418 L432 122 V186 L418 200 H388 V396 L376 408 H312 L300 396 V200 H212 V396 L200 408 H136 L124 396 V200 H94 L80 186 V122 Z" transform="translate(6 9)" fill="url(#extrude)"/>
+    <path d="M94 108 H418 L432 122 V186 L418 200 H388 V396 L376 408 H312 L300 396 V200 H212 V396 L200 408 H136 L124 396 V200 H94 L80 186 V122 Z" fill="#030A18"/>
+    <g clip-path="url(#emblemClip)">
+      <g clip-path="url(#f-lintelL)">
+        <polygon points="78,106 255,106 255,202 78,202" fill="url(#lavTop)"/>
+        <polygon points="78,106 255,106 255,202 78,202" fill="url(#facetLight)"/>
+        <polygon points="78,106 255,106 255,202 78,202" fill="url(#facetDark)"/>
+        <polygon points="78,106 255,106 255,202 78,202" fill="none" stroke="url(#edge)" stroke-width="10" stroke-linejoin="miter"/>
+      </g>
+      <g clip-path="url(#f-lintelR)">
+        <polygon points="257,106 434,106 434,202 257,202" fill="url(#cobTop)"/>
+        <polygon points="257,106 434,106 434,202 257,202" fill="url(#facetLight)"/>
+        <polygon points="257,106 434,106 434,202 257,202" fill="url(#facetDark)"/>
+        <polygon points="257,106 434,106 434,202 257,202" fill="none" stroke="url(#edge)" stroke-width="10" stroke-linejoin="miter"/>
+      </g>
+      <g clip-path="url(#f-legLTop)">
+        <polygon points="122,200 214,200 214,304 122,304" fill="url(#lavLow)"/>
+        <polygon points="122,200 214,200 214,304 122,304" fill="url(#facetLight)"/>
+        <polygon points="122,200 214,200 214,304 122,304" fill="url(#facetDark)"/>
+        <polygon points="122,200 214,200 214,304 122,304" fill="none" stroke="url(#edge)" stroke-width="10" stroke-linejoin="miter"/>
+      </g>
+      <g clip-path="url(#f-legLLow)">
+        <polygon points="122,308 214,308 214,410 122,410" fill="url(#lavDeep)"/>
+        <polygon points="122,308 214,308 214,410 122,410" fill="url(#facetLight)"/>
+        <polygon points="122,308 214,308 214,410 122,410" fill="url(#facetDark)"/>
+        <polygon points="122,308 214,308 214,410 122,410" fill="none" stroke="url(#edge)" stroke-width="10" stroke-linejoin="miter"/>
+      </g>
+      <g clip-path="url(#f-legRTop)">
+        <polygon points="298,200 390,200 390,304 298,304" fill="url(#cobMid)"/>
+        <polygon points="298,200 390,200 390,304 298,304" fill="url(#facetLight)"/>
+        <polygon points="298,200 390,200 390,304 298,304" fill="url(#facetDark)"/>
+        <polygon points="298,200 390,200 390,304 298,304" fill="none" stroke="url(#edge)" stroke-width="10" stroke-linejoin="miter"/>
+      </g>
+      <g clip-path="url(#f-legRLow)">
+        <polygon points="298,308 390,308 390,410 298,410" fill="url(#teaLow)"/>
+        <polygon points="298,308 390,308 390,410 298,410" fill="url(#facetLight)"/>
+        <polygon points="298,308 390,308 390,410 298,410" fill="url(#facetDark)"/>
+        <polygon points="298,308 390,308 390,410 298,410" fill="none" stroke="url(#edge)" stroke-width="10" stroke-linejoin="miter"/>
+      </g>
+      <!-- Chiselled seams -->
+      <g fill="none" stroke="#020714" stroke-width="3.4">
+        <path d="M256 106 V202"/>
+        <path d="M124 200 H212"/>
+        <path d="M300 200 H388"/>
+        <path d="M124 306 H212"/>
+        <path d="M300 306 H388"/>
+      </g>
+      <g fill="none" stroke="#EAF2FF" stroke-opacity="0.34" stroke-width="1.3">
+        <path d="M253.4 112 V196"/>
+        <path d="M125 196.5 H211"/>
+        <path d="M301 196.5 H387"/>
+        <path d="M125 302.5 H211"/>
+        <path d="M301 302.5 H387"/>
+      </g>
+      <!-- Speculars and shadow edges -->
+      <g fill="none" stroke="url(#spec)" stroke-width="2.6" stroke-linecap="round">
+        <path d="M96 112.5 H254"/>
+        <path d="M258 112.5 H416"/>
+        <path d="M107 128 V394"/>
+        <path d="M389 128 V394"/>
+        <path d="M126 122 V198"/>
+        <path d="M300 122 V198"/>
+      </g>
     </g>
-    <rect x="1.15" y="2" width="8.3" height="6.3" rx="1.45" fill="url(#lav)"/>
-    <rect x="10.85" y="2" width="8.3" height="6.3" rx="1.45" fill="url(#cob)"/>
-    <rect x="20.55" y="2" width="8.3" height="6.3" rx="1.45" fill="url(#tea)"/>
-    <rect x="1.15" y="9.7" width="8.3" height="6.3" rx="1.45" fill="url(#cob)"/>
-    <rect x="10.85" y="9.7" width="8.3" height="6.3" rx="1.45" fill="url(#lav)"/>
-    <rect x="20.55" y="9.7" width="8.3" height="6.3" rx="1.45" fill="url(#tea)"/>
-    <g opacity="0.22" fill="#ffffff">
-      <rect x="1.8" y="2.6" width="7" height="1.25" rx="0.62"/>
-      <rect x="11.5" y="2.6" width="7" height="1.25" rx="0.62"/>
-      <rect x="21.2" y="2.6" width="7" height="1.25" rx="0.62"/>
-      <rect x="1.8" y="10.3" width="7" height="1.25" rx="0.62"/>
-      <rect x="11.5" y="10.3" width="7" height="1.25" rx="0.62"/>
-      <rect x="21.2" y="10.3" width="7" height="1.25" rx="0.62"/>
-    </g>
+    <path d="M94 108 H418 L432 122 V186 L418 200 H388 V396 L376 408 H312 L300 396 V200 H212 V396 L200 408 H136 L124 396 V200 H94 L80 186 V122 Z" fill="none" stroke="url(#nRim)" stroke-width="2.2"/>
   </g>
 </svg>

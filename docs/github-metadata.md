@@ -52,7 +52,7 @@ gh repo edit Siririn77/Pi-Nook \
 
 ## Social preview
 
-GitHub exposes social preview upload only through the repository settings UI (not the REST API). The prepared image is tracked at [`docs/social-preview.png`](social-preview.png): **1280 × 640 PNG** (Nocturne palette, Pi Nook wordmark and tagline, Spotlight screenshot).
+GitHub exposes social preview upload only through the repository settings UI (not the REST API). The prepared image is tracked at [`docs/social-preview.png`](social-preview.png): **1280 × 640 PNG** (Nocturne palette, π-shaped elephant logo, Pi Nook wordmark and tagline, feature chips and Spotlight screenshot).
 
 1. Open `https://github.com/Siririn77/Pi-Nook` → **Settings**.
 2. Under **General → Social preview**, click **Upload an image…** and choose `docs/social-preview.png`.
@@ -66,7 +66,7 @@ GitHub exposes social preview upload only through the repository settings UI (no
 
 ## README assets
 
-- Logo: `docs/logo.svg`
+- Logo: `docs/logo.svg` (vector) and `build/icon.png` (1024 × 1024 app icon); `build/icon.svg` mirrors the vector
 - Hero and gallery screenshots: `docs/screenshots/*.png`
 - Social preview: `docs/social-preview.png`
 
