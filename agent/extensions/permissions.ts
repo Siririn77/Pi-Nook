@@ -115,12 +115,31 @@ function redactText(text: unknown, extraSecrets: string[] = [], max = 240): stri
 	value = value.replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [redacted]");
 	value = value.replace(/\b(?:sk|pk|ghp|gho|ghs|glpat|xox[baprs])-?[A-Za-z0-9_-]{8,}\b/gi, "[redacted]");
 	value = value.replace(
-		/\b(api[_-]?key|token|secret|password|passwd|authorization)\b(\s*[:=]\s*)([^\s"']+)/gi,
-		"$1$2[redacted]",
+		/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|credential|private[_-]?key)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)/gi,
+		"$1[redacted]",
 	);
 	value = value.replace(/\s+/g, " ").trim();
 	if (value.length <= max) return value;
 	return `${value.slice(0, Math.max(0, max - 1))}…`;
+}
+
+const SENSITIVE_INPUT_KEY_RE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|credential|private[_-]?key|authorization)$/i;
+
+function sanitizeInputValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+	if (depth > 8) return "[depth-limit]";
+	if (Array.isArray(value)) return value.map((item) => sanitizeInputValue(item, depth + 1, seen));
+	if (!value || typeof value !== "object") return value;
+	if (seen.has(value)) return "[circular]";
+	seen.add(value);
+	const out: Record<string, unknown> = {};
+	for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+		if (SENSITIVE_INPUT_KEY_RE.test(key)) {
+			out[key] = item === undefined || item === null || item === "" ? item : "[redacted]";
+		} else {
+			out[key] = sanitizeInputValue(item, depth + 1, seen);
+		}
+	}
+	return out;
 }
 
 function isHeadlessEnv(): boolean {
@@ -186,7 +205,7 @@ function summarizeInput(toolName: string, input: Record<string, unknown>): strin
 		if (typeof value === "string" && value.trim()) return redactText(value);
 	}
 	try {
-		return redactText(JSON.stringify(input));
+		return redactText(JSON.stringify(sanitizeInputValue(input)));
 	} catch {
 		return "";
 	}
@@ -611,7 +630,7 @@ function buildBridgePayload(
 	const runtime = getRuntimeState();
 	return {
 		toolName,
-		input,
+		input: sanitizeInputValue(input),
 		inputSummary: summary,
 		requester: requesterFromEnv(cwd),
 		cwd,

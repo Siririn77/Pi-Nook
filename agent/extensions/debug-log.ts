@@ -3,7 +3,7 @@
  * session tree, compaction and the real provider payload. Opt-in via
  * PI_NOOK_VERBOSE_LOG=1 (or settings.json verboseLog: true).
  */
-import { clipText, shortHash, summarizeText, vlog, vlogPayload } from "./ui/verbose-log.ts";
+import { clipText, redactValue, safeJson, shortHash, summarizeText, vlog, vlogPayload } from "./ui/verbose-log.ts";
 import { getRuntimeState, renderRuntimeStateBlock } from "./ui/runtime-state.ts";
 
 const MAX_PAYLOAD_MESSAGES = 80;
@@ -313,7 +313,7 @@ export default function debugLogExtension(pi: any): void {
 			toolCallId: event?.toolCallId,
 			parentToolCallId: event?.parentToolCallId,
 			inputKeys,
-			input: clipText(JSON.stringify(input ?? {}), 1200),
+			input: clipText(safeJson(redactValue(input ?? {})), 1200),
 			runtime: getRuntimeState(),
 			tools: toolNames(pi),
 			model: modelInfo(ctx),

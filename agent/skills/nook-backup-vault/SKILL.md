@@ -7,7 +7,7 @@ license: MIT
 
 # Backup, Secrets Vault and SSH/FTP Access Vault
 
-These flows are deliberately UI/IPC-only for values. The agent has no secret-reveal tool and must never read or print vault files or credentials. Guide the user through the exact Settings UI, and help with safe choices, verification and recovery planning.
+Backup, Secrets Vault env opt-in and SSH/FTP Access Vault values are UI/IPC-only. Secrets Vault entries can also be created, rotated and deleted by the agent through the write-only `nook_config` `vault.*` actions in Build mode; there is no secret-reveal, resolve or clipboard action. The agent must never read or print vault files or credentials. Guide the user through the exact Settings UI for env injection, Access Vault and backups, and help with safe choices, verification and recovery planning.
 
 ## Backup and restore
 
@@ -20,22 +20,32 @@ Settings → Backup (IPC `backup:export`, `backup:preview`, `backup:import`, `ba
 
 ## Secrets Vault
 
-Settings → Secrets Vault (IPC `vault:status`, `vault:list`, `vault:set`, `vault:delete`, `vault:copy`):
+Settings → Secrets & Vault (IPC `vault:status`, `vault:list`, `vault:set`, `vault:delete`, `vault:copy`):
 - Up to 200 encrypted secrets; names like `API_KEY` (`^[A-Z][A-Z0-9_]{0,63}$`); categories `api_key`, `token`, `env`, `other`; values encrypted with Electron `safeStorage` (fails closed if unavailable; no plaintext fallback).
 - Secrets are write-only: list/status show masked metadata only; copy is main-only clipboard. There is no get/reveal API for the agent.
 - Optional `env: true` flag merges a secret into the embedded Pi spawn env (reserved runtime keys always win; external Pi binary does not receive vault env). This is the right way to provide keys to tools that read env vars without writing them to files.
 - Vault backup exports encrypted entries only through a passphrase backup; treat backups as sensitive.
+
+### Agent write path (Build mode only)
+
+Use `nook_config` with `vault.status`, `vault.list`, `vault.set` or `vault.delete`. All calls go through the main-process bridge; only non-secret metadata and status are returned.
+- `vault.set` create: `vaultName`, `vaultSecret` (write-only), optional `vaultDescription`, `vaultCategory`. Pass `vaultSecret` once and never repeat it in replies, files, memory, skills, routines, commands or logs.
+- `vault.set` update/rotate: pass `vaultId` plus metadata fields and/or a new `vaultSecret`; omit `vaultSecret` to keep the existing ciphertext, pass it to rotate.
+- `vaultEnv: true` is rejected by the agent because env injection needs the UI warning and confirmation. Use `vaultEnv: false` to disable injection, or ask the user to enable it in Settings → Secrets & Vault.
+- `vault.delete` permanently deletes a secret; explain the deletion, get explicit user agreement, then pass `vaultId` and `confirm: true`.
+- Never ask the user to paste a secret merely to reveal it; when they paste a credential to store, save it via `vault.set` and report only the name, id, category and env flag.
+- There is no agent get/reveal/resolve/copy action. If the user asks to print a value, refuse and point them to the vault UI copy button.
 
 ## SSH/FTP Access Vault
 
 Settings → Access Vault / Connections (IPC `access-vault:status|list|save|delete|copy`):
 - Protocols `ssh`, `sftp`, `ftp`, `ftps`; auth methods `password`, `privateKey`, `agent`; secret fields `password`, `privateKey`, `passphrase` are encrypted individually, metadata stores non-secret host/port/user/notes only.
 - Up to 200 connections; default ports are ssh/sftp 22 and ftp/ftps 21.
-- No reveal API; clipboard copy is main-only and user-initiated. Never ask the user to paste passwords/private keys into chat; point them to the Access Vault form.
+- No reveal API; clipboard copy is main-only and user-initiated. Access Vault credentials remain UI-only for now (no agent write bridge): never ask the user to paste passwords/private keys into chat; point them to the Access Vault form.
 
 ## Agent rules
 
 - Do not create files containing secrets (including skills, routines, memory facts, AGENTS.md or scripts).
 - Do not attempt to read `<configRoot>/vault/`, `<configRoot>/access-vault/` or `auth.json`.
 - If the user asks to "print my key", refuse: explain that Pi Nook keeps it write-only and they can copy it from the vault UI.
-- Suggest enabling vault env injection when a CLI/tool needs a token; mention that a new chat is required for new env vars to reach Pi.
+- Suggest enabling vault env injection when a CLI/tool needs a token; explain that it must be enabled in Settings → Secrets & Vault (the agent cannot enable `env:true`) and that a new chat is required for new env vars to reach Pi.

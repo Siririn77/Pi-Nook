@@ -291,7 +291,7 @@ export function redactPreviewText(input: string, maxLength = 1200): string {
     [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g, "jwt-••••"],
     [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 ••••"],
     [
-      /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|private[_-]?key)\s*["']?\s*[:=]\s*["']?)([^\s"',;}]+)/gi,
+      /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|credential|private[_-]?key)\s*["']?\s*[:=]\s*["']?)([^\s"',;}]+)/gi,
       "$1••••",
     ],
   ];

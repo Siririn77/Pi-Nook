@@ -8,9 +8,11 @@
  *   - permissions: permissions.ts + permission-policy.ts
  *   - settings: pi-settings.ts (whitelisted Pi settings) and prefs.ts (whitelisted UI prefs)
  *   - skills: skills.ts (`<agentDir>/skills` and `<workspace>/.pi/skills`, path-guarded)
+ *   - vault: secrets-vault.ts (write-only metadata; values are never returned or logged)
  *
- * Secrets are never returned, logged or echoed back. Provider API keys are
- * write-only: omit `apiKey` to keep an already stored key.
+ * Secrets are never returned, logged or echoed back. Provider API keys and
+ * vault values are write-only: omit `apiKey` / secret value to keep an
+ * already stored value.
  */
 import {
   existsSync,
@@ -57,6 +59,7 @@ import {
 } from "../agent/extensions/ui/permission-policy.ts";
 import { canonicalProjectPath, isCwdTrusted } from "./project-trust.ts";
 import { SkillsService, type SkillEntry, type SkillsState } from "./skills.ts";
+import type { SecretsVault, VaultSecretMetadata, VaultStatus } from "./secrets-vault.ts";
 import { parseUiPrefsPatch, type UiPrefs } from "../src/lib/settings-registry.ts";
 
 export type NookConfigErrorCode =
@@ -65,7 +68,10 @@ export type NookConfigErrorCode =
   | "ECONFLICT"
   | "ECONFIRM"
   | "EFORBIDDEN"
-  | "ETOOLARGE";
+  | "ETOOLARGE"
+  | "EVUNAVAILABLE"
+  | "EFULL"
+  | "ESECRET";
 
 export class NookConfigError extends Error {
   code: NookConfigErrorCode;
@@ -82,6 +88,7 @@ export interface NookConfigServiceOptions {
   getActiveProfileId?: () => string;
   getBuiltinSkillsDir?: () => string | undefined;
   getSkillsService?: () => SkillsService | null;
+  getSecretsVault?: () => SecretsVault | null;
   onProvidersChanged?: (result: ProviderSaveResult) => void;
   onPermissionsChanged?: (snapshot: PermissionsSnapshot) => void;
   onPiSettingsChanged?: (snapshot: PiSettingsSnapshot) => void;
@@ -127,6 +134,31 @@ export interface SkillRemoveResult {
   path: string;
   name: string;
   scope: "user" | "project";
+}
+
+/** Non-secret vault status safe to show to the agent (no filesystem path). */
+export interface VaultAgentStatus {
+  available: boolean;
+  backend: string;
+  count: number;
+  envEnabledCount: number;
+  maxSecrets: number;
+}
+
+export interface VaultListResult {
+  status: VaultAgentStatus;
+  secrets: VaultSecretMetadata[];
+}
+
+export interface VaultSetResult {
+  secret: VaultSecretMetadata;
+  status: VaultAgentStatus;
+}
+
+export interface VaultDeleteResult {
+  deleted: true;
+  id: string;
+  status: VaultAgentStatus;
 }
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -291,6 +323,35 @@ function buildSkillFile(name: string, description: string, body: string): string
   return ["---", `name: ${name}`, "description: >-", `  ${description}`, "---", "", body].join("\n");
 }
 
+function vaultErrorMessage(error: unknown): string {
+  if (error instanceof NookConfigError) return error.message;
+  if (error instanceof Error && error.message) return error.message;
+  return "Vault operation failed";
+}
+
+function mapVaultError(error: unknown): NookConfigError {
+  if (error instanceof NookConfigError) return error;
+  const code = error && typeof error === "object" && typeof (error as any).code === "string" ? String((error as any).code) : "";
+  const message = vaultErrorMessage(error);
+  if (code === "VAULT_UNAVAILABLE") return new NookConfigError(message, "EVUNAVAILABLE");
+  if (code === "ENOENT") return new NookConfigError(message, "ENOENT");
+  if (code === "EFULL") return new NookConfigError(message, "EFULL");
+  if (code === "ESECRET") return new NookConfigError(message, "ESECRET");
+  if (code === "ETOOLARGE") return new NookConfigError(message, "ETOOLARGE");
+  if (code === "EFORBIDDEN") return new NookConfigError(message, "EFORBIDDEN");
+  return new NookConfigError(message, "EINVAL");
+}
+
+function publicVaultStatus(status: VaultStatus): VaultAgentStatus {
+  return {
+    available: Boolean(status.available),
+    backend: String(status.backend || "custom"),
+    count: Number(status.count) || 0,
+    envEnabledCount: Number(status.envEnabledCount) || 0,
+    maxSecrets: Number(status.maxSecrets) || 0,
+  };
+}
+
 export class NookConfigService {
   private readonly options: NookConfigServiceOptions;
 
@@ -314,6 +375,25 @@ export class NookConfigService {
       agentDir: this.agentDir,
       builtinSkillsDir: this.options.getBuiltinSkillsDir?.(),
     });
+  }
+
+  private requireVault(): SecretsVault {
+    let vault: SecretsVault | null = null;
+    try {
+      vault = this.options.getSecretsVault?.() || null;
+    } catch (error) {
+      throw mapVaultError(error);
+    }
+    if (!vault) throw new NookConfigError("Secrets vault is unavailable in this environment", "EVUNAVAILABLE");
+    return vault;
+  }
+
+  private vaultStatusSnapshot(vault: SecretsVault): VaultAgentStatus {
+    try {
+      return publicVaultStatus(vault.status());
+    } catch (error) {
+      throw mapVaultError(error);
+    }
   }
 
   /* ---------------------------------------------------------------- */
@@ -852,5 +932,76 @@ export class NookConfigService {
     const nextState = service.listSkills(workspace);
     this.options.onSkillsChanged?.(nextState);
     return { removed: true, path: entry.path, name: entry.name, scope: entry.source as "user" | "project" };
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Secrets Vault (write-only; metadata only, no value reveal)        */
+  /* ---------------------------------------------------------------- */
+
+  vaultStatus(): VaultAgentStatus {
+    const vault = this.requireVault();
+    return this.vaultStatusSnapshot(vault);
+  }
+
+  vaultList(): VaultListResult {
+    const vault = this.requireVault();
+    try {
+      const secrets = vault.list();
+      return { status: this.vaultStatusSnapshot(vault), secrets };
+    } catch (error) {
+      throw mapVaultError(error);
+    }
+  }
+
+  vaultSet(inputUnknown: unknown): VaultSetResult {
+    const input = assertPlainObject(inputUnknown, "Vault secret payload");
+    assertAllowedKeys(input, new Set(["id", "name", "value", "description", "category", "env"]), "Vault secret payload");
+    if (input.env === true) {
+      throw new NookConfigError(
+        "Env injection (env:true) is a sensitive setting managed from Settings → Secrets & Vault; the agent cannot enable it.",
+        "EFORBIDDEN",
+      );
+    }
+    const hasId = typeof input.id === "string" && input.id.trim().length > 0;
+    if (!hasId) {
+      if (input.name === undefined) throw new NookConfigError("vaultName is required to create a secret", "EINVAL");
+      if (input.value === undefined || input.value === null || input.value === "") {
+        throw new NookConfigError("vaultSecret is required to create a secret", "EINVAL");
+      }
+    } else if (Object.keys(input).length === 1) {
+      throw new NookConfigError("vault.set with vaultId requires at least one field to update", "EINVAL");
+    }
+    const vault = this.requireVault();
+    try {
+      const secret = vault.setSecret(input);
+      const status = this.vaultStatusSnapshot(vault);
+      this.options.broadcast?.("vault:changed", { reason: "set", id: secret.id });
+      return { secret, status };
+    } catch (error) {
+      throw mapVaultError(error);
+    }
+  }
+
+  vaultDelete(inputUnknown: unknown): VaultDeleteResult {
+    const input = assertPlainObject(inputUnknown, "Vault delete payload");
+    assertAllowedKeys(input, new Set(["id", "confirm"]), "Vault delete payload");
+    const id = typeof input.id === "string" ? input.id.trim() : "";
+    if (!id) throw new NookConfigError("vaultId is required", "EINVAL");
+    if (input.confirm !== true) {
+      throw new NookConfigError(
+        "vault.delete permanently deletes a stored secret. Explain the deletion to the user and re-run with confirm: true after they agree.",
+        "ECONFIRM",
+      );
+    }
+    const vault = this.requireVault();
+    try {
+      const result = vault.deleteSecret(id);
+      if (!result.deleted) throw new NookConfigError("Secret not found", "ENOENT");
+      const status = this.vaultStatusSnapshot(vault);
+      this.options.broadcast?.("vault:changed", { reason: "delete", id: result.id });
+      return { deleted: true, id: result.id, status };
+    } catch (error) {
+      throw mapVaultError(error);
+    }
   }
 }

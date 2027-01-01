@@ -15,7 +15,7 @@ const SENSITIVE_KEY_RE = /^(?:.*(?:authorization|password|passwd|secret|credenti
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
 	[/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-***"],
 	[/\b(Bearer\s+)[A-Za-z0-9._~+/-]{8,}/gi, "$1***"],
-	[/((?:api[_-]?key|authorization|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|client[_-]?secret)"?\s*[:=]\s*"?)([^"\s,;}]+)/gi, "$1***"],
+	[/((?:api[_-]?key|authorization|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|client[_-]?secret|credential)"?\s*[:=]\s*"?)([^"\s,;}]+)/gi, "$1***"],
 	[/\b(x-api-key\s*[:=]\s*)\S+/gi, "$1***"],
 ];
 

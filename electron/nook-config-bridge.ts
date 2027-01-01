@@ -19,9 +19,14 @@
  *   POST /skills/create         { scope?, name, description, body, overwrite? }
  *   POST /skills/toggle         { path, enabled }
  *   POST /skills/remove         { path, confirm: true }
+ *   GET  /vault                 Secrets vault metadata status (no values)
+ *   GET  /vault/secrets         Secret metadata list + status (no values)
+ *   POST /vault/secrets/save    { id?, name?, value?, description?, category?, env? }
+ *   POST /vault/secrets/delete  { id, confirm: true }
  *
- * Provider API keys are write-only: accepted in the request body, never logged,
- * echoed or returned. Responses include only masked provider metadata.
+ * Provider API keys and vault secret values are write-only: accepted in the
+ * request body, never logged, echoed or returned. Responses include only
+ * masked provider metadata and non-secret vault metadata/status.
  */
 import crypto from "node:crypto";
 import http from "node:http";
@@ -80,6 +85,8 @@ function errorStatus(error: unknown): number {
   if (code === "ECONFIRM" || code === "ECONFLICT" || code === "PROFILE_CHANGED") return 409;
   if (code === "EFORBIDDEN") return 403;
   if (code === "ETOOLARGE") return 413;
+  if (code === "EVUNAVAILABLE") return 503;
+  if (code === "EFULL") return 409;
   return 400;
 }
 
@@ -255,6 +262,26 @@ export class NookConfigBridge {
         const workspace = this.callerWorkspace(req);
         const body = await this.readBody(req);
         const result = this.service.skillsRemove(workspace, body);
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+      if (method === "GET" && url.pathname === "/vault") {
+        sendJson(res, 200, { ok: true, ...this.service.vaultStatus() });
+        return;
+      }
+      if (method === "GET" && url.pathname === "/vault/secrets") {
+        sendJson(res, 200, { ok: true, ...this.service.vaultList() });
+        return;
+      }
+      if (method === "POST" && url.pathname === "/vault/secrets/save") {
+        const body = await this.readBody(req);
+        const result = this.service.vaultSet(body);
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+      if (method === "POST" && url.pathname === "/vault/secrets/delete") {
+        const body = await this.readBody(req);
+        const result = this.service.vaultDelete(body);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }

@@ -38,6 +38,7 @@ import { Markdown } from "./Markdown";
 import { Spinner } from "../Spinner";
 import { useApp } from "../../state/store";
 import { hasTaskNumberPrefix } from "../../lib/todo";
+import { redactPreviewText } from "../permissions/model";
 import {
   getToolCollapseOverride,
   nextToolCollapseOverride,
@@ -816,7 +817,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan, live
                 <pre className="tool-output-pre">{resultText}</pre>
               ) : (
                 <div className="tool-args-empty">
-                  <pre className="tool-output-pre">{JSON.stringify(args, null, 2)}</pre>
+                  <pre className="tool-output-pre">{redactPreviewText(JSON.stringify(args, null, 2), 4000)}</pre>
                 </div>
               )}
             </>

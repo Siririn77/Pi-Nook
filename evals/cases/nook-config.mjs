@@ -74,6 +74,28 @@ try {
   const { NookConfigService, NookConfigError } = configModule;
   const { SkillsService } = skillsModule;
   const skillsService = new SkillsService({ agentDir, builtinSkillsDir: builtinDir });
+  const vaultModule = await jiti.import(new URL("../../electron/secrets-vault.ts", import.meta.url).pathname);
+  const { SecretsVault } = vaultModule;
+  const vaultRoot = path.join(tmp, "pi-nook");
+  const xorBox = {
+    backend: "test-xor",
+    available: () => true,
+    encrypt: (plain) => Buffer.from([...Buffer.from(plain, "utf8")].map((byte) => byte ^ 0x5a)).toString("base64"),
+    decrypt: (cipher) => Buffer.from([...Buffer.from(cipher, "base64")].map((byte) => byte ^ 0x5a)).toString("utf8"),
+  };
+  const lockedBox = {
+    backend: "locked",
+    available: () => false,
+    encrypt: () => {
+      throw new Error("locked");
+    },
+    decrypt: () => {
+      throw new Error("locked");
+    },
+  };
+  const vault = new SecretsVault({ configRoot: vaultRoot, box: xorBox });
+  const lockedVault = new SecretsVault({ configRoot: vaultRoot, box: lockedBox });
+  let activeVault = vault;
 
   const events = [];
   const service = new NookConfigService({
@@ -81,6 +103,7 @@ try {
     getActiveProfileId: () => "default",
     getBuiltinSkillsDir: () => builtinDir,
     getSkillsService: () => skillsService,
+    getSecretsVault: () => activeVault,
     onProvidersChanged: () => events.push({ type: "providers" }),
     onPermissionsChanged: () => events.push({ type: "permissions" }),
     onPiSettingsChanged: () => events.push({ type: "pi-settings" }),
@@ -344,7 +367,144 @@ try {
   ok(removeProject.status === 200 && removeProject.payload.removed === true && !existsSync(path.join(workspace, ".pi", "skills", "proj-skill")), "trusted project skill removed");
   trustModule.setProjectTrust(agentDir, workspace, false);
 
-  // 6. Agent tool: schema, write-only secret, settings/permissions/skills actions, standalone error.
+  // 5b. Secrets Vault: metadata-only status/list, write-only save/rotate/delete, env rejection, fail-closed.
+  const vaultStatus0 = await request("/vault", { method: "GET" });
+  ok(
+    vaultStatus0.status === 200 &&
+      vaultStatus0.payload.available === true &&
+      vaultStatus0.payload.backend === "test-xor" &&
+      vaultStatus0.payload.count === 0 &&
+      vaultStatus0.payload.envEnabledCount === 0 &&
+      vaultStatus0.payload.maxSecrets === 200 &&
+      !("path" in vaultStatus0.payload),
+    "vault status exposes non-secret metadata only: " + JSON.stringify(vaultStatus0.payload),
+  );
+  const vaultList0 = await request("/vault/secrets", { method: "GET" });
+  ok(vaultList0.status === 200 && Array.isArray(vaultList0.payload.secrets) && vaultList0.payload.secrets.length === 0 && vaultList0.payload.status?.available === true, "vault list starts empty with status");
+
+  const VAULT_SECRET = "ghp_vaultSecretValue1234567890";
+  const ROTATED_SECRET = "ghp_rotatedSecretValue987654321";
+  events.length = 0;
+  const vaultSaved = await request("/vault/secrets/save", {
+    body: { name: "GITHUB_TOKEN", value: VAULT_SECRET, description: "GitHub CLI token", category: "token" },
+  });
+  ok(
+    vaultSaved.status === 200 &&
+      vaultSaved.payload.ok === true &&
+      /^sec_[a-z0-9]{8,32}$/.test(vaultSaved.payload.secret?.id || "") &&
+      vaultSaved.payload.secret?.name === "GITHUB_TOKEN" &&
+      vaultSaved.payload.secret?.category === "token" &&
+      vaultSaved.payload.secret?.env === false &&
+      vaultSaved.payload.secret?.description === "GitHub CLI token",
+    "vault save returns non-secret metadata: " + JSON.stringify(vaultSaved.payload),
+  );
+  const vaultSecretId = vaultSaved.payload.secret.id;
+  ok(!JSON.stringify(vaultSaved.payload).includes(VAULT_SECRET), "vault save response never contains the secret value");
+  const vaultDirPath = path.join(vaultRoot, "vault");
+  const vaultMetaPath = path.join(vaultDirPath, "metadata.json");
+  const vaultSecretsPath = path.join(vaultDirPath, "secrets.json");
+  ok(
+    existsSync(vaultMetaPath) &&
+      existsSync(vaultSecretsPath) &&
+      (statSync(vaultDirPath).mode & 0o777) === 0o700 &&
+      (statSync(vaultMetaPath).mode & 0o777) === 0o600 &&
+      (statSync(vaultSecretsPath).mode & 0o777) === 0o600,
+    "vault files are 0700/0600",
+  );
+  ok(
+    !readFileSync(vaultMetaPath, "utf8").includes(VAULT_SECRET) &&
+      !readFileSync(vaultSecretsPath, "utf8").includes(VAULT_SECRET),
+    "vault stores ciphertext only and no plaintext value",
+  );
+  ok(
+    events.some((e) => e.type === "broadcast" && e.channel === "vault:changed" && e.payload?.reason === "set" && e.payload?.id === vaultSecretId),
+    "vault save broadcasts vault:changed",
+  );
+  const vaultList1 = await request("/vault/secrets", { method: "GET" });
+  ok(
+    vaultList1.status === 200 &&
+      vaultList1.payload.secrets.length === 1 &&
+      vaultList1.payload.secrets[0].id === vaultSecretId &&
+      vaultList1.payload.secrets[0].name === "GITHUB_TOKEN" &&
+      !JSON.stringify(vaultList1.payload).includes(VAULT_SECRET),
+    "vault list returns metadata only and never the value",
+  );
+
+  const vaultDup = await request("/vault/secrets/save", { body: { name: "GITHUB_TOKEN", value: "other-value" } });
+  ok(vaultDup.status === 400 && /already exists/i.test(vaultDup.payload.error) && !JSON.stringify(vaultDup.payload).includes(VAULT_SECRET), "duplicate vault name rejected");
+  const vaultBadName = await request("/vault/secrets/save", { body: { name: "lowercase", value: "value-123" } });
+  ok(vaultBadName.status === 400 && /Secret name must be/.test(vaultBadName.payload.error), "invalid vault name rejected");
+  const vaultMissingValue = await request("/vault/secrets/save", { body: { name: "NO_VALUE" } });
+  ok(vaultMissingValue.status === 400 && /vaultSecret is required/.test(vaultMissingValue.payload.error), "new vault secret requires a value");
+  const vaultBadField = await request("/vault/secrets/save", { body: { name: "BAD_FIELD", value: "value-123", bogus: 1 } });
+  ok(vaultBadField.status === 400 && /Unsupported Vault secret payload field/.test(vaultBadField.payload.error), "unknown vault field rejected");
+  const vaultEnvReject = await request("/vault/secrets/save", { body: { name: "ENV_SECRET", value: VAULT_SECRET, env: true } });
+  ok(
+    vaultEnvReject.status === 403 &&
+      vaultEnvReject.payload.code === "EFORBIDDEN" &&
+      /Env injection/.test(vaultEnvReject.payload.error) &&
+      !JSON.stringify(vaultEnvReject.payload).includes(VAULT_SECRET),
+    "agent vault save rejects env:true with UI guidance",
+  );
+  const vaultDescSecret = await request("/vault/secrets/save", { body: { name: "DESC_BAD", value: "value-123", description: `token ${VAULT_SECRET}` } });
+  ok(
+    vaultDescSecret.status === 400 &&
+      /must not contain credentials/i.test(vaultDescSecret.payload.error) &&
+      !JSON.stringify(vaultDescSecret.payload).includes(VAULT_SECRET),
+    "vault description rejects secret patterns without echoing them",
+  );
+
+  const vaultCipherBefore = JSON.parse(readFileSync(vaultSecretsPath, "utf8")).entries[vaultSecretId].ciphertext;
+  const vaultMetaUpdate = await request("/vault/secrets/save", { body: { id: vaultSecretId, description: "Metadata only" } });
+  const vaultCipherAfterMeta = JSON.parse(readFileSync(vaultSecretsPath, "utf8")).entries[vaultSecretId].ciphertext;
+  ok(
+    vaultMetaUpdate.status === 200 &&
+      vaultMetaUpdate.payload.secret?.description === "Metadata only" &&
+      vaultMetaUpdate.payload.secret?.name === "GITHUB_TOKEN" &&
+      vaultCipherAfterMeta === vaultCipherBefore,
+    "metadata-only vault update preserves ciphertext",
+  );
+  const vaultRotated = await request("/vault/secrets/save", { body: { id: vaultSecretId, value: ROTATED_SECRET } });
+  const vaultCipherAfterRotate = JSON.parse(readFileSync(vaultSecretsPath, "utf8")).entries[vaultSecretId].ciphertext;
+  ok(
+    vaultRotated.status === 200 &&
+      vaultRotated.payload.secret?.id === vaultSecretId &&
+      vaultCipherAfterRotate !== vaultCipherBefore &&
+      !JSON.stringify(vaultRotated.payload).includes(ROTATED_SECRET) &&
+      !readFileSync(vaultSecretsPath, "utf8").includes(ROTATED_SECRET),
+    "vault rotation re-encrypts without returning plaintext",
+  );
+  const vaultOnlyIdUpdate = await request("/vault/secrets/save", { body: { id: vaultSecretId } });
+  ok(vaultOnlyIdUpdate.status === 400 && /at least one field to update/.test(vaultOnlyIdUpdate.payload.error), "update with id only rejected");
+
+  activeVault = lockedVault;
+  const vaultLockedStatus = await request("/vault", { method: "GET" });
+  ok(vaultLockedStatus.status === 200 && vaultLockedStatus.payload.available === false && vaultLockedStatus.payload.backend === "locked", "locked vault reports available:false");
+  const vaultLockedSet = await request("/vault/secrets/save", { body: { name: "LOCKED_SECRET", value: "locked-value-123" } });
+  ok(vaultLockedSet.status === 503 && vaultLockedSet.payload.code === "EVUNAVAILABLE" && /unavailable/i.test(vaultLockedSet.payload.error), "locked vault fails closed with 503 EVUNAVAILABLE");
+  activeVault = vault;
+
+  const vaultDeleteNoConfirm = await request("/vault/secrets/delete", { body: { id: vaultSecretId } });
+  ok(vaultDeleteNoConfirm.status === 409 && /confirm: true/.test(vaultDeleteNoConfirm.payload.error), "vault delete requires confirm: true");
+  const vaultDeleteMissing = await request("/vault/secrets/delete", { body: { id: "sec_00000000", confirm: true } });
+  ok(vaultDeleteMissing.status === 404 && /Secret not found/.test(vaultDeleteMissing.payload.error), "unknown vault secret delete returns 404");
+  events.length = 0;
+  const vaultDeleted = await request("/vault/secrets/delete", { body: { id: vaultSecretId, confirm: true } });
+  ok(
+    vaultDeleted.status === 200 &&
+      vaultDeleted.payload.deleted === true &&
+      vaultDeleted.payload.id === vaultSecretId &&
+      vaultDeleted.payload.status?.count === 0,
+    "vault delete removes the secret",
+  );
+  ok(
+    events.some((e) => e.type === "broadcast" && e.channel === "vault:changed" && e.payload?.reason === "delete" && e.payload?.id === vaultSecretId),
+    "vault delete broadcasts vault:changed",
+  );
+  const vaultListAfterDelete = await request("/vault/secrets", { method: "GET" });
+  ok(vaultListAfterDelete.status === 200 && vaultListAfterDelete.payload.secrets.length === 0, "deleted secret disappears from vault list");
+
+  // 6. Agent tool: schema, write-only secret, settings/permissions/skills/vault actions, standalone error.
   process.env.PI_NOOK_CONFIG_URL = info.url;
   process.env.PI_NOOK_CONFIG_TOKEN = info.token;
   process.env.PI_NOOK_PROFILE_ID = "default";
@@ -357,12 +517,14 @@ try {
   ok(tool && typeof tool.execute === "function", "nook_config tool registered");
   const props = tool.parameters?.properties || {};
   const actionEnum = props.action?.enum || [];
-  ok(["providers.list", "providers.save", "permissions.get", "permissions.update", "settings.get", "settings.update", "skills.list", "skills.create", "skills.toggle", "skills.remove"].every((name) => actionEnum.includes(name)), "nook_config actions match contract: " + actionEnum.join(","));
-  ok(props.providerId && props.apiKey && props.permissionMode && props.tools && props.sandbox && props.pi && props.ui && props.skillName && props.skillBody && props.skillPath && props.confirm, "tool schema exposes domain params");
+  ok(["providers.list", "providers.save", "permissions.get", "permissions.update", "settings.get", "settings.update", "skills.list", "skills.create", "skills.toggle", "skills.remove", "vault.status", "vault.list", "vault.set", "vault.delete"].every((name) => actionEnum.includes(name)), "nook_config actions match contract: " + actionEnum.join(","));
+  ok(props.providerId && props.apiKey && props.permissionMode && props.tools && props.sandbox && props.pi && props.ui && props.skillName && props.skillBody && props.skillPath && props.vaultId && props.vaultName && props.vaultSecret && props.vaultDescription && props.vaultCategory && props.vaultEnv && props.confirm, "tool schema exposes domain params");
   ok(/write-only/i.test(tool.description) && /never logged\/echoed/i.test(tool.description), "tool description documents write-only keys");
   ok(/Ask\/Plan and subagents/i.test(tool.description), "tool description documents mode/subagent gating");
+  ok(/vault\.status/.test(tool.description) && /vault\.delete/.test(tool.description) && /no reveal\/copy/i.test(tool.description), "tool description documents vault actions and write-only boundary");
   const guidelines = (tool.promptGuidelines || []).join("\n");
   ok(/providers\.list/.test(guidelines) && /never broaden to never-ask/.test(guidelines) && /theme tool/.test(guidelines) && /confirm: true/.test(guidelines), "guidelines cover provider, permission, theme and remove confirmation rules");
+  ok(/Secrets Vault/.test(guidelines) && /vaultSecret/.test(guidelines) && /vaultEnv:true is rejected/.test(guidelines) && /never repeat vaultSecret/i.test(guidelines), "guidelines cover write-only vault flow and secret hygiene");
 
   const exec = async (params) => {
     const result = await tool.execute("call-1", params);
@@ -422,6 +584,37 @@ try {
   const toolSkillRemove = await exec({ action: "skills.remove", skillPath: toolSkillCreate.details.path, confirm: true });
   ok(toolSkillRemove.details?.removed === true, "tool skills.remove deletes skill");
 
+  const TOOL_VAULT_SECRET = "ghp_toolVaultSecretValue1234567890";
+  const toolVaultStatus = await exec({ action: "vault.status" });
+  ok(toolVaultStatus.details?.available === true && /Secrets vault: available/.test(toolVaultStatus.text), "tool vault.status returns non-secret status");
+  const toolVaultList0 = await exec({ action: "vault.list" });
+  ok(Array.isArray(toolVaultList0.details?.secrets) && toolVaultList0.details.secrets.length === 0 && /No secrets stored\./.test(toolVaultList0.text), "tool vault.list starts empty");
+  const toolVaultCreate = await exec({
+    action: "vault.set",
+    vaultName: "TOOL_TOKEN",
+    vaultSecret: TOOL_VAULT_SECRET,
+    vaultDescription: "Tool token",
+    vaultCategory: "token",
+  });
+  ok(toolVaultCreate.details?.secret?.name === "TOOL_TOKEN" && toolVaultCreate.details?.secret?.description === "Tool token" && /Secret saved: TOOL_TOKEN/.test(toolVaultCreate.text), "tool vault.set creates metadata through bridge");
+  ok(!toolVaultCreate.text.includes(TOOL_VAULT_SECRET) && !JSON.stringify(toolVaultCreate.details).includes(TOOL_VAULT_SECRET), "tool vault.set never returns the secret value");
+  const toolVaultList1 = await exec({ action: "vault.list" });
+  ok(/TOOL_TOKEN/.test(toolVaultList1.text) && /Values are metadata-only/.test(toolVaultList1.text), "tool vault.list formats metadata");
+  ok(!toolVaultList1.text.includes(TOOL_VAULT_SECRET) && !JSON.stringify(toolVaultList1.details).includes(TOOL_VAULT_SECRET), "tool vault.list never contains secret values");
+  const toolVaultEnvReject = await execError({ action: "vault.set", vaultName: "TOOL_ENV", vaultSecret: "value-123", vaultEnv: true });
+  ok(toolVaultEnvReject instanceof Error && /Env injection/.test(toolVaultEnvReject.message), "tool vault.set rejects vaultEnv:true");
+  const toolVaultMissingSecret = await execError({ action: "vault.set", vaultName: "TOOL_NO_VALUE" });
+  ok(toolVaultMissingSecret instanceof Error && /vaultSecret is required/.test(toolVaultMissingSecret.message), "tool vault.set requires vaultSecret on create");
+  const toolVaultId = toolVaultCreate.details.secret.id;
+  const toolVaultMeta = await exec({ action: "vault.set", vaultId: toolVaultId, vaultDescription: "Updated description" });
+  ok(toolVaultMeta.details?.secret?.description === "Updated description" && toolVaultMeta.details?.secret?.id === toolVaultId, "tool vault.set updates metadata without a secret value");
+  const toolVaultDeleteNoConfirm = await execError({ action: "vault.delete", vaultId: toolVaultId });
+  ok(toolVaultDeleteNoConfirm instanceof Error && /confirm: true/.test(toolVaultDeleteNoConfirm.message), "tool vault.delete requires explicit confirmation");
+  const toolVaultDelete = await exec({ action: "vault.delete", vaultId: toolVaultId, confirm: true });
+  ok(toolVaultDelete.details?.deleted === true && toolVaultDelete.details?.id === toolVaultId && /Deleted vault secret/.test(toolVaultDelete.text), "tool vault.delete removes the secret");
+  const toolVaultListAfter = await exec({ action: "vault.list" });
+  ok(Array.isArray(toolVaultListAfter.details?.secrets) && toolVaultListAfter.details.secrets.length === 0, "tool vault.list is empty after delete");
+
   // 7. Permission policy + runtime-state/plan/swarm/pi-runtime/context wiring.
   const policy = await jiti.import(new URL("../../agent/extensions/ui/permission-policy.ts", import.meta.url).pathname);
   const runtimeState = await jiti.import(new URL("../../agent/extensions/ui/runtime-state.ts", import.meta.url).pathname);
@@ -445,6 +638,8 @@ try {
   ok(runtimeSrc.includes("builtinRuntimeSkillPaths") && runtimeSrc.includes("bundledSkillsRoot") && runtimeSrc.includes("pi-skills"), "pi-runtime loads builtin skills via --skill");
   const mainSrc = src("electron/main.ts");
   ok(mainSrc.includes("new NookConfigBridge") && mainSrc.includes("PI_NOOK_CONFIG_URL") && mainSrc.includes("PI_NOOK_CONFIG_TOKEN") && mainSrc.includes("PI_NOOK_CONFIG_WORKSPACE"), "main wires nook-config bridge env");
+  ok(mainSrc.includes("getSecretsVault: () =>") && src("electron/nook-config.ts").includes("vaultList()") && src("electron/nook-config-bridge.ts").includes("/vault/secrets/save"), "main wires write-only vault actions through nook-config");
+  ok(src("agent/extensions/permissions.ts").includes("sanitizeInputValue") && src("electron/permissions-bridge.ts").includes("sanitizeInputValue") && src("agent/extensions/debug-log.ts").includes("redactValue"), "permission/debug payload redaction hardens vault and provider secrets");
   ok(mainSrc.includes("getBuiltinSkillsDir") && mainSrc.includes("pi-skills") && mainSrc.includes("builtinSkillsDir: getBuiltinSkillsDir()"), "main resolves builtin skills dir dev/packaged");
   const swarmSrc = src("electron/swarm.ts");
   ok(swarmSrc.includes('"nook_config"') && swarmSrc.includes('"--exclude-tools", "nook_config"'), "swarm excludes nook_config from subagents");
@@ -455,6 +650,11 @@ try {
   ok(src("electron/context-breakdown.ts").includes('"nook_config"'), "context-breakdown recognizes nook_config tool");
   const fallbackModel = src("src/components/permissions/model.ts");
   ok(fallbackModel.includes('name: "nook_config"'), "fallback permissions catalog includes nook_config");
+  const permModel = await jiti.import(new URL("../../src/components/permissions/model.ts", import.meta.url).pathname);
+  const previewSecret = "ghp_previewVaultSecret1234567890";
+  const redactedPreview = permModel.redactPreviewText(JSON.stringify({ action: "vault.set", vaultName: "TOKEN", vaultSecret: previewSecret }));
+  ok(!redactedPreview.includes(previewSecret) && /••••/.test(redactedPreview), "permission preview redacts JSON vaultSecret values: " + redactedPreview);
+  ok(src("src/components/chat/ToolCard.tsx").includes("redactPreviewText(JSON.stringify(args") && src("src/lib/messages.ts").includes('case "nook_config"'), "generic tool cards redact sensitive args and nook_config summaries use action only");
   const builder = src("electron-builder.yml");
   ok(builder.includes("from: agent/skills") && builder.includes("to: pi-skills"), "electron-builder packages agent/skills as pi-skills");
   ok(src("agent/extensions/tools-catalog.ts").includes("getActiveTools") && src("agent/extensions/tools-catalog.ts").includes("getAllTools"), "tools-catalog remains dynamic (picks up registered tool)");

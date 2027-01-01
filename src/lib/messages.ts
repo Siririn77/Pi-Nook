@@ -108,6 +108,8 @@ export function toolSummary(name: string, args: any): string {
       return pick("title") || "drafting plan…";
     case "memory":
       return pick("action", "file");
+    case "nook_config":
+      return pick("action");
     case "web_search":
     case "ollama_web_search":
       return pick("query", "queries");

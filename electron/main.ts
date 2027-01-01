@@ -478,6 +478,13 @@ function getNookConfigService(): NookConfigService {
       getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
       getBuiltinSkillsDir: () => getBuiltinSkillsDir(),
       getSkillsService: () => skillsService,
+      getSecretsVault: () => {
+        try {
+          return getSecretsVault();
+        } catch {
+          return null;
+        }
+      },
       onProvidersChanged: () => {
         void stopIdlePooledRpcs();
       },

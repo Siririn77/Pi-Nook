@@ -11,6 +11,7 @@
  *   permissions get / update (modes, tool rules, bash rules, sandbox)
  *   settings    get / update (strict whitelisted Pi + UI prefs)
  *   skills      list / create / toggle / remove under user or project scope
+ *   vault       status / list / set / delete (write-only values; no reveal/copy)
  *
  * Hidden in Ask/Plan modes and excluded from subagents; standalone Pi TUI has
  * no bridge and the tool fails with a clear message.
@@ -30,6 +31,10 @@ const ACTIONS = [
 	"skills.create",
 	"skills.toggle",
 	"skills.remove",
+	"vault.status",
+	"vault.list",
+	"vault.set",
+	"vault.delete",
 ] as const;
 
 function bridgeConfig(): { url: string; token: string; profileId: string; workspace: string } | null {
@@ -208,6 +213,42 @@ function formatSkills(data: any): string {
 	return lines.join("\n");
 }
 
+function formatVaultStatus(data: any): string {
+	const status = data?.status || data || {};
+	return [
+		`Secrets vault: ${status.available ? "available" : "unavailable"} · backend ${status.backend || "—"}`,
+		`${status.count ?? 0}/${status.maxSecrets ?? 200} secrets · env-injected ${status.envEnabledCount ?? 0}`,
+		"Secret values are write-only and are never returned, logged or shown. There is no reveal or clipboard action.",
+	].join("\n");
+}
+
+function formatVaultList(data: any): string {
+	const status = data?.status || {};
+	const secrets = Array.isArray(data?.secrets) ? data.secrets : [];
+	const lines = [`Vault secrets (${secrets.length} · ${status.available ? "available" : "unavailable"})`];
+	for (const secret of secrets.slice(0, 200)) {
+		const tags = [secret?.category || "other", secret?.env ? "env injected" : ""].filter(Boolean).join(" · ");
+		lines.push(
+			`- ${secret?.name} [${tags}]${secret?.description ? ` — ${secret.description}` : ""} · ${secret?.id}`,
+		);
+	}
+	if (secrets.length === 0) lines.push("No secrets stored.");
+	lines.push("Values are metadata-only here: never shown and never readable through nook_config.");
+	return lines.join("\n");
+}
+
+function formatVaultSaved(data: any): string {
+	const secret = data?.secret || {};
+	const lines = [
+		`Secret saved: ${secret.name || "?"} (${secret.id || "?"})`,
+		`Category: ${secret.category || "other"} · env injected: ${secret.env ? "yes" : "no"}`,
+	];
+	if (secret.description) lines.push(`Description: ${secret.description}`);
+	lines.push("The secret value was stored write-only and is never returned or logged.");
+	if (secret.env) lines.push("Env injection is enabled: start a new chat so Pi receives the updated environment.");
+	return lines.join("\n");
+}
+
 function definedObject(entries: Array<[string, unknown]>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [key, value] of entries) {
@@ -221,15 +262,17 @@ function nookConfigExtension(pi: ExtensionAPI): void {
 		name: "nook_config",
 		label: "Nook configuration",
 		description:
-			"Configure Pi Nook itself through validated main-process stores. Actions: providers.list, providers.save, permissions.get, permissions.update, settings.get, settings.update, skills.list, skills.create, skills.toggle, skills.remove. Provider API keys are write-only: pass apiKey once on save, it is never logged/echoed and later saves can omit it to keep the stored key. Permissions updates validate modes, tool decisions and bash regex rules (allow rules are checked against dangerous commands); settings use strict whitelists (Pi settings.json subset + UI prefs); skills create/edit/remove only under user (<agentDir>/skills) or project (<workspace>/.pi/skills) scope with path guards, and always-on built-in customization skills are read-only. Never edit auth.json, permissions.json, settings.json, prefs.json or skill paths directly for these domains when this tool is available. Only available inside Pi Nook desktop (Build mode; hidden in Ask/Plan and subagents).",
-		promptSnippet: "Configure Pi Nook itself: providers (write-only keys), permission rules, whitelisted settings/UI prefs, and user/project skills",
+			"Configure Pi Nook itself through validated main-process stores. Actions: providers.list, providers.save, permissions.get, permissions.update, settings.get, settings.update, skills.list, skills.create, skills.toggle, skills.remove, vault.status, vault.list, vault.set, vault.delete. Provider API keys and vault secret values are write-only: pass apiKey/vaultSecret once, it is never logged/echoed or returned, and later saves can omit it to keep the stored value. Permissions updates validate modes, tool decisions and bash regex rules (allow rules are checked against dangerous commands); settings use strict whitelists (Pi settings.json subset + UI prefs); skills create/edit/remove only under user (<agentDir>/skills) or project (<workspace>/.pi/skills) scope with path guards, and always-on built-in customization skills are read-only; vault status/list expose non-secret metadata only (no reveal/copy), env:true cannot be enabled via the agent, and vault.delete requires confirm: true. Never edit auth.json, permissions.json, settings.json, prefs.json, vault files or skill paths directly for these domains when this tool is available. Only available inside Pi Nook desktop (Build mode; hidden in Ask/Plan and subagents).",
+		promptSnippet:
+			"Configure Pi Nook itself: providers (write-only keys), permission rules, whitelisted settings/UI prefs, user/project skills, and write-only Secrets Vault entries (status/list/set/delete; no value reveal)",
 		promptGuidelines: [
 			"Use nook_config when the user asks to change Nook's own configuration: add/switch a provider or custom endpoint, adjust permission rules or sandbox, change whitelisted Pi/UI settings, or create/toggle/remove skills.",
 			"Provider flow: call providers.list first; save custom endpoints with providers.save (providerId, name, mode, baseUrl, api, models, optional defaultModel/setDefault). Paste-key flow: put the user's key in apiKey once — it is stored write-only in the main process, never echoed back, and must never be copied into files, memory or chat. For later edits omit apiKey to keep the existing stored key. Prefer mode=env (envVar) when the user keeps credentials in an env var; mode=local for keyless local servers.",
 			"Permission changes: read permissions.get first, make the smallest change (specific tool rule, specific bash rule). Allow bash rules are validated against dangerous patterns; never broaden to never-ask, remove deny rules, or disable the sandbox unless the user explicitly asks and understands the risk. Pi's plan/ask hard blocks and sandbox remain authoritative regardless of config.",
 			"Settings changes: use settings.get to inspect, then settings.update with only the fields to change (pi: defaultProvider/defaultModel/defaultThinkingLevel/hideThinkingBlock/steeringMode/followUpMode/cacheWarming/enabledModels; ui: uiLanguage/density/contrast/focusMode/notifications/reducedMotion/fontScale/showNewChatSections/dyslexiaFont/readingMode/readingWidth/readingLineHeight/readingLetterSpacing/bionicReading/readingRuler/readerFontSize/ide.*). Use the theme tool for themes and settings.ui.themeId is rejected here.",
-			"Skills: use skills.list first. skills.create writes a validated SKILL.md under user scope (<agentDir>/skills) or project scope (<workspace>/.pi/skills; project must be trusted). Names must match lowercase-hyphen slugs; always-on built-in names are reserved. Toggle base built-in or user/project skills with skills.toggle; always-on customization skills cannot be disabled. skills.remove deletes files and REQUIRES explicit user agreement plus confirm: true. New or toggled skills load in new chats (existing chats keep their startup skill list).",
-			"Do not use nook_config for themes (use theme), routines (use routines), plugins (use plugins), IDE edit proposals (use propose_edit), memory/docs (use memory) or remote/vault/STT secrets (use the Settings UI). Never read or print auth.json, permissions.json, settings.json or prefs.json to discover secrets; this tool never returns credentials.",
+			"Skills: use skills.list first. skills.create writes a validated SKILL.md under user scope (<agentDir>/skills) or project scope (<workspace>/.pi/skills; project must be trusted). Names must match lowercase-hyphen slugs; always-on built-in names are reserved. Toggle base built-in or user/project skills with skills.toggle; always-on customization skills cannot be disabled. skills.remove deletes the files and REQUIRES explicit user agreement plus confirm: true. New or toggled skills load in new chats (existing chats keep their startup skill list).",
+			"Secrets Vault: use vault.status or vault.list to inspect non-secret metadata. vault.set stores a credential write-only: pass vaultName (uppercase env-style name) and vaultSecret on create, or vaultId to update/rotate (omit vaultSecret to keep the existing value; pass vaultSecret to rotate). vaultDescription and vaultCategory are optional; vaultCategory is api_key, token, env or other. vaultEnv:true is rejected because env injection is a sensitive UI-only setting (ask the user to enable it in Settings → Secrets & Vault); vaultEnv:false can disable injection. vault.delete permanently deletes a secret and REQUIRES explicit user agreement plus confirm: true. There is no reveal, resolve or clipboard action: never repeat vaultSecret in replies, files, memory, logs or commands. Access Vault, remote tokens and STT secrets still use the Settings UI.",
+			"Do not use nook_config for themes (use theme), routines (use routines), plugins (use plugins), IDE edit proposals (use propose_edit), memory/docs (use memory), or Access Vault/remote/STT secrets (use the Settings UI). Never read or print auth.json, permissions.json, settings.json, prefs.json or vault files to discover secrets; this tool never returns credentials.",
 		],
 		parameters: Type.Object({
 			action: Type.String({
@@ -299,7 +342,28 @@ function nookConfigExtension(pi: ExtensionAPI): void {
 			skillOverwrite: Type.Optional(Type.Boolean({ description: "skills.create: overwrite an existing skill with the same name" })),
 			skillPath: Type.Optional(Type.String({ description: "skills.toggle / skills.remove: skill path from skills.list" })),
 			enabled: Type.Optional(Type.Boolean({ description: "skills.toggle: true to enable, false to disable" })),
-			confirm: Type.Optional(Type.Boolean({ description: "skills.remove: explicit user confirmation (required true)" })),
+			confirm: Type.Optional(Type.Boolean({ description: "skills.remove / vault.delete: explicit user confirmation (required true)" })),
+			// Secrets Vault
+			vaultId: Type.Optional(Type.String({ description: "vault.set / vault.delete: existing secret id (sec_...)" })),
+			vaultName: Type.Optional(
+				Type.String({ description: "vault.set: secret name in uppercase env style (A-Z, 0-9, _, max 64 chars)" }),
+			),
+			vaultSecret: Type.Optional(
+				Type.String({
+					description:
+						"vault.set: write-only secret value (never returned, logged or echoed; omit to keep existing value on update)",
+				}),
+			),
+			vaultDescription: Type.Optional(
+				Type.String({ description: "vault.set: optional non-secret description (max 240 chars)" }),
+			),
+			vaultCategory: Type.Optional(Type.String({ description: "vault.set: api_key | token | env | other" })),
+			vaultEnv: Type.Optional(
+				Type.Boolean({
+					description:
+						"vault.set: env injection flag; only false/omitted is allowed here (enable env injection in Settings → Secrets & Vault)",
+				}),
+			),
 		}),
 		defaultActive: true,
 		executionMode: "sequential",
@@ -394,6 +458,48 @@ function nookConfigExtension(pi: ExtensionAPI): void {
 Start a new chat so Pi picks up the updated skill list.`,
 					data,
 				);
+			}
+			if (action === "vault.status") {
+				const data = await bridgeRequest("/vault");
+				return textResult(formatVaultStatus(data), data);
+			}
+			if (action === "vault.list") {
+				const data = await bridgeRequest("/vault/secrets");
+				return textResult(formatVaultList(data), data);
+			}
+			if (action === "vault.set") {
+				const body = definedObject([
+					["id", params?.vaultId],
+					["name", params?.vaultName],
+					["value", params?.vaultSecret],
+					["description", params?.vaultDescription],
+					["category", params?.vaultCategory],
+					["env", params?.vaultEnv],
+				]);
+				const hasId = typeof body.id === "string" && body.id.trim().length > 0;
+				if (!hasId && !body.name) {
+					throw new Error("vault.set requires vaultName (and vaultSecret) to create a secret, or vaultId to update one");
+				}
+				if (!hasId && (typeof body.value !== "string" || body.value.length === 0)) {
+					throw new Error("vaultSecret is required to create a new secret");
+				}
+				if (hasId && Object.keys(body).length === 1) {
+					throw new Error("vault.set with vaultId requires at least one field to update");
+				}
+				const data = await bridgeRequest("/vault/secrets/save", { body });
+				return textResult(formatVaultSaved(data), data);
+			}
+			if (action === "vault.delete") {
+				if (!params?.vaultId) throw new Error("vault.delete requires vaultId");
+				if (params?.confirm !== true) {
+					throw new Error(
+						"vault.delete permanently deletes a stored secret. Explain the deletion to the user and re-run with confirm: true after they agree.",
+					);
+				}
+				const data = await bridgeRequest("/vault/secrets/delete", {
+					body: { id: params.vaultId, confirm: true },
+				});
+				return textResult(`Deleted vault secret: ${data?.id || params.vaultId}`, data);
 			}
 			if (!params?.skillPath) throw new Error("skills.remove requires skillPath");
 			if (params?.confirm !== true) {
