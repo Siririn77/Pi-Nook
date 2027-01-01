@@ -119,6 +119,8 @@ import { detectSandboxStatus } from "./sandbox.ts";
 import { getPermissionBridge, setPermissionBridge, startPermissionBridge } from "./permissions-bridge.ts";
 import { RemoteManager } from "./remote-manager.ts";
 import { createSafeStorageSecretBox } from "./remote-vault.ts";
+import { SecretsVault, VaultError, createVaultSecretBox } from "./secrets-vault.ts";
+import { BackupError, applyBackup, exportBackup, previewBackup, readBackupFile } from "./backup.ts";
 import { createRemoteHostBridge } from "./remote-host.ts";
 import { TelegramAdapter } from "./remote-telegram.ts";
 import { MatrixAdapter } from "./remote-matrix.ts";
@@ -407,6 +409,27 @@ function summarizeRpcRecord(record: any): Record<string, unknown> | null {
   return { type };
 }
 
+let secretsVault: SecretsVault | null = null;
+
+function getSecretsVault(): SecretsVault {
+  if (!secretsVault) {
+    secretsVault = new SecretsVault({
+      configRoot: inboxConfigRoot(),
+      box: createVaultSecretBox(safeStorage),
+    });
+  }
+  return secretsVault;
+}
+
+/** Main-only resolver for vault secrets marked `env: true`; fails closed to {}. */
+function resolveVaultEnvForRuntime(): Record<string, string> {
+  try {
+    return getSecretsVault().resolveEnvForRuntime();
+  } catch {
+    return {};
+  }
+}
+
 function getPiRuntime(prefs = loadPrefs(), agentDir = getAgentDir(), cwd = prefs.lastWorkspace || process.env.HOME || "/") {
   return resolvePiRuntime({
     projectRoot,
@@ -416,6 +439,7 @@ function getPiRuntime(prefs = loadPrefs(), agentDir = getAgentDir(), cwd = prefs
     agentDir,
     baseAgentDir: getBaseAgentDir(),
     cwd,
+    resolveVaultEnv: resolveVaultEnvForRuntime,
   });
 }
 
@@ -2447,6 +2471,135 @@ function registerIpc(): void {
       ? remoteManager.getVaultStatus()
       : { available: false, backend: "electron-safeStorage", entries: 0, path: "" },
   );
+
+  const vaultErrorResponse = (error: unknown) => ({
+    ok: false,
+    errorCode: error instanceof VaultError ? error.code : "EINVAL",
+    error: redactSecretString(error instanceof Error ? error.message : String(error)),
+  });
+  const backupErrorResponse = (error: unknown) => ({
+    ok: false,
+    errorCode: error instanceof BackupError ? error.code : "EINVAL",
+    error: redactSecretString(error instanceof Error ? error.message : String(error)),
+  });
+  const unavailableVaultStatus = () => ({
+    available: false,
+    backend: "electron-safeStorage",
+    count: 0,
+    envEnabledCount: 0,
+    maxSecrets: 200,
+    path: "",
+  });
+  ipcMain.handle("vault:status", () => {
+    try {
+      return getSecretsVault().status();
+    } catch {
+      return unavailableVaultStatus();
+    }
+  });
+  ipcMain.handle("vault:list", () => {
+    try {
+      const vault = getSecretsVault();
+      return { ok: true, secrets: vault.list(), status: vault.status() };
+    } catch (error) {
+      return { ...vaultErrorResponse(error), secrets: [], status: unavailableVaultStatus() };
+    }
+  });
+  ipcMain.handle("vault:set", (_event, input: Record<string, unknown> = {}) => {
+    try {
+      const vault = getSecretsVault();
+      const secret = vault.setSecret(input || {});
+      broadcastToWindows("vault:changed", { reason: "set", id: secret.id });
+      return { ok: true, secret, status: vault.status() };
+    } catch (error) {
+      return vaultErrorResponse(error);
+    }
+  });
+  ipcMain.handle("vault:delete", (_event, payload: { id?: string } | string = {}) => {
+    const id = typeof payload === "string" ? payload : payload?.id;
+    try {
+      const vault = getSecretsVault();
+      const result = vault.deleteSecret(id);
+      if (result.deleted) broadcastToWindows("vault:changed", { reason: "delete", id: result.id });
+      return { ok: true, ...result, status: vault.status() };
+    } catch (error) {
+      return vaultErrorResponse(error);
+    }
+  });
+  ipcMain.handle("vault:copy", (_event, payload: { id?: string } | string = {}) => {
+    const id = typeof payload === "string" ? payload : payload?.id;
+    try {
+      const vault = getSecretsVault();
+      vault.copySecretToClipboard(id, {
+        writeText: (text: string) => clipboard.writeText(text),
+      });
+      return { ok: true };
+    } catch (error) {
+      return vaultErrorResponse(error);
+    }
+  });
+  ipcMain.handle("backup:export", (_event, payload: Record<string, unknown> = {}) => {
+    try {
+      return exportBackup(
+        { ...(payload || {}), configRoot: inboxConfigRoot() } as any,
+        { now: () => Date.now(), appVersion: app.getVersion(), vault: getSecretsVault() },
+      );
+    } catch (error) {
+      return backupErrorResponse(error);
+    }
+  });
+  ipcMain.handle("backup:preview", (_event, payload: { filePath?: string; passphrase?: string } = {}) => {
+    try {
+      const buffer = readBackupFile(payload?.filePath);
+      const preview = previewBackup(buffer, payload?.passphrase);
+      return { ok: true, preview };
+    } catch (error) {
+      return backupErrorResponse(error);
+    }
+  });
+  ipcMain.handle("backup:import", (_event, payload: Record<string, unknown> = {}) => {
+    try {
+      const buffer = readBackupFile(payload?.filePath);
+      const result = applyBackup(
+        buffer,
+        payload?.passphrase,
+        {
+          configRoot: inboxConfigRoot(),
+          sections: payload?.sections,
+          overwriteSecrets: payload?.overwriteSecrets,
+        },
+        { now: () => Date.now(), appVersion: app.getVersion(), vault: getSecretsVault() },
+      );
+      if (result.vaultImported) broadcastToWindows("vault:changed", { reason: "import" });
+      return result;
+    } catch (error) {
+      return backupErrorResponse(error);
+    }
+  });
+  ipcMain.handle("backup:pick-path", async (_event, payload: { kind?: string } = {}) => {
+    try {
+      const kind = payload?.kind === "import" ? "import" : "export";
+      const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      if (kind === "export") {
+        const options = {
+          title: "Export encrypted backup",
+          defaultPath: path.join(homedir(), "pi-nook-backup.nookbackup"),
+          filters: [{ name: "Pi Nook backup", extensions: ["nookbackup"] }],
+        };
+        const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+        return { canceled: Boolean(result.canceled), path: result.canceled ? "" : result.filePath || "" };
+      }
+      const options = {
+        title: "Import encrypted backup",
+        properties: ["openFile" as const],
+        filters: [{ name: "Pi Nook backup", extensions: ["nookbackup", "json"] }],
+      };
+      const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+      return { canceled: Boolean(result.canceled), path: result.canceled ? "" : result.filePaths?.[0] || "" };
+    } catch {
+      return { canceled: true, path: "" };
+    }
+  });
   ipcMain.handle("remote:adapters:list", () => ({ adapters: remoteManager ? remoteManager.listAdapters() : [] }));
   ipcMain.handle("remote:adapters:config", (_event, payload: { platform?: string; config?: unknown } = {}) => {
     if (!remoteManager) return { ok: false, errorCode: "HOST_UNAVAILABLE", error: "Remote Access is unavailable" };

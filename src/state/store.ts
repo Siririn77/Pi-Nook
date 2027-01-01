@@ -111,6 +111,18 @@ import type {
   TodoItem,
   ToolExecution,
   UIMessage,
+  VaultStatus,
+  VaultSecretMetadata,
+  VaultSetInput,
+  VaultSetResult,
+  VaultDeleteResult,
+  VaultCopyResult,
+  BackupPreview,
+  BackupExportOptions,
+  BackupExportResult,
+  BackupPreviewResult,
+  BackupImportOptions,
+  BackupImportResult,
 } from "../types";
 import {
   contentImages,
@@ -494,6 +506,14 @@ export interface AppState {
   routerLoading: boolean;
   routerSaving: boolean;
   routerError: string | null;
+  vaultStatus: VaultStatus | null;
+  vaultSecrets: VaultSecretMetadata[];
+  vaultLoading: boolean;
+  vaultSaving: boolean;
+  vaultError: string | null;
+  backupPreview: BackupPreview | null;
+  backupBusy: boolean;
+  backupError: string | null;
   settings: AppSettings;
   uiPrefs: UiPrefs;
   ideOpen: boolean;
@@ -716,6 +736,14 @@ export interface AppState {
   previewRouter: (input: { prompt: string; hasImages?: boolean }) => Promise<RouterRouteResult | null>;
   recordRouterUsage: (input: RouterRecordUsageInput) => Promise<boolean>;
   resetRouterUsage: () => Promise<boolean>;
+  loadVault: () => Promise<void>;
+  saveVaultSecret: (input: VaultSetInput) => Promise<VaultSetResult>;
+  deleteVaultSecret: (id: string) => Promise<VaultDeleteResult>;
+  copyVaultSecret: (id: string) => Promise<VaultCopyResult>;
+  exportBackup: (options: BackupExportOptions) => Promise<BackupExportResult>;
+  previewBackup: (options: { filePath: string; passphrase: string }) => Promise<BackupPreviewResult>;
+  importBackup: (options: BackupImportOptions) => Promise<BackupImportResult>;
+  clearBackupPreview: () => void;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -1083,6 +1111,14 @@ export const useApp = create<AppState>((set, get) => ({
   routerLoading: false,
   routerSaving: false,
   routerError: null,
+  vaultStatus: null,
+  vaultSecrets: [],
+  vaultLoading: false,
+  vaultSaving: false,
+  vaultError: null,
+  backupPreview: null,
+  backupBusy: false,
+  backupError: null,
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   ideOpen: false,
@@ -1223,7 +1259,16 @@ export const useApp = create<AppState>((set, get) => ({
             })
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration] = await Promise.all([
+      const vaultPromise = window.piDesktop?.vault?.status
+        ? Promise.resolve()
+            .then(async () => {
+              const status = await window.piDesktop.vault!.status().catch(() => null);
+              const list = await Promise.resolve(window.piDesktop.vault!.list?.()).catch(() => null);
+              return { status, list };
+            })
+            .catch(() => null)
+        : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration, vaultHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -1240,6 +1285,7 @@ export const useApp = create<AppState>((set, get) => ({
         focusPromise,
         routinesPromise,
         routerPromise,
+        vaultPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -1333,6 +1379,14 @@ export const useApp = create<AppState>((set, get) => ({
               routerError: null,
             }
           : {}),
+        ...(vaultHydration
+          ? {
+              vaultStatus: vaultHydration.list?.status || vaultHydration.status || null,
+              vaultSecrets: Array.isArray(vaultHydration.list?.secrets) ? vaultHydration.list.secrets : [],
+              vaultLoading: false,
+              vaultError: vaultHydration.list && vaultHydration.list.ok === false ? vaultHydration.list.error || "Secrets vault is unavailable" : null,
+            }
+          : {}),
       });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (get().focusActive && !get().focusActive!.paused) startFocusTicker();
@@ -1389,6 +1443,9 @@ export const useApp = create<AppState>((set, get) => ({
       routerLoading: false,
       routerSaving: false,
       routerError: null,
+      backupPreview: null,
+      backupBusy: false,
+      backupError: null,
       rpcStatus: "idle",
       rpcError: null,
       rpcLog: [],
@@ -4126,6 +4183,143 @@ export const useApp = create<AppState>((set, get) => ({
       return null;
     }
   },
+
+  loadVault: async () => {
+    const api = window.piDesktop?.vault;
+    if (!api?.status) return;
+    set({ vaultLoading: true, vaultError: null });
+    try {
+      const status = await api.status();
+      const list = await Promise.resolve(api.list?.()).catch(() => null);
+      set({
+        vaultStatus: list?.status || status || null,
+        vaultSecrets: Array.isArray(list?.secrets) ? list.secrets : [],
+        vaultLoading: false,
+        vaultError: list && list.ok === false ? list.error || "Secrets vault is unavailable" : null,
+      });
+    } catch (error) {
+      set({ vaultLoading: false, vaultError: ipcErrorText(error) });
+    }
+  },
+
+  saveVaultSecret: async (input) => {
+    const api = window.piDesktop?.vault;
+    if (!api?.set) return { ok: false, errorCode: "VAULT_UNAVAILABLE", error: "Secrets vault is unavailable in this build." };
+    set({ vaultSaving: true, vaultError: null });
+    try {
+      const result = await api.set(input);
+      if (result?.ok && result.secret) {
+        set((state) => ({
+          vaultSaving: false,
+          vaultError: null,
+          ...(result.status ? { vaultStatus: result.status } : {}),
+          vaultSecrets: [...state.vaultSecrets.filter((item) => item.id !== result.secret!.id), result.secret!].sort((a, b) => a.name.localeCompare(b.name)),
+        }));
+      } else {
+        set({ vaultSaving: false, vaultError: result?.error || "Could not save secret" });
+      }
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ vaultSaving: false, vaultError: message });
+      return { ok: false, errorCode: "VAULT_ERROR", error: message };
+    }
+  },
+
+  deleteVaultSecret: async (id) => {
+    const api = window.piDesktop?.vault;
+    if (!api?.delete) return { ok: false, errorCode: "VAULT_UNAVAILABLE", error: "Secrets vault is unavailable in this build." };
+    set({ vaultSaving: true, vaultError: null });
+    try {
+      const result = await api.delete(id);
+      if (result?.ok) {
+        set((state) => ({
+          vaultSaving: false,
+          vaultError: null,
+          ...(result.status ? { vaultStatus: result.status } : {}),
+          vaultSecrets: result.deleted ? state.vaultSecrets.filter((item) => item.id !== id) : state.vaultSecrets,
+        }));
+      } else {
+        set({ vaultSaving: false, vaultError: result?.error || "Could not delete secret" });
+      }
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ vaultSaving: false, vaultError: message });
+      return { ok: false, errorCode: "VAULT_ERROR", error: message };
+    }
+  },
+
+  copyVaultSecret: async (id) => {
+    const api = window.piDesktop?.vault;
+    if (!api?.copy) return { ok: false, errorCode: "VAULT_UNAVAILABLE", error: "Secrets vault is unavailable in this build." };
+    try {
+      const result = await api.copy(id);
+      if (!result?.ok) set({ vaultError: result?.error || "Could not copy secret" });
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ vaultError: message });
+      return { ok: false, errorCode: "VAULT_ERROR", error: message };
+    }
+  },
+
+  exportBackup: async (options) => {
+    const api = window.piDesktop?.backup;
+    if (!api?.export) return { ok: false, errorCode: "EINVAL", error: "Backup backend is unavailable in this build." };
+    set({ backupBusy: true, backupError: null });
+    try {
+      const result = await api.export(options);
+      if (!result?.ok) set({ backupBusy: false, backupError: result?.error || "Could not export backup" });
+      else set({ backupBusy: false, backupError: null });
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ backupBusy: false, backupError: message });
+      return { ok: false, errorCode: "EIO", error: message };
+    }
+  },
+
+  previewBackup: async (options) => {
+    const api = window.piDesktop?.backup;
+    if (!api?.preview) return { ok: false, errorCode: "EINVAL", error: "Backup backend is unavailable in this build." };
+    set({ backupBusy: true, backupError: null });
+    try {
+      const result = await api.preview(options);
+      if (result?.ok && result.preview) {
+        set({ backupBusy: false, backupError: null, backupPreview: result.preview });
+      } else {
+        set({ backupBusy: false, backupError: result?.error || "Could not preview backup", backupPreview: null });
+      }
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ backupBusy: false, backupError: message, backupPreview: null });
+      return { ok: false, errorCode: "EIO", error: message };
+    }
+  },
+
+  importBackup: async (options) => {
+    const api = window.piDesktop?.backup;
+    if (!api?.import) return { ok: false, errorCode: "EINVAL", error: "Backup backend is unavailable in this build." };
+    set({ backupBusy: true, backupError: null });
+    try {
+      const result = await api.import(options);
+      if (result?.ok) {
+        set({ backupBusy: false, backupError: null });
+        void get().loadVault();
+      } else {
+        set({ backupBusy: false, backupError: result?.error || "Could not import backup" });
+      }
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ backupBusy: false, backupError: message });
+      return { ok: false, errorCode: "EIO", error: message };
+    }
+  },
+
+  clearBackupPreview: () => set({ backupPreview: null, backupError: null }),
 
   loadRouterConfig: async () => {
     const api = window.piDesktop?.router;

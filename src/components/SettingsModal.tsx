@@ -39,6 +39,7 @@ import { AppearanceSettings } from "./AppearanceSettings";
 import { LanguageSettings } from "./LanguageSettings";
 import { PluginsSettings } from "./PluginsSettings";
 import { RemoteAccessSettings } from "./RemoteAccessSettings";
+import { SecretsVaultSettings } from "./SecretsVaultSettings";
 import { RoutinesSettings } from "./RoutinesSettings";
 import { ModelRouterSettings } from "./ModelRouterSettings";
 import { FocusSettingsSection } from "./FocusCoach";
@@ -1048,31 +1049,8 @@ export function SettingsModal() {
       }
       case "permissions":
         return <PermissionsSettings />;
-      case "secrets": {
-        return (
-          <>
-            <div className="settings-callout settings-security-note" role="note">
-              <IconLock size={15} aria-hidden="true" />
-              <div>
-                <strong>{t("settings.v3.secrets.securityTitle")}</strong>
-                <span>{t("settings.v3.secrets.securityNote")}</span>
-              </div>
-            </div>
-            <PlannedSection
-              section={sectionDef("secrets", "vault", t)}
-              note="Coming in v0.5.0 · Encrypted secrets vault for provider keys and tokens."
-            />
-            <PlannedSection
-              section={sectionDef("secrets", "env", t)}
-              note="Coming in v0.5.0 · Vault-backed environment variables for the agent."
-            />
-            <PlannedSection
-              section={sectionDef("secrets", "backup", t)}
-              note="Coming in v0.5.0 · Encrypted backup and restore."
-            />
-          </>
-        );
-      }
+      case "secrets":
+        return <SecretsVaultSettings />;
       case "memory": {
         return (
           <>

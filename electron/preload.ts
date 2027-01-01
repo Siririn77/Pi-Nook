@@ -541,6 +541,24 @@ const api = {
       return () => ipcRenderer.removeListener("remote:changed", listener);
     },
   },
+  vault: {
+    status: () => ipcRenderer.invoke("vault:status"),
+    list: () => ipcRenderer.invoke("vault:list"),
+    set: (input: Record<string, unknown>) => ipcRenderer.invoke("vault:set", input || {}),
+    delete: (id: string) => ipcRenderer.invoke("vault:delete", { id }),
+    copy: (id: string) => ipcRenderer.invoke("vault:copy", { id }),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("vault:changed", listener);
+      return () => ipcRenderer.removeListener("vault:changed", listener);
+    },
+  },
+  backup: {
+    export: (options: Record<string, unknown>) => ipcRenderer.invoke("backup:export", options || {}),
+    preview: (payload: { filePath: string; passphrase: string }) => ipcRenderer.invoke("backup:preview", payload || {}),
+    import: (payload: Record<string, unknown>) => ipcRenderer.invoke("backup:import", payload || {}),
+    pickPath: (kind: "export" | "import") => ipcRenderer.invoke("backup:pick-path", { kind }),
+  },
   window: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
     maximize: () => ipcRenderer.invoke("window:maximize"),

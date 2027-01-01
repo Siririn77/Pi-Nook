@@ -21,6 +21,7 @@ import "./styles/routines.css";
 import "./styles/focus.css";
 import "./styles/visual-capture.css";
 import "./styles/model-router.css";
+import "./styles/secrets-vault.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
@@ -108,6 +109,13 @@ try {
   });
 } catch {
   // Remote Access bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.vault?.onChanged?.(() => {
+    void useApp.getState().loadVault();
+  });
+} catch {
+  // Secrets vault bridge is optional in older preloads.
 }
 try {
   window.piDesktop?.inbox?.onChanged?.(() => {

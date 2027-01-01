@@ -606,7 +606,7 @@ try {
   ok(permissions.hasFooter && permissions.hasMode && permissions.hasSave && permissions.hasReset, "PermissionsSettings preserved with footer, save and reset");
   ok(["mode", "tool-rules", "bash-presets", "sandbox"].every((id) => permissions.sections.includes(id)), "Permissions sections anchor registry ids");
 
-  // 10. Routines is real; Secrets, Voice remain planned shells; Remote is real.
+  // 10. Routines, Secrets and Remote are real; Voice remains a planned shell.
   const plannedCheck = async (category, expectedIds, notePattern) => {
     await clickCategory(category);
     return app.evaluate(`(() => {
@@ -652,13 +652,18 @@ try {
   const secrets = await app.evaluate(`(() => {
     const pane = document.querySelector('#settings-panel-secrets');
     return {
-      note: pane?.querySelector('.settings-security-note')?.innerText?.replace(/\\s+/g, ' ').trim() || '',
-      planned: [...(pane?.querySelectorAll('.settings-planned') || [])].map((el) => el.dataset.settingsSection),
-      controls: pane?.querySelectorAll('button, input, .toggle').length || 0,
+      planned: pane?.querySelectorAll('.settings-planned').length || 0,
+      sections: [...(pane?.querySelectorAll('[data-settings-section]') || [])].map((el) => el.dataset.settingsSection),
+      hero: Boolean(pane?.querySelector('.vault-hero')),
+      backup: Boolean(pane?.querySelector('.vault-backup-card')),
+      securityNote: pane?.querySelector('.vault-hero-desc')?.textContent?.trim() || '',
+      nativeSelects: pane?.querySelectorAll('select').length || 0,
+      controls: pane?.querySelectorAll('button, input').length || 0,
     };
   })()`);
-  ok(/plaintext/i.test(secrets.note) && /v0\.5\.0/.test(secrets.note), "Secrets shows explicit security note (no plaintext, v0.5.0)");
-  ok(["vault", "env", "backup"].every((id) => secrets.planned.includes(id)) && secrets.controls === 0, "Secrets renders planned vault/env/backup shells with no fake controls");
+  ok(secrets.planned === 0 && secrets.hero && secrets.backup, "Secrets renders the real SecretsVaultSettings UI, not planned shells");
+  ok(["vault", "env", "backup"].every((id) => secrets.sections.includes(id)), "Secrets keeps vault/env/backup registry anchors");
+  ok(secrets.nativeSelects === 0 && secrets.controls > 5 && /safeStorage/i.test(secrets.securityNote) && /write-only/i.test(secrets.securityNote), "Secrets security hero states main-process safeStorage + write-only with live controls and zero native selects");
   ok(await plannedCheck("voice", ["dictation", "stt", "read-aloud"], /v0\.5\.0/), "Voice renders planned shells (v0.5.0) with no fake controls");
   await clickCategory("remote");
   await waitFor(() => app.evaluate(`document.querySelectorAll('#settings-panel-remote .remote-adapter-card').length === 4`), 4000).catch(() => {});

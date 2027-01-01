@@ -913,6 +913,142 @@ export interface RoutinesStatus {
   error: string | null;
 }
 
+export type VaultSecretCategory = "api_key" | "token" | "env" | "other";
+export type VaultCategory = VaultSecretCategory;
+
+export interface VaultSecretMetadata {
+  id: string;
+  name: string;
+  description?: string;
+  category: VaultSecretCategory;
+  env: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface VaultStatus {
+  available: boolean;
+  backend: string;
+  count: number;
+  envEnabledCount: number;
+  maxSecrets: number;
+  path: string;
+}
+
+export interface VaultSetInput {
+  id?: string;
+  name: string;
+  value?: string;
+  description?: string | null;
+  category?: VaultSecretCategory;
+  env?: boolean;
+}
+
+export interface VaultListResult {
+  ok?: boolean;
+  secrets: VaultSecretMetadata[];
+  status: VaultStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface VaultSetResult {
+  ok: boolean;
+  secret?: VaultSecretMetadata;
+  status?: VaultStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface VaultDeleteResult {
+  ok: boolean;
+  deleted?: boolean;
+  id?: string;
+  status?: VaultStatus;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface VaultCopyResult {
+  ok: boolean;
+  errorCode?: string;
+  error?: string;
+}
+
+export type BackupSectionId =
+  | "preferences"
+  | "themes"
+  | "locales"
+  | "inbox"
+  | "routines"
+  | "router"
+  | "focus"
+  | "ide-comments"
+  | "plugins"
+  | "vault";
+
+export type BackupNonSecretSectionId = Exclude<BackupSectionId, "vault">;
+
+export interface BackupExportOptions {
+  targetPath: string;
+  passphrase: string;
+  sections?: BackupNonSecretSectionId[];
+  includeSecrets?: boolean;
+  overwrite?: boolean;
+}
+
+export interface BackupExportResult {
+  ok: boolean;
+  path?: string;
+  sizeBytes?: number;
+  sections?: BackupSectionId[];
+  includeSecrets?: boolean;
+  counts?: Partial<Record<BackupSectionId, number>>;
+  skipped?: Array<{ section: BackupSectionId; reason: string }>;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface BackupPreviewSection {
+  id: BackupSectionId;
+  count: number;
+  bytes: number;
+}
+
+export interface BackupPreview {
+  createdAt: string;
+  appVersion?: string;
+  includeSecrets: boolean;
+  sections: BackupPreviewSection[];
+  totalBytes: number;
+}
+
+export interface BackupPreviewResult {
+  ok: boolean;
+  preview?: BackupPreview;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface BackupImportOptions {
+  filePath: string;
+  passphrase: string;
+  sections?: BackupSectionId[];
+  overwriteSecrets?: boolean;
+}
+
+export interface BackupImportResult {
+  ok: boolean;
+  createdAt?: string;
+  applied?: BackupPreviewSection[];
+  skipped?: Array<{ section: BackupSectionId; reason: string }>;
+  includeSecrets?: boolean;
+  vaultImported?: boolean;
+  counts?: Partial<Record<BackupSectionId, number>>;
+  errorCode?: string;
+  error?: string;
+}
+
 export interface RouterPreviewRequest extends RouterRouteInput {
   availableModels?: RouterAvailableModel[];
 }
@@ -2679,6 +2815,20 @@ declare global {
         };
         onChanged: (callback: (payload: IdeChangedPayload) => void) => () => void;
         onProposal: (callback: (payload: IdeProposalEvent) => void) => () => void;
+      };
+      vault?: {
+        status: () => Promise<VaultStatus>;
+        list: () => Promise<VaultListResult>;
+        set: (input: VaultSetInput) => Promise<VaultSetResult>;
+        delete: (id: string) => Promise<VaultDeleteResult>;
+        copy: (id: string) => Promise<VaultCopyResult>;
+        onChanged: (callback: (payload: { reason?: string; id?: string } | undefined) => void) => () => void;
+      };
+      backup?: {
+        export: (options: BackupExportOptions) => Promise<BackupExportResult>;
+        preview: (payload: { filePath: string; passphrase: string }) => Promise<BackupPreviewResult>;
+        import: (payload: BackupImportOptions) => Promise<BackupImportResult>;
+        pickPath: (kind: "export" | "import") => Promise<{ canceled: boolean; path: string }>;
       };
       window: {
         minimize: () => Promise<void>;

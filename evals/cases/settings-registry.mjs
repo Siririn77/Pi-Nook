@@ -156,9 +156,6 @@ try {
   };
   const shellSections = {
     "routines/run-history": true,
-    "secrets/vault": true,
-    "secrets/env": true,
-    "secrets/backup": true,
     "extensions/plugins": true,
     "editor/editor-prefs": true,
     "editor/inline-ai": true,

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { resolvePiBinary, type PathPrefs } from "./pi-binary.ts";
 import { pluginRuntimeArgs, resolvePluginRuntimeLoadout } from "./plugins.ts";
+import { mergeVaultRuntimeEnv } from "./secrets-vault.ts";
 
 export interface ResolvedPiRuntime {
   kind: "embedded" | "external";
@@ -26,6 +27,12 @@ interface ResolveOptions {
   /** Base (default) agent dir that owns the global plugin library. Defaults to dirname(agentDir). */
   baseAgentDir?: string;
   cwd: string;
+  /**
+   * Main-only resolver for vault secrets explicitly marked `env: true`.
+   * Merged only into the embedded Pi spawn env (external Pi untouched);
+   * reserved runtime keys always win. Errors fail closed to {}.
+   */
+  resolveVaultEnv?: () => Record<string, string>;
 }
 
 function readJsonVersion(file: string): string {
@@ -107,6 +114,14 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       pluginArgs = [];
     }
 
+    let vaultEnv: Record<string, string> = {};
+    try {
+      const resolved = options.resolveVaultEnv ? options.resolveVaultEnv() : {};
+      if (resolved && typeof resolved === "object") vaultEnv = resolved;
+    } catch {
+      vaultEnv = {};
+    }
+
     return {
       kind: "embedded",
       version: embeddedVersion,
@@ -114,11 +129,11 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       packageDir: embeddedRoot,
       executable: process.execPath,
       baseArgs: [embeddedEntry, ...extensions.flatMap((ext) => ["--extension", ext]), ...pluginArgs],
-      env: {
+      env: mergeVaultRuntimeEnv(vaultEnv, {
         ELECTRON_RUN_AS_NODE: "1",
         PI_NOOK_EMBEDDED: "1",
         NODE_PATH: path.join(embeddedRoot, "jiti-runtime"),
-      },
+      }),
       extensions,
       providerBundled,
       nodeVersion: process.versions.node,
