@@ -853,4 +853,3 @@ export function recordSpotlightRecent(
   saveSpotlightRecents(storage, next);
   return next;
 }
-

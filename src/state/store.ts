@@ -13,6 +13,17 @@ import type {
   InboxListFilter,
   InboxListResult,
   InboxUpdateInput,
+  Routine,
+  RoutineAction,
+  RoutineHistoryEntry,
+  RoutineHistoryQuery,
+  RoutineHistoryResult,
+  RoutineInput,
+  RoutineListResult,
+  RoutineRunResult,
+  RoutinesStatus,
+  RoutineTrigger,
+  RoutineUpdateInput,
   LspDiagnosticsSummary,
   McpState,
   MemoryFileInfo,
@@ -428,6 +439,9 @@ export interface AppState {
   inboxCounts: InboxCounts;
   inboxLoading: boolean;
   inboxError: string | null;
+  routines: Routine[];
+  routinesHistory: RoutineHistoryEntry[];
+  routinesStatus: RoutinesStatus;
   settings: AppSettings;
   uiPrefs: UiPrefs;
   ideOpen: boolean;
@@ -620,6 +634,19 @@ export interface AppState {
   archiveInboxItem: (id: string, archived?: boolean) => Promise<InboxItem | null>;
   deleteInboxItem: (id: string) => Promise<boolean>;
   clearArchivedInbox: () => Promise<number>;
+  loadRoutines: () => Promise<RoutineListResult | null>;
+  loadRoutinesHistory: (query?: RoutineHistoryQuery) => Promise<RoutineHistoryResult | null>;
+  saveRoutine: (input: {
+    id?: string;
+    name: string;
+    description?: string | null;
+    trigger: RoutineTrigger;
+    action: RoutineAction;
+    workspace?: string | null;
+  }) => Promise<Routine | null>;
+  deleteRoutine: (id: string) => Promise<boolean>;
+  setRoutineEnabled: (id: string, enabled: boolean, confirm?: boolean) => Promise<Routine | null>;
+  runRoutineNow: (id: string) => Promise<RoutineRunResult | null>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -779,6 +806,9 @@ export const useApp = create<AppState>((set, get) => ({
   inboxCounts: { total: 0, active: 0, open: 0, archived: 0, done: 0, byKind: { note: 0, task: 0, link: 0, idea: 0, snippet: 0 } },
   inboxLoading: false,
   inboxError: null,
+  routines: [],
+  routinesHistory: [],
+  routinesStatus: { loaded: false, loading: false, schedulerRunning: false, maxRoutines: 50, error: null },
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   ideOpen: false,
@@ -895,7 +925,16 @@ export const useApp = create<AppState>((set, get) => ({
             .then(() => window.piDesktop.inbox.list({ archived: "all" }))
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration] = await Promise.all([
+      const routinesPromise = window.piDesktop?.routines?.list
+        ? Promise.resolve()
+            .then(async () => {
+              const list = await window.piDesktop.routines!.list();
+              const history = await Promise.resolve(window.piDesktop.routines!.history?.({ limit: 100 })).catch(() => null);
+              return { list, history };
+            })
+            .catch(() => null)
+        : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, routinesHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -909,6 +948,7 @@ export const useApp = create<AppState>((set, get) => ({
         pluginTemplatesPromise,
         remotePromise,
         inboxPromise,
+        routinesPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -969,6 +1009,19 @@ export const useApp = create<AppState>((set, get) => ({
           ? {
               inbox: Array.isArray(inboxHydration.items) ? inboxHydration.items : [],
               inboxCounts: inboxHydration.counts || get().inboxCounts,
+            }
+          : {}),
+        ...(routinesHydration
+          ? {
+              routines: Array.isArray(routinesHydration.list?.routines) ? routinesHydration.list.routines : [],
+              routinesHistory: Array.isArray(routinesHydration.history?.entries) ? routinesHydration.history.entries : [],
+              routinesStatus: {
+                loaded: true,
+                loading: false,
+                schedulerRunning: Boolean(routinesHydration.list?.schedulerRunning),
+                maxRoutines: Number(routinesHydration.list?.maxRoutines) || 50,
+                error: null,
+              },
             }
           : {}),
       });
@@ -3425,6 +3478,116 @@ export const useApp = create<AppState>((set, get) => ({
       const message = error instanceof Error ? error.message : String(error);
       get().pushToast(`Could not clear archived Inbox items: ${message}`, "error");
       return 0;
+    }
+  },
+
+  loadRoutines: async () => {
+    const api = window.piDesktop?.routines;
+    if (!api?.list) return null;
+    set({ routinesStatus: { ...get().routinesStatus, loading: true, error: null } });
+    try {
+      const result = await api.list();
+      const routines = Array.isArray(result?.routines) ? result.routines : [];
+      set({
+        routines,
+        routinesStatus: {
+          loaded: true,
+          loading: false,
+          schedulerRunning: Boolean(result?.schedulerRunning),
+          maxRoutines: Number(result?.maxRoutines) || 50,
+          error: null,
+        },
+      });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ routinesStatus: { ...get().routinesStatus, loading: false, error: message } });
+      return null;
+    }
+  },
+
+  loadRoutinesHistory: async (query = {}) => {
+    const api = window.piDesktop?.routines;
+    if (!api?.history) return null;
+    try {
+      const result = await api.history(query);
+      set({ routinesHistory: Array.isArray(result?.entries) ? result.entries : [] });
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Could not load routine history: ${message}`, "error");
+      return null;
+    }
+  },
+
+  saveRoutine: async (input) => {
+    const api = window.piDesktop?.routines;
+    if (!api) return null;
+    try {
+      const { id, ...patch } = input;
+      const routine = id ? await api.update(id, patch as RoutineUpdateInput) : await api.create(patch as RoutineInput);
+      await get().loadRoutines();
+      set({ routinesStatus: { ...get().routinesStatus, error: null } });
+      return routine;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ routinesStatus: { ...get().routinesStatus, error: message } });
+      get().pushToast(`Could not save routine: ${message}`, "error");
+      return null;
+    }
+  },
+
+  deleteRoutine: async (id) => {
+    const api = window.piDesktop?.routines;
+    if (!api?.delete) return false;
+    try {
+      const result = await api.delete(id);
+      await get().loadRoutines();
+      return Boolean(result?.deleted);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ routinesStatus: { ...get().routinesStatus, error: message } });
+      get().pushToast(`Could not delete routine: ${message}`, "error");
+      return false;
+    }
+  },
+
+  setRoutineEnabled: async (id, enabled, confirm = false) => {
+    const api = window.piDesktop?.routines;
+    if (!api) return null;
+    try {
+      const routine = enabled ? await api.enable(id, confirm === true) : await api.disable(id);
+      await get().loadRoutines();
+      set({ routinesStatus: { ...get().routinesStatus, error: null } });
+      return routine;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ routinesStatus: { ...get().routinesStatus, error: message } });
+      get().pushToast(`Could not ${enabled ? "enable" : "disable"} routine: ${message}`, "error");
+      return null;
+    }
+  },
+
+  runRoutineNow: async (id) => {
+    const api = window.piDesktop?.routines;
+    if (!api?.run) return null;
+    try {
+      const result = await api.run(id);
+      await Promise.all([get().loadRoutines(), get().loadRoutinesHistory()]);
+      if (result?.status === "ok") {
+        get().pushToast(`Routine run finished: ${result.routineName || id}`, "info");
+      } else {
+        const detail = result?.error || result?.errorCode || result?.status || "failed";
+        get().pushToast(
+          `Routine run ${result?.status || "failed"}: ${result?.routineName || id} (${detail})`,
+          result?.status === "skipped" ? "warning" : "error",
+        );
+      }
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Could not run routine: ${message}`, "error");
+      return null;
     }
   },
 

@@ -16,6 +16,22 @@ const api = {
       return () => ipcRenderer.removeListener("inbox:changed", listener);
     },
   },
+  routines: {
+    list: () => ipcRenderer.invoke("routines:list"),
+    get: (id: string) => ipcRenderer.invoke("routines:get", id),
+    create: (input: Record<string, unknown>) => ipcRenderer.invoke("routines:create", input),
+    update: (id: string, patch: Record<string, unknown>) => ipcRenderer.invoke("routines:update", { id, patch: patch || {} }),
+    delete: (id: string) => ipcRenderer.invoke("routines:delete", id),
+    enable: (id: string, confirm = false) => ipcRenderer.invoke("routines:enable", { id, confirm: confirm === true }),
+    disable: (id: string) => ipcRenderer.invoke("routines:disable", id),
+    run: (id: string) => ipcRenderer.invoke("routines:run", id),
+    history: (query?: Record<string, unknown>) => ipcRenderer.invoke("routines:history", query || {}),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("routines:changed", listener);
+      return () => ipcRenderer.removeListener("routines:changed", listener);
+    },
+  },
   spotlight: {
     open: () => ipcRenderer.invoke("spotlight:open"),
     onOpen: (callback: () => void) => {

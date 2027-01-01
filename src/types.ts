@@ -637,7 +637,7 @@ export interface DoctorReport {
 }
 
 export type InboxKind = "note" | "task" | "link" | "idea" | "snippet";
-export type InboxSource = "quick-capture" | "spotlight" | "manual" | "assistant";
+export type InboxSource = "quick-capture" | "spotlight" | "manual" | "assistant" | "routine";
 
 export interface InboxItem {
   id: string;
@@ -706,6 +706,112 @@ export interface InboxDeleteResult {
 
 export interface InboxClearArchivedResult {
   removed: number;
+}
+
+export type RoutineTrigger =
+  | { type: "interval"; intervalMinutes: number }
+  | { type: "daily"; time: string }
+  | { type: "weekly"; days: number[]; time: string };
+
+export type RoutineAction =
+  | { type: "prompt_session"; sessionPath?: string; prompt: string }
+  | { type: "inbox_note"; text: string; kind?: InboxKind }
+  | { type: "notify"; title: string; body: string };
+
+export type RoutineRunStatus = "ok" | "error" | "skipped";
+
+export interface Routine {
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  trigger: RoutineTrigger;
+  action: RoutineAction;
+  workspace?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt?: string;
+  lastRunStatus?: RoutineRunStatus;
+  lastError?: string;
+  nextRunAt?: string;
+}
+
+export interface RoutineInput {
+  name: string;
+  description?: string | null;
+  trigger: RoutineTrigger;
+  action: RoutineAction;
+  workspace?: string | null;
+  enabled?: false;
+}
+
+export interface RoutineUpdateInput {
+  name?: string;
+  description?: string | null;
+  trigger?: RoutineTrigger;
+  action?: RoutineAction;
+  workspace?: string | null;
+}
+
+export interface RoutineListResult {
+  routines: Routine[];
+  maxRoutines: number;
+  schedulerRunning: boolean;
+  tickIntervalMs: number;
+}
+
+export interface RoutineHistoryMeta {
+  actionType: "prompt_session" | "inbox_note" | "notify";
+  sessionPath?: string;
+  workspace?: string;
+  chars?: number;
+}
+
+export interface RoutineHistoryEntry {
+  id: string;
+  routineId: string;
+  routineName: string;
+  startedAt: string;
+  finishedAt: string;
+  status: RoutineRunStatus;
+  errorCode?: string;
+  meta: RoutineHistoryMeta;
+}
+
+export interface RoutineRunResult {
+  ok: boolean;
+  routineId: string;
+  routineName: string;
+  status: RoutineRunStatus;
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  errorCode?: string;
+  error?: string;
+  entry: RoutineHistoryEntry;
+  routine: Routine;
+}
+
+export interface RoutineHistoryQuery {
+  routineId?: string;
+  status?: RoutineRunStatus | "all";
+  limit?: number;
+}
+
+export interface RoutineHistoryResult {
+  entries: RoutineHistoryEntry[];
+  total: number;
+  limit: number;
+  maxEntries: number;
+  maxBytes: number;
+}
+
+export interface RoutinesStatus {
+  loaded: boolean;
+  loading: boolean;
+  schedulerRunning: boolean;
+  maxRoutines: number;
+  error: string | null;
 }
 
 export interface ShortcutRegistrationStatus {
@@ -2001,6 +2107,18 @@ declare global {
         delete: (id: string) => Promise<InboxDeleteResult>;
         clearArchived: () => Promise<InboxClearArchivedResult>;
         onChanged: (callback: (payload: unknown) => void) => () => void;
+      };
+      routines?: {
+        list: () => Promise<RoutineListResult>;
+        get: (id: string) => Promise<Routine | null>;
+        create: (input: RoutineInput) => Promise<Routine>;
+        update: (id: string, patch: RoutineUpdateInput) => Promise<Routine>;
+        delete: (id: string) => Promise<{ deleted: boolean; id: string }>;
+        enable: (id: string, confirm?: boolean) => Promise<Routine>;
+        disable: (id: string) => Promise<Routine>;
+        run: (id: string) => Promise<RoutineRunResult>;
+        history: (query?: RoutineHistoryQuery) => Promise<RoutineHistoryResult>;
+        onChanged: (callback: (payload: { reason?: string; id?: string; status?: RoutineRunStatus; enabled?: boolean } | undefined) => void) => () => void;
       };
       spotlight: {
         open: () => Promise<{ ok: boolean }>;

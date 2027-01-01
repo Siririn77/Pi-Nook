@@ -100,6 +100,7 @@ const DEFAULT_TOOL_NAMES = [
   "swarm",
   "swarm_control",
   "plugins",
+  "routines",
   "theme",
   "lsp",
 ];

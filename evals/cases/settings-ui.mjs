@@ -601,7 +601,7 @@ try {
   ok(permissions.hasFooter && permissions.hasMode && permissions.hasSave && permissions.hasReset, "PermissionsSettings preserved with footer, save and reset");
   ok(["mode", "tool-rules", "bash-presets", "sandbox"].every((id) => permissions.sections.includes(id)), "Permissions sections anchor registry ids");
 
-  // 10. Routines, Secrets, Voice, Remote: polished planned shells only.
+  // 10. Routines is real; Secrets, Voice remain planned shells; Remote is real.
   const plannedCheck = async (category, expectedIds, notePattern) => {
     await clickCategory(category);
     return app.evaluate(`(() => {
@@ -627,7 +627,22 @@ try {
       );
     });
   };
-  ok(await plannedCheck("routines", ["list", "triggers", "run-history"], /v0\.5\.0/), "Routines renders planned shells (v0.5.0) with no fake controls");
+  await clickCategory("routines");
+  const routinesUi = await app.evaluate(`(() => {
+    const pane = document.querySelector('#settings-panel-routines');
+    return {
+      planned: pane?.querySelectorAll('.settings-planned').length || 0,
+      sections: [...(pane?.querySelectorAll('[data-settings-section]') || [])].map((el) => el.dataset.settingsSection),
+      hero: Boolean(pane?.querySelector('.routines-hero')),
+      create: Boolean(pane?.querySelector('.routines-create')),
+      history: Boolean(pane?.querySelector('.routines-history-toolbar')),
+      nativeSelects: pane?.querySelectorAll('select').length || 0,
+      text: pane?.innerText || '',
+    };
+  })()`);
+  ok(routinesUi.planned === 0 && routinesUi.hero && routinesUi.create, "Routines renders the real RoutinesSettings UI, not planned shells");
+  ok(["list", "triggers", "run-history"].every((id) => routinesUi.sections.includes(id)), "Routines keeps list/triggers/run-history registry anchors");
+  ok(routinesUi.nativeSelects === 0 && routinesUi.history && /Safe, local-first automations/i.test(routinesUi.text) && /No routines yet/i.test(routinesUi.text), "Routines security hero + empty state with zero native selects");
   await clickCategory("secrets");
   const secrets = await app.evaluate(`(() => {
     const pane = document.querySelector('#settings-panel-secrets');

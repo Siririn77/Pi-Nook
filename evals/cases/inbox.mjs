@@ -66,7 +66,7 @@ try {
   ok(INBOX_MAX_FILE_BYTES === 2 * 1024 * 1024, "file limit is 2 MB");
   ok(INBOX_MAX_TITLE_CHARS === 200 && INBOX_MAX_TAG_CHARS === 32 && INBOX_MAX_PATH_CHARS === 1024, "secondary limits present");
   ok(INBOX_KINDS.join(",") === "note,task,link,idea,snippet", "kinds match contract");
-  ok(INBOX_SOURCES.join(",") === "quick-capture,spotlight,manual,assistant", "sources match contract");
+  ok(INBOX_SOURCES.join(",") === "quick-capture,spotlight,manual,assistant,routine", "sources match contract");
   expectThrow(() => inboxFilePath(""), "EINVAL", "empty configRoot rejected");
   expectThrow(() => inboxFilePath("/tmp/bad\0root"), "EINVAL", "NUL configRoot rejected");
   const configRoot = path.join(tmp, "config", "pi-nook");

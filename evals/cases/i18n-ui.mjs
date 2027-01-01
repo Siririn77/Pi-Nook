@@ -273,7 +273,7 @@ try {
     cardName: document.querySelector('.language-pack-card[data-locale-id="${packId}"] .language-pack-native')?.textContent?.trim(),
   }))()`);
   ok(editorState.editorId === packId && editorState.stringValue === "Ship Settings", "editor shows saved pack id and value");
-  ok(editorState.cardName === "Pirate" && /1027/.test(editorState.stringCount || ""), "pack card and string count render");
+  ok(editorState.cardName === "Pirate" && /1161/.test(editorState.stringCount || ""), "pack card and string count render");
 
   // 5. Edit direction to RTL and apply custom pack live.
   await app.evaluate(`document.querySelector('.language-pack-card[data-locale-id="${packId}"] .language-pack-edit')?.click()`);

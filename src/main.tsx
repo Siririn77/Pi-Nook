@@ -17,6 +17,7 @@ import "./styles/ide.css";
 import "./styles/settings-v3.css";
 import "./styles/remote.css";
 import "./styles/spotlight.css";
+import "./styles/routines.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
@@ -111,6 +112,14 @@ try {
   });
 } catch {
   // Inbox bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.routines?.onChanged?.(() => {
+    void useApp.getState().loadRoutines();
+    void useApp.getState().loadRoutinesHistory();
+  });
+} catch {
+  // Routines bridge is optional in older preloads.
 }
 try {
   window.piDesktop?.spotlight?.onOpen?.(() => {

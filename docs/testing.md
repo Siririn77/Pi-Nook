@@ -3,16 +3,16 @@
 ```bash
 npm run typecheck
 npm run build
-npm run eval:unit          # 57 deterministic unit cases
+npm run eval:unit          # 61 deterministic unit cases
 npm run eval:runtime       # runtime smoke (swarm-runtime)
-PI_NOOK_EVAL_HEADLESS=1 npm run eval:ui   # 36 Electron/CDP UI cases
+PI_NOOK_EVAL_HEADLESS=1 npm run eval:ui   # 38 Electron/CDP UI cases
 npm run smoke:rpc          # PI_NOOK_SMOKE_CLEAN=1 node scripts/rpc-smoke.mjs
 npm run perf:smoke
 npm run eval:modes:real    # live 2-model mode/Sole/Swarm gate (uses local credentials)
 ```
 
 - Evals are deterministic and use mock providers / temp repos; no paid API calls in `npm run eval`.
-- The manifest currently holds **94 cases**: 57 unit, 1 runtime (`swarm-runtime`) and 36 UI. Every `evals/cases/*.mjs` is registered, with no duplicate names and no missing files.
+- The manifest currently holds **100 cases**: 61 unit, 1 runtime (`swarm-runtime`) and 38 UI. Every `evals/cases/*.mjs` is registered, with no duplicate names and no missing files.
 - Headless mode (`PI_NOOK_EVAL_HEADLESS=1`) hides/focuses off the window (`offscreen`, no taskbar/notification) so runs do not flicker the desktop or steal focus. Set `PI_NOOK_EVAL_OFFSCREEN=0` to disable offscreen rendering for compositor-sensitive debugging.
 - UI evals `browser` and `rich-media` depend on embedded Chromium compositing/lazy media; verify them on a visible display when changing browser/media code (documented in `evals/README.md`). All other UI cases are headless-verified. `swarm-ui` is green after the v0.4.0 release fix: `isSensitivePath()` in `agent/extensions/ui/permission-policy.ts` exempts `<agentDir>/swarm/worktrees` from the `agentDir` guard (the rest of `agentDir` remains protected), so worktree agents can write their isolated files and Apply/Discard works.
 - `evals/cases/` has targeted cases for modes, prompt/context snapshots, permissions/sandbox, providers, doctor, stage, chronicle, vision diff, profiles, background processes and more. See `evals/README.md` for the full manifest.

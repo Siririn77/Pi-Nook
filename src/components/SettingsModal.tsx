@@ -39,6 +39,7 @@ import { AppearanceSettings } from "./AppearanceSettings";
 import { LanguageSettings } from "./LanguageSettings";
 import { PluginsSettings } from "./PluginsSettings";
 import { RemoteAccessSettings } from "./RemoteAccessSettings";
+import { RoutinesSettings } from "./RoutinesSettings";
 import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
 import {
@@ -997,24 +998,8 @@ export function SettingsModal() {
           </>
         );
       }
-      case "routines": {
-        return (
-          <>
-            <PlannedSection
-              section={sectionDef("routines", "list", t)}
-              note="Coming in v0.5.0 · Routines & Automations — scheduled and automated routines."
-            />
-            <PlannedSection
-              section={sectionDef("routines", "triggers", t)}
-              note="Coming in v0.5.0 · Routines & Automations — event, cron and webhook triggers."
-            />
-            <PlannedSection
-              section={sectionDef("routines", "run-history", t)}
-              note="Coming in v0.5.0 · Routines & Automations — run history and outcomes."
-            />
-          </>
-        );
-      }
+      case "routines":
+        return <RoutinesSettings />;
       case "models": {
         const defaults = sectionDef("models", "defaults", t);
         const providers = sectionDef("models", "providers", t);

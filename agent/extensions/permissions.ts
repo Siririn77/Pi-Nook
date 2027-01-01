@@ -67,6 +67,7 @@ const NON_BUILD_BLOCKED_TOOLS = new Set<string>([
 	"notebook_edit",
 	"background_process",
 	"plugins",
+	"routines",
 	"propose_edit",
 	...DELEGATION_TOOL_NAMES,
 ]);

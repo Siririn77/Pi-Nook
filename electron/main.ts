@@ -67,6 +67,8 @@ import {
   setPluginEnabled,
 } from "./plugins.ts";
 import { PluginsBridge } from "./plugins-bridge.ts";
+import { RoutinesService, RoutinesError, type Routine } from "./routines.ts";
+import { RoutinesBridge } from "./routines-bridge.ts";
 import { IdeBridge } from "./ide-bridge.ts";
 import { IdeService, resolveWorkspaceRoot } from "./ide.ts";
 import { scrapePage } from "./scrape.ts";
@@ -150,6 +152,8 @@ let browserBridge: BrowserBridge | null = null;
 let checkpointBridge: CheckpointBridge | null = null;
 let themeBridge: ThemeBridge | null = null;
 let pluginsBridge: PluginsBridge | null = null;
+let routinesService: RoutinesService | null = null;
+let routinesBridge: RoutinesBridge | null = null;
 let ideService: IdeService | null = null;
 let ideBridge: IdeBridge | null = null;
 let ideWindow: BrowserWindow | null = null;
@@ -559,6 +563,9 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   const pluginsEnv: Record<string, string> = pluginsBridge?.available
     ? { PI_NOOK_PLUGINS_URL: pluginsBridge.bridgeUrl, PI_NOOK_PLUGINS_TOKEN: pluginsBridge.bridgeToken }
     : {};
+  const routinesEnv: Record<string, string> = routinesBridge?.available
+    ? { PI_NOOK_ROUTINES_URL: routinesBridge.bridgeUrl, PI_NOOK_ROUTINES_TOKEN: routinesBridge.bridgeToken }
+    : {};
   const ideEnv: Record<string, string> = ideBridge?.available
     ? { PI_NOOK_IDE_URL: ideBridge.bridgeUrl, PI_NOOK_IDE_TOKEN: ideBridge.bridgeToken, PI_NOOK_IDE_WORKSPACE: cwd }
     : {};
@@ -604,6 +611,7 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
       ...lspEnv,
       ...themeEnv,
       ...pluginsEnv,
+      ...routinesEnv,
       ...ideEnv,
       ...permissionsEnv,
     },
@@ -704,6 +712,117 @@ function openIdeWindow(rawWorkspaceRoot: unknown, initialFile?: unknown): { open
 
 function inboxConfigRoot(): string {
   return path.dirname(getBaseAgentDir());
+}
+
+function showDesktopNotification(title: unknown, body: unknown): boolean {
+  if (HEADLESS_EVAL) return true;
+  if (!Notification.isSupported()) return false;
+  new Notification({
+    title: String(title || "Pi Nook"),
+    body: String(body || ""),
+    silent: false,
+  }).show();
+  return true;
+}
+
+function resolveRoutineSessionPath(sessionPath?: string, workspace?: string): string | null {
+  if (sessionPath) return sessionPath;
+  const activeId = getActiveProfileId(getBaseAgentDir());
+  const parsed = activeRpcKey ? parseRpcKey(activeRpcKey) : null;
+  if (parsed && parsed.profileId === activeId && parsed.kind === "session") return parsed.target;
+  let sessions: ReturnType<typeof listSessions> = [];
+  try {
+    sessions = listSessions(getAgentDir());
+  } catch {
+    sessions = [];
+  }
+  if (!sessions.length) return null;
+  try {
+    const prefs = loadProfilePrefs(activeId);
+    if (prefs.lastSessionPath) {
+      const last = sessions.find((info) => path.resolve(info.path) === path.resolve(String(prefs.lastSessionPath)));
+      if (last) return last.path;
+    }
+  } catch {
+    // ignore prefs lookup failure
+  }
+  const byRecent = (a: (typeof sessions)[number], b: (typeof sessions)[number]) =>
+    (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
+  if (workspace) {
+    const inWorkspace = sessions
+      .filter((info) => info.cwd && path.resolve(info.cwd) === path.resolve(workspace))
+      .sort(byRecent)[0];
+    if (inWorkspace) return inWorkspace.path;
+  }
+  const active = sessions.filter((info) => isSessionBusyInPool(info.path)).sort(byRecent)[0];
+  return active ? active.path : null;
+}
+
+/**
+ * Routine action runner. Only local-first actions are supported: inbox note,
+ * desktop notification and a prompt sent through the existing pooled Pi RPC
+ * path for an existing session (same permission bridge/sandbox as UI runs; no
+ * shell/exec/network action and no automatic permission approvals).
+ */
+async function runRoutineAction(routine: Routine): Promise<{ ok: boolean; status?: "ok" | "error" | "skipped"; errorCode?: string; error?: string }> {
+  const action = routine.action;
+  if (action.type === "inbox_note") {
+    const item = addInboxItem(inboxConfigRoot(), {
+      kind: action.kind || "note",
+      text: action.text,
+      source: "routine",
+      ...(routine.workspace ? { workspace: routine.workspace } : {}),
+    });
+    broadcastToWindows("inbox:changed", { reason: "routine", id: item.id });
+    return { ok: true, status: "ok" };
+  }
+  if (action.type === "notify") {
+    if (!showDesktopNotification(action.title, action.body)) {
+      throw Object.assign(new Error("Desktop notifications are unavailable"), { code: "ENOTIFY" });
+    }
+    return { ok: true, status: "ok" };
+  }
+  if (action.type === "prompt_session") {
+    const target = resolveRoutineSessionPath(action.sessionPath, routine.workspace);
+    if (!target) throw Object.assign(new Error("No target session is available"), { code: "ESESSION" });
+    const sessions = listSessions(getAgentDir());
+    const resolvedTarget = path.resolve(target);
+    const info =
+      sessions.find((entry) => path.resolve(entry.path) === resolvedTarget) ||
+      sessions.find((entry) => entry.id === target);
+    if (!info) throw Object.assign(new Error("Target session was not found"), { code: "ESESSION" });
+    if (!existsSync(info.path)) throw Object.assign(new Error("Target session file is missing"), { code: "ESESSION" });
+    const baseAgentDir = getBaseAgentDir();
+    const activeProfileId = getActiveProfileId(baseAgentDir);
+    const prefs = loadProfilePrefs(activeProfileId);
+    const cwd = info.cwd || routine.workspace || prefs.lastWorkspace || homedir();
+    const ensured = await ensurePooledRpc({
+      activeProfileId,
+      agentDir: getAgentDir(),
+      baseAgentDir,
+      prefs,
+      cwd,
+      sessionPath: info.path,
+      activate: false,
+    });
+    await ensured.rpc.command({ type: "prompt", message: action.prompt });
+    return { ok: true, status: "ok" };
+  }
+  throw Object.assign(new Error("Unsupported routine action"), { code: "EACTION" });
+}
+
+function getRoutinesService(): RoutinesService {
+  if (!routinesService) {
+    routinesService = new RoutinesService({
+      getConfigRoot: () => inboxConfigRoot(),
+      runner: (routine) => runRoutineAction(routine),
+      now: () => Date.now(),
+      tickIntervalMs: 30_000,
+      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+      log: (message) => process.stderr.write(`[routines] ${message}\n`),
+    });
+  }
+  return routinesService;
 }
 
 function showMainWindow(): void {
@@ -1066,6 +1185,22 @@ function registerIpc(): void {
     if (result.removed > 0) broadcastToWindows("inbox:changed", { reason: "clear-archived", removed: result.removed });
     return result;
   });
+  ipcMain.handle("routines:list", () => getRoutinesService().list());
+  ipcMain.handle("routines:get", (_event, id: unknown) => getRoutinesService().get(id));
+  ipcMain.handle("routines:create", (_event, payload: unknown) => getRoutinesService().create(payload));
+  ipcMain.handle("routines:update", (_event, payload: { id?: unknown; patch?: unknown } = {}) =>
+    getRoutinesService().update(payload?.id, payload?.patch || {}),
+  );
+  ipcMain.handle("routines:delete", (_event, id: unknown) => getRoutinesService().delete(id));
+  ipcMain.handle("routines:enable", (_event, payload: { id?: unknown; confirm?: unknown } = {}) => {
+    if (payload?.confirm !== true) throw new RoutinesError("Confirmation required to enable a routine", "ECONFIRM");
+    return getRoutinesService().setEnabled(payload?.id, true);
+  });
+  ipcMain.handle("routines:disable", (_event, id: unknown) => getRoutinesService().setEnabled(id, false));
+  ipcMain.handle("routines:run", async (_event, id: unknown) => getRoutinesService().runRoutine(id, { manual: true }));
+  ipcMain.handle("routines:history", (_event, query: Record<string, unknown> = {}) =>
+    getRoutinesService().history(query as any),
+  );
   ipcMain.handle("spotlight:open", () => {
     showMainWindow();
     broadcastToWindows("spotlight:open");
@@ -2304,16 +2439,9 @@ function registerIpc(): void {
     (BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow() || mainWindow)?.close();
   });
 
-  ipcMain.handle("app:notify", (_event, payload: { title?: string; body?: string }) => {
-    if (HEADLESS_EVAL) return true;
-    if (!Notification.isSupported()) return false;
-    new Notification({
-      title: String(payload?.title || "Pi Nook"),
-      body: String(payload?.body || ""),
-      silent: false,
-    }).show();
-    return true;
-  });
+  ipcMain.handle("app:notify", (_event, payload: { title?: string; body?: string }) =>
+    showDesktopNotification(payload?.title, payload?.body),
+  );
 
   ipcMain.handle("app:open-external", async (_event, url: string) => {
     if (typeof url !== "string" || !/^(https?:|mailto:)/i.test(url)) throw new Error("Unsupported URL");
@@ -2401,6 +2529,17 @@ app.whenReady().then(async () => {
     process.stderr.write(`[pi-nook] failed to start plugins bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   try {
+    routinesService = getRoutinesService();
+    routinesBridge = new RoutinesBridge({
+      service: routinesService,
+      getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
+      log: (message) => process.stderr.write(`[routines] ${message}\n`),
+    });
+    await routinesBridge.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start routines bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
     ideBridge = new IdeBridge({
       service: getIdeService(),
       getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
@@ -2434,6 +2573,11 @@ app.whenReady().then(async () => {
   } catch (error) {
     remoteManager = null;
     process.stderr.write(`[pi-nook] failed to start Remote Access manager: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  try {
+    getRoutinesService().start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start routines scheduler: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   registerIpc();
   createWindow();
@@ -2478,6 +2622,14 @@ app.on("before-quit", () => {
   if (pluginsBridge) {
     pluginsBridge.stop();
     pluginsBridge = null;
+  }
+  if (routinesBridge) {
+    routinesBridge.stop();
+    routinesBridge = null;
+  }
+  if (routinesService) {
+    routinesService.stop();
+    routinesService = null;
   }
   if (ideBridge) {
     ideBridge.stop();

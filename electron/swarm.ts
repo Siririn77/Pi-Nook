@@ -1914,10 +1914,11 @@ export class SwarmRuntime {
     if (provider) args.push("--provider", provider);
     if (model) args.push("--model", model);
     if (agent.thinking) args.push("--thinking", agent.thinking);
-    const subagentTools = agent.tools.filter((name) => name !== "plugins" && name !== "propose_edit" && name !== "ide");
+    const subagentTools = agent.tools.filter((name) => name !== "plugins" && name !== "routines" && name !== "propose_edit" && name !== "ide");
     if (subagentTools.length > 0) args.push("--tools", subagentTools.join(","));
     // Subagents never get the plugins/IDE bridge env or the plugins/propose_edit agent tools.
     args.push("--exclude-tools", "plugins");
+    args.push("--exclude-tools", "routines");
     args.push("--exclude-tools", "propose_edit");
     args.push("--exclude-tools", "ide");
     if (agent.isolation === "readonly" || rolePolicy.isolation === "readonly") {
@@ -1949,6 +1950,8 @@ export class SwarmRuntime {
       PI_NOOK_THEME_TOKEN: "",
       PI_NOOK_PLUGINS_URL: "",
       PI_NOOK_PLUGINS_TOKEN: "",
+      PI_NOOK_ROUTINES_URL: "",
+      PI_NOOK_ROUTINES_TOKEN: "",
       PI_NOOK_IDE_URL: "",
       PI_NOOK_IDE_TOKEN: "",
       PI_NOOK_IDE_WORKSPACE: "",
