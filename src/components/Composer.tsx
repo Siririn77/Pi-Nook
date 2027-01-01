@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconArrowUp,
   IconBolt,
+  IconCamera,
   IconChevronDown,
   IconCpu,
   IconEye,
@@ -39,6 +40,7 @@ import {
   formatMentionText,
   isImageFile,
   isImagePath,
+  nextAttachmentId,
   readBrowserFileAsAttachment,
   type MentionContext,
 } from "../lib/attachments";
@@ -201,6 +203,8 @@ export function Composer() {
   const reloadApp = useApp((s) => s.reloadApp);
   const commands = useApp((s) => s.commands);
   const composerPatch = useApp((s) => s.composerPatch);
+  const visualAttach = useApp((s) => s.visualAttach);
+  const clearVisualAttach = useApp((s) => s.clearVisualAttach);
   const pendingEdit = useApp((s) => s.pendingEdit);
   const clearPendingEdit = useApp((s) => s.clearPendingEdit);
   const rpcStatus = useApp((s) => s.rpcStatus);
@@ -237,6 +241,7 @@ export function Composer() {
   const previousSessionRef = useRef<string | null>(activeSessionPath);
   const hadPendingEditRef = useRef(false);
   const patchSeqRef = useRef(0);
+  const visualAttachSeqRef = useRef(0);
   const sendingRef = useRef(false);
   const filesCacheRef = useRef<{ cwd: string; at: number; files: string[] }>({ cwd: "", at: 0, files: [] });
   const listEpochRef = useRef(0);
@@ -257,6 +262,51 @@ export function Composer() {
       });
     }
   }, [composerPatch]);
+
+  useEffect(() => {
+    if (!visualAttach || visualAttach.seq === visualAttachSeqRef.current) return;
+    visualAttachSeqRef.current = visualAttach.seq;
+    const match = /^data:([^;]+);base64,(.*)$/.exec(visualAttach.dataUrl || "");
+    if (!match) {
+      clearVisualAttach(visualAttach.seq);
+      return;
+    }
+    const mimeType = match[1] || visualAttach.mimeType || "image/png";
+    const data = match[2];
+    const image: PromptImageAttachment = {
+      id: nextAttachmentId("img"),
+      kind: "image",
+      name: visualAttach.name || "visual-capture.png",
+      mimeType,
+      size: Math.floor((data.length * 3) / 4),
+      data,
+      preview: visualAttach.dataUrl,
+    };
+    let rejected = false;
+    setAttachments((prev) => {
+      if (prev.length >= MAX_ATTACHMENTS) {
+        rejected = true;
+        return prev;
+      }
+      return mergeAttachments(prev, [image]);
+    });
+    if (rejected) {
+      useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+    } else if (visualAttach.caption && visualAttach.caption.trim()) {
+      const caption = visualAttach.caption.trim();
+      setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n${caption}` : caption));
+    }
+    clearVisualAttach(visualAttach.seq);
+    if (!rejected) {
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      });
+    }
+  }, [visualAttach, clearVisualAttach]);
 
   useEffect(() => {
     if (!permissionsSnapshot) void loadPermissions(true);
@@ -1106,6 +1156,15 @@ export function Composer() {
                 disabled={disabled}
               >
                 <IconPaperclip size={16} />
+              </button>
+              <button
+                type="button"
+                className="composer-icon-btn composer-visual-btn"
+                onClick={() => setModal({ kind: "visualCapture" })}
+                title={t("visual.open")}
+                aria-label={t("visual.open")}
+              >
+                <IconCamera size={16} />
               </button>
               <ComposerContextMenu disabled={disabled} />
             </div>

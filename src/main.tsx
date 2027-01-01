@@ -19,6 +19,7 @@ import "./styles/remote.css";
 import "./styles/spotlight.css";
 import "./styles/routines.css";
 import "./styles/focus.css";
+import "./styles/visual-capture.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));

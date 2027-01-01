@@ -276,6 +276,15 @@ function runSpotlightResult(result: SpotlightResult): void {
     case "start-focus":
       app.setModal({ kind: "focus", payload: { start: true } });
       return;
+    case "open-visual-capture":
+      app.setModal({
+        kind: "visualCapture",
+        payload: {
+          ...(action.tab ? { tab: action.tab } : {}),
+          ...(action.startPicker ? { startPicker: true } : {}),
+        },
+      });
+      return;
     case "open-remote":
       app.setModal({ kind: "settings", payload: { category: "remote" } });
       return;

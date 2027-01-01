@@ -234,6 +234,10 @@ export default function App() {
           event.preventDefault();
           if (!event.repeat) state.setModal({ kind: "quickCapture" });
           break;
+        case "visualCapture":
+          event.preventDefault();
+          if (!event.repeat) state.setModal({ kind: "visualCapture" });
+          break;
         case "openTodoF2":
           event.preventDefault();
           state.setModal({ kind: "todo" });

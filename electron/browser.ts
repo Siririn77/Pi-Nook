@@ -24,6 +24,11 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { scrapePage, extractReadable } from "./scrape.ts";
+import {
+  cancelElementPickerScript,
+  pickBrowserElement,
+  type VisualBrowserPickResult,
+} from "./visual-context.ts";
 
 export const MAX_BROWSER_TABS = 8;
 export const BROWSER_UA_VERSION = "136.0.0.0";
@@ -1081,6 +1086,9 @@ export class BrowserManager {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
     try {
+      void tab.view.webContents.executeJavaScript(cancelElementPickerScript(), true).catch(() => {});
+    } catch {}
+    try {
       if (tab.attachedToWindow && this.window && !this.window.isDestroyed()) {
         this.window.contentView.removeChildView(tab.view);
         tab.attachedToWindow = false;
@@ -1129,6 +1137,72 @@ export class BrowserManager {
     await this.ensureShown();
     this.applyActiveViewLayout();
     return tab;
+  }
+
+  async pickElement(tabId?: string | null): Promise<VisualBrowserPickResult> {
+    let tab: TabRecord;
+    try {
+      tab = this.resolveTab(tabId);
+    } catch {
+      return { ok: false, code: "ENOBROWSER", error: "Open a page in the embedded browser first" };
+    }
+    if (tabId) {
+      this.activeTabId = tab.id;
+      this.attachActiveView();
+      this.emitStateNow();
+    }
+    await this.ensureShown();
+    this.applyActiveViewLayout();
+    try {
+      const wc = tab.view.webContents;
+      const url = wc.getURL() || tab.url;
+      if (!/^https?:\/\//i.test(url)) {
+        return { ok: false, code: "ENOPAGE", error: "Open a web page in the embedded browser first" };
+      }
+      // Hidden/offscreen windows cannot always produce a native capturePage surface;
+      // fall back to a CDP clipped screenshot (same path as BrowserManager.screenshot).
+      const captureFallback = async (rect: { x: number; y: number; width: number; height: number } | null): Promise<Buffer | null> => {
+        try {
+          let result: any = null;
+          if (rect) {
+            result = await this.sendCdp(
+              tab,
+              "Page.captureScreenshot",
+              { format: "png", clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } },
+              10_000,
+            );
+          }
+          if (!result?.data) {
+            result = await this.sendCdp(tab, "Page.captureScreenshot", { format: "png" }, 10_000);
+          }
+          if (!result?.data) return null;
+          return Buffer.from(String(result.data), "base64");
+        } catch {
+          return null;
+        }
+      };
+      return await pickBrowserElement(wc as any, { timeoutMs: 60_000, captureFallback });
+    } finally {
+      this.hideAfterPick();
+    }
+  }
+
+  async cancelPick(): Promise<{ ok: boolean }> {
+    const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : null;
+    if (!tab) return { ok: true };
+    try {
+      await tab.view.webContents.executeJavaScript(cancelElementPickerScript(), true);
+    } catch {}
+    this.hideAfterPick();
+    return { ok: true };
+  }
+
+  /** Hide the native view again once a visual picker session ends (the modal is still open). */
+  private hideAfterPick(): void {
+    if (!this.window || this.window.isDestroyed()) return;
+    try {
+      this.setLayout({ visible: false, x: 0, y: 0, width: 1, height: 1 });
+    } catch {}
   }
 
   async goBack(tabId?: string | null): Promise<BrowserTabInfo> {

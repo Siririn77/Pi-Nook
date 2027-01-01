@@ -51,6 +51,7 @@ export type SpotlightResultAction =
   | { type: "open-settings"; category?: string; section?: string }
   | { type: "open-focus" }
   | { type: "start-focus" }
+  | { type: "open-visual-capture"; tab?: "screen" | "windows" | "browser" | "paste"; startPicker?: boolean }
   | { type: "open-theme-studio" }
   | { type: "open-remote" }
   | { type: "open-ide" }
@@ -507,6 +508,23 @@ export const CORE_SPOTLIGHT_ACTIONS: SpotlightActionDef[] = [
     subtitle: "Start a focus block with breaks, stats and history",
     keywords: ["focus", "session", "start", "timer", "break", "pomodoro", "deep"],
     action: { type: "start-focus" },
+    dataKind: "action",
+  },
+  {
+    id: "visual-capture",
+    title: "Capture visual context",
+    subtitle: "Screenshot a screen or window, annotate and attach to the composer",
+    keywords: ["capture", "screenshot", "visual", "image", "annotate", "redact", "clipboard", "screen", "window"],
+    shortcut: "Ctrl+Shift+4",
+    action: { type: "open-visual-capture" },
+    dataKind: "action",
+  },
+  {
+    id: "pick-browser-element",
+    title: "Pick browser element",
+    subtitle: "Select an element in the embedded browser as visual context",
+    keywords: ["pick", "element", "browser", "selector", "inspect", "capture", "visual"],
+    action: { type: "open-visual-capture", tab: "browser", startPicker: true },
     dataKind: "action",
   },
 ];

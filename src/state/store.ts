@@ -40,6 +40,7 @@ import type {
   NookPreset,
   NookTheme,
   PendingEdit,
+  VisualComposerAttachment,
   ThemeDeleteResult,
   ThemeListResult,
   ThemeRecord,
@@ -132,7 +133,7 @@ import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLa
 import type { LocalePack } from "../lib/locale-spec";
 import type { ContextBreakdownResult } from "../lib/context-breakdown";
 
-export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
+export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "visualCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
 export type ModalState = {
   [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
 }[ModalKind];
@@ -542,6 +543,7 @@ export interface AppState {
   modalBack: ModalState[];
   workbench: WorkbenchState;
   composerPatch: { text: string; seq: number } | null;
+  visualAttach: VisualComposerAttachment | null;
   pendingEdit: PendingEdit | null;
   recallJump: RecallJump | null;
   queueMode: "steer" | "followUp";
@@ -705,6 +707,8 @@ export interface AppState {
   handlePermissionResolved: (event: { id: string; decision?: string }) => void;
   respondPermission: (response: PermissionResponse) => Promise<boolean>;
   setComposerPatch: (text: string) => void;
+  attachVisualToComposer: (payload: { name: string; mimeType: string; dataUrl: string; caption?: string }) => void;
+  clearVisualAttach: (seq: number) => void;
   editMessage: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   rollbackMessage: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   retryMessage: (message: UIMessage) => Promise<boolean>;
@@ -925,6 +929,7 @@ export const useApp = create<AppState>((set, get) => ({
   modalBack: [],
   workbench: { open: false, tab: "overview", target: {} },
   composerPatch: null,
+  visualAttach: null,
   pendingEdit: null,
   recallJump: null,
   queueMode: "steer",
@@ -1193,6 +1198,7 @@ export const useApp = create<AppState>((set, get) => ({
       modal: null,
       modalBack: [],
       composerPatch: null,
+      visualAttach: null,
       pendingEdit: null,
       recallJump: null,
       composerBusySending: false,
@@ -1468,6 +1474,7 @@ export const useApp = create<AppState>((set, get) => ({
       modal: null,
       modalBack: [],
       composerPatch: null,
+      visualAttach: null,
       pendingEdit: null,
     });
 
@@ -4033,6 +4040,18 @@ export const useApp = create<AppState>((set, get) => ({
 
   setComposerPatch: (text) =>
     set((state) => ({ composerPatch: { text, seq: (state.composerPatch?.seq ?? 0) + 1 } })),
+  attachVisualToComposer: (payload) =>
+    set((state) => ({
+      visualAttach: {
+        name: payload.name,
+        mimeType: payload.mimeType,
+        dataUrl: payload.dataUrl,
+        caption: payload.caption,
+        seq: (state.visualAttach?.seq ?? 0) + 1,
+      },
+    })),
+  clearVisualAttach: (seq) =>
+    set((state) => (state.visualAttach && state.visualAttach.seq === seq ? { visualAttach: null } : {})),
 
   clearPendingEdit: () => set({ pendingEdit: null }),
 

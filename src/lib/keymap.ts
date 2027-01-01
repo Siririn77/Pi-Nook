@@ -11,6 +11,7 @@ export type ShortcutId =
   | "commandPalette"
   | "commandPaletteF1"
   | "quickCapture"
+  | "visualCapture"
   | "openTodoF2"
   | "togglePlanModeF3"
   | "openPlanF4"
@@ -77,6 +78,16 @@ export const KEYMAP: ShortcutDef[] = [
       !event.altKey &&
       event.shiftKey &&
       (event.code === "Space" || event.key === " " || event.key === "Spacebar"),
+  },
+  {
+    id: "visualCapture",
+    keys: "Ctrl/Cmd + Shift + 4",
+    label: "Capture visual context",
+    match: (event) =>
+      mod(event) &&
+      !event.altKey &&
+      event.shiftKey &&
+      (event.code === "Digit4" || event.key === "4" || event.key === "$"),
   },
   { id: "openTodoF2", keys: "F2", label: "Open todo", match: (event) => plainKey(event, "F2") },
   { id: "togglePlanModeF3", keys: "F3", label: "Toggle Plan / Build mode", match: (event) => plainKey(event, "F3") },

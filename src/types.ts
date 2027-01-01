@@ -359,6 +359,7 @@ export interface ModalPayloadMap {
   inbox: Loose<{ itemId?: string }>;
   focus: Loose<{ start?: boolean }>;
   quickCapture: Loose<{ text?: string; kind?: string }>;
+  visualCapture: Loose<{ tab?: "screen" | "windows" | "browser" | "paste"; startPicker?: boolean }>;
   fork: Loose<Record<string, any>>;
   plan: Loose<Record<string, any>>;
   todo: Loose<Record<string, any>>;
@@ -1638,6 +1639,93 @@ export interface PendingEdit {
   images?: { type: "image"; data: string; mimeType: string }[];
 }
 
+export type VisualCaptureTab = "screen" | "windows" | "browser" | "paste";
+
+export interface VisualCaptureSource {
+  id: string;
+  name: string;
+  kind: "screen" | "window";
+  thumbnailDataUrl: string;
+  appIcon?: string;
+}
+
+export interface VisualSourceListResult {
+  ok: boolean;
+  sources: VisualCaptureSource[];
+  error?: string;
+}
+
+export interface VisualCaptureResult {
+  ok: boolean;
+  id?: string;
+  name?: string;
+  kind?: "screen" | "window";
+  dataUrl?: string;
+  width?: number;
+  height?: number;
+  bytes?: number;
+  error?: string;
+  code?: string;
+}
+
+export interface VisualClipboardResult {
+  ok: boolean;
+  bytes?: number;
+  error?: string;
+}
+
+export interface SaveCaptureResult {
+  ok: boolean;
+  id?: string;
+  name?: string;
+  path?: string;
+  dataUrl?: string;
+  bytes?: number;
+  width?: number;
+  height?: number;
+  createdAt?: number;
+  error?: string;
+}
+
+export interface VisualBrowserElementRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface VisualBrowserElement {
+  tagName: string;
+  selector: string;
+  text: string;
+  role?: string;
+  ariaLabel?: string;
+  rect: VisualBrowserElementRect;
+  pageUrl: string;
+  pageTitle: string;
+}
+
+export interface VisualBrowserPickResult {
+  ok: boolean;
+  cancelled?: boolean;
+  metadata?: VisualBrowserElement;
+  screenshotDataUrl?: string;
+  width?: number;
+  height?: number;
+  bytes?: number;
+  caption?: string;
+  error?: string;
+  code?: string;
+}
+
+export interface VisualComposerAttachment {
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+  caption?: string;
+  seq: number;
+}
+
 export interface RecallSearchResult {
   sessionPath: string;
   sessionId: string;
@@ -2231,6 +2319,16 @@ declare global {
       quickCapture: {
         open: () => Promise<{ ok: boolean }>;
         onOpen: (callback: () => void) => () => void;
+      };
+      visual: {
+        sources: () => Promise<VisualSourceListResult>;
+        captureSource: (payload: { sourceId: string; maxWidth?: number; maxHeight?: number }) => Promise<VisualCaptureResult>;
+        saveCapture: (payload: { dataUrl: string; name?: string }) => Promise<SaveCaptureResult>;
+        copyClipboard: (dataUrl: string) => Promise<VisualClipboardResult>;
+        readClipboard: () => Promise<string | null>;
+        deleteCapture: (id: string) => Promise<{ ok: boolean; deleted: boolean; id: string; error?: string }>;
+        pickBrowserElement: (payload?: { tabId?: string | null }) => Promise<VisualBrowserPickResult>;
+        cancelPick: () => Promise<{ ok: boolean }>;
       };
       context: {
         breakdown: (payload?: ContextBreakdownRequest) => Promise<ContextBreakdownResult>;

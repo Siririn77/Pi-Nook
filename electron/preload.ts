@@ -66,6 +66,17 @@ const api = {
       return () => ipcRenderer.removeListener("quick-capture:open", listener);
     },
   },
+  visual: {
+    sources: () => ipcRenderer.invoke("visual:sources"),
+    captureSource: (payload: { sourceId: string; maxWidth?: number; maxHeight?: number }) =>
+      ipcRenderer.invoke("visual:capture-source", payload || {}),
+    saveCapture: (payload: { dataUrl: string; name?: string }) => ipcRenderer.invoke("visual:save-capture", payload || {}),
+    copyClipboard: (dataUrl: string) => ipcRenderer.invoke("visual:copy-clipboard", { dataUrl }),
+    readClipboard: () => ipcRenderer.invoke("visual:read-clipboard"),
+    deleteCapture: (id: string) => ipcRenderer.invoke("visual:delete-capture", { id }),
+    pickBrowserElement: (payload?: { tabId?: string | null }) => ipcRenderer.invoke("visual:pick-browser-element", payload || {}),
+    cancelPick: () => ipcRenderer.invoke("visual:cancel-pick"),
+  },
   context: {
     breakdown: (payload?: Record<string, unknown>) => ipcRenderer.invoke("context:breakdown", payload || {}),
   },

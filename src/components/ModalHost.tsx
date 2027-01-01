@@ -54,6 +54,7 @@ import { SHORTCUT_ROWS } from "../lib/keymap";
 import { CommandDeck } from "./CommandDeck";
 import { Spotlight } from "./Spotlight";
 import { QuickCapture } from "./QuickCapture";
+import { VisualCapture } from "./VisualCapture";
 import { InboxModal } from "./InboxModal";
 import { FocusSessionModal } from "./FocusCoach";
 import { WorkbenchModal } from "./Workbench";
@@ -525,6 +526,8 @@ export function ModalHost() {
       return <Spotlight />;
     case "quickCapture":
       return <QuickCapture />;
+    case "visualCapture":
+      return <VisualCapture />;
     case "inbox":
       return <InboxModal />;
     case "focus":

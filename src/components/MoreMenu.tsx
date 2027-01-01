@@ -7,6 +7,7 @@ import {
   IconPlayerPlay,
   IconPlus,
   IconSearch,
+  IconCamera,
   IconPencil,
   IconRefresh,
   IconRotateClockwise,
@@ -107,6 +108,7 @@ export function MoreMenu({
           <div className="menu-section-label">Capture</div>
           {item(() => setModal({ kind: "spotlight" }), t("spotlight.title"), <IconSearch size={14} />, <span className="menu-shortcut">Ctrl K</span>)}
           {item(() => setModal({ kind: "quickCapture" }), t("quickCapture.title"), <IconPlus size={14} />, <span className="menu-shortcut">Ctrl Shift Space</span>)}
+          {item(() => setModal({ kind: "visualCapture" }), t("visual.open"), <IconCamera size={14} />, <span className="menu-shortcut">Ctrl Shift 4</span>)}
           {item(
             () => setModal({ kind: "inbox" }),
             t("inbox.title"),

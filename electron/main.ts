@@ -1,12 +1,17 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
+  ClipboardItem,
+  desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
   Menu,
+  nativeImage,
   Notification,
   safeStorage,
+  screen,
   shell,
   session,
 } from "electron";
@@ -73,6 +78,7 @@ import { IdeBridge } from "./ide-bridge.ts";
 import { IdeService, resolveWorkspaceRoot } from "./ide.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
+import { VisualContextService, type ClipboardLike, type ClipboardItemCtor } from "./visual-context.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 import { StageService } from "./stage.ts";
 import { buildChronicle } from "./chronicle.ts";
@@ -727,6 +733,22 @@ function inboxConfigRoot(): string {
   return path.dirname(getBaseAgentDir());
 }
 
+function getVisualContextService(): VisualContextService {
+  return new VisualContextService({
+    configRoot: inboxConfigRoot(),
+    desktopCapturer,
+    clipboard: clipboard as unknown as ClipboardLike,
+    clipboardItem: ClipboardItem as unknown as ClipboardItemCtor,
+    nativeImage,
+    screen,
+  });
+}
+
+function safeVisualError(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : String(error || "");
+  return message.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 200) || fallback;
+}
+
 function showDesktopNotification(title: unknown, body: unknown): boolean {
   if (HEADLESS_EVAL) return true;
   if (!Notification.isSupported()) return false;
@@ -1240,6 +1262,48 @@ function registerIpc(): void {
     const result = clearFocusHistory(inboxConfigRoot());
     broadcastToWindows("focus:changed", { reason: "clear-history" });
     return result;
+  });
+
+  // ---- Visual Context Capture (v0.5.0 step 20) ----
+  ipcMain.handle("visual:sources", async () => await getVisualContextService().listSources());
+  ipcMain.handle("visual:capture-source", async (_event, payload: { sourceId?: unknown; maxWidth?: unknown; maxHeight?: unknown } = {}) =>
+    await getVisualContextService().captureSource(payload?.sourceId, {
+      maxWidth: Number(payload?.maxWidth) || undefined,
+      maxHeight: Number(payload?.maxHeight) || undefined,
+    }),
+  );
+  ipcMain.handle("visual:save-capture", (_event, payload: { dataUrl?: unknown; name?: unknown } = {}) => {
+    try {
+      const artifact = getVisualContextService().saveCapture({ dataUrl: payload?.dataUrl, name: payload?.name });
+      return { ok: true, ...artifact };
+    } catch (error) {
+      return { ok: false, error: safeVisualError(error, "Could not save capture") };
+    }
+  });
+  ipcMain.handle("visual:copy-clipboard", async (_event, payload: { dataUrl?: unknown } | unknown = {}) => {
+    const dataUrl = payload && typeof payload === "object" ? (payload as { dataUrl?: unknown }).dataUrl : payload;
+    return await getVisualContextService().copyClipboard(dataUrl);
+  });
+  ipcMain.handle("visual:read-clipboard", async () => await getVisualContextService().readClipboard());
+  ipcMain.handle("visual:delete-capture", (_event, payload: { id?: unknown } | unknown) => {
+    const id = payload && typeof payload === "object" ? (payload as { id?: unknown }).id : payload;
+    try {
+      const result = getVisualContextService().deleteCapture(id);
+      return { ok: true, ...result };
+    } catch (error) {
+      return { ok: false, deleted: false, id: typeof id === "string" ? id : "", error: safeVisualError(error, "Invalid capture id") };
+    }
+  });
+  ipcMain.handle("visual:pick-browser-element", async (_event, payload: { tabId?: unknown } = {}) => {
+    if (!browserManager) {
+      return { ok: false, code: "ENOBROWSER", error: "Embedded browser is not available" };
+    }
+    const tabId = typeof payload?.tabId === "string" && payload.tabId ? payload.tabId : null;
+    return await browserManager.pickElement(tabId);
+  });
+  ipcMain.handle("visual:cancel-pick", async () => {
+    if (!browserManager) return { ok: true };
+    return await browserManager.cancelPick();
   });
   ipcMain.handle("routines:list", () => getRoutinesService().list());
   ipcMain.handle("routines:get", (_event, id: unknown) => getRoutinesService().get(id));
