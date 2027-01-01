@@ -28,6 +28,10 @@ export function isSensitiveKey(key: unknown): boolean {
 const KEY_LABEL =
   "[A-Za-z0-9_-]*(?:api[_-]?key|private[_-]?key|client[_-]?secret|vault[_-]?secret|secret[_-]?key|secrets?|credentials?|authorization|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|session[_-]?token|device[_-]?token|passphrase|password|passwd|token)";
 
+/** Space-separated CLI flag names whose following value is a credential. */
+const FLAG_SECRET_LABEL =
+  "(?:password|passwd|token|api[_-]?key|secret|client[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|session[_-]?token|device[_-]?token|private[_-]?key)";
+
 const TOKEN_PREFIX_PATTERNS: RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{8,}\b/i,
   /\b(?:pk|rk)-[A-Za-z0-9_-]{8,}\b/i,
@@ -51,6 +55,11 @@ export const SECRET_DETECTION_PATTERNS: RegExp[] = [
     `(?:^|[^A-Za-z0-9_-])${KEY_LABEL}\\s*(?:\\\\*["'])?\\s*[:=]\\s*(?:\\\\*["'])?\\s*[^\\s"',;}]{6,}`,
     "i",
   ),
+  // CLI flags: --password value, --token=value, --api-key value.
+  new RegExp(
+    `(?:^|\\s)--?${FLAG_SECRET_LABEL}\\s*(?:=\\s*|\\s+)(?:\\\\*["'])?[^\\s"',;}]{1,}`,
+    "i",
+  ),
   /\/\/[^/\s:@]+:[^/\s@]+@/,
 ];
 
@@ -68,6 +77,10 @@ function redactionRules(mask: string): Array<[RegExp, string]> {
   );
   const quotedKeyValue = new RegExp(
     `((?:["'])?${KEY_LABEL}(?:["'])?\\s*[:=]\\s*["'])((?:[^"'\\\\\\r\\n]|\\\\.)*)(["'])`,
+    "gi",
+  );
+  const flagKeyValue = new RegExp(
+    `((?:^|[\\s(])--?${FLAG_SECRET_LABEL}(?:=\\s*|\\s+))(?:"[^"]*"|'[^']*'|[^\\s"',;}\\\\]+)`,
     "gi",
   );
   const unquotedKeyValue = new RegExp(
@@ -93,6 +106,8 @@ function redactionRules(mask: string): Array<[RegExp, string]> {
     // Authorization schemes.
     [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi, `$1${escapedMask}`],
     [/\b(Basic\s+)[A-Za-z0-9+/=]{8,}/gi, `$1${escapedMask}`],
+    // Space-separated CLI credential flags (`--password value`, `--token=value`).
+    [flagKeyValue, `$1${escapedMask}`],
     // Escaped JSON-quoted pairs (for example a JSON string inside a log value).
     [escapedQuotedKeyValue, `$1${escapedMask}$3`],
     // JSON-quoted / quoted `"key": "value"` pairs (allows spaces in values).

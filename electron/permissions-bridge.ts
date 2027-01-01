@@ -12,6 +12,7 @@
  */
 import crypto from "node:crypto";
 import http from "node:http";
+import path from "node:path";
 import type {
   PermissionRequest,
   PermissionRequester,
@@ -31,7 +32,9 @@ import { buildSandboxArgv, detectSandboxStatus } from "./sandbox.ts";
 import type { SandboxStatus } from "./sandbox.ts";
 import {
   buildToolCatalog,
+  checkFileToolAccess,
   checkPathAccess,
+  derivePiNookConfigRoot,
   evaluateBashCommand,
   resolveToolDecision,
 } from "../agent/extensions/ui/permission-policy.ts";
@@ -66,6 +69,10 @@ export interface PermissionBridgeOptions {
   getAgentDir?: () => string;
   getProfileId?: () => string;
   getConfigRoot?: () => string;
+  /** Resolve another profile's agentDir from a trusted profile id (profile-as-subagent / pooled RPC). */
+  resolveProfileAgentDir?: (profileId: string) => string | undefined;
+  /** Optional explicit config root resolver for non-active profiles. */
+  resolveProfileConfigRoot?: (profileId: string) => string | undefined;
   broadcast?: (channel: string, payload: unknown) => void;
   hasRenderer?: () => boolean;
   isHeadless?: () => boolean;
@@ -76,7 +83,16 @@ interface PendingEntry {
   approvalKey: string;
   sessionId?: string;
   profileId?: string;
+  agentDir?: string;
+  configRoot?: string;
   finish: (decision: ToolDecision, reason: string, opts?: { broadcastResolved?: boolean }) => void;
+}
+
+interface ResolvedScope {
+  profileId: string;
+  agentDir?: string;
+  configRoot?: string;
+  isActive: boolean;
 }
 
 const MAX_BRIDGE_BODY = 1024 * 1024;
@@ -216,20 +232,28 @@ function isSubagentStart(toolName: string, input: Record<string, unknown>): bool
   return !action || action === "start";
 }
 
-function pathFromInput(input: Record<string, unknown>): string {
-  for (const key of FILE_PATH_KEYS) {
-    const value = input[key];
-    if (typeof value === "string" && value.trim()) return value.trim();
-  }
-  return "";
-}
-
 interface SandboxGateResult {
   decision?: ToolDecision;
   reason?: string;
   matchedRule?: PermissionRuleRef;
   sandbox: SandboxStatus;
   argv?: string[];
+}
+
+function sandboxExcludedRoots(
+  config: PermissionsConfig,
+  agentDir: string | undefined,
+  cwd: string,
+  configRoot: string | undefined,
+): string[] {
+  const roots: string[] = [cwd];
+  for (const extra of config.sandbox.extraWritablePaths || []) {
+    const value = String(extra || "").trim();
+    if (value) roots.push(path.isAbsolute(value) ? value : path.resolve(cwd, value));
+  }
+  if (agentDir) roots.push(agentDir);
+  if (configRoot) roots.push(configRoot);
+  return roots;
 }
 
 function applySandboxGate(
@@ -240,7 +264,8 @@ function applySandboxGate(
   existingStatus?: SandboxStatus,
   configRoot?: string,
 ): SandboxGateResult {
-  const status = existingStatus || detectSandboxStatus();
+  const status =
+    existingStatus || detectSandboxStatus({ excludedRoots: sandboxExcludedRoots(config, agentDir, cwd, configRoot) });
   const mode = config.sandbox.mode;
   if (mode === "off") return { sandbox: status };
   if (!status.available) {
@@ -259,6 +284,7 @@ function applySandboxGate(
   if (!command.trim()) return { sandbox: status };
   const result = buildSandboxArgv({
     backend: status.backend,
+    executable: status.executable,
     mode,
     network: config.sandbox.network,
     cwd,
@@ -266,6 +292,7 @@ function applySandboxGate(
     command,
     agentDir,
     ...(configRoot ? { configRoot } : {}),
+    failClosed: config.sandbox.failClosed,
   });
   if (result.degraded || !result.argv || result.argv.length === 0) {
     const message = result.reason || "Sandbox argv could not be built";
@@ -337,7 +364,44 @@ export class PermissionBridge {
     } catch {
       // fall through
     }
-    return undefined;
+    return derivePiNookConfigRoot(this.agentDir());
+  }
+
+  private resolveRequesterScope(requesterProfileId?: string): { scope?: ResolvedScope; error?: string } {
+    const activeId = this.profileId();
+    const requested = typeof requesterProfileId === "string" ? requesterProfileId.trim() : "";
+    if (!requested || requested === activeId) {
+      const agentDir = this.agentDir();
+      return {
+        scope: {
+          profileId: requested || activeId,
+          agentDir,
+          configRoot: this.configRoot() || derivePiNookConfigRoot(agentDir),
+          isActive: true,
+        },
+      };
+    }
+    let resolvedAgentDir: string | undefined;
+    try {
+      resolvedAgentDir = this.options.resolveProfileAgentDir?.(requested);
+    } catch {
+      resolvedAgentDir = undefined;
+    }
+    if (typeof resolvedAgentDir !== "string" || !resolvedAgentDir.trim()) {
+      return { error: `Unknown profile "${requested}" for permission request` };
+    }
+    const agentDir = path.resolve(resolvedAgentDir.trim());
+    let resolvedConfigRoot: string | undefined;
+    try {
+      resolvedConfigRoot = this.options.resolveProfileConfigRoot?.(requested);
+    } catch {
+      resolvedConfigRoot = undefined;
+    }
+    const configRoot =
+      typeof resolvedConfigRoot === "string" && resolvedConfigRoot.trim()
+        ? resolvedConfigRoot.trim()
+        : derivePiNookConfigRoot(agentDir);
+    return { scope: { profileId: requested, agentDir, configRoot, isActive: false } };
   }
 
   private broadcast(channel: string, payload: unknown): void {
@@ -355,6 +419,19 @@ export class PermissionBridge {
 
   getPending(): PermissionRequest[] {
     return Array.from(this.pending.values()).map((entry) => entry.request);
+  }
+
+  getPendingRequests(): PermissionRequest[] {
+    return this.getPending();
+  }
+
+  /** Snapshot for `permissions:get` including still-pending requests (renderer hydration). */
+  augmentSnapshot(snapshot: PermissionsSnapshot): PermissionsSnapshot {
+    return { ...snapshot, pendingRequests: this.getPending() };
+  }
+
+  getSnapshot(agentDir?: string): PermissionsSnapshot {
+    return this.augmentSnapshot(getPermissionsSnapshot(agentDir ?? this.agentDir()));
   }
 
   pendingCount(): number {
@@ -378,7 +455,7 @@ export class PermissionBridge {
         return;
       }
     }
-    this.broadcast("permissions:changed", next);
+    this.broadcast("permissions:changed", this.augmentSnapshot(next));
   }
 
   respond(response: PermissionResponse): { ok: boolean; error?: string } {
@@ -416,10 +493,12 @@ export class PermissionBridge {
             ? response.toolName
             : entry.request.toolName,
       };
-      const result = applyPermissionResponse(payload, { agentDir: this.agentDir() });
+      // Always-allow rules persist to the requester profile only (never the
+      // currently active profile when a background profile request is pending).
+      const result = applyPermissionResponse(payload, { agentDir: entry.agentDir ?? this.agentDir() });
       if (!result.ok) return { ok: false, error: result.error || "Failed to persist permission rule" };
-      this.notifyChanged();
       entry.finish("allow", action === "always-allow-tool" ? "Always allowed for this tool" : "Always allowed for this command");
+      if ((entry.profileId || this.profileId()) === this.profileId()) this.notifyChanged();
       return { ok: true };
     }
     return { ok: false, error: `Unsupported permission action: ${action || "(empty)"}` };
@@ -438,10 +517,6 @@ export class PermissionBridge {
         : typeof (raw as any).sessionId === "string" && (raw as any).sessionId.trim()
           ? (raw as any).sessionId.trim()
           : undefined;
-    const profileId =
-      typeof requester.profileId === "string" && requester.profileId.trim()
-        ? requester.profileId.trim()
-        : this.profileId();
     const cwd = String((raw as any).cwd || requester.cwd || process.cwd());
     const risk = riskForTool(toolName);
 
@@ -449,7 +524,21 @@ export class PermissionBridge {
       return { decision: "deny", reason: "Permission check requires toolName", risk: "high" };
     }
 
-    const agentDir = this.agentDir();
+    // Resolve the requester's profile scope: missing/active ids use the active
+    // profile; a non-empty unknown profile id fails closed.
+    const resolvedScope = this.resolveRequesterScope(requester.profileId);
+    if (!resolvedScope.scope) {
+      return {
+        decision: "deny",
+        reason: resolvedScope.error || "Unknown profile for permission request",
+        matchedRule: { kind: "mode", decision: "deny", pattern: "profile:unknown" },
+        risk,
+      };
+    }
+    const scope = resolvedScope.scope;
+    const profileId = scope.profileId;
+    const agentDir = scope.agentDir;
+    const configRoot = scope.configRoot;
     const config = loadPermissionsConfig(agentDir);
     const rawPhase = (raw as any).phase;
     const phase = rawPhase === "ask" || rawPhase === "plan" || rawPhase === "build" ? rawPhase : undefined;
@@ -473,7 +562,7 @@ export class PermissionBridge {
       const command = commandFromInput(input);
       if (toolName === "bash" || startProcess) {
         if (decision !== "deny" && command.trim()) {
-          const bash = evaluateBashCommand(command, config);
+          const bash = evaluateBashCommand(command, config, { agentDir, configRoot, cwd });
           if (bash.decision === "deny") {
             decision = "deny";
             reason = bash.reason;
@@ -499,7 +588,7 @@ export class PermissionBridge {
         // background_process start with an explicit cwd is subject to path guards.
         if (decision !== "deny" && toolName === "background_process" && startProcess) {
           const targetCwd = String(input.cwd || input.dir || "").trim() || cwd;
-          const pathAccess = checkPathAccess(targetCwd, config, { cwd, write: true, agentDir });
+          const pathAccess = checkPathAccess(targetCwd, config, { cwd, write: true, agentDir, configRoot });
           const combined = mostRestrictive(decision, pathAccess.decision);
           if (combined === "deny") {
             decision = "deny";
@@ -523,10 +612,9 @@ export class PermissionBridge {
       }
     } else if (isFileTool) {
       if (decision !== "deny") {
-        const targetPath = pathFromInput(input);
-        if (targetPath) {
-          const write = FILE_WRITE_TOOLS.has(toolName);
-          const pathAccess = checkPathAccess(targetPath, config, { cwd, write, agentDir });
+        const write = FILE_WRITE_TOOLS.has(toolName);
+        const pathAccess = checkFileToolAccess(toolName, input, config, { cwd, write, agentDir, configRoot });
+        if (pathAccess) {
           const combined = mostRestrictive(decision, pathAccess.decision);
           if (combined === "deny") {
             decision = "deny";
@@ -547,7 +635,7 @@ export class PermissionBridge {
     const shellTool = toolName === "bash" || (toolName === "background_process" && isSubagentStart(toolName, input));
     if (shellTool && config.sandbox.mode !== "off" && decision !== "deny") {
       const command = commandFromInput(input);
-      const gate = applySandboxGate(config, agentDir, cwd, command, sandboxStatus, this.configRoot());
+      const gate = applySandboxGate(config, agentDir, cwd, command, sandboxStatus, configRoot);
       sandboxStatus = gate.sandbox;
       if (gate.decision === "deny") {
         decision = "deny";
@@ -597,7 +685,8 @@ export class PermissionBridge {
       };
     }
 
-    const statusForRequest = sandboxStatus || detectSandboxStatus();
+    const statusForRequest =
+      sandboxStatus || detectSandboxStatus({ excludedRoots: sandboxExcludedRoots(config, agentDir, cwd, configRoot) });
     const id = crypto.randomUUID();
     const summarySource = typeof (raw as any).inputSummary === "string" && (raw as any).inputSummary.trim()
       ? (raw as any).inputSummary
@@ -608,7 +697,7 @@ export class PermissionBridge {
       input: sanitizeInputValue(input) as Record<string, unknown>,
       inputSummary: redactSummary(summarySource),
       risk: baseRisk,
-      reason,
+      reason: redactSummary(reason),
       ...(matchedRule ? { matchedRule } : {}),
       requester: {
         ...requester,
@@ -657,6 +746,8 @@ export class PermissionBridge {
         approvalKey,
         sessionId,
         profileId,
+        agentDir,
+        configRoot,
         finish,
       };
 

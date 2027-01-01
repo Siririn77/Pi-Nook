@@ -99,6 +99,12 @@ if (WITH) {
           res.end(JSON.stringify({ ok: false, code: "SWARM_READONLY_ROLE_REJECTED", error: "Plan mode read-only delegation only allows role researcher or reviewer" }));
           return;
         }
+        if (parsed.title === "cancel-group") {
+          res.writeHead(200, { "content-type": "application/x-ndjson" });
+          res.write(JSON.stringify({ type: "result", group: { id: "g-cancelled", title: "Cancelled", status: "cancelled", error: "One or more subagents were cancelled", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0, agents: [{ id: "t1", displayName: "Zippy Archibald", role: "researcher", status: "cancelled", error: "Cancelled by client", output: "", lastText: "", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0, changedFiles: [], dependsOn: [], tools: ["read"] }] }, text: "cancelled" }) + "\n");
+          res.end();
+          return;
+        }
         if (parsed.title === "timeout") {
           const g = groupFor("g-timeout");
           res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -243,6 +249,11 @@ try {
     await tools.subagent.execute("callProfile", { task: "Do profile thing", role: "researcher", profile: "research" }, undefined, () => {}, ctx);
     const bodyProfileSub = spawnBodies.at(-1);
     assert(bodyProfileSub.tasks.length === 1 && bodyProfileSub.tasks[0].profile === "research", "subagent profile forwarded in task payload: " + JSON.stringify(bodyProfileSub.tasks));
+    assert(bodyProfileSub.provider === undefined && bodyProfileSub.model === undefined && bodyProfileSub.thinking === undefined, "profile subagent omits active parent model defaults: " + JSON.stringify({ provider: bodyProfileSub.provider, model: bodyProfileSub.model, thinking: bodyProfileSub.thinking }));
+    await tools.subagent.execute("callProfileModel", { task: "Do profile thing", role: "researcher", profile: "research", model: "other/model-x", thinking: "low" }, undefined, () => {}, ctx);
+    const bodyProfileModel = spawnBodies.at(-1);
+    assert(bodyProfileModel.provider === undefined && bodyProfileModel.model === undefined && bodyProfileModel.thinking === undefined, "profile subagent with explicit task override still omits top-level parent defaults");
+    assert(bodyProfileModel.tasks[0].model === "other/model-x" && bodyProfileModel.tasks[0].thinking === "low", "profile subagent keeps explicit task model/thinking overrides");
 
     // swarm tool success
     const sw = await tools.swarm.execute("call2", { title: "Two", tasks: [{ id: "a", task: "A", role: "researcher" }, { id: "b", task: "B", role: "coder", dependsOn: ["a"] }] }, undefined, () => {}, ctx);
@@ -256,6 +267,13 @@ try {
     await tools.swarm.execute("callProfileSwarm", { title: "Profiles", tasks: [{ id: "a", task: "A", role: "researcher" }, { id: "b", task: "B", role: "coder", profile: "ops-bot" }] }, undefined, undefined, ctx);
     const bodyProfileSwarm = spawnBodies.at(-1);
     assert(bodyProfileSwarm.tasks[0].profile === undefined && bodyProfileSwarm.tasks[1].profile === "ops-bot", "swarm task profile mapped: " + JSON.stringify(bodyProfileSwarm.tasks));
+    await tools.swarm.execute("callProfileAll", { title: "ProfilesAll", tasks: [{ id: "a", task: "A", role: "researcher", profile: "research" }] }, undefined, undefined, ctx);
+    const bodyAllProfile = spawnBodies.at(-1);
+    assert(bodyAllProfile.provider === undefined && bodyAllProfile.model === undefined && bodyAllProfile.thinking === undefined, "all-profile swarm omits active parent model defaults: " + JSON.stringify({ provider: bodyAllProfile.provider, model: bodyAllProfile.model, thinking: bodyAllProfile.thinking }));
+    await tools.swarm.execute("callProfileExplicit", { title: "ProfilesExplicit", model: "other/model-x", thinking: "low", tasks: [{ id: "a", task: "A", role: "researcher", profile: "research" }] }, undefined, undefined, ctx);
+    const bodyAllProfileExplicit = spawnBodies.at(-1);
+    assert(bodyAllProfileExplicit.provider === "other" && bodyAllProfileExplicit.model === "model-x" && bodyAllProfileExplicit.thinking === "low", "explicit swarm model/thinking forwarded for profile tasks");
+    assert(bodyAllProfileExplicit.tasks[0].model === "other/model-x" && bodyAllProfileExplicit.tasks[0].thinking === "low", "explicit swarm overrides applied to profile task");
 
     // swarm tool model override provider split
     await tools.swarm.execute("call3", { model: "other/model-x", tasks: [{ id: "a", task: "A" }] }, undefined, undefined, ctx);
@@ -301,10 +319,13 @@ try {
 
     // swarm_control steer (wait false + wait true via /follow)
     const ctlSteer = await tools.swarm_control.execute("ctl3", { action: "steer", groupId: "g-timeout", agentId: "t1", message: "wrap up", wait: false }, undefined, () => {}, ctx);
-    assert(steerBodies.at(-1)?.agentId === "t1" && steerBodies.at(-1)?.message === "wrap up", "control steer request");
+    assert(steerBodies.at(-1)?.groupId === "g-timeout" && steerBodies.at(-1)?.agentId === "t1" && steerBodies.at(-1)?.message === "wrap up", "control steer request includes groupId: " + JSON.stringify(steerBodies.at(-1)));
     assert(ctlSteer.content[0].text.includes("Steered t1"), "control steer immediate text");
+    const steerBefore = steerBodies.length;
+    const ctlSteerNoGroup = await tools.swarm_control.execute("ctl3x", { action: "steer", agentId: "t1", message: "wrap up" }, undefined, () => {}, ctx);
+    assert(ctlSteerNoGroup.details.isError === true && String(ctlSteerNoGroup.content[0].text || "").includes("requires groupId") && steerBodies.length === steerBefore, "control steer requires groupId");
     const ctlSteerWait = await tools.swarm_control.execute("ctl3b", { action: "steer", groupId: "g-timeout", message: "wrap up" }, undefined, () => {}, ctx);
-    assert(steerBodies.at(-1)?.agentId === "t1" && steerBodies.at(-1)?.message === "wrap up", "control steer resolves single running agent");
+    assert(steerBodies.at(-1)?.groupId === "g-timeout" && steerBodies.at(-1)?.agentId === "t1" && steerBodies.at(-1)?.message === "wrap up", "control steer resolves single running agent");
     assert(ctlSteerWait.details.status === "completed" && ctlSteerWait.details.action === "steer", "control steer follows via /follow");
 
     // swarm_control recall (keeps partial) and cancel
@@ -315,6 +336,10 @@ try {
     const ctlCancel = await tools.swarm_control.execute("ctl5", { action: "cancel", groupId: "g-timeout" }, undefined, () => {}, ctx);
     assert(cancelBodies.length === cancelBefore + 1 && cancelBodies.at(-1)?.groupId === "g-timeout", "control cancel request");
     assert(ctlCancel.details.action === "cancel" && ctlCancel.details.isError === false, "control cancel details");
+
+    // cancelled group status propagates to subagent details (isError + status)
+    const cancelledSub = await tools.subagent.execute("cancel-status", { title: "cancel-group", task: "CANCEL_TASK", role: "researcher" }, undefined, () => {}, ctx);
+    assert(cancelledSub.details.status === "cancelled" && cancelledSub.details.isError === true && cancelledSub.details.groupId === "g-cancelled", "cancelled subagent details.status aligned with group status: " + JSON.stringify({ status: cancelledSub.details.status, isError: cancelledSub.details.isError }));
 
     // abort -> cancelled result
     const controller = new AbortController();
@@ -327,6 +352,16 @@ try {
 
     // Ask/Plan + Swarm read-only preflight: only researcher/reviewer readonly
     // tasks reach the bridge; mutating shapes are rejected before spawn.
+    const modeScopedToolText = [
+      tools.subagent.description,
+      tools.swarm.description,
+      ...(tools.subagent.promptGuidelines || []),
+      ...(tools.swarm.promptGuidelines || []),
+    ].join("\n");
+    assert(modeScopedToolText.includes("In Build mode with Swarm active, YOU MUST USE THE SWARM TOOLS"), "Build mandatory delegation wording is scoped to Build mode");
+    assert(/Ask and Plan modes, Swarm delegation is read-only research only \(optional, not mandatory\)/i.test(modeScopedToolText), "Ask/Plan guidance describes optional read-only research delegation");
+    assert(!/In Swarm mode YOU MUST USE THE SWARM TOOLS/.test(modeScopedToolText), "no unconditional Swarm-mode mandatory wording in tool text");
+    assert(/In Build mode.*worktree/i.test(modeScopedToolText), "worktree/implementation guidance is scoped to Build");
     const hookBlock = async (toolName, input) => {
       for (const h of hooks.tool_call || []) {
         const res = await h({ toolName, input });

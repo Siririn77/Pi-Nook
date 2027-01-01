@@ -136,11 +136,115 @@ try {
   assert(restoreRejected, "partial checkpoint restore rejects symlinked parent escape");
   assert(!existsSync(path.join(outside, "file.txt")), "checkpoint restore writes nothing outside repo");
 
+  // Rename + copy porcelain handling: git mv must delete old and copy new, include
+  // both paths in changed files/diff, and conflict when main's old path diverged.
+  const repoRename = path.join(tmp, "repo-rename");
+  mkdirSync(repoRename, { recursive: true });
+  git(repoRename, ["init", "-q"]);
+  git(repoRename, ["config", "user.name", "Eval"]);
+  git(repoRename, ["config", "user.email", "eval@example.com"]);
+  writeFileSync(path.join(repoRename, "old.txt"), "old-content\n");
+  writeFileSync(path.join(repoRename, "stay.txt"), "stay\n");
+  git(repoRename, ["add", "-A"]);
+  git(repoRename, ["commit", "-qm", "init"]);
+  const baseRename = git(repoRename, ["rev-parse", "HEAD"]).trim();
+  const wtRename = path.join(tmp, "worktrees-rename", "r1", "a");
+  const wtRenameDirty = path.join(tmp, "worktrees-rename", "r1", "b");
+  mkdirSync(path.dirname(wtRename), { recursive: true });
+  git(repoRename, ["worktree", "add", "--detach", wtRename, "HEAD"]);
+  git(repoRename, ["worktree", "add", "--detach", wtRenameDirty, "HEAD"]);
+  git(wtRename, ["mv", "old.txt", "renamed.txt"]);
+  writeFileSync(path.join(wtRename, "renamed.txt"), "renamed-content\n");
+  git(wtRenameDirty, ["mv", "old.txt", "dirty-new.txt"]);
+  const statusRename = await applyMod.listWorktreeStatus(wtRename);
+  const renameEntry = statusRename.find((entry) => entry.path === "renamed.txt");
+  assert(Boolean(renameEntry && renameEntry.origPath === "old.txt"), "porcelain rename entry records origPath: " + JSON.stringify(statusRename));
+  const renameDiff = await applyMod.getWorktreeDiff(wtRename, baseRename);
+  assert(renameDiff.ok && renameDiff.files.includes("renamed.txt") && renameDiff.files.includes("old.txt"), "rename diff lists destination and deletion source: " + JSON.stringify(renameDiff.files));
+  const renameChanged = await applyMod.listWorktreeChangedFiles(wtRename, baseRename);
+  assert(renameChanged.ok && renameChanged.files.includes("renamed.txt") && renameChanged.files.includes("old.txt"), "rename changed-file union includes both paths: " + JSON.stringify(renameChanged.files));
+
+  // Main's old path diverged -> conflict, nothing applied.
+  writeFileSync(path.join(repoRename, "old.txt"), "main-diverged\n");
+  const renameConflict = await applyMod.applyWorktreeChanges({ repoRoot: repoRename, worktreePath: wtRenameDirty, baseSha: baseRename, checkpoints: service });
+  assert(!renameConflict.ok && renameConflict.conflicts?.includes("old.txt") && !renameConflict.appliedFiles.length, "rename source conflict reported: " + JSON.stringify(renameConflict));
+  assert(!existsSync(path.join(repoRename, "dirty-new.txt")), "rename conflict writes nothing");
+  assert(readFileSync(path.join(repoRename, "old.txt"), "utf8") === "main-diverged\n", "rename conflict keeps main old file");
+  writeFileSync(path.join(repoRename, "old.txt"), "old-content\n");
+
+  const renameApply = await applyMod.applyWorktreeChanges({ repoRoot: repoRename, worktreePath: wtRename, baseSha: baseRename, checkpoints: service });
+  assert(renameApply.ok && renameApply.appliedFiles.includes("renamed.txt") && renameApply.appliedFiles.includes("old.txt"), "rename apply handles new and old path: " + JSON.stringify(renameApply));
+  assert(!existsSync(path.join(repoRename, "old.txt")), "rename apply deletes main old path");
+  assert(readFileSync(path.join(repoRename, "renamed.txt"), "utf8") === "renamed-content\n", "rename apply copies new content");
+  assert(readFileSync(path.join(repoRename, "stay.txt"), "utf8") === "stay\n", "rename apply leaves unrelated files untouched");
+
+  // Commit inside the worktree: committed + staged + unstaged + untracked changes
+  // are visible relative to the creation base commit and applyable.
+  const repoCommit = path.join(tmp, "repo-commit");
+  mkdirSync(repoCommit, { recursive: true });
+  git(repoCommit, ["init", "-q"]);
+  git(repoCommit, ["config", "user.name", "Eval"]);
+  git(repoCommit, ["config", "user.email", "eval@example.com"]);
+  writeFileSync(path.join(repoCommit, "commit.txt"), "base\n");
+  writeFileSync(path.join(repoCommit, "deleted.txt"), "delete-me\n");
+  git(repoCommit, ["add", "-A"]);
+  git(repoCommit, ["commit", "-qm", "init"]);
+  const baseCommit = git(repoCommit, ["rev-parse", "HEAD"]).trim();
+  const wtCommit = path.join(tmp, "worktrees-commit", "c1", "a");
+  mkdirSync(path.dirname(wtCommit), { recursive: true });
+  git(repoCommit, ["worktree", "add", "--detach", wtCommit, "HEAD"]);
+  writeFileSync(path.join(wtCommit, "commit.txt"), "committed-change\n");
+  rmSync(path.join(wtCommit, "deleted.txt"), { force: true });
+  writeFileSync(path.join(wtCommit, "added.txt"), "added-committed\n");
+  git(wtCommit, ["add", "-A"]);
+  git(wtCommit, ["-c", "user.name=Eval", "-c", "user.email=eval@example.com", "commit", "-qm", "wip in worktree"]);
+  assert(git(wtCommit, ["status", "--porcelain"]).trim() === "", "worktree is clean after commit");
+  assert(git(wtCommit, ["rev-parse", "HEAD"]).trim() !== baseCommit, "worktree HEAD differs from creation base");
+  const commitChanged = await applyMod.listWorktreeChangedFiles(wtCommit, baseCommit);
+  assert(commitChanged.ok && commitChanged.files.includes("commit.txt") && commitChanged.files.includes("deleted.txt") && commitChanged.files.includes("added.txt"), "committed worktree changes detected vs base: " + JSON.stringify(commitChanged.files));
+  const commitDiff = await applyMod.getWorktreeDiff(wtCommit, baseCommit);
+  assert(commitDiff.ok && commitDiff.diff.includes("+committed-change") && commitDiff.diff.includes("+added-committed"), "committed worktree diff shown vs base: " + JSON.stringify(commitDiff).slice(0, 300));
+  assert(commitDiff.files.includes("commit.txt") && commitDiff.files.includes("deleted.txt") && commitDiff.files.includes("added.txt"), "committed diff files union");
+  const commitApply = await applyMod.applyWorktreeChanges({ repoRoot: repoCommit, worktreePath: wtCommit, baseSha: baseCommit, checkpoints: service });
+  assert(commitApply.ok && commitApply.appliedFiles.length === 3, "committed worktree changes applied: " + JSON.stringify(commitApply));
+  assert(readFileSync(path.join(repoCommit, "commit.txt"), "utf8") === "committed-change\n", "committed modification applied");
+  assert(!existsSync(path.join(repoCommit, "deleted.txt")), "committed deletion applied");
+  assert(readFileSync(path.join(repoCommit, "added.txt"), "utf8") === "added-committed\n", "committed addition applied");
+
+  // 201 changed files must not be silently truncated at the old 200-entry cap.
+  const repoMany = path.join(tmp, "repo-many");
+  mkdirSync(repoMany, { recursive: true });
+  git(repoMany, ["init", "-q"]);
+  git(repoMany, ["config", "user.name", "Eval"]);
+  git(repoMany, ["config", "user.email", "eval@example.com"]);
+  const manyNames = [];
+  for (let i = 0; i < 201; i++) {
+    const name = `f${String(i).padStart(3, "0")}.txt`;
+    manyNames.push(name);
+    writeFileSync(path.join(repoMany, name), `v1-${i}\n`);
+  }
+  git(repoMany, ["add", "-A"]);
+  git(repoMany, ["commit", "-qm", "init"]);
+  const wtMany = path.join(tmp, "worktrees-many", "m1", "a");
+  mkdirSync(path.dirname(wtMany), { recursive: true });
+  git(repoMany, ["worktree", "add", "--detach", wtMany, "HEAD"]);
+  for (let i = 0; i < 201; i++) {
+    writeFileSync(path.join(wtMany, manyNames[i]), `v2-${i}\n`);
+  }
+  const statusMany = await applyMod.listWorktreeStatus(wtMany);
+  assert(statusMany.length === 201, "worktree status returns all 201 entries: " + statusMany.length);
+  const changedMany = await applyMod.listWorktreeChangedFiles(wtMany);
+  assert(changedMany.ok && changedMany.truncated === false && changedMany.files.length === 201, "changed-file union returns all 201 files: " + JSON.stringify({ ok: changedMany.ok, n: changedMany.files.length, truncated: changedMany.truncated }));
+  const applyMany = await applyMod.applyWorktreeChanges({ repoRoot: repoMany, worktreePath: wtMany, checkpoints: service });
+  assert(applyMany.ok && applyMany.appliedFiles.length === 201, "all 201 files applied: " + JSON.stringify({ ok: applyMany.ok, n: applyMany.appliedFiles?.length, error: applyMany.error }));
+  assert(readFileSync(path.join(repoMany, manyNames[0]), "utf8") === "v2-0\n" && readFileSync(path.join(repoMany, manyNames[200]), "utf8") === "v2-200\n", "first and 201st files applied in main");
+
   // Runtime history persistence + apply/discard through the public API.
   const wt2 = path.join(tmp, "worktrees", "hist-group", "hist-agent");
   mkdirSync(path.dirname(wt2), { recursive: true });
   git(repo, ["worktree", "add", "--detach", wt2, "HEAD"]);
   writeFileSync(path.join(wt2, "history.txt"), "from-history\n");
+  writeFileSync(path.join(wt2, "history2.txt"), "from-history-2\n");
   const now = Date.now();
   const history = {
     version: 1,
@@ -183,7 +287,7 @@ try {
             toolCalls: 1,
             lastText: "done",
             output: "done",
-            changedFiles: ["history.txt"],
+            changedFiles: ["history.txt", "history2.txt"],
           },
         ],
       },
@@ -200,12 +304,16 @@ try {
   const loaded = runtime.listGroups();
   assert(loaded.length === 1 && loaded[0].id === "hist-group" && loaded[0].agents[0].worktreeAvailable === true, "completed history reloaded on start");
   const histDiff = await runtime.getAgentDiff("hist-group", "hist-agent");
-  assert(histDiff.ok && histDiff.files.includes("history.txt"), "runtime getAgentDiff works on retained worktree");
+  assert(histDiff.ok && histDiff.files.includes("history.txt") && histDiff.files.includes("history2.txt"), "runtime getAgentDiff works on retained worktree");
+  const histPartial = await runtime.applyAgent("hist-group", "hist-agent", ["history.txt"]);
+  assert(histPartial.ok && histPartial.appliedFiles.includes("history.txt") && histPartial.agent?.applied === false, "partial selection never marks agent.applied=true: " + JSON.stringify(histPartial.agent?.applied));
+  assert(!existsSync(path.join(repo, "history2.txt")), "partial apply leaves unselected file out of main");
   const histApply = await runtime.applyAgent("hist-group", "hist-agent");
-  assert(histApply.ok && histApply.appliedFiles.includes("history.txt") && histApply.agent?.applied === true, "runtime applyAgent applies and marks agent");
+  assert(histApply.ok && histApply.appliedFiles.includes("history.txt") && histApply.appliedFiles.includes("history2.txt") && histApply.agent?.applied === true, "runtime applyAgent applies and marks agent");
   assert(readFileSync(path.join(repo, "history.txt"), "utf8") === "from-history\n", "applied history file present in main");
+  assert(readFileSync(path.join(repo, "history2.txt"), "utf8") === "from-history-2\n", "applied second history file present in main");
   const persistedAfterApply = JSON.parse(readFileSync(path.join(agentDir, "swarm-history.json"), "utf8"));
-  assert(persistedAfterApply.groups[0].agents[0].applied === true && persistedAfterApply.groups[0].agents[0].appliedFiles.includes("history.txt"), "apply state persisted to history");
+  assert(persistedAfterApply.groups[0].agents[0].applied === true && persistedAfterApply.groups[0].agents[0].appliedFiles.includes("history.txt") && persistedAfterApply.groups[0].agents[0].appliedFiles.includes("history2.txt"), "apply state persisted to history");
   const discard = await runtime.discardAgent("hist-group", "hist-agent");
   assert(discard.ok, "discardAgent ok");
   assert(!existsSync(wt2), "discardAgent removes worktree directory");

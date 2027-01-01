@@ -1540,7 +1540,11 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
 }
 
 function registerIpc(): void {
-  ipcMain.handle("permissions:get", () => getPermissionsSnapshot(getAgentDir()));
+  ipcMain.handle("permissions:get", () => {
+    const snapshot = getPermissionsSnapshot(getAgentDir());
+    const bridge = getPermissionBridge();
+    return bridge ? bridge.augmentSnapshot(snapshot) : snapshot;
+  });
 
   ipcMain.handle("permissions:set", (_event, config: unknown) => {
     if (!config || typeof config !== "object" || Array.isArray(config)) {
@@ -2240,8 +2244,8 @@ function registerIpc(): void {
     if (groupId) return swarm.cancel(groupId, agentId);
     return swarm.cancelAll();
   });
-  ipcMain.handle("swarm:steer", (_event, payload: { agentId?: string; message?: string; extensionMs?: number }) =>
-    swarm.steer(String(payload?.agentId || ""), String(payload?.message || ""), {
+  ipcMain.handle("swarm:steer", (_event, payload: { groupId?: string; agentId?: string; message?: string; extensionMs?: number }) =>
+    swarm.steer(String(payload?.groupId || ""), String(payload?.agentId || ""), String(payload?.message || ""), {
       extensionMs: typeof payload?.extensionMs === "number" ? payload.extensionMs : undefined,
     }),
   );
@@ -3474,6 +3478,15 @@ app.whenReady().then(async () => {
       getAgentDir: () => getAgentDir(),
       getProfileId: () => getActiveProfileId(getBaseAgentDir()),
       getConfigRoot: () => path.dirname(getBaseAgentDir()),
+      resolveProfileAgentDir: (profileId) => {
+        try {
+          const base = getBaseAgentDir();
+          if (profileId === getActiveProfileId(base)) return getAgentDir();
+          return listProfiles(base).profiles.find((profile) => profile.id === profileId)?.agentDir;
+        } catch {
+          return undefined;
+        }
+      },
       broadcast: (channel, payload) => broadcastToWindows(channel, payload),
       hasRenderer: () => BrowserWindow.getAllWindows().length > 0,
       isHeadless: () => HEADLESS_EVAL,

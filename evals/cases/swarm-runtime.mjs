@@ -21,11 +21,16 @@ await build({
   platform: "node",
   logLevel: "silent",
 });
-const { SwarmRuntime } = await import(pathToFileURL(path.join(bundleDir, "swarm.js")).href);
+const { SwarmRuntime, buildSubagentToolArgs } = await import(pathToFileURL(path.join(bundleDir, "swarm.js")).href);
+const { parseArgs: parsePiArgs } = await import(pathToFileURL(path.join(root, "node_modules/@earendil-works/pi-coding-agent/dist/cli/args.js")).href);
 const { resolvePiRuntime } = await import(pathToFileURL(path.join(bundleDir, "pi-runtime.js")).href);
 const { CheckpointService } = await import(pathToFileURL(path.join(bundleDir, "checkpoints.js")).href);
 mkdirSync(path.join(agentDir, "memory"), { recursive: true });
 mkdirSync(path.join(profileDir, "memory"), { recursive: true });
+// Eval children run headless without a permission prompt UI; never-ask lets the
+// mock bash tool execute git commit inside the isolated eval workspace.
+writeFileSync(path.join(agentDir, "permissions.json"), JSON.stringify({ mode: "never-ask" }));
+writeFileSync(path.join(profileDir, "permissions.json"), JSON.stringify({ mode: "never-ask" }));
 mkdirSync(workspace, { recursive: true });
 writeFileSync(path.join(workspace, "README.md"), "# swarm test\n");
 execFileSync("git", ["init", "-q"], { cwd: workspace });
@@ -119,7 +124,7 @@ const server = http.createServer((req, res) => {
     const tools = (payload.tools || []).map((t) => t.function?.name || t.name).filter(Boolean);
     const hasTool = messages.some((m) => m.role === "tool");
     const systemText = messages.filter((m) => m.role === "system").map((m) => typeof m.content === "string" ? m.content : JSON.stringify(m.content || "")).join("\n");
-    requests.push({ text: userText, systemText, tools, hasTool });
+    requests.push({ text: userText, systemText, tools, hasTool, model: payload.model });
     const failKey = /RETRY_INNER_500/.test(text) ? "inner" : /RETRY_OUTER_400/.test(text) ? "outer" : /RETRY_AUTH_401/.test(text) ? "auth" : "";
     if (failKey) {
       const count = (retryFailures.get(failKey) || 0) + 1;
@@ -149,6 +154,14 @@ const server = http.createServer((req, res) => {
     const delay = /SLOW/.test(text) ? 350 : /TIMEOUT/.test(text) ? 3000 : /CANCEL/.test(text) ? 2500 : 0;
     const respond = () => {
       if (res.destroyed) { active = Math.max(0, active - 1); return; }
+      if (/GIT_COMMIT_MARKER/.test(text)) {
+        if (!hasTool) {
+          sendToolCall(res, payload, "bash", { command: "echo committed > committed.txt && git add -A && git -c user.name=Mock -c user.email=mock@example.com commit -qm 'mock commit'" });
+        } else {
+          sendText(res, payload, "GIT_COMMIT_DONE committed.txt created", { prompt_tokens: 100, completion_tokens: 30, total_tokens: 130 });
+        }
+        return;
+      }
       if (/WRITE_MARKER/.test(text)) {
         if (!hasTool) {
           sendToolCall(res, payload, "bash", { command: "echo worktree > marker.txt" });
@@ -222,8 +235,17 @@ writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({
   retry: { enabled: true, maxRetries: 3, baseDelayMs: 20, maxAgentDelayMs: 100, provider: { maxRetries: 0 } },
 }, null, 2));
 writeFileSync(path.join(agentDir, "auth.json"), "{}");
-writeFileSync(path.join(profileDir, "models.json"), readFileSync(path.join(agentDir, "models.json")));
-writeFileSync(path.join(profileDir, "settings.json"), readFileSync(path.join(agentDir, "settings.json")));
+writeFileSync(path.join(profileDir, "models.json"), JSON.stringify((() => {
+  const models = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+  models.providers.mock.models.push({ id: "mock-b", name: "Mock Model B", input: ["text"], contextWindow: 1048576, maxTokens: 32768, reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+  return models;
+})(), null, 2));
+writeFileSync(path.join(profileDir, "settings.json"), JSON.stringify((() => {
+  const settings = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8"));
+  settings.defaultProvider = "mock";
+  settings.defaultModel = "mock-b";
+  return settings;
+})(), null, 2));
 writeFileSync(path.join(profileDir, "auth.json"), "{}");
 writeFileSync(path.join(profileDir, "memory", "soul.md"), "# Soul\nProfile Other soul\n");
 
@@ -604,6 +626,137 @@ try {
     final: softFinal ? { status: softFinal.status, partial: softFinal.partial, awaiting: softFinal.awaitingDecision, agentStatus: softFinal.agents[0].status, error: softFinal.agents[0].error, recallReason: softFinal.agents[0].recallReason, provisional: softFinal.agents[0].provisionalText } : null,
   };
 
+  // 6b) duplicate default id t1 across concurrent groups: group-scoped extend,
+  // steer and agent cancel must not touch the other group.
+  const waitGroup = async (title, pred = () => true) => {
+    for (let i = 0; i < 200; i++) {
+      const g = runtime.listGroups().find((candidate) => candidate.title === title);
+      if (g && pred(g)) return g;
+      await sleep(25);
+    }
+    return null;
+  };
+  const dupA = runtime.run({ ...base, title: "dup-t1-A", tasks: [{ id: "t1", task: "CANCEL DUP_A", role: "researcher", timeoutMs: 10000 }] });
+  await sleep(80);
+  const dupB = runtime.run({ ...base, title: "dup-t1-B", tasks: [{ id: "t1", task: "CANCEL DUP_B", role: "researcher", timeoutMs: 10000 }] });
+  const dupAGroup = await waitGroup("dup-t1-A", (g) => g.agents[0]?.status === "running" && g.agents[0]?.deadlineAt);
+  const dupBGroup = await waitGroup("dup-t1-B", (g) => g.agents[0]?.status === "running" && g.agents[0]?.deadlineAt);
+  const dupADeadlineBefore = dupAGroup?.agents?.[0]?.deadlineAt || 0;
+  const dupBDeadlineBefore = dupBGroup?.agents?.[0]?.deadlineAt || 0;
+  const dupExtend = dupAGroup ? runtime.extendDeadline(dupAGroup.id, "t1", 300_000) : { ok: false };
+  const dupExtendAgent = dupExtend.group?.agents?.find((a) => a.id === "t1");
+  const dupBAfterExtend = dupBGroup ? runtime.listGroups().find((g) => g.id === dupBGroup.id) : null;
+  const dupSteerOk = dupAGroup ? await runtime.steer(dupAGroup.id, "t1", "STEER_DUP_A") : false;
+  await sleep(120);
+  const dupBStillRunning = dupBGroup ? runtime.listGroups().find((g) => g.id === dupBGroup.id)?.agents?.[0]?.status === "running" : false;
+  const dupAEvents = dupAGroup ? runtime.getGroupEvents(dupAGroup.id) : [];
+  const dupBEvents = dupBGroup ? runtime.getGroupEvents(dupBGroup.id) : [];
+  let dupCancelJson = { ok: false, cancelled: false };
+  if (dupAGroup) {
+    const cancelRes = await fetch(`${runtime.bridgeUrl}/cancel`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${runtime.bridgeToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ groupId: dupAGroup.id, agentId: "t1" }),
+    });
+    dupCancelJson = await cancelRes.json();
+  }
+  const dupAFinal = await dupA;
+  const dupBFinal = await dupB;
+  results.dupT1 = {
+    extendOk: dupExtend.ok,
+    deadlineBefore: dupADeadlineBefore,
+    deadlineAfter: dupExtendAgent?.deadlineAt,
+    addedMs: (dupExtendAgent?.deadlineAt || 0) - dupADeadlineBefore,
+    timeoutMs: dupExtendAgent?.timeoutMs,
+    bDeadlineBefore: dupBDeadlineBefore,
+    bDeadlineAfter: dupBAfterExtend?.agents?.[0]?.deadlineAt,
+    bDeadlineUnchanged: dupBAfterExtend?.agents?.[0]?.deadlineAt === dupBDeadlineBefore,
+    steerOk: dupSteerOk,
+    steerA: dupAEvents.filter((e) => e.recordType === "steer").map((e) => ({ agentId: e.agentId, groupId: e.groupId })),
+    steerB: dupBEvents.filter((e) => e.recordType === "steer").length,
+    bStillRunning: dupBStillRunning,
+    cancelJson: dupCancelJson,
+    aStatus: dupAFinal.status,
+    aAgent: dupAFinal.agents[0]?.status,
+    aError: dupAFinal.error,
+    bStatus: dupBFinal.status,
+    bAgent: dupBFinal.agents[0]?.status,
+    bOutput: dupBFinal.agents[0]?.output,
+  };
+
+  // 6c) individual cancel finalizes a single-agent and mixed two-agent group as non-success.
+  const singleCancelPromise = runtime.run({ ...base, title: "single-cancel", tasks: [{ id: "t1", task: "CANCEL SINGLE_CANCEL", role: "researcher", timeoutMs: 10000 }] });
+  const singleCancelGroup = await waitGroup("single-cancel", (g) => g.agents[0]?.status === "running");
+  if (singleCancelGroup) runtime.cancel(singleCancelGroup.id, "t1");
+  const singleCancelFinal = await singleCancelPromise;
+  const twoCancelPromise = runtime.run({
+    ...base,
+    title: "two-cancel",
+    concurrency: 2,
+    tasks: [
+      { id: "t1", task: "CANCEL TWO_A", role: "researcher", timeoutMs: 10000 },
+      { id: "t2", task: "SLOW TWO_B", role: "researcher" },
+    ],
+  });
+  const twoCancelGroup = await waitGroup("two-cancel", (g) => g.agents.every((a) => a.status === "running"));
+  if (twoCancelGroup) runtime.cancel(twoCancelGroup.id, "t1");
+  const twoCancelFinal = await twoCancelPromise;
+  results.individualCancel = {
+    single: { status: singleCancelFinal.status, agent: singleCancelFinal.agents[0]?.status, error: singleCancelFinal.error, partial: Boolean(singleCancelFinal.partial) },
+    two: { status: twoCancelFinal.status, agents: twoCancelFinal.agents.map((a) => ({ id: a.id, status: a.status })), error: twoCancelFinal.error, partial: Boolean(twoCancelFinal.partial) },
+  };
+
+  // 6d) group recall of a DAG is order-independent and emits events only for recalled agents.
+  const runRecallOrder = async (label, taskList) => {
+    const promise = runtime.run({ ...base, title: label, concurrency: 1, tasks: taskList });
+    const running = await waitGroup(label, (g) => g.agents.some((a) => a.id === "a" && a.status === "running"));
+    const recallResult = running ? runtime.recall(running.id) : { ok: false, recalled: 0 };
+    const final = await promise;
+    const events = running ? runtime.getGroupEvents(running.id).filter((e) => e.recordType === "recall") : [];
+    return {
+      ok: recallResult.ok,
+      recalled: recallResult.recalled,
+      statuses: Object.fromEntries(final.agents.map((a) => [a.id, a.status])),
+      groupStatus: final.status,
+      partial: Boolean(final.partial),
+      recallEvents: events.map((e) => ({ agentId: e.agentId, status: e.status })).sort((x, y) => String(x.agentId).localeCompare(String(y.agentId))),
+    };
+  };
+  const recallAB = await runRecallOrder("recall-ab", [
+    { id: "a", task: "CANCEL RECALL_A", role: "researcher", timeoutMs: 10000 },
+    { id: "b", task: "SLOW RECALL_B", role: "researcher", dependsOn: ["a"] },
+  ]);
+  const recallBA = await runRecallOrder("recall-ba", [
+    { id: "b", task: "SLOW RECALL_B", role: "researcher", dependsOn: ["a"] },
+    { id: "a", task: "CANCEL RECALL_A", role: "researcher", timeoutMs: 10000 },
+  ]);
+  results.recallOrder = { ab: recallAB, ba: recallBA };
+
+  // 6e) commits inside the worktree stay visible, retained and applyable.
+  requests.length = 0;
+  const commitGroup = await runtime.run({ ...base, title: "worktree-commit", tasks: [{ id: "wc", task: "GIT_COMMIT_MARKER", role: "coder" }] });
+  const commitAgent = commitGroup.agents[0];
+  const commitDiff = await runtime.getAgentDiff(commitGroup.id, "wc");
+  const commitWorktreeBefore = commitAgent.worktreePath ? existsSync(commitAgent.worktreePath) : false;
+  const commitMainBefore = existsSync(path.join(workspace, "committed.txt"));
+  const commitApply = await runtime.applyAgent(commitGroup.id, "wc");
+  const commitMainAfter = existsSync(path.join(workspace, "committed.txt")) ? readFileSync(path.join(workspace, "committed.txt"), "utf8").trim() : "";
+  const commitAgentAfter = runtime.getGroup(commitGroup.id)?.agents[0];
+  const commitDiscard = await runtime.discardAgent(commitGroup.id, "wc");
+  results.commitWorktree = {
+    status: commitGroup.status,
+    agentStatus: commitAgent.status,
+    worktreeBefore: commitWorktreeBefore,
+    worktreeAvailable: Boolean(commitAgent.worktreeAvailable),
+    changedFiles: commitAgent.changedFiles,
+    headDiff: commitDiff.ok && commitDiff.files.includes("committed.txt") && /\+committed/.test(commitDiff.diff || ""),
+    mainBefore: commitMainBefore,
+    applyOk: commitApply.ok,
+    mainAfter: commitMainAfter,
+    appliedFlag: commitAgentAfter?.applied,
+    discarded: commitDiscard.ok && !existsSync(commitAgent.worktreePath || ""),
+  };
+
   results.events = { stateEvents, recordEvents };
   results.groups = runtime.listGroups().map((g) => ({ id: g.id, title: g.title, status: g.status, agents: g.agents.length }));
 
@@ -617,6 +770,13 @@ try {
   });
   const profileAgent = profileGroup.agents[0];
   const profileReq = requests.find((r) => /TASK_A/.test(r.text));
+  requests.length = 0;
+  const profileOverrideGroup = await runtime.run({
+    ...base,
+    title: "profile-model-override",
+    tasks: [{ id: "po", task: "TASK_A PROFILE_MODEL_OVERRIDE", role: "researcher", profile: "other", model: "mock/mock-model" }],
+  });
+  const profileOverrideReq = requests.find((r) => /PROFILE_MODEL_OVERRIDE/.test(r.text) && r.model !== undefined);
   const profileSessionRoot = path.join(profileDir, "sessions", "swarm");
   const profileRuntimeCallDirs = resolveRuntimeCalls.map((call) => path.resolve(call.dir));
   // Inspect the role prompt while a profile task is still running (prompt dirs are cleaned on completion).
@@ -667,6 +827,11 @@ try {
     slowPromptHasProfile: profileSlowPrompt.includes("Profile: Other Profile (other)"),
     slowPromptDefaultDirAbsent: !profileSlowDefaultPromptExists,
     childSystemHasProfile: /Profile: Other Profile \(other\)/.test(profileReq?.systemText || ""),
+    profileModel: profileReq?.model,
+    profileModelIsTargetDefault: profileReq?.model === "mock-b",
+    profileOverrideStatus: profileOverrideGroup.status,
+    profileOverrideModel: profileOverrideReq?.model,
+    profileOverrideUsesExplicitModel: profileOverrideReq?.model === "mock-model",
     unknownProfileError,
     activeGroupProfile: dag.profileId,
     activeGroupAgentDir: dag.agentDir,
@@ -678,6 +843,66 @@ try {
       agentAgentDir: defaultAfterProfile.agents[0].agentDir,
       sessionUnderDefault: Boolean(defaultAfterProfile.agents[0].sessionPath && path.resolve(defaultAfterProfile.agents[0].sessionPath).startsWith(path.join(agentDir, "sessions", "swarm") + path.sep)),
     },
+  };
+
+  // F6 residual: subagent spawn env pins PI_NOOK_PROFILE_ID to the target
+  // profile even when the Electron process env has a stale active profile id.
+  const probePromptDir = path.join(tmp, "profile-spawn-probe");
+  const probeAgentBase = {
+    id: "probe",
+    groupId: "probe-group",
+    index: 0,
+    task: "probe",
+    role: "coder",
+    displayName: "Probe",
+    phase: "build",
+    readOnly: false,
+    model: "mock-model",
+    provider: "mock",
+    thinking: "off",
+    isolation: "shared",
+    requestedIsolation: "shared",
+    tools: ["read", "bash", "edit"],
+    cwd: workspace,
+    effectiveCwd: workspace,
+    dependsOn: [],
+    status: "running",
+    depth: 1,
+    createdAt: Date.now(),
+    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    cost: 0,
+    turns: 0,
+    toolCalls: 0,
+    lastText: "",
+    output: "",
+    changedFiles: [],
+  };
+  const probeRuntime = {
+    baseArgs: ["pi-entry.js", "--mode", "rpc"],
+    env: { PI_NOOK_PROFILE_ID: "stale-active", PI_CODING_AGENT_DIR: "/stale/agent", PATH: "/usr/bin" },
+    executable: "/usr/bin/node",
+  };
+  const profileProbe = runtime.buildHandleSpawn({
+    agent: { ...probeAgentBase, profileId: "other", profileName: "Other Profile", agentDir: profileDir },
+    group: { id: "probe-group", phase: "build", profileId: "default", agentDir },
+    runtime: probeRuntime,
+    effectiveCwd: workspace,
+    promptDir: probePromptDir,
+  });
+  const defaultProbe = runtime.buildHandleSpawn({
+    agent: { ...probeAgentBase, profileId: "default", profileName: undefined, agentDir },
+    group: { id: "probe-group", phase: "build", profileId: "default", agentDir },
+    runtime: probeRuntime,
+    effectiveCwd: workspace,
+    promptDir: probePromptDir,
+  });
+  results.profileSpawnEnv = {
+    profileId: profileProbe.env.PI_NOOK_PROFILE_ID,
+    profileDir: profileProbe.env.PI_CODING_AGENT_DIR,
+    defaultProfileId: defaultProbe.env.PI_NOOK_PROFILE_ID,
+    defaultDir: defaultProbe.env.PI_CODING_AGENT_DIR,
+    agentProfileId: profileAgent.profileId,
+    defaultAgentProfileId: defaultAfterProfile.agents[0].profileId,
   };
 
   // 8) display names persist in history; legacy records get a deterministic fallback
@@ -725,6 +950,37 @@ try {
   const legacyNameFirst = restoredLegacy?.agents?.[0]?.displayName;
   const legacyNameSecond = runtime2.getGroup(legacyId)?.agents?.[0]?.displayName;
   const restoredEvents = runtime2.getGroupEvents(dag.id);
+  // P1-2: persisted history contains a finished t1; groupId must be authoritative
+  // so cancelling the new running t1 does not stop at the stale historical match.
+  const historyCancelPromise = runtime2.run({
+    ...base,
+    title: "history-cancel",
+    tasks: [{ id: "t1", task: "CANCEL HISTORY", role: "researcher", timeoutMs: 10000 }],
+  });
+  let historyCancelGroup = null;
+  for (let i = 0; i < 200; i++) {
+    historyCancelGroup = runtime2.listGroups().find((g) => g.title === "history-cancel" && g.agents[0]?.status === "running") || null;
+    if (historyCancelGroup) break;
+    await sleep(25);
+  }
+  let historyCancelJson = { ok: false, cancelled: false };
+  if (historyCancelGroup) {
+    const res = await fetch(`${runtime2.bridgeUrl}/cancel`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${runtime2.bridgeToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ groupId: historyCancelGroup.id, agentId: "t1" }),
+    });
+    historyCancelJson = await res.json();
+  }
+  const historyCancelFinal = await historyCancelPromise;
+  results.historyCancel = {
+    groupId: historyCancelGroup?.id || null,
+    cancelled: Boolean(historyCancelJson.cancelled),
+    status: historyCancelFinal.status,
+    agentStatus: historyCancelFinal.agents[0]?.status,
+    error: historyCancelFinal.error,
+    legacyStatus: runtime2.getGroup(legacyId)?.agents?.[0]?.status,
+  };
   // Live switch active profile to the other profile: list/state show only that profile's groups.
   runtime2ActiveDir = profileDir;
   runtime2ProfileId = "other";
@@ -860,6 +1116,10 @@ try {
   await validateReject("empty tools", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", tools: [] }] }, "SWARM_READONLY_TOOL_REJECTED");
   await validateReject("non-array tools", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", tools: "read" }] }, "SWARM_READONLY_TOOL_REJECTED");
   await validateReject("unknown tool", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", tools: ["mystery"] }] }, "SWARM_READONLY_TOOL_REJECTED");
+  await validateReject("build researcher shared isolation", { phase: "build", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", isolation: "shared" }] }, "SWARM_READONLY_ISOLATION_REJECTED");
+  await validateReject("build reviewer worktree isolation", { phase: "build", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "reviewer", isolation: "worktree" }] }, "SWARM_READONLY_ISOLATION_REJECTED");
+  await validateReject("build researcher bash tool", { phase: "build", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", tools: ["read", "bash"] }] }, "SWARM_READONLY_TOOL_REJECTED");
+  await validateReject("build reviewer memory tool", { phase: "build", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "reviewer", tools: ["memory"] }] }, "SWARM_READONLY_TOOL_REJECTED");
 
   // HTTP /spawn surfaces structured 400 JSON with code before creating a group.
   const httpBefore = runtime4.listGroups().length;
@@ -908,6 +1168,95 @@ try {
   assertReadOnly(Boolean(planChildReq), "Plan child made a real provider request");
   assertReadOnly(planChildReq.tools.every((tool) => allowlist.includes(tool)) && !forbiddenChildTools.some((tool) => planChildReq.tools.includes(tool)), "Plan child tools exclude edit/write/bash/plan/nook_config/browser: " + JSON.stringify(planChildReq.tools));
   assertReadOnly(planChildReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>'), "Plan child forced read-only Ask mode");
+
+  // Build-mode readonly roles: shared/write tools rejected, and the accepted
+  // researcher child is still forced into read-only Ask runtime state/toolset.
+  const buildReadonlyGroup = await runtime4.run({
+    ...base,
+    title: "Build read-only role",
+    phase: "build",
+    delegation: "swarm",
+    tasks: [{ id: "br", task: "BUILD_READONLY_CHILD research README", role: "researcher" }],
+  });
+  const buildReadonlyAgent = buildReadonlyGroup.agents[0];
+  const buildReadonlyReq = [...requests].reverse().find((r) => r.text.includes("BUILD_READONLY_CHILD"));
+  const buildReadonlyExplicit = await runtime4.run({
+    ...base,
+    title: "Build read-only explicit tools",
+    phase: "build",
+    delegation: "swarm",
+    tasks: [{ id: "br2", task: "BUILD_READONLY_EXPLICIT research README", role: "reviewer", tools: ["read", "grep"] }],
+  });
+  const buildReadonlyExplicitAgent = buildReadonlyExplicit.agents[0];
+  assertReadOnly(buildReadonlyGroup.status === "completed" && buildReadonlyGroup.phase === "build" && buildReadonlyAgent.isolation === "readonly" && !buildReadonlyAgent.worktreePath, "Build researcher forced readonly isolation with no worktree");
+  assertReadOnly(allowlist.every((tool) => buildReadonlyAgent.tools.includes(tool)) && buildReadonlyAgent.tools.every((tool) => allowlist.includes(tool)), "Build researcher tools are exactly read-only allowlist: " + JSON.stringify(buildReadonlyAgent.tools));
+  assertReadOnly(Boolean(buildReadonlyReq) && buildReadonlyReq.tools.every((tool) => allowlist.includes(tool)) && !forbiddenChildTools.some((tool) => buildReadonlyReq.tools.includes(tool)), "Build researcher child tools exclude edit/write/bash/memory/todo/plan");
+  assertReadOnly(buildReadonlyReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>') && buildReadonlyReq.systemText.includes("CURRENT MODE: ASK MODE"), "Build researcher child forced into read-only Ask runtime state");
+  assertReadOnly(buildReadonlyExplicit.status === "completed" && JSON.stringify([...buildReadonlyExplicitAgent.tools].sort()) === JSON.stringify(["grep", "read"]), "Build readonly explicit read/grep tools accepted exactly: " + JSON.stringify(buildReadonlyExplicitAgent.tools));
+
+  // Worktree creation failure fails closed when shared isolation was not explicit.
+  const nonGitDir = path.join(tmp, "not-a-git-repo");
+  mkdirSync(nonGitDir, { recursive: true });
+  requests.length = 0;
+  const nonGitGroup = await runtime4.run({
+    ...base,
+    title: "worktree fail closed",
+    tasks: [{ id: "ng", task: "NONGIT_MARKER", role: "coder", cwd: nonGitDir }],
+  });
+  assertReadOnly(nonGitGroup.status === "failed" && nonGitGroup.agents[0]?.status === "failed" && /Worktree isolation failed/.test(nonGitGroup.agents[0]?.error || ""), "worktree failure without explicit shared fails closed: " + JSON.stringify({ status: nonGitGroup.status, agent: nonGitGroup.agents[0]?.status, error: nonGitGroup.agents[0]?.error }));
+  assertReadOnly(!requests.some((r) => r.text.includes("NONGIT_MARKER")), "failed worktree agent never spawns provider child");
+
+  // Bare `Scope` heading in a brief must not suppress the missing-constraints warning.
+  const scopeBrief = [
+    "Goal: verify brief validation treats a bare scope heading correctly.",
+    "Why / Context: scope heading alone must not look like a constraints section.",
+    "Scope: electron/swarm.ts brief validation paths.",
+    "Deliverable & output format: concise structured report with headings.",
+    "Verification: run `npm run eval:unit` and report pass/fail results.",
+    "Evidence required: file:line anchors for each finding.",
+  ].join("\n");
+  const scopeBriefGroup = await runtime4.run({ ...base, title: "brief scope", tasks: [{ id: "sb", task: "BRIEF_SCOPE_MARKER research", role: "researcher", brief: scopeBrief }] });
+  const scopeBriefAgent = scopeBriefGroup.agents[0];
+  assertReadOnly(Array.isArray(scopeBriefAgent?.briefWarnings) && scopeBriefAgent.briefWarnings.some((w) => /no constraints or non-goals specified/i.test(w)), "bare Scope heading still warns missing constraints: " + JSON.stringify(scopeBriefAgent?.briefWarnings));
+
+  // Spawn args: one comma-separated --exclude-tools argument for coder, explicit
+  // --tools allowlist + exclusions for readonly child; parse with Pi cli parser.
+  const coderSpawnArgs = buildSubagentToolArgs(["read", "bash", "edit", "write", "grep", "find", "ls", "nook_config", "plugins", "routines", "propose_edit", "ide"], false);
+  const coderParsed = parsePiArgs(coderSpawnArgs);
+  const readonlySpawnArgs = buildSubagentToolArgs(allowlist, true);
+  const readonlyParsed = parsePiArgs(readonlySpawnArgs);
+  const spawnArgsSummary = {
+    coderExcludeArgCount: coderSpawnArgs.filter((a) => a === "--exclude-tools").length,
+    coderTools: coderParsed.tools,
+    coderExclude: coderParsed.excludeTools,
+    coderHasAllExclusions: ["plugins", "routines", "propose_edit", "ide", "nook_config"].every((t) => coderParsed.excludeTools?.includes(t)),
+    readonlyExcludeArgCount: readonlySpawnArgs.filter((a) => a === "--exclude-tools").length,
+    readonlyTools: readonlyParsed.tools,
+    readonlyExclude: readonlyParsed.excludeTools,
+    readonlyToolsExact: JSON.stringify(readonlyParsed.tools) === JSON.stringify(allowlist),
+    readonlyExcludeHasWritable: ["edit", "write", "bash", "memory", "todo", "plan", "nook_config", "plugins", "routines", "propose_edit"].every((t) => readonlyParsed.excludeTools?.includes(t)),
+  };
+  assertReadOnly(spawnArgsSummary.coderExcludeArgCount === 1 && spawnArgsSummary.coderHasAllExclusions && coderParsed.tools?.includes("bash") && coderParsed.tools?.includes("edit"), "coder spawn uses single comma-separated --exclude-tools: " + JSON.stringify(spawnArgsSummary));
+  assertReadOnly(spawnArgsSummary.readonlyExcludeArgCount === 1 && spawnArgsSummary.readonlyToolsExact && spawnArgsSummary.readonlyExcludeHasWritable, "readonly spawn uses explicit --tools allowlist and all exclusions: " + JSON.stringify(spawnArgsSummary));
+
+  // Oversized request body must be drained and answered with structured 400 JSON.
+  const bigBodyBase = { ...base, phase: "turbo", delegation: "swarm", tasks: [readOnlyTask] };
+  const bigRes = await fetch(`${runtime4.bridgeUrl}/spawn`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${runtime4.bridgeToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...bigBodyBase, padding: "x".repeat(4 * 1024 * 1024) }),
+  });
+  const bigJson = await bigRes.json();
+  assertReadOnly(bigRes.status === 400 && bigJson.code === "SWARM_INVALID_PHASE", "bridge accepts valid 4MB request body and returns validation 400: " + JSON.stringify({ status: bigRes.status, code: bigJson.code, error: bigJson.error }));
+  const hugeRes = await fetch(`${runtime4.bridgeUrl}/spawn`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${runtime4.bridgeToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...bigBodyBase, padding: "x".repeat(8 * 1024 * 1024 + 1024) }),
+  });
+  let hugeJson = null;
+  try { hugeJson = await hugeRes.json(); } catch {}
+  assertReadOnly(hugeRes.status === 400 && hugeJson?.ok === false && /too large/i.test(hugeJson?.error || ""), "oversized body delivers 400 JSON: " + JSON.stringify({ status: hugeRes.status, body: hugeJson }));
+
   results.readOnly = {
     askGroupStatus: askOnlyGroup.status,
     askPhase: askOnlyGroup.phase,
@@ -920,6 +1269,19 @@ try {
     planChildTools: planChildReq.tools,
     httpRejectStatus: httpRejectRes.status,
     httpRejectCode: httpRejectJson.code,
+    buildReadonlyTools: buildReadonlyAgent.tools,
+    buildReadonlyChildTools: buildReadonlyReq?.tools,
+    buildReadonlyChildModeAsk: Boolean(buildReadonlyReq?.systemText?.includes("CURRENT MODE: ASK MODE")),
+    buildReadonlyExplicitTools: buildReadonlyExplicitAgent.tools,
+    nonGitStatus: nonGitGroup.status,
+    nonGitAgentStatus: nonGitGroup.agents[0]?.status,
+    nonGitError: nonGitGroup.agents[0]?.error,
+    scopeBriefWarnings: scopeBriefAgent?.briefWarnings,
+    spawnArgs: spawnArgsSummary,
+    bigBodyStatus: bigRes.status,
+    bigBodyCode: bigJson.code,
+    hugeBodyStatus: hugeRes.status,
+    hugeBodyError: hugeJson?.error,
   };
 
   await runtime4.stop();
@@ -942,9 +1304,13 @@ try {
   console.log("PROFILE:", JSON.stringify(results.profile));
   console.log("PROFILE_HISTORY:", JSON.stringify(results.profileHistory));
   console.log("PROFILE_ISOLATION:", JSON.stringify(results.profileIsolation));
+  console.log("PROFILE_SPAWN_ENV:", JSON.stringify(results.profileSpawnEnv));
   console.log("READONLY:", JSON.stringify(results.readOnly));
 
   const assert = (cond, message) => { if (!cond) throw new Error("ASSERT: " + message); };
+  assert(results.profileSpawnEnv.profileId === "other" && path.resolve(results.profileSpawnEnv.profileDir) === path.resolve(profileDir), "spawn env pins target profile id and agentDir for profile subagent: " + JSON.stringify(results.profileSpawnEnv));
+  assert(results.profileSpawnEnv.defaultProfileId === "default" && path.resolve(results.profileSpawnEnv.defaultDir) === path.resolve(agentDir), "spawn env pins default profile id for default subagent: " + JSON.stringify(results.profileSpawnEnv));
+  assert(results.profileSpawnEnv.profileId !== "stale-active", "stale inherited PI_NOOK_PROFILE_ID cannot override target profile");
   assert(results.health.noAuth === 401 && results.health.auth === 200, "bridge auth health");
   assert(results.bridge.status === 200 && results.bridge.resultStatus === "completed" && results.bridge.resultOut === "A_OUTPUT", "bridge single subagent");
   assert(results.liveStream.heartbeats >= 1, "spawn stream emits heartbeat keepalives during quiet runs: " + JSON.stringify(results.liveStream));
@@ -1057,7 +1423,38 @@ try {
   assert(isolation.defaultListExcludesOtherProfileGroup && isolation.activeOtherOnlyOwnDir && isolation.activeOtherPreviewOnlyOwnDir && isolation.activeOtherListIds.length === 1 && isolation.baseGroupFoundWhenOtherActive, "list/preview scope to active profile dir while cross-profile lookup still works: " + JSON.stringify(isolation));
   assert(isolation.profileHistoryAfterHasProfileGroup && !isolation.profileHistoryAfterHasDefaultGroup && isolation.profileHistoryAfterOnlyOwnDir && !isolation.baseHistoryAfterHasProfileGroup && isolation.baseHistoryAfterHasDefaultGroup && isolation.baseHistoryAfterHasProfileTaskOwnedByDefault, "swarm history files are partitioned by group profile dir without cross-contamination: " + JSON.stringify(isolation));
   assert(isolation.finalProfileHistoryHasProfileGroup && !isolation.finalProfileHistoryHasDefaultGroup && !isolation.finalBaseHistoryHasProfileGroup && isolation.finalBaseHistoryHasDefaultGroup, "persistHistory keeps profile files isolated after restart: " + JSON.stringify(isolation));
+  const dupT1 = results.dupT1;
+  assert(dupT1.extendOk && dupT1.addedMs >= 299000 && dupT1.addedMs <= 306000 && dupT1.timeoutMs > 300000 && dupT1.bDeadlineUnchanged, "extendDeadline extends target group agent additively without touching other group: " + JSON.stringify(dupT1));
+  assert(dupT1.steerOk && dupT1.steerA.length === 1 && dupT1.steerA[0].groupId && dupT1.steerB === 0 && dupT1.bStillRunning, "steer with groupId affects only target group: " + JSON.stringify(dupT1));
+  assert(dupT1.cancelJson.cancelled === true && dupT1.aStatus === "cancelled" && dupT1.aAgent === "cancelled" && Boolean(dupT1.aError) && dupT1.bStatus === "completed" && dupT1.bAgent === "completed" && /CANCEL_OUTPUT/.test(dupT1.bOutput || ""), "cancel with groupId cancels only target duplicate-id group: " + JSON.stringify(dupT1));
+  const individualCancel = results.individualCancel;
+  assert(individualCancel.single.status === "cancelled" && individualCancel.single.agent === "cancelled" && Boolean(individualCancel.single.error), "single-agent cancel group status is cancelled with error: " + JSON.stringify(individualCancel.single));
+  assert(individualCancel.two.status === "cancelled" && individualCancel.two.agents.find((a) => a.id === "t1")?.status === "cancelled" && individualCancel.two.agents.find((a) => a.id === "t2")?.status === "completed" && Boolean(individualCancel.two.error) && individualCancel.two.partial, "two-agent partial cancel group status is cancelled not completed: " + JSON.stringify(individualCancel.two));
+  const recallOrder = results.recallOrder;
+  const expectedRecallEvents = JSON.stringify([{ agentId: "a", status: "recalled" }, { agentId: "b", status: "recalled" }]);
+  assert(recallOrder.ab.ok && recallOrder.ab.recalled === 2 && recallOrder.ab.statuses.a === "recalled" && recallOrder.ab.statuses.b === "recalled" && recallOrder.ab.groupStatus === "completed" && recallOrder.ab.partial && JSON.stringify(recallOrder.ab.recallEvents) === expectedRecallEvents, "group recall [a,b] recalls every active agent once in order: " + JSON.stringify(recallOrder.ab));
+  assert(recallOrder.ba.ok && recallOrder.ba.recalled === 2 && recallOrder.ba.statuses.a === "recalled" && recallOrder.ba.statuses.b === "recalled" && recallOrder.ba.groupStatus === "completed" && recallOrder.ba.partial && JSON.stringify(recallOrder.ba.recallEvents) === expectedRecallEvents, "group recall [b,a] is order-independent: " + JSON.stringify(recallOrder.ba));
+  const commitWorktree = results.commitWorktree;
+  assert(commitWorktree.status === "completed" && commitWorktree.agentStatus === "completed" && commitWorktree.worktreeBefore && commitWorktree.worktreeAvailable && commitWorktree.changedFiles.includes("committed.txt") && commitWorktree.headDiff, "committed worktree stays retained with base diff: " + JSON.stringify(commitWorktree));
+  assert(commitWorktree.mainBefore === false && commitWorktree.applyOk && commitWorktree.mainAfter === "committed" && commitWorktree.appliedFlag === true && commitWorktree.discarded, "committed worktree applies and discards cleanly: " + JSON.stringify(commitWorktree));
+  const historyCancel = results.historyCancel;
+  assert(historyCancel.cancelled === true && historyCancel.status === "cancelled" && historyCancel.agentStatus === "cancelled" && /cancelled/i.test(historyCancel.error || "") && historyCancel.legacyStatus !== "running", "persisted-history cancel resolves requested group despite stale t1: " + JSON.stringify(historyCancel));
+  assert(profile.profileModelIsTargetDefault === true && profile.profileOverrideStatus === "completed" && profile.profileOverrideUsesExplicitModel === true, "profile child uses target profile default model and honors explicit task override: " + JSON.stringify({ profileDefault: profile.profileModel, override: profile.profileOverrideModel, status: profile.profileOverrideStatus }));
+  assertReadOnly(results.readOnly?.buildReadonlyChildModeAsk === true && Array.isArray(results.readOnly?.buildReadonlyTools) && results.readOnly.buildReadonlyTools.length === allowlist.length && results.readOnly?.nonGitStatus === "failed" && Array.isArray(results.readOnly?.scopeBriefWarnings) && results.readOnly.scopeBriefWarnings.some((w) => /no constraints/i.test(w)) && results.readOnly?.spawnArgs?.coderExcludeArgCount === 1 && results.readOnly?.spawnArgs?.readonlyToolsExact === true && results.readOnly?.bigBodyStatus === 400 && results.readOnly?.hugeBodyStatus === 400, "build readonly / fail-closed / brief / spawn args / body limit assertions");
   assertReadOnly(results.readOnly?.askPhase === "ask" && results.readOnly?.planPhase === "plan" && results.readOnly?.askChildSystemModeAsk === true, "read-only summary checks");
+  console.log("NEW_FIXES:", JSON.stringify({
+    dupT1: { extendOk: dupT1.extendOk, addedMs: dupT1.addedMs, bDeadlineUnchanged: dupT1.bDeadlineUnchanged, aStatus: dupT1.aStatus, bStatus: dupT1.bStatus, bOutput: dupT1.bOutput },
+    individualCancel,
+    recallOrder: { ab: { recalled: recallOrder.ab.recalled, statuses: recallOrder.ab.statuses, events: recallOrder.ab.recallEvents }, ba: { recalled: recallOrder.ba.recalled, statuses: recallOrder.ba.statuses, events: recallOrder.ba.recallEvents } },
+    commitWorktree,
+    historyCancel,
+    profileModel: { targetDefault: profile.profileModel, override: profile.profileOverrideModel },
+    buildReadonly: { agentTools: results.readOnly.buildReadonlyTools, childTools: results.readOnly.buildReadonlyChildTools, childModeAsk: results.readOnly.buildReadonlyChildModeAsk, explicitTools: results.readOnly.buildReadonlyExplicitTools },
+    nonGit: { status: results.readOnly.nonGitStatus, agent: results.readOnly.nonGitAgentStatus, error: results.readOnly.nonGitError },
+    scopeBriefWarnings: results.readOnly.scopeBriefWarnings,
+    spawnArgs: results.readOnly.spawnArgs,
+    bodyLimit: { big: results.readOnly.bigBodyStatus, huge: results.readOnly.hugeBodyStatus, hugeError: results.readOnly.hugeBodyError },
+  }));
   console.log("RETRY:", JSON.stringify({ inner: results.retryInner, outer: results.retryOuter, auth: results.retryAuth }));
   console.log("SWARM_RUNTIME_OK");
 } finally {

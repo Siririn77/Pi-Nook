@@ -503,7 +503,7 @@ try {
     homeDir: fakeHome,
   });
   const argv = bwrapWW.argv;
-  eq(argv[0], "bwrap", "bwrap argv starts with bwrap");
+  ok(path.isAbsolute(argv[0]) && path.basename(argv[0]) === "bwrap", "bwrap argv starts with absolute bwrap executable");
   const hasPair = (flag, a, b) => argv.some((v, i) => v === flag && argv[i + 1] === a && argv[i + 2] === b);
   ok(hasPair("--ro-bind", "/", "/"), "bwrap root ro-bind");
   ok(hasPair("--bind", cwd, cwd), "bwrap workspace bind");
@@ -527,7 +527,7 @@ try {
   ok(bwrapRO.argv.some((v, i) => v === "--tmpfs" && bwrapRO.argv[i + 1] === agentDir), "read-only bwrap still masks agentDir");
 
   const execWW = sandbox.buildSandboxArgv({ backend: "sandbox-exec", mode: "workspace-write", network: "off", cwd, extraWritablePaths: [extra], command: "echo hi", agentDir, homeDir: fakeHome });
-  eq(execWW.argv[0], "sandbox-exec", "sandbox-exec argv starts with sandbox-exec");
+  ok(path.isAbsolute(execWW.argv[0]) && path.basename(execWW.argv[0]) === "sandbox-exec", "sandbox-exec argv starts with absolute sandbox-exec executable");
   eq(execWW.argv[1], "-p", "sandbox-exec -p profile");
   const profile = execWW.argv[2];
   ok(profile.includes("(deny default)"), "profile deny default");
@@ -602,6 +602,38 @@ try {
   const bridgeMod = await jiti.import(new URL("../../electron/permissions-bridge.ts", import.meta.url).pathname);
   const runtimeMod = await jiti.import(new URL("../../agent/extensions/ui/runtime-state.ts", import.meta.url).pathname);
   const permissionsExtMod = await jiti.import(new URL("../../agent/extensions/permissions.ts", import.meta.url).pathname);
+
+  // F6 residual: requester profile derives from PI_CODING_AGENT_DIR over a stale inherited PI_NOOK_PROFILE_ID.
+  {
+    const savedProfileEnv = {
+      coding: process.env.PI_CODING_AGENT_DIR,
+      agent: process.env.PI_NOOK_AGENT_DIR,
+      profile: process.env.PI_NOOK_PROFILE_ID,
+    };
+    try {
+      delete process.env.PI_NOOK_AGENT_DIR;
+      process.env.PI_NOOK_PROFILE_ID = "stale-active";
+      process.env.PI_CODING_AGENT_DIR = path.join(temp, "cfg", "pi-nook", "profiles", "target");
+      eq(permissionsExtMod.resolveRequesterProfileId(), "target", "requester profile derives from PI_CODING_AGENT_DIR over stale PI_NOOK_PROFILE_ID");
+      eq(permissionsExtMod.requesterFromEnv(cwd).profileId, "target", "requester payload carries derived target profile id");
+      process.env.PI_CODING_AGENT_DIR = path.join(temp, "cfg", "pi-nook", "agent");
+      eq(permissionsExtMod.resolveRequesterProfileId(), "default", "default agent dir derives default profile despite stale env");
+      delete process.env.PI_CODING_AGENT_DIR;
+      eq(permissionsExtMod.resolveRequesterProfileId(), "stale-active", "falls back to PI_NOOK_PROFILE_ID when agent dir is absent");
+      delete process.env.PI_NOOK_PROFILE_ID;
+      eq(permissionsExtMod.resolveRequesterProfileId(), "default", "missing profile env defaults safely");
+      eq(permissionsExtMod.resolveRequesterProfileId({ PI_CODING_AGENT_DIR: path.join(temp, "x", "profiles", "ghost"), PI_NOOK_PROFILE_ID: "stale-active" }), "ghost", "unknown derived profile is surfaced for fail-closed bridge resolution");
+    } finally {
+      for (const [key, value] of [
+        ["PI_CODING_AGENT_DIR", savedProfileEnv.coding],
+        ["PI_NOOK_AGENT_DIR", savedProfileEnv.agent],
+        ["PI_NOOK_PROFILE_ID", savedProfileEnv.profile],
+      ]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  }
   const neverConfig = { mode: "never-ask", tools: {}, bash: { activePresetIds: ["dangerous-deny"], presets: [] }, sandbox: { mode: "off", network: "off", failClosed: true, extraWritablePaths: [] } };
   writeFileSync(path.join(agentDir, "permissions.json"), JSON.stringify(neverConfig), { mode: 0o600 });
   const bridge = new bridgeMod.PermissionBridge({ getAgentDir: () => agentDir, hasRenderer: () => true, isHeadless: () => false });
@@ -711,7 +743,7 @@ try {
   ok(!askTools.includes("browser_open") && !askTools.includes("browser_navigate") && !askTools.includes("edit") && !askTools.includes("bash"), "ask filter hides browser navigation and mutating tools");
   runtimeMod.setRuntimeDelegation("unavailable");
   const planSrc = readFileSync("agent/extensions/plan.ts", "utf8");
-  ok(planSrc.includes('"browser_open"') && planSrc.includes('"browser_navigate"') && planSrc.includes("isMutatingMemoryAction"), "plan extension blocks browser navigation and mutating memory");
+  ok(planSrc.includes("isToolBlockedInReadOnlyMode") && planSrc.includes("NON_BUILD_BLOCKED_TOOL_NAMES") && planSrc.includes("isMutatingMemoryAction"), "plan extension blocks mutating browser/MCP/unknown tools and mutating memory via shared policy");
 
   // SEC-P-5: bridge approvals are scoped by profile+session and cleared correctly.
   {
@@ -722,7 +754,20 @@ try {
       JSON.stringify({ mode: "always-ask", tools: {}, bash: { activePresetIds: ["dangerous-deny"], presets: [] }, sandbox: { mode: "off", network: "off", failClosed: true, extraWritablePaths: [] } }),
       { mode: 0o600 },
     );
-    const approvalBridge = new bridgeMod.PermissionBridge({ getAgentDir: () => agentDir, getProfileId: () => "work", hasRenderer: () => true, isHeadless: () => false });
+    const approvalBridge = new bridgeMod.PermissionBridge({
+      getAgentDir: () => agentDir,
+      getProfileId: () => "work",
+      resolveProfileAgentDir: (id) => (id === "personal" ? personalAgentDir : undefined),
+      hasRenderer: () => true,
+      isHeadless: () => false,
+    });
+    const personalAgentDir = path.join(temp, "profile-personal");
+    mkdirSync(personalAgentDir, { recursive: true });
+    writeFileSync(
+      path.join(personalAgentDir, "permissions.json"),
+      JSON.stringify({ mode: "always-ask", tools: {}, bash: { activePresetIds: ["dangerous-deny"], presets: [] }, sandbox: { mode: "off", network: "off", failClosed: true, extraWritablePaths: [] } }),
+      { mode: 0o600 },
+    );
     const waitPending = async () => {
       for (let i = 0; i < 100; i += 1) {
         const pending = approvalBridge.getPending();
@@ -883,6 +928,433 @@ try {
       rejected = /Failed to start pi/.test(String(error?.message || error));
     }
     ok(rejected && !deadRpc.isRunning, "RT-09 PiRpc.start rejects missing binary and stays not running");
+  }
+
+  /* ---------------- #5 F1-F8 + mode/tool policy regressions ---------------- */
+  {
+    const model = await jiti.import(new URL("../../src/components/permissions/model.ts", import.meta.url).pathname);
+    const toolPolicy = await jiti.import(new URL("../../agent/extensions/ui/tool-policy.ts", import.meta.url).pathname);
+    const redaction = await jiti.import(new URL("../../agent/extensions/ui/secret-redaction.ts", import.meta.url).pathname);
+    const processesMod = await jiti.import(new URL("../../agent/extensions/processes.ts", import.meta.url).pathname);
+    const smartCfg = policy.normalizePermissionsConfig({ ...policy.DEFAULT_PERMISSIONS, sandbox: { ...policy.DEFAULT_PERMISSIONS.sandbox, mode: "off" } });
+
+    // F1: shell globs that can expand to sensitive files are denied; normal
+    // workspace reads still work in smart mode.
+    const globWs = path.join(temp, "glob-ws");
+    mkdirSync(path.join(globWs, "src"), { recursive: true });
+    writeFileSync(path.join(globWs, ".env"), "TOKEN=glob\n");
+    writeFileSync(path.join(globWs, "src", "ok.txt"), "ok\n");
+    for (const cmd of ["cat .en?", "cat .en*", "cat .[e]nv", "cat ~/.aw?/credentials", "cat ~/.kub?/config"]) {
+      eq(policy.evaluateBashCommand(cmd, smartCfg, { cwd: globWs }).decision, "deny", `sensitive glob argument denied: ${cmd}`);
+    }
+    eq(policy.evaluateBashCommand("cat src/ok.txt", smartCfg, { cwd: globWs }).decision, "allow", "normal read-only cat stays allowed in smart mode");
+
+    // F1 residual: shell brace expansion cannot hide sensitive paths (bounded expansion).
+    for (const cmd of ["cat .en{v,}", "cat ~/.aw{s,}/creden{t,}ials", "echo x > .en{v,}", "cat /work/.e{n{v,},nv}", "cat ~/.kub{e,}/config"]) {
+      eq(policy.evaluateBashCommand(cmd, smartCfg, { cwd: globWs }).decision, "deny", `sensitive brace expansion denied: ${cmd}`);
+    }
+    for (const target of [".en{v,}", "~/.aw{s,}/creden{t,}ials", "/work/.e{n{v,},nv}", "~/.kub{e,}/config"]) {
+      ok(policy.isSensitivePath(target, { cwd: globWs }), `isSensitivePath detects brace expansion: ${target}`);
+    }
+    ok(!policy.isSensitivePath("/work/src/{a,b}.ts", { cwd: globWs }), "non-sensitive brace expansion allowed by path guard");
+    eq(policy.checkFileToolAccess("grep", { path: globWs, glob: "**/.en{v,}" }, smartCfg, { cwd: globWs, agentDir }).decision, "deny", "grep glob with brace expansion denied");
+    eq(policy.evaluateBashCommand("cat src/{a,b}.ts", smartCfg, { cwd: globWs }).decision, "allow", "non-sensitive brace command remains allowed in smart mode");
+    const hugeBraceStart = Date.now();
+    const hugeBraceResult = policy.evaluateBashCommand("cat " + "{a,b}".repeat(14), smartCfg, { cwd: globWs });
+    eq(hugeBraceResult.decision, "deny", "excessive brace expansion fails closed instead of exploding");
+    ok(Date.now() - hugeBraceStart < 1000, "excessive brace expansion handled within bounded time");
+    eq(policy.checkPathAccess(path.join(globWs, ".en?"), smartCfg, { cwd: globWs, write: false, agentDir }).decision, "deny", "file tool glob path that matches .env denied");
+    eq(policy.checkFileToolAccess("grep", { path: globWs, glob: ".en?" }, smartCfg, { cwd: globWs, agentDir }).decision, "deny", "grep glob .en? denied");
+    eq(policy.checkFileToolAccess("grep", { path: globWs, glob: "**/.env" }, smartCfg, { cwd: globWs, agentDir }).decision, "deny", "grep glob **/.env denied");
+    eq(policy.checkFileToolAccess("grep", { path: globWs, glob: "**/*.ts" }, smartCfg, { cwd: globWs, agentDir }).decision, "allow", "safe grep glob remains allowed");
+    eq(policy.checkFileToolAccess("grep", { path: globWs, glob: "*" }, smartCfg, { cwd: globWs, agentDir }).decision, "deny", "broad grep wildcard glob denied");
+    eq(policy.checkFileToolAccess("find", { path: globWs, pattern: "**/*" }, smartCfg, { cwd: globWs, agentDir }).decision, "deny", "broad find wildcard pattern denied");
+
+    // F2: config root and sibling profiles protected; workspace overlap kept.
+    const rootCfg = path.join(temp, "root-cfg", "pi-nook");
+    const rootAgent = path.join(rootCfg, "agent");
+    const rootProfile = path.join(rootCfg, "profiles", "work");
+    mkdirSync(path.join(rootCfg, "profiles", "work"), { recursive: true });
+    mkdirSync(rootAgent, { recursive: true });
+    writeFileSync(path.join(rootCfg, "local-api.json"), JSON.stringify({ token: "fake" }));
+    writeFileSync(path.join(rootAgent, "auth.json"), JSON.stringify({ key: "fake" }));
+    writeFileSync(path.join(rootProfile, "auth.json"), JSON.stringify({ key: "fake" }));
+    writeFileSync(path.join(rootProfile, "permissions.json"), JSON.stringify({ tools: { read: "allow" } }));
+    eq(policy.checkPathAccess(path.join(rootCfg, "local-api.json"), smartCfg, { cwd: globWs, write: false, agentDir: rootAgent, configRoot: rootCfg }).decision, "deny", "config root local-api.json read denied");
+    eq(policy.checkPathAccess(path.join(rootProfile, "auth.json"), smartCfg, { cwd: globWs, write: false, agentDir: rootAgent, configRoot: rootCfg }).decision, "deny", "sibling profile auth read denied");
+    eq(policy.checkPathAccess(path.join(rootAgent, "auth.json"), smartCfg, { cwd: globWs, write: false, agentDir: rootProfile, configRoot: rootCfg }).decision, "deny", "default profile auth read denied when named profile active");
+    eq(policy.checkFileToolAccess("grep", { path: rootCfg }, smartCfg, { cwd: globWs, agentDir: rootAgent, configRoot: rootCfg }).decision, "deny", "grep over config root denied");
+    eq(policy.checkFileToolAccess("find", { path: rootCfg, pattern: "*.json" }, smartCfg, { cwd: globWs, agentDir: rootAgent, configRoot: rootCfg }).decision, "deny", "find over config root denied");
+    const overlapWs = path.join(rootCfg, "workspace");
+    mkdirSync(overlapWs, { recursive: true });
+    writeFileSync(path.join(overlapWs, "ok.txt"), "ok");
+    eq(policy.checkPathAccess(path.join(overlapWs, "ok.txt"), smartCfg, { cwd: overlapWs, write: false, agentDir: rootAgent, configRoot: rootCfg }).decision, "allow", "workspace inside config root remains readable");
+    eq(policy.checkPathAccess(path.join(rootCfg, "local-api.json"), smartCfg, { cwd: overlapWs, write: false, agentDir: rootAgent, configRoot: rootCfg }).decision, "deny", "protected config-root child stays denied inside overlapping workspace");
+    const wsWithCfg = path.join(temp, "ws-with-cfg");
+    const nestedCfg = path.join(wsWithCfg, ".nook-config");
+    mkdirSync(path.join(wsWithCfg, "src"), { recursive: true });
+    mkdirSync(nestedCfg, { recursive: true });
+    writeFileSync(path.join(wsWithCfg, "src", "ok.txt"), "ok");
+    writeFileSync(path.join(nestedCfg, "local-api.json"), "{}");
+    eq(policy.checkPathAccess(path.join(wsWithCfg, "src", "ok.txt"), smartCfg, { cwd: wsWithCfg, write: false, agentDir: path.join(nestedCfg, "agent"), configRoot: nestedCfg }).decision, "allow", "workspace containing config root stays readable");
+    eq(policy.checkPathAccess(path.join(nestedCfg, "local-api.json"), smartCfg, { cwd: wsWithCfg, write: false, agentDir: path.join(nestedCfg, "agent"), configRoot: nestedCfg }).decision, "deny", "nested config root file denied");
+
+    // F4 residual: complete shared config-root protected list + overlap default-deny.
+    const fullCfgRoot = path.join(temp, "full-cfg", "pi-nook");
+    const fullAgent = path.join(fullCfgRoot, "agent");
+    mkdirSync(path.join(fullCfgRoot, "access-vault"), { recursive: true });
+    mkdirSync(path.join(fullCfgRoot, "sessions"), { recursive: true });
+    mkdirSync(path.join(fullCfgRoot, "checkpoints"), { recursive: true });
+    mkdirSync(path.join(fullCfgRoot, "memory"), { recursive: true });
+    mkdirSync(path.join(fullCfgRoot, "workspace"), { recursive: true });
+    mkdirSync(fullAgent, { recursive: true });
+    writeFileSync(path.join(fullCfgRoot, "access-vault", "secrets.json"), JSON.stringify({ entries: [] }));
+    writeFileSync(path.join(fullCfgRoot, "sessions", "s.jsonl"), "{}\n");
+    writeFileSync(path.join(fullCfgRoot, "checkpoints", "c.json"), "{}");
+    writeFileSync(path.join(fullCfgRoot, "memory", "soul.md"), "# Soul\n");
+    writeFileSync(path.join(fullCfgRoot, "workspace", "ok.txt"), "ok");
+    const overlapCfgCwd = path.join(fullCfgRoot, "workspace");
+    for (const [rel, label] of [
+      ["access-vault/secrets.json", "access-vault secrets"],
+      ["sessions/s.jsonl", "sessions"],
+      ["checkpoints/c.json", "checkpoints"],
+      ["memory/soul.md", "memory"],
+      ["unknown-child.txt", "unknown config-root child"],
+    ]) {
+      eq(policy.checkPathAccess(path.join(fullCfgRoot, rel), smartCfg, { cwd: overlapCfgCwd, write: false, agentDir: fullAgent, configRoot: fullCfgRoot }).decision, "deny", `config-root overlap denies ${label} via path guard`);
+    }
+    eq(policy.checkPathAccess(path.join(overlapCfgCwd, "ok.txt"), smartCfg, { cwd: overlapCfgCwd, write: false, agentDir: fullAgent, configRoot: fullCfgRoot }).decision, "allow", "config-root overlap workspace file remains readable");
+    const selfWs = path.join(temp, "self-cfg", "pi-nook");
+    mkdirSync(path.join(selfWs, "agent"), { recursive: true });
+    mkdirSync(path.join(selfWs, "access-vault"), { recursive: true });
+    writeFileSync(path.join(selfWs, "access-vault", "secrets.json"), "{}");
+    writeFileSync(path.join(selfWs, "notes.txt"), "notes");
+    eq(policy.checkPathAccess(path.join(selfWs, "access-vault", "secrets.json"), smartCfg, { cwd: selfWs, write: false, agentDir: path.join(selfWs, "agent"), configRoot: selfWs }).decision, "deny", "workspace==configRoot denies access-vault secrets");
+    for (const dir of ["sessions", "checkpoints", "memory"]) {
+      mkdirSync(path.join(selfWs, dir), { recursive: true });
+      writeFileSync(path.join(selfWs, dir, "x"), "x");
+      eq(policy.checkPathAccess(path.join(selfWs, dir, "x"), smartCfg, { cwd: selfWs, write: false, agentDir: path.join(selfWs, "agent"), configRoot: selfWs }).decision, "deny", `workspace==configRoot denies ${dir}`);
+    }
+    eq(policy.checkPathAccess(path.join(selfWs, "notes.txt"), smartCfg, { cwd: selfWs, write: false, agentDir: path.join(selfWs, "agent"), configRoot: selfWs }).decision, "deny", "workspace==configRoot default-denies unknown config-root children");
+    eq(policy.isSensitivePath(path.join(selfWs, "notes.txt"), { cwd: selfWs, agentDir: path.join(selfWs, "agent"), configRoot: selfWs, allowedConfigRootChildren: ["notes.txt"] }), false, "explicit allowedConfigRootChildren allows a known child");
+    ok(policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("access-vault") && policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("routines-history.jsonl") && policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("stt") && policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("plugin-runtime") && policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("captures") && policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("ide") && policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("focus-sessions.json") && policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("locales") && policy.CONFIG_ROOT_PROTECTED_CHILDREN.has("plugins.json") && policy.isProtectedConfigRootChild("router-models.json"), "shared config-root list covers vault/sessions/memory/routines/router entries");
+
+    // F3: wrapper/env/absolute/interpreter danger floor and allow-pattern validation.
+    const neverNoPresets = policy.normalizePermissionsConfig({ version: 1, mode: "never-ask", tools: {}, bash: { activePresetIds: [], presets: [], customRules: [] }, sandbox: { mode: "off", network: "off", failClosed: true, extraWritablePaths: [] } });
+    for (const cmd of ["FOO=1 rm -rf /", "env sudo id", "/bin/rm -rf /", "sh -c 'rm -rf /'", "nohup rm -rf /", "timeout 5 rm -rf /", "xargs rm -rf /", "command rm -rf /", "{ rm -rf /; }", "if true; then rm -rf /; fi", "eval 'rm -rf /'", "su -c 'rm -rf /'", "env -S 'rm -rf /'"]) {
+      eq(policy.evaluateBashCommand(cmd, neverNoPresets, { cwd: globWs }).decision, "deny", `never-ask builtin floor denies wrapper/absolute/interpreter: ${cmd}`);
+      eq(policy.evaluateBashCommand(cmd, smartCfg, { cwd: globWs }).decision, "deny", `smart builtin floor denies wrapper/absolute/interpreter: ${cmd}`);
+    }
+    // F2 residual: shell/PowerShell/su option parsing reaches the real -c payload.
+    for (const cmd of [
+      "bash -c -e 'rm -rf /'",
+      "bash -c -- 'rm -rf /'",
+      "bash -c -e -o pipefail -- 'rm -rf /'",
+      "bash -O extglob -c 'rm -rf /'",
+      "bash -lc -- 'rm -rf /'",
+      "bash -ec -- 'rm -rf /'",
+      "sh -c -x 'rm -rf /'",
+      "su --command 'rm -rf /'",
+      "su --command='rm -rf /'",
+      "powershell -NoProfile -Command 'rm -rf /'",
+      "pwsh -ExecutionPolicy Bypass -Command 'rm -rf /'",
+      "cmd /c 'rm -rf /'",
+    ]) {
+      eq(policy.evaluateBashCommand(cmd, neverNoPresets, { cwd: globWs }).decision, "deny", `never-ask shell option payload denied: ${cmd}`);
+      eq(policy.evaluateBashCommand(cmd, smartCfg, { cwd: globWs }).decision, "deny", `smart shell option payload denied: ${cmd}`);
+    }
+    const encodedPowerShell = Buffer.from("rm -rf /", "utf16le").toString("base64");
+    eq(policy.evaluateBashCommand(`powershell -NoProfile -EncodedCommand ${encodedPowerShell}`, smartCfg, { cwd: globWs }).decision, "deny", "powershell encoded command payload denied");
+    eq(policy.evaluateBashCommand("bash -c -e 'echo hi'", smartCfg, { cwd: globWs }).decision, "ask", "safe shell -c -e command asks in smart mode");
+    eq(policy.evaluateBashCommand("bash -c -e 'echo hi'", neverNoPresets, { cwd: globWs }).decision, "allow", "safe shell -c -e command allowed in never-ask");
+    eq(policy.evaluateBashCommand("bash -c -- 'echo hi'", smartCfg, { cwd: globWs }).decision, "ask", "safe shell -c -- command asks in smart mode");
+    eq(policy.evaluateBashCommand("bash -c -e 'rm -rf /'", alwaysAsk, { cwd: globWs }).decision, "deny", "always-ask builtin floor denies shell option payload");
+    eq(policy.evaluateBashCommand("bash -c -e 'pwd'", alwaysAsk, { cwd: globWs }).decision, "ask", "always-ask asks for safe shell option command");
+    for (const bad of ["bash -c", "sh -c", "env", "/bin/bash -c", "node -e", "^bash\\s+-c", "^sh\\s+-c\\s+\\S+", "FOO=1 rm -rf /", "^/bin/sudo\\s+id"]) {
+      ok(!store.validateCommandPattern(bad).ok, `wrapper/interpreter allow pattern rejected: ${bad}`);
+    }
+    ok(store.validateCommandPattern("^git\\s+status(?:\\s|$)").ok, "legitimate git allow pattern accepted");
+    const legacyBashAllow = policy.normalizePermissionsConfig({ mode: "smart", tools: {}, bash: { activePresetIds: [], presets: [], customRules: [{ id: "legacy-bash-c", match: "bash -c", decision: "allow" }] }, sandbox: { mode: "off", network: "off", failClosed: true, extraWritablePaths: [] } });
+    const savedBashResult = policy.evaluateBashCommand("bash -c 'rm -rf /'", legacyBashAllow, { cwd: globWs });
+    eq(savedBashResult.decision, "deny", "saved bash -c allow rule cannot bypass danger floor");
+    ok(savedBashResult.segments.some((segment) => segment.decision === "deny"), "nested interpreter payload is denied");
+
+    // F4: detected absolute backend executable is used and untrusted PATH/workspace binaries are rejected.
+    const hijackDir = path.join(globWs, "node_modules", ".bin");
+    const trustedBin = path.join(temp, "trusted-sandbox-bin");
+    mkdirSync(hijackDir, { recursive: true });
+    mkdirSync(trustedBin, { recursive: true });
+    const hijackBwrap = path.join(hijackDir, "bwrap");
+    const trustedBwrap = path.join(trustedBin, "bwrap");
+    writeFileSync(hijackBwrap, "#!/bin/sh\necho hijacked\n");
+    writeFileSync(trustedBwrap, "#!/bin/sh\nexit 0\n");
+    const fakeExec = (candidate) => candidate === hijackBwrap || candidate === trustedBwrap;
+    const detectedTrusted = sandbox.detectSandboxStatus({ platform: "linux", pathEnv: `${hijackDir}${path.delimiter}${trustedBin}`, isExecutable: fakeExec, excludedRoots: [globWs] });
+    eq(detectedTrusted.executable, trustedBwrap, "detectSandboxStatus skips workspace PATH hijack and returns trusted absolute executable");
+    const trustedSpec = sandbox.buildSandboxArgv({ backend: "bwrap", executable: detectedTrusted.executable, mode: "workspace-write", network: "off", cwd: globWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg });
+    eq(trustedSpec.argv[0], trustedBwrap, "bwrap argv uses detected absolute executable");
+    const hijackedSpec = sandbox.buildSandboxArgv({ backend: "bwrap", executable: hijackBwrap, mode: "workspace-write", network: "off", cwd: globWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg });
+    ok(hijackedSpec.degraded === true && hijackedSpec.argv.length === 0, "workspace bwrap executable is rejected/degraded");
+    const onlyHijack = sandbox.detectSandboxStatus({ platform: "linux", pathEnv: hijackDir, isExecutable: fakeExec, excludedRoots: [globWs] });
+    ok(onlyHijack.available === false && /trusted PATH/i.test(onlyHijack.detail || ""), "workspace-only PATH bwrap reports unavailable");
+    const hijackedExecSpec = sandbox.buildSandboxArgv({ backend: "sandbox-exec", executable: path.join(hijackDir, "sandbox-exec"), mode: "workspace-write", network: "off", cwd: globWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg });
+    ok(hijackedExecSpec.degraded === true, "workspace sandbox-exec executable is rejected");
+    const localTrusted = processesMod.buildLocalSandboxArgv({ backend: "bwrap", executable: trustedBwrap, mode: "workspace-write", network: "off", cwd: globWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg });
+    eq(localTrusted.argv[0], trustedBwrap, "processes fallback uses absolute trusted executable");
+    const localBad = processesMod.buildLocalSandboxArgv({ backend: "bwrap", executable: hijackBwrap, mode: "workspace-write", network: "off", cwd: globWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg });
+    ok(localBad.degraded === true, "processes fallback rejects workspace bwrap");
+
+    // F3 residual: worktree cwd inside agentDir stays unmasked while sibling secrets/worktrees are masked.
+    const wtRoot = path.join(temp, "wt-cfg", "pi-nook");
+    const wtAgent = path.join(wtRoot, "agent");
+    const wtCwd = path.join(wtAgent, "swarm", "worktrees", "grp", "cur");
+    const wtSiblingGroup = path.join(wtAgent, "swarm", "worktrees", "other-group");
+    const wtSiblingAgent = path.join(wtAgent, "swarm", "worktrees", "grp", "sibling");
+    mkdirSync(wtCwd, { recursive: true });
+    mkdirSync(path.join(wtAgent, "sessions"), { recursive: true });
+    mkdirSync(path.join(wtAgent, "memory"), { recursive: true });
+    mkdirSync(wtSiblingGroup, { recursive: true });
+    mkdirSync(wtSiblingAgent, { recursive: true });
+    writeFileSync(path.join(wtAgent, "auth.json"), JSON.stringify({ key: "fake" }));
+    writeFileSync(path.join(wtAgent, "permissions.json"), "{}");
+    writeFileSync(path.join(wtAgent, "sessions", "s.jsonl"), "{}\n");
+    writeFileSync(path.join(wtAgent, "memory", "soul.md"), "# Soul\n");
+    writeFileSync(path.join(wtRoot, "local-api.json"), "{}");
+    writeFileSync(path.join(wtCwd, "marker.txt"), "ws\n");
+    writeFileSync(path.join(wtCwd, ".env"), "SECRET=wt\n");
+    writeFileSync(path.join(wtSiblingAgent, "marker.txt"), "secret-sibling\n");
+    writeFileSync(path.join(wtSiblingGroup, "leak.txt"), "secret-group\n");
+    const wtSpec = sandbox.buildSandboxArgv({ backend: "bwrap", executable: trustedBwrap, mode: "workspace-write", network: "off", cwd: wtCwd, extraWritablePaths: [], command: "echo hi", agentDir: wtAgent, configRoot: wtRoot, homeDir: "/nonexistent-home" });
+    const wtArgv = wtSpec.argv;
+    const wtMasksDir = (dir) => wtArgv.some((v, i) => v === "--tmpfs" && wtArgv[i + 1] === dir);
+    ok(!wtMasksDir(wtAgent), "worktree sandbox does not mask whole agentDir");
+    for (const ancestor of [wtAgent, path.join(wtAgent, "swarm"), path.join(wtAgent, "swarm", "worktrees"), path.join(wtAgent, "swarm", "worktrees", "grp")]) {
+      ok(!wtMasksDir(ancestor), `worktree sandbox keeps workspace chain unmasked: ${ancestor}`);
+    }
+    ok(wtArgv.some((v, i) => v === "--bind" && wtArgv[i + 1] === wtCwd), "worktree workspace remains writable");
+    ok(wtArgv.some((v, i) => v === "--ro-bind" && wtArgv[i + 1] === "/dev/null" && wtArgv[i + 2] === path.join(wtAgent, "auth.json")), "worktree sandbox masks agent auth.json");
+    ok(wtArgv.some((v, i) => v === "--ro-bind" && wtArgv[i + 1] === "/dev/null" && wtArgv[i + 2] === path.join(wtRoot, "local-api.json")), "worktree sandbox masks config-root local-api.json");
+    ok(wtMasksDir(path.join(wtAgent, "sessions")) && wtMasksDir(path.join(wtAgent, "memory")), "worktree sandbox masks agent sessions/memory");
+    ok(wtMasksDir(wtSiblingGroup) && wtMasksDir(wtSiblingAgent), "worktree sandbox masks sibling worktree group/agent");
+    ok(!wtMasksDir(wtRoot), "worktree sandbox does not mask whole config root");
+    ok(wtArgv.some((v, i) => v === "--ro-bind" && wtArgv[i + 1] === "/dev/null" && wtArgv[i + 2] === path.join(wtCwd, ".env")), "worktree sandbox still masks workspace .env");
+    const wtExec = sandbox.buildSandboxArgv({ backend: "sandbox-exec", executable: path.join(trustedBin, "sandbox-exec"), mode: "workspace-write", network: "off", cwd: wtCwd, extraWritablePaths: [], command: "echo hi", agentDir: wtAgent, configRoot: wtRoot, homeDir: "/nonexistent-home" });
+    const wtProfile = wtExec.argv[2];
+    ok(!wtProfile.includes(`(subpath "${wtAgent}")`), "worktree sandbox-exec does not deny entire agentDir");
+    for (const ancestor of [wtAgent, path.join(wtAgent, "swarm"), path.join(wtAgent, "swarm", "worktrees"), path.join(wtAgent, "swarm", "worktrees", "grp")]) {
+      ok(!wtProfile.includes(`(deny file-read* file-write* (subpath "${ancestor}"))`), `worktree sandbox-exec keeps chain unmasked: ${ancestor}`);
+    }
+    ok(wtProfile.includes(`(literal "${path.join(wtAgent, "auth.json")}")`) && wtProfile.includes(`(subpath "${path.join(wtAgent, "sessions")}")`) && wtProfile.includes(`(subpath "${path.join(wtAgent, "memory")}")`), "worktree sandbox-exec masks agent auth/sessions/memory");
+    ok(wtProfile.includes(`(subpath "${wtSiblingGroup}")`) && wtProfile.includes(`(subpath "${wtSiblingAgent}")`), "worktree sandbox-exec masks sibling worktrees");
+    const wtLocal = processesMod.buildLocalSandboxArgv({ backend: "bwrap", executable: trustedBwrap, mode: "workspace-write", network: "off", cwd: wtCwd, extraWritablePaths: [], command: "echo hi", agentDir: wtAgent, configRoot: wtRoot, homeDir: "/nonexistent-home" });
+    ok(!wtLocal.argv.some((v, i) => v === "--tmpfs" && wtLocal.argv[i + 1] === wtAgent), "processes fallback worktree does not mask agentDir");
+    ok(wtLocal.argv.some((v, i) => v === "--tmpfs" && wtLocal.argv[i + 1] === path.join(wtAgent, "sessions")), "processes fallback worktree masks sessions");
+
+    // F4 residual: config-root overlap masks vault/sessions/memory/checkpoints in sandbox argv.
+    const overlapCfgRoot = path.join(temp, "overlap-cfg", "pi-nook");
+    const overlapCfgAgent = path.join(overlapCfgRoot, "agent");
+    const overlapCfgWs = path.join(overlapCfgRoot, "workspace");
+    mkdirSync(path.join(overlapCfgRoot, "access-vault"), { recursive: true });
+    mkdirSync(path.join(overlapCfgRoot, "sessions"), { recursive: true });
+    mkdirSync(path.join(overlapCfgRoot, "checkpoints"), { recursive: true });
+    mkdirSync(path.join(overlapCfgRoot, "memory"), { recursive: true });
+    mkdirSync(overlapCfgAgent, { recursive: true });
+    mkdirSync(overlapCfgWs, { recursive: true });
+    writeFileSync(path.join(overlapCfgRoot, "access-vault", "secrets.json"), "{}");
+    writeFileSync(path.join(overlapCfgRoot, "sessions", "s.jsonl"), "{}\n");
+    writeFileSync(path.join(overlapCfgRoot, "checkpoints", "c.json"), "{}");
+    writeFileSync(path.join(overlapCfgRoot, "memory", "soul.md"), "# Soul\n");
+    writeFileSync(path.join(overlapCfgRoot, "plugins.json"), "{}");
+    const overlapSpec = sandbox.buildSandboxArgv({ backend: "bwrap", executable: trustedBwrap, mode: "workspace-write", network: "off", cwd: overlapCfgWs, extraWritablePaths: [], command: "echo hi", agentDir: overlapCfgAgent, configRoot: overlapCfgRoot, homeDir: "/nonexistent-home" });
+    for (const dir of ["agent", "access-vault", "sessions", "checkpoints", "memory"]) {
+      ok(overlapSpec.argv.some((v, i) => v === "--tmpfs" && overlapSpec.argv[i + 1] === path.join(overlapCfgRoot, dir)), `overlap sandbox masks config-root ${dir}`);
+    }
+    ok(overlapSpec.argv.some((v, i) => v === "--ro-bind" && overlapSpec.argv[i + 1] === "/dev/null" && overlapSpec.argv[i + 2] === path.join(overlapCfgRoot, "plugins.json")), "overlap sandbox masks config-root plugins.json");
+    const overlapExec = sandbox.buildSandboxArgv({ backend: "sandbox-exec", executable: path.join(trustedBin, "sandbox-exec"), mode: "workspace-write", network: "off", cwd: overlapCfgWs, extraWritablePaths: [], command: "echo hi", agentDir: overlapCfgAgent, configRoot: overlapCfgRoot, homeDir: "/nonexistent-home" });
+    ok(overlapExec.argv[2].includes(`(subpath "${path.join(overlapCfgRoot, "access-vault")}")`) && overlapExec.argv[2].includes(`(literal "${path.join(overlapCfgRoot, "plugins.json")}")`), "overlap sandbox-exec profile masks config-root vault and plugins.json");
+
+    // F8: workspace masks follow sensitive symlinks, scan root secrets after caps and report truncation.
+    const symWs = path.join(temp, "ws-symlink");
+    const outsideDir = path.join(temp, "outside-secret");
+    mkdirSync(path.join(symWs, "src"), { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    const outsideSecret = path.join(outsideDir, "private.env");
+    writeFileSync(outsideSecret, "PRIVATE=1\n");
+    symlinkSync(outsideSecret, path.join(symWs, ".env"));
+    writeFileSync(path.join(symWs, ".npmrc"), "//registry/:_authToken=fake\n");
+    for (let i = 0; i < 2050; i += 1) writeFileSync(path.join(symWs, "src", `f${i}.txt`), "x");
+    const symSpec = sandbox.buildSandboxArgv({ backend: "bwrap", executable: trustedBwrap, mode: "workspace-write", network: "off", cwd: symWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg });
+    const symArgv = symSpec.argv;
+    ok(symArgv.some((v, i) => v === "--ro-bind" && symArgv[i + 1] === "/dev/null" && symArgv[i + 2] === path.join(symWs, ".env")), "bwrap masks sensitive symlink path");
+    ok(symArgv.some((v, i) => v === "--ro-bind" && symArgv[i + 1] === "/dev/null" && symArgv[i + 2] === outsideSecret), "bwrap masks resolved sensitive symlink target");
+    ok(symArgv.some((v, i) => v === "--ro-bind" && symArgv[i + 1] === "/dev/null" && symArgv[i + 2] === path.join(symWs, ".npmrc")), "root-level .npmrc masked even after nested entry cap");
+    ok(symSpec.truncated === true && (symSpec.warnings || []).length > 0 && /truncated/i.test(symSpec.reason || ""), "truncated workspace mask scan is reported");
+    const symExecSpec = sandbox.buildSandboxArgv({ backend: "sandbox-exec", executable: path.join(trustedBin, "sandbox-exec"), mode: "workspace-write", network: "off", cwd: symWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg });
+    ok(symExecSpec.argv[2]?.includes(`(literal "${path.join(symWs, ".env")}")`) && symExecSpec.argv[2]?.includes(`(literal "${outsideSecret}")`), "sandbox-exec profile masks symlink path and target");
+
+    // F5 residual: truncated mask scan fails closed when failClosed is enabled.
+    const symStrict = sandbox.buildSandboxArgv({ backend: "bwrap", executable: trustedBwrap, mode: "workspace-write", network: "off", cwd: symWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg, failClosed: true });
+    ok(symStrict.degraded === true && symStrict.argv.length === 0 && symStrict.truncated === true && /truncated/i.test(symStrict.reason || ""), "truncated workspace mask scan degrades/fails closed under strict bwrap sandbox");
+    const symExecStrict = sandbox.buildSandboxArgv({ backend: "sandbox-exec", executable: path.join(trustedBin, "sandbox-exec"), mode: "workspace-write", network: "off", cwd: symWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg, failClosed: true });
+    ok(symExecStrict.degraded === true && symExecStrict.argv.length === 0 && symExecStrict.truncated === true, "truncated scan fails closed under strict sandbox-exec");
+    const symLocalStrict = processesMod.buildLocalSandboxArgv({ backend: "bwrap", executable: trustedBwrap, mode: "workspace-write", network: "off", cwd: symWs, extraWritablePaths: [], command: "echo hi", agentDir: rootAgent, configRoot: rootCfg, failClosed: true });
+    ok(symLocalStrict.degraded === true && symLocalStrict.argv.length === 0 && symLocalStrict.truncated === true, "truncated scan fails closed in processes fallback");
+    const truncProf = path.join(temp, "perm-prof-trunc");
+    mkdirSync(truncProf, { recursive: true });
+    writeFileSync(path.join(truncProf, "permissions.json"), JSON.stringify({ version: 1, mode: "never-ask", tools: {}, bash: { activePresetIds: ["dangerous-deny"], presets: [] }, sandbox: { mode: "workspace-write", network: "off", failClosed: true, extraWritablePaths: [] } }), { mode: 0o600 });
+    const truncBridge = new bridgeMod.PermissionBridge({ getAgentDir: () => truncProf, getProfileId: () => "default", broadcast: () => {}, hasRenderer: () => true, isHeadless: () => false });
+    try {
+      const truncRes = await truncBridge.check({ toolName: "bash", input: { command: "echo hi" }, cwd: symWs, phase: "build", delegation: "sole", requester: { profileId: "default", cwd: symWs } });
+      eq(truncRes.decision, "deny", "bridge denies bash when strict sandbox scan truncates");
+      ok(/truncated|failClosed|unavailable/i.test(truncRes.reason || ""), "truncation deny explains fail-closed reason: " + truncRes.reason);
+      if (existsSync("/usr/bin/bwrap")) ok(/truncated/i.test(truncRes.reason || ""), "truncation deny mentions truncated scan when bwrap is available");
+    } finally {
+      truncBridge.stop();
+    }
+
+    // F5: per-profile bridge scope, target-only persistence and unknown-profile fail closed.
+    const savedHeadlessEnv = process.env.PI_NOOK_EVAL_HEADLESS;
+    delete process.env.PI_NOOK_EVAL_HEADLESS;
+    const profA = path.join(temp, "perm-profA");
+    const profB = path.join(temp, "perm-profB");
+    mkdirSync(profA, { recursive: true });
+    mkdirSync(profB, { recursive: true });
+    writeFileSync(path.join(profA, "permissions.json"), JSON.stringify({ version: 1, mode: "never-ask", tools: { read: "allow" }, bash: { activePresetIds: ["dangerous-deny"], presets: [] }, sandbox: { mode: "off", network: "off", failClosed: true, extraWritablePaths: [] } }), { mode: 0o600 });
+    writeFileSync(path.join(profB, "permissions.json"), JSON.stringify({ version: 1, mode: "smart", tools: { read: "deny" }, bash: { activePresetIds: ["dangerous-deny"], presets: [] }, sandbox: { mode: "read-only", network: "off", failClosed: true, extraWritablePaths: [] } }), { mode: 0o600 });
+    const broadcasts = [];
+    const scopedBridge = new bridgeMod.PermissionBridge({
+      getAgentDir: () => profA,
+      getProfileId: () => "A",
+      resolveProfileAgentDir: (id) => (id === "B" ? profB : undefined),
+      broadcast: (channel, payload) => broadcasts.push({ channel, payload }),
+      hasRenderer: () => true,
+      isHeadless: () => false,
+    });
+    const waitForPending = async (bridgeInstance, predicate) => {
+      for (let i = 0; i < 200; i += 1) {
+        const item = bridgeInstance.getPending().find(predicate);
+        if (item) return item;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      throw new Error("ASSERT: permission request never became pending");
+    };
+    try {
+      const activeRead = await scopedBridge.check({ toolName: "read", input: { path: path.join(globWs, "src", "ok.txt") }, cwd: globWs, phase: "build", requester: { profileId: "A", cwd: globWs } });
+      eq(activeRead.decision, "allow", "active profile config applies to missing/active requester");
+      const bRead = await scopedBridge.check({ toolName: "read", input: { path: path.join(globWs, "src", "ok.txt") }, cwd: globWs, phase: "build", requester: { profileId: "B", cwd: globWs } });
+      eq(bRead.decision, "deny", "requester profile B strict config blocks read even while A is active");
+      const ghost = await scopedBridge.check({ toolName: "read", input: { path: path.join(globWs, "src", "ok.txt") }, cwd: globWs, phase: "build", requester: { profileId: "ghost", cwd: globWs } });
+      eq(ghost.decision, "deny", "unknown requester profile fails closed");
+      ok(/Unknown profile/i.test(ghost.reason || ""), "unknown profile deny explains mapping failure");
+      const aBash = await scopedBridge.check({ toolName: "bash", input: { command: "echo hi" }, cwd: globWs, phase: "build", delegation: "sole", requester: { profileId: "A", cwd: globWs } });
+      eq(aBash.decision, "allow", "active A bash allowed with sandbox off");
+      ok(!aBash.sandboxArgv, "active A sandbox off returns no sandbox argv");
+      const bBash = await scopedBridge.check({ toolName: "bash", input: { command: "echo hi" }, cwd: globWs, phase: "build", delegation: "sole", requester: { profileId: "B", cwd: globWs } });
+      if (existsSync("/usr/bin/bwrap")) {
+        eq(bBash.decision, "allow", "profile B smart bash allowed through its sandbox");
+        ok(Array.isArray(bBash.sandboxArgv) && path.isAbsolute(bBash.sandboxArgv[0]) && path.basename(bBash.sandboxArgv[0]) === "bwrap", "profile B sandbox argv uses trusted absolute bwrap");
+        ok(!bBash.sandboxArgv.includes("--bind"), "profile B read-only sandbox has no writable binds");
+      } else {
+        ok(bBash.decision === "deny" && /Sandbox backend unavailable/.test(bBash.reason || ""), "profile B failClosed sandbox applies when backend missing");
+      }
+      // Switch B sandbox off after verifying read-only scoping so later
+      // prompt/hydration checks do not depend on host sandbox availability.
+      const bConfigForPrompts = JSON.parse(readFileSync(path.join(profB, "permissions.json"), "utf8"));
+      bConfigForPrompts.sandbox.mode = "off";
+      writeFileSync(path.join(profB, "permissions.json"), JSON.stringify(bConfigForPrompts), { mode: 0o600 });
+      const pWrite = scopedBridge.check({ toolName: "browser_open", input: { url: "https://example.com" }, cwd: globWs, phase: "build", requester: { profileId: "B", sessionId: "B:browser", cwd: globWs } });
+      const pendingWrite = await waitForPending(scopedBridge, (item) => item.toolName === "browser_open");
+      eq(pendingWrite.requester?.profileId, "B", "pending request records requester profile");
+      const alwaysWrite = scopedBridge.respond({ id: pendingWrite.id, action: "always-allow-tool", toolName: "browser_open" });
+      eq(alwaysWrite.ok, true, "always-allow-tool accepted for B");
+      eq((await pWrite).decision, "allow", "B browser_open request resolves allowed after persist");
+      const bSaved = JSON.parse(readFileSync(path.join(profB, "permissions.json"), "utf8"));
+      const aSaved = JSON.parse(readFileSync(path.join(profA, "permissions.json"), "utf8"));
+      eq(bSaved.tools.browser_open, "allow", "always-allow-tool writes only target profile B");
+      eq(aSaved.tools.browser_open, undefined, "always-allow-tool does not leak into active profile A");
+
+      // F6: request reason/inputSummary are redacted; allow patterns reject credentials.
+      const pSecret = scopedBridge.check({ toolName: "bash", input: { command: "psql postgres://alice:s3cret@db.example/app" }, cwd: globWs, phase: "build", requester: { profileId: "B", sessionId: "B:secret", cwd: globWs } });
+      const pendingSecret = await waitForPending(scopedBridge, (item) => item.toolName === "bash");
+      ok(!String(pendingSecret.reason || "").includes("s3cret"), "permission request reason redacts URL credentials");
+      ok(!String(pendingSecret.inputSummary || "").includes("s3cret"), "permission request summary redacts URL credentials");
+      eq(scopedBridge.respond({ id: pendingSecret.id, action: "deny" }).ok, true, "secret request denied");
+      eq((await pSecret).decision, "deny", "secret request resolves denied");
+      ok(!store.validateCommandPattern("psql postgres://alice:s3cret@db.example/app").ok, "URL credential allow pattern rejected");
+      ok(!store.validateCommandPattern("mysql --password=supersecret").ok, "--password=value allow pattern rejected");
+      ok(Boolean(model.analyzeBashPattern("bash -c").error), "UI pattern analysis rejects shell wrapper patterns");
+      ok(Boolean(model.analyzeBashPattern("psql postgres://alice:s3cret@db.example/app").error), "UI pattern analysis rejects credential patterns");
+      ok(!model.suggestBashPattern("psql postgres://alice:s3cret@db.example/app").includes("s3cret"), "suggested bash pattern redacts URL credentials");
+      ok(!model.suggestBashPattern("mysql --password=supersecret").includes("supersecret"), "suggested bash pattern strips credential flag value");
+      eq(model.suggestBashPattern("bash -c 'echo hi'"), "", "no unsafe suggestion for interpreter -c");
+      ok(!model.describeRuleRef({ kind: "bash", decision: "ask", pattern: "mysql --password=supersecret" }).includes("supersecret"), "rule description preview redacts credentials");
+      ok(!redaction.redactSecretText("mysql --password supersecret", "[redacted]").includes("supersecret"), "space-separated CLI password flag masked");
+
+      // F7: pending requests are included in bridge snapshots and cleared on response.
+      const pHydrate = scopedBridge.check({ toolName: "browser_navigate", input: { url: "https://example.org/hydrate" }, cwd: globWs, phase: "build", requester: { profileId: "B", sessionId: "B:hydrate", cwd: globWs } });
+      const pendingHydrate = await waitForPending(scopedBridge, (item) => item.toolName === "browser_navigate");
+      const snapshotWithPending = scopedBridge.getSnapshot(profB);
+      ok(Array.isArray(snapshotWithPending.pendingRequests) && snapshotWithPending.pendingRequests.some((item) => item.id === pendingHydrate.id), "permissions snapshot includes pending requests for reload hydration");
+      ok(scopedBridge.getPendingRequests().some((item) => item.id === pendingHydrate.id), "getPendingRequests exposes open requests");
+      eq(scopedBridge.respond({ id: pendingHydrate.id, action: "allow-once" }).ok, true, "hydrated pending request can be answered");
+      eq((await pHydrate).decision, "allow", "hydrated pending request resolves allowed");
+      const snapshotAfterResolved = scopedBridge.getSnapshot(profB);
+      ok(Array.isArray(snapshotAfterResolved.pendingRequests) && snapshotAfterResolved.pendingRequests.length === 0, "resolved request is removed from pending snapshot");
+      ok(broadcasts.some((entry) => entry.channel === "permissions:resolved" && entry.payload?.id === pendingHydrate.id), "resolved pending request broadcasts resolved event");
+    } finally {
+      scopedBridge.stop();
+      if (savedHeadlessEnv === undefined) delete process.env.PI_NOOK_EVAL_HEADLESS;
+      else process.env.PI_NOOK_EVAL_HEADLESS = savedHeadlessEnv;
+    }
+
+    // P2-1/P2-7/P2-5: shared mode/tool policy, delegation classification and build summary copy.
+    const readOnlyBrowser = ["browser_search", "browser_snapshot", "browser_extract", "browser_screenshot", "browser_console", "browser_network"];
+    const mutatingBrowser = ["browser", "browser_open", "browser_navigate", "browser_click", "browser_type", "browser_press", "browser_scroll", "browser_wait", "browser_visual_diff", "browser_tabs", "browser_back", "browser_forward", "browser_reload", "browser_evaluate"];
+    for (const name of readOnlyBrowser) {
+      eq(toolPolicy.isToolBlockedInReadOnlyMode(name), false, `read-only browser tool allowed in Ask/Plan: ${name}`);
+      eq(runtimeMod.filterToolsForMode([name], "ask", "sole").includes(name), true, `ask filter keeps read-only browser tool: ${name}`);
+    }
+    for (const name of mutatingBrowser) {
+      eq(toolPolicy.isToolBlockedInReadOnlyMode(name), true, `mutating browser tool blocked in Ask/Plan: ${name}`);
+      eq(runtimeMod.filterToolsForMode([name], "plan", "swarm").includes(name), false, `plan filter hides mutating browser tool: ${name}`);
+      eq(policy.resolveToolDecision(name, smartCfg, { phase: "ask" }).decision, "deny", `resolveToolDecision denies mutating browser tool in ask: ${name}`);
+    }
+    for (const name of ["theme", "mcp__server__tool", "codemode", "swarm_edit", "unknown_plugin_tool", "write", "edit", "bash"]) {
+      eq(toolPolicy.isToolBlockedInReadOnlyMode(name), true, `mutating/MCP/unknown tool blocked in Ask/Plan: ${name}`);
+      eq(runtimeMod.filterToolsForMode([name], "ask", "swarm").includes(name), false, `ask filter hides mutating/MCP/unknown tool: ${name}`);
+    }
+    for (const name of ["read", "grep", "find", "ls", "memory", "todo"]) {
+      eq(toolPolicy.isToolBlockedInReadOnlyMode(name), false, `read-only built-in allowed in Ask/Plan: ${name}`);
+      eq(runtimeMod.filterToolsForMode([name], "ask", "sole").includes(name), true, `ask filter keeps read-only built-in: ${name}`);
+    }
+    for (const name of toolPolicy.DELEGATION_TOOLS) {
+      eq(toolPolicy.isToolBlockedInReadOnlyMode(name), false, `exact delegation tool allowed for Swarm Ask/Plan: ${name}`);
+      eq(runtimeMod.filterToolsForMode([name], "ask", "swarm").includes(name), true, `ask filter keeps exact delegation tool with Swarm: ${name}`);
+      eq(runtimeMod.filterToolsForMode([name], "ask", "sole").includes(name), false, `ask filter hides delegation tool in Sole: ${name}`);
+    }
+    eq(policy.resolveToolDecision("swarm_edit", smartCfg, { phase: "ask" }).decision, "deny", "swarm_edit is unknown and denied in Ask");
+    const catalogSwarmEdit = policy.buildToolCatalog(["swarm", "swarm_edit"]).find((entry) => entry.name === "swarm_edit");
+    eq(catalogSwarmEdit?.risk, "unknown", "swarm_edit classifies as unknown, not delegation");
+    const savedRuntimeMode = runtimeMod.getRuntimeState().mode;
+    const savedRuntimeDelegation = runtimeMod.getRuntimeState().delegation;
+    runtimeMod.setRuntimeAgentMode("build");
+    runtimeMod.setRuntimeDelegation("unavailable");
+    const buildBlock = runtimeMod.renderRuntimeStateBlock();
+    ok(!/all tools available/i.test(buildBlock) && /delegation follows CURRENT DELEGATION/i.test(buildBlock) && /delegation="unavailable"/.test(buildBlock), "build runtime summary does not claim delegation/all tools when unavailable");
+    runtimeMod.setRuntimeDelegation("sole");
+    const soleBlock = runtimeMod.renderRuntimeStateBlock();
+    ok(!/all tools available/i.test(soleBlock) && /delegation="sole"/.test(soleBlock), "build runtime summary is neutral in Sole mode");
+    const savedForce = process.env.PI_NOOK_FORCE_READONLY;
+    try {
+      process.env.PI_NOOK_FORCE_READONLY = "1";
+      eq(runtimeMod.getRuntimeState().mode, "ask", "PI_NOOK_FORCE_READONLY forces read-only runtime state");
+      eq(toolPolicy.isToolBlockedInReadOnlyMode("write"), true, "forced read-only blocks write");
+    } finally {
+      if (savedForce === undefined) delete process.env.PI_NOOK_FORCE_READONLY;
+      else process.env.PI_NOOK_FORCE_READONLY = savedForce;
+      runtimeMod.setRuntimeAgentMode(savedRuntimeMode);
+      runtimeMod.setRuntimeDelegation(savedRuntimeDelegation);
+    }
   }
 
   console.log(`PERMISSIONS_OK (${checks} checks)`);

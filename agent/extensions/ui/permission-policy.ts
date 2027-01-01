@@ -5,9 +5,10 @@
  * guards; no Electron imports. Usable from bundled Pi extensions and from the
  * Electron main process (esbuild / jiti). All state is passed in explicitly.
  */
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DELEGATION_TOOLS, SHELL_EXECUTABLES } from "./tool-policy.ts";
 
 export type ToolDecision = "allow" | "ask" | "deny";
 export type PermissionMode = "always-ask" | "smart" | "never-ask";
@@ -79,6 +80,8 @@ export interface SandboxStatus {
 	backend: "bwrap" | "sandbox-exec" | "none";
 	available: boolean;
 	detail?: string;
+	/** Absolute resolved backend executable (safe argv[0]); never a bare PATH name. */
+	executable?: string;
 }
 
 const VALID_DECISIONS: ToolDecision[] = ["allow", "ask", "deny"];
@@ -86,8 +89,58 @@ const VALID_MODES: PermissionMode[] = ["always-ask", "smart", "never-ask"];
 const VALID_SANDBOX_MODES: SandboxMode[] = ["off", "read-only", "workspace-write"];
 const VALID_SANDBOX_NETWORKS: SandboxNetwork[] = ["off", "on"];
 
-const DELEGATION_TOOLS = new Set(["subagent", "swarm", "swarm_control"]);
 const WRITE_TOOLS = new Set(["edit", "write", "background_process"]);
+const FILE_READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const FILE_WRITE_TOOLS = new Set(["write", "edit", "apply_patch", "multi_edit", "notebook_edit"]);
+/**
+ * Complete config-root entry list shared by the path guard, bwrap/sandbox-exec
+ * masks and the processes fallback. Keep in sync with electron/* store paths.
+ */
+export const CONFIG_ROOT_PROTECTED_CHILDREN = new Set([
+	".plugins.lock",
+	"access-vault",
+	"agent",
+	"auth.json",
+	"captures",
+	"checkpoints",
+	"focus-sessions.json",
+	"ide",
+	"inbox",
+	"inbox.json",
+	"local-api.json",
+	"locales",
+	"memory",
+	"models-store.json",
+	"models.json",
+	"nook-presets.json",
+	"permissions.json",
+	"plugin-runtime",
+	"plugins",
+	"plugins.json",
+	"prefs.json",
+	"profiles",
+	"profiles.json",
+	"remote",
+	"router.json",
+	"routines",
+	"routines-history.jsonl",
+	"routines.json",
+	"sessions",
+	"settings.json",
+	"stt",
+	"themes.json",
+	"updates",
+	"usage-ledger.json",
+	"vault",
+	"web-search.json",
+]);
+
+export function isProtectedConfigRootChild(name: string): boolean {
+	const value = String(name || "").trim().toLowerCase();
+	if (!value) return false;
+	if (CONFIG_ROOT_PROTECTED_CHILDREN.has(value)) return true;
+	return /^router-[a-z0-9._-]+\.json$/.test(value);
+}
 
 function isPlainObject(value: unknown): value is Record<string, any> {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -680,7 +733,7 @@ function classifyToolName(name: string): ToolCatalogEntry {
 	if (name.startsWith("mcp__") || name === "mcp" || name.startsWith("codemode")) {
 		return catalogEntry(name, "MCP & Codemode", "MCP / codemode tool", "unknown", "ask");
 	}
-	if (DELEGATION_TOOLS.has(name) || name.startsWith("swarm")) {
+	if (DELEGATION_TOOLS.has(name)) {
 		return catalogEntry(name, "Swarm", "Swarm delegation tool", "read", "allow");
 	}
 	return catalogEntry(name, "Other", "Tool", "unknown", "ask");
@@ -823,6 +876,7 @@ const SENSITIVE_BASENAMES = new Set([
 	"id_rsa.pub",
 	"id_ed25519.pub",
 	"hosts.yml",
+	"local-api.json",
 ]);
 const SENSITIVE_ABS_PATHS = new Set([
 	"/etc/shadow",
@@ -831,9 +885,303 @@ const SENSITIVE_ABS_PATHS = new Set([
 	"/proc/self/environ",
 ]);
 
-function isSensitivePathLexical(raw: string, agentDir?: string): boolean {
+export interface SensitivePathOptions {
+	agentDir?: string;
+	configRoot?: string;
+	cwd?: string;
+	/** Explicit config-root children allowed when workspace == configRoot. */
+	allowedConfigRootChildren?: string[];
+}
+
+function normalizeSensitiveOptions(
+	agentDirOrOptions?: string | SensitivePathOptions,
+	configRoot?: string,
+	cwd?: string,
+): SensitivePathOptions {
+	if (agentDirOrOptions && typeof agentDirOrOptions === "object") return agentDirOrOptions;
+	return { agentDir: typeof agentDirOrOptions === "string" ? agentDirOrOptions : undefined, configRoot, cwd };
+}
+
+export function hasGlobMagic(value: string): boolean {
+	return /[*?\[\]]/.test(String(value || ""));
+}
+
+const MAX_BRACE_EXPANSIONS = 64;
+const MAX_BRACE_DEPTH = 6;
+
+function findBraceGroupEnd(text: string, start: number): number {
+	let depth = 0;
+	const limit = Math.min(text.length, start + 2048);
+	for (let i = start; i < limit; i += 1) {
+		const ch = text[i];
+		if (ch === "{") depth += 1;
+		else if (ch === "}") {
+			depth -= 1;
+			if (depth === 0) return i;
+		}
+	}
+	return -1;
+}
+
+function splitBraceAlternatives(inner: string): string[] | null {
+	const parts: string[] = [];
+	let depth = 0;
+	let current = "";
+	for (let i = 0; i < inner.length; i += 1) {
+		const ch = inner[i];
+		if (ch === "{") depth += 1;
+		else if (ch === "}") depth = Math.max(0, depth - 1);
+		if (ch === "," && depth === 0) {
+			parts.push(current);
+			current = "";
+		} else {
+			current += ch;
+		}
+	}
+	if (parts.length === 0) return null;
+	parts.push(current);
+	return parts;
+}
+
+function expandBraceSequence(inner: string): string[] | null {
+	const charRange = /^([A-Za-z0-9])\.\.([A-Za-z0-9])(?:\.\.(-?\d+))?$/.exec(inner);
+	if (charRange) {
+		const start = charRange[1].charCodeAt(0);
+		const end = charRange[2].charCodeAt(0);
+		const step = charRange[3] ? Math.max(1, Math.abs(Number.parseInt(charRange[3], 10)) || 1) : 1;
+		const out: string[] = [];
+		const forward = start <= end;
+		for (let code = start; forward ? code <= end : code >= end; code += forward ? step : -step) {
+			out.push(String.fromCharCode(code));
+			if (out.length > MAX_BRACE_EXPANSIONS) return null;
+		}
+		return out.length > 0 ? out : null;
+	}
+	const numericRange = /^(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?$/.exec(inner);
+	if (numericRange) {
+		const start = Number.parseInt(numericRange[1], 10);
+		const end = Number.parseInt(numericRange[2], 10);
+		const step = numericRange[3] ? Math.max(1, Math.abs(Number.parseInt(numericRange[3], 10)) || 1) : 1;
+		const out: string[] = [];
+		const forward = start <= end;
+		for (let value = start; forward ? value <= end : value >= end; value += forward ? step : -step) {
+			out.push(String(value));
+			if (out.length > MAX_BRACE_EXPANSIONS) return null;
+		}
+		return out.length > 0 ? out : null;
+	}
+	return null;
+}
+
+function braceAlternatives(inner: string): string[] | null {
+	return splitBraceAlternatives(inner) ?? expandBraceSequence(inner);
+}
+
+interface BraceExpansion {
+	values: string[];
+	truncated: boolean;
+	hasExpansion: boolean;
+}
+
+function expandBraceValues(input: string, limit = MAX_BRACE_EXPANSIONS, depth = 0): BraceExpansion {
+	const text = String(input || "");
+	if (!text.includes("{")) return { values: [text], truncated: false, hasExpansion: false };
+	if (depth > MAX_BRACE_DEPTH) return { values: [text], truncated: true, hasExpansion: true };
+	const open = text.indexOf("{");
+	const close = findBraceGroupEnd(text, open);
+	if (close < 0) return { values: [text], truncated: false, hasExpansion: false };
+	const inner = text.slice(open + 1, close);
+	const rawAlternatives = braceAlternatives(inner);
+	if (!rawAlternatives) {
+		const prefix = text.slice(0, close + 1);
+		const rest = expandBraceValues(text.slice(close + 1), limit, depth + 1);
+		return {
+			values: rest.values.map((value) => prefix + value),
+			truncated: rest.truncated,
+			hasExpansion: rest.hasExpansion,
+		};
+	}
+	const prefix = text.slice(0, open);
+	const suffix = text.slice(close + 1);
+	const alternatives =
+		rawAlternatives.length > MAX_BRACE_EXPANSIONS ? rawAlternatives.slice(0, MAX_BRACE_EXPANSIONS) : rawAlternatives;
+	const suffixExpansion = expandBraceValues(suffix, limit, depth + 1);
+	const values: string[] = [];
+	const seen = new Set<string>();
+	let truncated = suffixExpansion.truncated || rawAlternatives.length > MAX_BRACE_EXPANSIONS;
+	outer: for (const alternative of alternatives) {
+		const altExpansion = expandBraceValues(alternative, limit, depth + 1);
+		if (altExpansion.truncated) truncated = true;
+		for (const altValue of altExpansion.values) {
+			for (const suffixValue of suffixExpansion.values) {
+				const candidate = prefix + altValue + suffixValue;
+				if (seen.has(candidate)) continue;
+				if (values.length >= limit) {
+					truncated = true;
+					break outer;
+				}
+				seen.add(candidate);
+				values.push(candidate);
+			}
+		}
+	}
+	if (values.length === 0) values.push(text);
+	return { values, truncated, hasExpansion: true };
+}
+
+/** True when the value contains a shell brace group that actually expands. */
+export function hasBraceExpansion(value: string): boolean {
+	return expandBraceValues(value, MAX_BRACE_EXPANSIONS, 0).hasExpansion;
+}
+
+function isPureWildcardSegment(segment: string): boolean {
+	return /^[*?]+$/.test(segment);
+}
+
+/** Convert a single shell-glob segment (`*`, `?`, `[abc]`) into an anchored regex. */
+function globSegmentToRegExp(pattern: string): RegExp | null {
+	const text = String(pattern || "");
+	if (!text) return null;
+	let out = "^";
+	for (let i = 0; i < text.length; i += 1) {
+		const ch = text[i];
+		if (ch === "*") {
+			out += ".*";
+		} else if (ch === "?") {
+			out += ".";
+		} else if (ch === "[") {
+			const end = text.indexOf("]", i + 1);
+			if (end < 0) {
+				out += "\\[";
+				continue;
+			}
+			let cls = text.slice(i + 1, end);
+			if (cls.startsWith("!")) cls = `^${cls.slice(1)}`;
+			cls = cls.replace(/\\/g, "\\\\").replace(/[.*+?^${}()|]/g, "\\$&");
+			out += `[${cls}]`;
+			i = end;
+		} else {
+			out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		}
+	}
+	out += "$";
+	try {
+		return new RegExp(out, "i");
+	} catch {
+		return null;
+	}
+}
+
+const SENSITIVE_GLOB_BASENAME_CANDIDATES = [
+	".env",
+	".env.local",
+	".env.production",
+	".env.development",
+	"cert.pem",
+	"key.p12",
+	"cert.pfx",
+	"id_rsa.pub",
+	"id_ed25519.pub",
+	...SENSITIVE_BASENAMES,
+];
+
+function globSegmentCouldMatchSensitive(segment: string, includeDotless: boolean): boolean {
+	const value = String(segment || "").toLowerCase();
+	if (!value || !hasGlobMagic(value) || isPureWildcardSegment(value)) return false;
+	const re = globSegmentToRegExp(value);
+	if (!re) return false;
+	const candidates: string[] = [...SENSITIVE_SEGMENTS, ...SENSITIVE_GLOB_BASENAME_CANDIDATES];
+	for (const candidate of candidates) {
+		if (re.test(candidate)) return true;
+		if (includeDotless && candidate.startsWith(".") && re.test(candidate.slice(1))) return true;
+	}
+	// Pattern ending in a sensitive extension (`*.pem`, `key.???` can match p?m? conservatively
+	// only when explicit extension characters/classes are present).
+	if (/\.(?:p[e?]m|p1[2?]|pf[x?])$/.test(value)) return true;
+	return false;
+}
+
+function globPatternCouldMatchSensitive(raw: string): boolean {
+	const norm = normalizePathString(raw).toLowerCase();
+	if (!hasGlobMagic(norm) && !hasBraceExpansion(norm)) return false;
+	const segments = norm.split("/").filter((segment) => segment && segment !== "~" && segment !== "." && segment !== "..");
+	if (segments.length === 0) return false;
+	for (const segment of segments) {
+		if (segment.includes("{")) {
+			const brace = expandBraceValues(segment, MAX_BRACE_EXPANSIONS, 0);
+			if (brace.hasExpansion) {
+				if (brace.truncated) return true;
+				for (const expanded of brace.values) {
+					if (isSensitiveLiteralPath(expanded, {})) return true;
+					if (hasGlobMagic(expanded) && globSegmentCouldMatchSensitive(expanded, true)) return true;
+				}
+				continue;
+			}
+		}
+		if (hasGlobMagic(segment)) {
+			if (globSegmentCouldMatchSensitive(segment, true)) return true;
+		} else if (isSensitiveLiteralPath(segment, {})) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function expandShellGlobMatches(pattern: string, baseDir: string, limit = 200): string[] {
+	const expanded = expandTildeForFs(pattern);
+	let base = baseDir;
+	let rawSegments: string[];
+	if (path.isAbsolute(expanded) || /^[A-Za-z]:[\\/]/.test(expanded)) {
+		const parsed = path.parse(expanded);
+		base = parsed.root;
+		rawSegments = expanded.slice(parsed.root.length).split(/[\\/]+/).filter(Boolean);
+	} else {
+		rawSegments = expanded.split(/[\\/]+/).filter(Boolean);
+	}
+	let candidates = [base];
+	for (const segment of rawSegments) {
+		if (candidates.length === 0) break;
+		if (segment === "." || !segment) continue;
+		if (segment === "..") {
+			candidates = candidates.map((candidate) => path.dirname(candidate));
+			continue;
+		}
+		const next: string[] = [];
+		if (!hasGlobMagic(segment)) {
+			for (const candidate of candidates) next.push(path.join(candidate, segment));
+		} else {
+			const re = globSegmentToRegExp(segment);
+			if (!re) {
+				candidates = [];
+				break;
+			}
+			const allowDot = segment.startsWith(".");
+			for (const candidate of candidates) {
+				let entries: string[] = [];
+				try {
+					entries = readdirSync(candidate);
+				} catch {
+					continue;
+				}
+				for (const name of entries) {
+					if (name.startsWith(".") && !allowDot) continue;
+					if (!re.test(name)) continue;
+					next.push(path.join(candidate, name));
+					if (next.length >= limit) return next;
+				}
+			}
+		}
+		candidates = next;
+	}
+	return candidates.slice(0, limit);
+}
+
+function isSensitiveLiteralPath(raw: string, opts?: SensitivePathOptions): boolean {
 	if (!raw || raw === "." || raw === "/") return false;
 	const norm = raw.toLowerCase();
+	const agentDir = opts?.agentDir;
+	const cwd = opts?.cwd;
+	let agentWorktree = false;
 
 	if (agentDir) {
 		const agent = normalizePathString(agentDir);
@@ -842,7 +1190,32 @@ function isSensitivePathLexical(raw: string, agentDir?: string): boolean {
 			// to read/write inside their isolated worktree while the rest of agentDir stays protected.
 			const worktrees = `${agent.replace(/\/+$/, "")}/swarm/worktrees`;
 			if (!pathWithin(raw, worktrees)) return true;
+			agentWorktree = true;
 		}
+	}
+
+	const configRootInput = opts?.configRoot || derivePiNookConfigRoot(agentDir);
+	const configRoot = configRootInput ? normalizePathString(configRootInput) : "";
+	if (configRoot && configRoot !== "." && configRoot !== "/" && !agentWorktree && pathWithin(raw, configRoot)) {
+		const workspace = cwd ? normalizePathString(cwd) : "";
+		let workspaceOverlapAllowed = false;
+		if (workspace && workspace !== "." && workspace !== "/" && pathWithin(workspace, configRoot) && pathWithin(raw, workspace)) {
+			const normalizedRaw = normalizePathString(raw);
+			const rel = normalizedRaw.slice(configRoot.length).replace(/^\/+/, "");
+			const first = (rel.split("/")[0] || "").toLowerCase();
+			const workspaceIsConfigRoot = workspace === configRoot;
+			if (first && !isProtectedConfigRootChild(first)) {
+				if (!workspaceIsConfigRoot) {
+					workspaceOverlapAllowed = true;
+				} else {
+					const explicitAllowed = (opts?.allowedConfigRootChildren || [])
+						.map((name) => String(name || "").trim().toLowerCase())
+						.filter(Boolean);
+					workspaceOverlapAllowed = explicitAllowed.includes(first);
+				}
+			}
+		}
+		if (!workspaceOverlapAllowed) return true;
 	}
 
 	const segments = norm.split("/");
@@ -868,16 +1241,75 @@ function isSensitivePathLexical(raw: string, agentDir?: string): boolean {
 	return false;
 }
 
-export function isSensitivePath(targetPath: string, agentDir?: string): boolean {
+function fsGlobMatchesSensitive(raw: string, opts?: SensitivePathOptions): boolean {
+	try {
+		const baseDir = opts?.cwd ? toFsPath(opts.cwd) : process.cwd();
+		for (const match of expandShellGlobMatches(raw, baseDir, 200)) {
+			if (isSensitiveLiteralPath(normalizePathString(match), opts)) return true;
+			const real = resolveRealPathLoose(match);
+			if (real !== null && isSensitiveLiteralPath(normalizePathString(real), opts)) return true;
+		}
+	} catch {
+		// Filesystem expansion is best-effort; static glob matching already ran.
+	}
+	return false;
+}
+
+function isSensitivePathLexical(
+	raw: string,
+	agentDirOrOptions?: string | SensitivePathOptions,
+	configRoot?: string,
+	cwd?: string,
+): boolean {
+	const opts = normalizeSensitiveOptions(agentDirOrOptions, configRoot, cwd);
+	if (!raw || raw === "." || raw === "/") return false;
+	if (isSensitiveLiteralPath(raw, opts)) return true;
+	if (raw.includes("{")) {
+		const brace = expandBraceValues(raw, MAX_BRACE_EXPANSIONS, 0);
+		if (brace.hasExpansion) {
+			// Pathological/excessive brace expansions are denied conservatively.
+			if (brace.truncated) return true;
+			for (const expanded of brace.values) {
+				if (isSensitiveLiteralPath(expanded, opts)) return true;
+				if (hasGlobMagic(expanded) && (globPatternCouldMatchSensitive(expanded) || fsGlobMatchesSensitive(expanded, opts))) return true;
+			}
+		}
+	}
+	if (hasGlobMagic(raw)) {
+		if (globPatternCouldMatchSensitive(raw)) return true;
+		if (fsGlobMatchesSensitive(raw, opts)) return true;
+	}
+	return false;
+}
+
+export function isSensitivePath(
+	targetPath: string,
+	agentDirOrOptions?: string | SensitivePathOptions,
+	configRoot?: string,
+	cwd?: string,
+): boolean {
+	const opts = normalizeSensitiveOptions(agentDirOrOptions, configRoot, cwd);
 	const raw = normalizePathString(targetPath);
 	if (!raw || raw === "." || raw === "/") return false;
-	if (isSensitivePathLexical(raw, agentDir)) return true;
+	if (isSensitivePathLexical(raw, opts)) return true;
+	if (hasBraceExpansion(raw)) {
+		const brace = expandBraceValues(raw, MAX_BRACE_EXPANSIONS, 0);
+		if (!brace.hasExpansion) return false;
+		if (brace.truncated) return true;
+		for (const expanded of brace.values) {
+			if (hasBraceExpansion(expanded)) return true;
+			if (isSensitivePath(expanded, opts)) return true;
+			if (hasGlobMagic(expanded) && fsGlobMatchesSensitive(expanded, opts)) return true;
+		}
+		return false;
+	}
+	if (hasGlobMagic(raw)) return false;
 	const value = String(targetPath ?? "").trim();
 	const pathLike = value === "~" || value.startsWith("~/") || value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
 	if (!pathLike) return false;
 	const real = resolveRealPathLoose(value);
 	if (real === null) return true;
-	return isSensitivePathLexical(normalizePathString(real), agentDir);
+	return isSensitivePathLexical(normalizePathString(real), opts);
 }
 
 export interface PathAccessResult {
@@ -888,14 +1320,16 @@ export interface PathAccessResult {
 export function checkPathAccess(
 	targetPath: string,
 	config: PermissionsConfig,
-	opts: { cwd: string; write: boolean; agentDir?: string },
+	opts: { cwd: string; write: boolean; agentDir?: string; configRoot?: string },
 ): PathAccessResult {
 	const cfg = config || DEFAULT_PERMISSIONS;
 	const cwd = opts?.cwd || ".";
 	const agentDir = opts?.agentDir;
+	const configRoot = opts?.configRoot || derivePiNookConfigRoot(agentDir);
+	const guardOpts: SensitivePathOptions = { agentDir, configRoot, cwd };
 	const resolved = resolveAgainstCwd(targetPath, cwd);
 	const direct = normalizePathString(targetPath);
-	if (isSensitivePath(resolved, agentDir) || isSensitivePath(direct, agentDir)) {
+	if (isSensitivePath(resolved, guardOpts) || isSensitivePath(direct, guardOpts)) {
 		return { decision: "deny", reason: "Sensitive path is protected" };
 	}
 	const fsTarget = toFsPath(targetPath, cwd);
@@ -904,7 +1338,7 @@ export function checkPathAccess(
 		return { decision: "deny", reason: "Path could not be resolved safely (symlink loop, broken link or unreadable target)" };
 	}
 	const realNorm = realTarget ? normalizePathString(realTarget) : resolved;
-	if (isSensitivePathLexical(realNorm, agentDir)) {
+	if (isSensitivePathLexical(realNorm, guardOpts)) {
 		return { decision: "deny", reason: "Sensitive path is protected" };
 	}
 
@@ -948,12 +1382,140 @@ export function checkPathAccess(
 	return { decision: "ask", reason: "Write outside workspace requires approval" };
 }
 
+const TOOL_PATH_KEYS = ["path", "file_path", "filePath", "dir", "directory", "target"] as const;
+
+function toolPathFromInput(input: Record<string, unknown> | undefined): string {
+	if (!input || typeof input !== "object") return "";
+	for (const key of TOOL_PATH_KEYS) {
+		const value = (input as any)[key];
+		if (typeof value === "string" && value.trim()) return value.trim();
+	}
+	return "";
+}
+
+function absolutePathForGuard(value: string, cwd: string): string {
+	try {
+		return normalizePathString(toFsPath(value, cwd));
+	} catch {
+		return resolveAgainstCwd(value, cwd);
+	}
+}
+
+function checkSearchContainment(target: string, cwd: string, guardOpts: SensitivePathOptions): PathAccessResult | null {
+	const abs = absolutePathForGuard(target, cwd);
+	const configRoot = guardOpts.configRoot ? normalizePathString(guardOpts.configRoot) : "";
+	if (configRoot && configRoot !== "." && configRoot !== "/" && pathWithin(configRoot, abs)) {
+		return { decision: "deny", reason: "Search path contains the protected Pi Nook config root" };
+	}
+	const agent = guardOpts.agentDir ? normalizePathString(guardOpts.agentDir) : "";
+	if (agent && agent !== "." && agent !== "/" && pathWithin(agent, abs)) {
+		return { decision: "deny", reason: "Search path contains the protected agent directory" };
+	}
+	return null;
+}
+
+function staticPrefixBeforeGlob(value: string): string {
+	const parts = String(value || "").replace(/\\/g, "/").split("/");
+	const kept: string[] = [];
+	for (const part of parts) {
+		if (hasGlobMagic(part)) break;
+		kept.push(part);
+	}
+	return kept.join("/");
+}
+
+function checkSearchGlob(
+	toolName: string,
+	input: Record<string, unknown> | undefined,
+	config: PermissionsConfig,
+	cwd: string,
+	target: string,
+	guardOpts: SensitivePathOptions,
+): PathAccessResult | null {
+	if (!input || typeof input !== "object") return null;
+	if (toolName !== "grep" && toolName !== "find") return null;
+	const field = toolName === "grep" ? "glob" : "pattern";
+	const rawValue = (input as any)[field];
+	if (typeof rawValue !== "string" || !rawValue.trim()) return null;
+	const value = rawValue.trim();
+	const baseSegment = value.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
+	if (isPureWildcardSegment(baseSegment)) {
+		return { decision: "deny", reason: `Search ${field} is too broad and could match sensitive files` };
+	}
+	if (globPatternCouldMatchSensitive(value)) {
+		return { decision: "deny", reason: `Sensitive search ${field} is protected` };
+	}
+	if (!hasGlobMagic(value)) {
+		if (isSensitivePath(value, guardOpts)) {
+			return { decision: "deny", reason: `Sensitive search ${field} is protected` };
+		}
+	}
+	const segments = value.split(/[\\/]/);
+	const hasTraversal = value.startsWith("/") || value.startsWith("~") || segments.includes("..");
+	if (hasTraversal) {
+		const baseAbs = target && target !== "." ? absolutePathForGuard(target, cwd) : absolutePathForGuard(cwd, cwd);
+		const resolved = absolutePathForGuard(value, baseAbs);
+		if (isSensitivePath(resolved, guardOpts)) {
+			return { decision: "deny", reason: `Sensitive search ${field} traversal is protected` };
+		}
+		const prefix = staticPrefixBeforeGlob(resolved);
+		if (prefix) {
+			const containment = checkSearchContainment(prefix, cwd, guardOpts);
+			if (containment) return containment;
+		}
+		const direct = checkPathAccess(resolved, config, { cwd, write: false, agentDir: guardOpts.agentDir, configRoot: guardOpts.configRoot });
+		if (direct.decision === "deny") return direct;
+	}
+	return null;
+}
+
+/**
+ * Shared file-tool path/glob guard used by the bridge and the local extension.
+ * Returns null when the tool is not a file tool (or has no path/search input).
+ */
+export function checkFileToolAccess(
+	toolName: string,
+	input: Record<string, unknown> | undefined,
+	config: PermissionsConfig,
+	opts: { cwd: string; write?: boolean; agentDir?: string; configRoot?: string },
+): PathAccessResult | null {
+	const name = String(toolName || "").trim();
+	const isReadTool = FILE_READ_TOOLS.has(name);
+	const isWriteTool = FILE_WRITE_TOOLS.has(name);
+	if (!isReadTool && !isWriteTool) return null;
+	const cfg = config || DEFAULT_PERMISSIONS;
+	const cwd = opts?.cwd || ".";
+	const agentDir = opts?.agentDir;
+	const configRoot = opts?.configRoot || derivePiNookConfigRoot(agentDir);
+	const guardOpts: SensitivePathOptions = { agentDir, configRoot, cwd };
+	const primary = toolPathFromInput(input);
+	const isSearch = name === "grep" || name === "find";
+	const write = opts?.write ?? isWriteTool;
+	if (!primary && !isSearch) return null;
+	let result: PathAccessResult | null = null;
+	if (primary) {
+		result = checkPathAccess(primary, cfg, { cwd, write, agentDir, configRoot });
+		if (result.decision === "deny") return result;
+	} else if (isSearch) {
+		result = { decision: "allow", reason: "Read access allowed" };
+	}
+	if (isSearch) {
+		const target = primary || ".";
+		const containment = checkSearchContainment(target, cwd, guardOpts);
+		if (containment) return containment;
+		const globResult = checkSearchGlob(name, input, cfg, cwd, target, guardOpts);
+		if (globResult) return globResult;
+	}
+	return result;
+}
+
 /* ------------------------------------------------------------------ */
 /* Bash command parsing / evaluation                                   */
 /* ------------------------------------------------------------------ */
 
 export interface ParsedBashCommand {
 	segments: string[];
+	rawNested?: string[];
 	error?: string;
 }
 
@@ -1048,6 +1610,401 @@ function tokenizeShellWords(segment: string): ShellWord[] {
 	return tokens;
 }
 
+const SHELL_CONTROL_WORDS = new Set([
+	"{",
+	"}",
+	"if",
+	"then",
+	"elif",
+	"else",
+	"fi",
+	"for",
+	"do",
+	"done",
+	"while",
+	"until",
+	"case",
+	"esac",
+	"!",
+]);
+
+function executableBasename(value: string): string {
+	const normalized = String(value || "").replace(/\\/g, "/");
+	const parts = normalized.split("/").filter(Boolean);
+	return (parts[parts.length - 1] || normalized).toLowerCase();
+}
+
+function isEnvAssignmentToken(value: string): boolean {
+	return /^[A-Za-z_][A-Za-z0-9_]*=/.test(String(value || ""));
+}
+
+function skipWrapperOptions(tokens: ShellWord[], start: number, valueOptions: Set<string>): number {
+	let index = start;
+	while (index < tokens.length) {
+		const value = tokens[index].value;
+		if (value === "--") return index + 1;
+		if (!value.startsWith("-") || value === "-") break;
+		if (valueOptions.has(value) && index + 1 < tokens.length) {
+			index += 2;
+			continue;
+		}
+		index += 1;
+	}
+	return index;
+}
+
+interface PeeledCommand {
+	command: string;
+	args: ShellWord[];
+	valueArgs: string[];
+	normalized: string;
+}
+
+/**
+ * Strip leading env assignments, control keywords and common wrappers
+ * (env/command/nohup/timeout/nice/xargs/busybox/...) and return the effective
+ * command with its basename, so danger rules cannot be bypassed by spelling.
+ */
+function peelCommandPrefix(segment: string): PeeledCommand {
+	const tokens = tokenizeShellWords(segment);
+	let index = 0;
+	while (index < tokens.length) {
+		const value = tokens[index].value;
+		if (SHELL_CONTROL_WORDS.has(value) || isEnvAssignmentToken(value)) {
+			index += 1;
+			continue;
+		}
+		const base = executableBasename(value);
+		if (base === "env") {
+			index += 1;
+			while (index < tokens.length) {
+				const next = tokens[index].value;
+				if (isEnvAssignmentToken(next)) {
+					index += 1;
+					continue;
+				}
+				if (next === "--") {
+					index += 1;
+					break;
+				}
+				if (next.startsWith("-") && next !== "-") {
+					if ((next === "-u" || next === "--unset" || next === "-C" || next === "--chdir" || next === "-S" || next === "--split-string") && index + 1 < tokens.length) {
+						index += 2;
+						continue;
+					}
+					index += 1;
+					continue;
+				}
+				break;
+			}
+			continue;
+		}
+		if (base === "command") {
+			index = skipWrapperOptions(tokens, index + 1, new Set());
+			continue;
+		}
+		if (base === "builtin") {
+			index += 1;
+			continue;
+		}
+		if (base === "exec") {
+			index = skipWrapperOptions(tokens, index + 1, new Set(["-a"]));
+			continue;
+		}
+		if (base === "nohup" || base === "setsid") {
+			index = skipWrapperOptions(tokens, index + 1, new Set());
+			continue;
+		}
+		if (base === "time") {
+			index = skipWrapperOptions(tokens, index + 1, new Set(["-f", "-o", "--format", "--output"]));
+			continue;
+		}
+		if (base === "nice") {
+			index += 1;
+			if (index < tokens.length && tokens[index].value === "-n" && index + 1 < tokens.length) index += 2;
+			else if (index < tokens.length && /^-\d+$/.test(tokens[index].value)) index += 1;
+			else index = skipWrapperOptions(tokens, index, new Set());
+			continue;
+		}
+		if (base === "ionice") {
+			index = skipWrapperOptions(tokens, index + 1, new Set(["-c", "-n", "-p", "-P", "-C"]));
+			continue;
+		}
+		if (base === "stdbuf") {
+			index += 1;
+			while (index < tokens.length && /^-[ioe]/.test(tokens[index].value)) {
+				const opt = tokens[index].value;
+				if ((opt === "-i" || opt === "-o" || opt === "-e") && index + 1 < tokens.length) index += 2;
+				else index += 1;
+			}
+			continue;
+		}
+		if (base === "timeout") {
+			index = skipWrapperOptions(tokens, index + 1, new Set(["-s", "--signal", "-k", "--kill-after"]));
+			if (index < tokens.length) index += 1; // duration
+			continue;
+		}
+		if (base === "xargs") {
+			index = skipWrapperOptions(
+				tokens,
+				index + 1,
+				new Set(["-a", "--arg-file", "-d", "--delimiter", "-E", "--eof", "-I", "--replace", "-L", "--max-lines", "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars"]),
+			);
+			continue;
+		}
+		if (base === "busybox") {
+			index += 1;
+			if (index >= tokens.length) break;
+			continue;
+		}
+		break;
+	}
+	if (index >= tokens.length) return { command: "", args: [], valueArgs: [], normalized: "" };
+	const command = executableBasename(tokens[index].value);
+	const args = tokens.slice(index + 1);
+	const valueArgs = args
+		.map((token) => token.value)
+		.filter((value) => value !== "{" && value !== "}" && !SHELL_CONTROL_WORDS.has(value));
+	const normalized = valueArgs.length > 0 ? `${command} ${valueArgs.join(" ")}` : command;
+	return { command, args, valueArgs, normalized };
+}
+
+const SHELL_SHORT_VALUE_OPTIONS = new Set(["o", "O"]);
+const SHELL_LONG_VALUE_OPTIONS = new Set([
+	"--rcfile",
+	"--init-file",
+	"--default-path",
+	"--startup-file",
+	"--history-file",
+	"--profile",
+	"--command-name",
+]);
+
+/** POSIX-like shells: -c is a flag; the payload is the first non-option positional arg. */
+function extractPosixShellPayloads(args: string[]): string[] {
+	let cFlag = false;
+	let index = 0;
+	while (index < args.length) {
+		const value = args[index];
+		if (!value) {
+			index += 1;
+			continue;
+		}
+		if (value === "--" || value === "-") {
+			index += 1;
+			break;
+		}
+		if (value.startsWith("--")) {
+			const eq = value.indexOf("=");
+			const name = (eq >= 0 ? value.slice(0, eq) : value).toLowerCase();
+			if (name === "--command") {
+				if (eq >= 0) {
+					const payload = value.slice(eq + 1).trim();
+					return payload ? [payload] : [];
+				}
+				cFlag = true;
+			} else if (SHELL_LONG_VALUE_OPTIONS.has(name) && eq < 0) {
+				index += 1;
+			}
+			index += 1;
+			continue;
+		}
+		if (value.startsWith("+") && value.length > 1) {
+			if (value === "+o" && index + 1 < args.length) index += 1;
+			index += 1;
+			continue;
+		}
+		if (value.startsWith("-") && value.length > 1) {
+			const cluster = value.slice(1);
+			for (let j = 0; j < cluster.length; j += 1) {
+				const ch = cluster[j];
+				if (SHELL_SHORT_VALUE_OPTIONS.has(ch)) {
+					const rest = cluster.slice(j + 1);
+					if (!rest) index += 1;
+					break;
+				}
+				if (ch === "c") cFlag = true;
+			}
+			index += 1;
+			continue;
+		}
+		// First non-option argument.
+		break;
+	}
+	if (!cFlag) return [];
+	const payload = args[index];
+	return payload && payload.trim() ? [payload] : [];
+}
+
+const SU_SHORT_VALUE_OPTIONS = new Set(["s", "g", "G", "w"]);
+const SU_LONG_VALUE_OPTIONS = new Set([
+	"--shell",
+	"--group",
+	"--supp-group",
+	"--whitelist-environment",
+	"--session-command",
+]);
+
+/** su: -c/--command consume their value (attached or next token); clusters like -lc are supported. */
+function extractSuPayloads(args: string[]): string[] {
+	for (let index = 0; index < args.length; index += 1) {
+		const value = args[index];
+		if (!value || value === "--") continue;
+		if (value.startsWith("--")) {
+			const eq = value.indexOf("=");
+			const name = (eq >= 0 ? value.slice(0, eq) : value).toLowerCase();
+			if (name === "--command") {
+				const payload = eq >= 0 ? value.slice(eq + 1) : args[index + 1] || "";
+				return payload.trim() ? [payload] : [];
+			}
+			if (SU_LONG_VALUE_OPTIONS.has(name) && eq < 0) index += 1;
+			continue;
+		}
+		if (value.startsWith("-") && value.length > 1) {
+			const cluster = value.slice(1);
+			for (let j = 0; j < cluster.length; j += 1) {
+				const ch = cluster[j];
+				if (ch === "c") {
+					const rest = cluster.slice(j + 1);
+					const payload = rest || args[index + 1] || "";
+					return payload.trim() ? [payload] : [];
+				}
+				if (SU_SHORT_VALUE_OPTIONS.has(ch)) {
+					const rest = cluster.slice(j + 1);
+					if (!rest) index += 1;
+					break;
+				}
+			}
+			continue;
+		}
+	}
+	return [];
+}
+
+const POWERSHELL_COMMAND_OPTIONS = new Set(["-command", "--command", "-c"]);
+const POWERSHELL_ENCODED_OPTIONS = new Set(["-encodedcommand", "--encodedcommand", "-enc", "-ec", "-e"]);
+const POWERSHELL_VALUE_OPTIONS = new Set([
+	"-executionpolicy",
+	"-ep",
+	"-windowstyle",
+	"-w",
+	"-outputformat",
+	"-of",
+	"-inputformat",
+	"-if",
+	"-workingdirectory",
+	"-wd",
+	"-configurationname",
+	"-config",
+	"-settingsfile",
+	"-custompipename",
+	"-version",
+	"-v",
+	"-psconsolefile",
+	"-file",
+	"-f",
+]);
+
+function decodePowerShellEncodedCommand(input: string): string {
+	try {
+		const raw = String(input || "").trim();
+		if (!raw || raw.length > 65_536 || !/^[A-Za-z0-9+/=]+$/.test(raw)) return "";
+		if (typeof Buffer === "undefined") return "";
+		const decoded = Buffer.from(raw, "base64").toString("utf16le");
+		if (!decoded) return "";
+		return decoded.length <= 65_536 ? decoded : "";
+	} catch {
+		return "";
+	}
+}
+
+function extractPowerShellPayloads(args: string[]): string[] {
+	for (let index = 0; index < args.length; index += 1) {
+		const value = args[index];
+		if (!value || !value.startsWith("-")) continue;
+		if (value === "--%") return [];
+		const eq = value.indexOf("=");
+		const name = (eq >= 0 ? value.slice(0, eq) : value).toLowerCase();
+		const attached = eq >= 0 ? value.slice(eq + 1) : "";
+		if (name === "--") continue;
+		if (POWERSHELL_COMMAND_OPTIONS.has(name)) {
+			const payload = attached || args.slice(index + 1).join(" ");
+			return payload.trim() ? [payload.trim()] : [];
+		}
+		if (POWERSHELL_ENCODED_OPTIONS.has(name)) {
+			const encoded = attached || args[index + 1] || "";
+			if (!attached) index += 1;
+			const decoded = decodePowerShellEncodedCommand(encoded);
+			return decoded.trim() ? [decoded] : [];
+		}
+		if (POWERSHELL_VALUE_OPTIONS.has(name)) {
+			if (!attached) index += 1;
+		}
+	}
+	return [];
+}
+
+function extractCmdPayloads(args: string[]): string[] {
+	for (let index = 0; index < args.length; index += 1) {
+		const value = (args[index] || "").toLowerCase();
+		if (value === "/c" || value === "/k" || value === "-c" || value === "-k") {
+			const payload = args.slice(index + 1).join(" ").trim();
+			return payload ? [payload] : [];
+		}
+	}
+	return [];
+}
+
+function extractShellCPayloads(segment: string): string[] {
+	const peeled = peelCommandPrefix(segment);
+	if (!peeled.command) return [];
+	if (peeled.command === "eval") {
+		const payload = peeled.valueArgs.join(" ").trim();
+		return payload ? [payload] : [];
+	}
+	const args = peeled.args.map((token) => token.value);
+	if (peeled.command === "su") return extractSuPayloads(args);
+	if (peeled.command === "powershell" || peeled.command === "powershell.exe" || peeled.command === "pwsh") {
+		return extractPowerShellPayloads(args);
+	}
+	if (peeled.command === "cmd" || peeled.command === "cmd.exe") return extractCmdPayloads(args);
+	if (!SHELL_EXECUTABLES.has(peeled.command)) return [];
+	return extractPosixShellPayloads(args);
+}
+
+/** Extract `env -S` / `--split-string` command payloads so wrappers cannot hide commands. */
+function extractEnvSplitPayloads(segment: string): string[] {
+	const tokens = tokenizeShellWords(segment);
+	for (let index = 0; index < tokens.length; index += 1) {
+		const value = tokens[index].value;
+		if (executableBasename(value) !== "env") continue;
+		for (let j = index + 1; j < tokens.length; j += 1) {
+			const next = tokens[j].value;
+			if (next === "--") break;
+			if (next === "-S" || next === "--split-string") {
+				const payload = tokens[j + 1]?.value;
+				return payload && payload.trim() ? [payload] : [];
+			}
+			if (next.startsWith("--split-string=")) {
+				const payload = next.slice("--split-string=".length);
+				return payload.trim() ? [payload] : [];
+			}
+			if (next.startsWith("-S") && next.length > 2) {
+				const payload = next.slice(2);
+				return payload.trim() ? [payload] : [];
+			}
+			if ((next === "-u" || next === "--unset" || next === "-C" || next === "--chdir") && j + 1 < tokens.length) {
+				j += 1;
+				continue;
+			}
+			if (next.startsWith("-") && next !== "-") continue;
+			if (isEnvAssignmentToken(next)) continue;
+			break;
+		}
+	}
+	return [];
+}
+
 /** Extract commands passed to find -exec/-execdir/-ok/-okdir so they can be policed too. */
 function extractFindExecCommands(segment: string): string[] {
 	const tokens = tokenizeShellWords(segment);
@@ -1071,7 +2028,7 @@ function extractFindExecCommands(segment: string): string[] {
 	return out;
 }
 
-function findSensitiveArgument(segment: string): string | null {
+function findSensitiveArgument(segment: string, guardOpts?: SensitivePathOptions): string | null {
 	for (const token of tokenizeShellWords(segment)) {
 		const candidates: string[] = [];
 		const value = token.value;
@@ -1087,7 +2044,7 @@ function findSensitiveArgument(segment: string): string | null {
 		}
 		for (const candidate of candidates) {
 			if (!candidate || candidate.startsWith("$(") || candidate === "." || candidate === "..") continue;
-			if (isSensitivePath(candidate)) return candidate;
+			if (isSensitivePath(candidate, guardOpts)) return candidate;
 		}
 	}
 	return null;
@@ -1096,6 +2053,7 @@ function findSensitiveArgument(segment: string): string | null {
 function splitBashSegments(command: string, depth = 0): ParsedBashCommand {
 	if (depth > 6) return { segments: [], error: "Command nesting is too deep" };
 	const segments: string[] = [];
+	const rawNested: string[] = [];
 	let current = "";
 	let quote: string | null = null;
 	let error: string | undefined;
@@ -1255,21 +2213,34 @@ function splitBashSegments(command: string, depth = 0): ParsedBashCommand {
 	}
 	if (quote) error = error || "Unterminated quote";
 	if (!error) flush();
-	if (error) return { segments, error };
+	if (error) return { segments, error, rawNested };
 
 	for (const inner of nested) {
 		const sub = splitBashSegments(inner, depth + 1);
-		if (sub.error) return { segments, error: sub.error };
+		if (sub.error) return { segments, error: sub.error, rawNested };
 		for (const seg of sub.segments) segments.push(seg);
+		if (sub.rawNested) rawNested.push(...sub.rawNested);
 	}
 	for (const seg of [...segments]) {
 		for (const inner of extractFindExecCommands(seg)) {
 			const sub = splitBashSegments(inner, depth + 1);
-			if (sub.error) return { segments, error: sub.error };
+			if (sub.error) return { segments, error: sub.error, rawNested };
 			for (const innerSeg of sub.segments) segments.push(innerSeg);
+			if (sub.rawNested) rawNested.push(...sub.rawNested);
 		}
 	}
-	return { segments };
+	// Shell `-c` payloads (and wrappers around them) are evaluated as nested
+	// segments so the builtin danger floor catches `sh -c 'rm -rf /'`.
+	for (const seg of [...segments]) {
+		for (const payload of [...extractShellCPayloads(seg), ...extractEnvSplitPayloads(seg)]) {
+			rawNested.push(payload);
+			const sub = splitBashSegments(payload, depth + 1);
+			if (sub.error) return { segments, error: sub.error, rawNested };
+			for (const innerSeg of sub.segments) segments.push(innerSeg);
+			if (sub.rawNested) rawNested.push(...sub.rawNested);
+		}
+	}
+	return { segments, rawNested };
 }
 
 interface RedirectExtraction {
@@ -1372,6 +2343,7 @@ function evaluateSegment(
 	rawSegment: string,
 	config: PermissionsConfig,
 	matchedPresetIds: Set<string>,
+	guardOpts?: SensitivePathOptions,
 ): PermissionTestSegment {
 	const raw = rawSegment.trim();
 	if (!raw) return { command: rawSegment, decision: "ask", rule: "empty", note: "Empty command segment" };
@@ -1384,9 +2356,12 @@ function evaluateSegment(
 	}
 	const cleaned = redirectInfo.cleaned || raw;
 	const commandForMatch = cleaned;
+	const peeled = peelCommandPrefix(cleaned);
+	const normalized = peeled.normalized;
+	const hasNormalized = Boolean(normalized) && normalized !== commandForMatch;
 
 	for (const target of redirectInfo.targets) {
-		if (isSensitivePath(target)) {
+		if (isSensitivePath(target, guardOpts)) {
 			return {
 				command: raw,
 				decision: "deny",
@@ -1395,7 +2370,7 @@ function evaluateSegment(
 			};
 		}
 	}
-	const sensitiveArg = findSensitiveArgument(cleaned);
+	const sensitiveArg = findSensitiveArgument(cleaned, guardOpts);
 	if (sensitiveArg) {
 		return {
 			command: raw,
@@ -1412,18 +2387,24 @@ function evaluateSegment(
 	for (const preset of config?.bash?.presets || []) {
 		if (!active.has(preset.id)) continue;
 		for (const rule of preset.rules || []) {
-			if (!ruleMatchesCommand(rule, commandForMatch)) continue;
+			const rawMatch = ruleMatchesCommand(rule, commandForMatch);
+			const normalizedMatch =
+				rule.decision === "deny" && rule.match.startsWith("^") && hasNormalized && ruleMatchesCommand(rule, normalized);
+			if (!rawMatch && !normalizedMatch) continue;
 			matchedPresetIds.add(preset.id);
 			if (rule.decision === "deny" && !denyRule) denyRule = { rule, presetId: preset.id };
-			else if (rule.decision === "ask" && !askRule) askRule = { rule, presetId: preset.id };
-			else if (rule.decision === "allow" && !allowRule) allowRule = { rule, presetId: preset.id };
+			else if (rawMatch && rule.decision === "ask" && !askRule) askRule = { rule, presetId: preset.id };
+			else if (rawMatch && rule.decision === "allow" && !allowRule) allowRule = { rule, presetId: preset.id };
 		}
 	}
 	for (const rule of config?.bash?.customRules || []) {
-		if (!ruleMatchesCommand(rule, commandForMatch)) continue;
+		const rawMatch = ruleMatchesCommand(rule, commandForMatch);
+		const normalizedMatch =
+			rule.decision === "deny" && rule.match.startsWith("^") && hasNormalized && ruleMatchesCommand(rule, normalized);
+		if (!rawMatch && !normalizedMatch) continue;
 		if (rule.decision === "deny" && !denyRule) denyRule = { rule };
-		else if (rule.decision === "ask" && !askRule) askRule = { rule };
-		else if (rule.decision === "allow" && !allowRule) allowRule = { rule };
+		else if (rawMatch && rule.decision === "ask" && !askRule) askRule = { rule };
+		else if (rawMatch && rule.decision === "allow" && !allowRule) allowRule = { rule };
 	}
 
 	if (denyRule) {
@@ -1437,9 +2418,13 @@ function evaluateSegment(
 
 	// Builtin danger floor is evaluated per segment BEFORE any allow rule so a
 	// custom allow can never whitelist sudo/rm-root/pipe-to-shell, even when
-	// dangerous-deny is deactivated.
+	// dangerous-deny is deactivated. Anchored rules are also tested against the
+	// wrapper/env/absolute-path-normalized command so `FOO=1 rm -rf /`, `env sudo
+	// id` and `/bin/rm -rf /` hit the same floor.
 	for (const rule of BUILTIN_DANGER_RULES) {
-		if (ruleMatchesCommand(rule, commandForMatch)) {
+		const rawHit = ruleMatchesCommand(rule, commandForMatch);
+		const normHit = rule.match.startsWith("^") && hasNormalized && ruleMatchesCommand(rule, normalized);
+		if (rawHit || normHit) {
 			return {
 				command: raw,
 				decision: "deny",
@@ -1495,7 +2480,11 @@ function evaluateSegment(
 	};
 }
 
-export function evaluateBashCommand(command: string, config: PermissionsConfig): PermissionTestResult {
+export function evaluateBashCommand(
+	command: string,
+	config: PermissionsConfig,
+	guardOpts?: SensitivePathOptions,
+): PermissionTestResult {
 	const cfg = config || DEFAULT_PERMISSIONS;
 	const text = String(command ?? "").trim();
 	const parsed = splitBashSegments(text);
@@ -1529,13 +2518,17 @@ export function evaluateBashCommand(command: string, config: PermissionsConfig):
 		};
 	}
 
-	const segments = parsed.segments.map((segment) => evaluateSegment(segment, cfg, matchedPresetIds));
+	const segments = parsed.segments.map((segment) => evaluateSegment(segment, cfg, matchedPresetIds, guardOpts));
 
 	// Pipe-based dangers (curl ... | sh) only exist across segments, so check the
-	// full command text when no individual segment already denied.
+	// full command text (and extracted shell -c payload text) when no individual
+	// segment already denied.
 	if (!segments.some((segment) => segment.decision === "deny")) {
-		for (const rule of BUILTIN_DANGER_RULES) {
-			if (ruleMatchesCommand(rule, text)) {
+		const crossTexts = [text, ...(parsed.rawNested || [])];
+		let crossDenied = false;
+		for (const candidateText of crossTexts) {
+			for (const rule of BUILTIN_DANGER_RULES) {
+				if (!ruleMatchesCommand(rule, candidateText)) continue;
 				for (const preset of cfg.bash?.presets || []) {
 					if (!(cfg.bash?.activePresetIds || []).includes(preset.id)) continue;
 					if ((preset.rules || []).some((item) => item.id === rule.id && item.match === rule.match)) {
@@ -1543,13 +2536,15 @@ export function evaluateBashCommand(command: string, config: PermissionsConfig):
 					}
 				}
 				segments.push({
-					command: text,
+					command: candidateText,
 					decision: "deny",
 					rule: `builtin:${rule.id}`,
 					note: rule.note || "Dangerous command",
 				});
+				crossDenied = true;
 				break;
 			}
+			if (crossDenied) break;
 		}
 	}
 	const orderedPresetIds = (cfg.bash?.activePresetIds || []).filter((id) => matchedPresetIds.has(id));

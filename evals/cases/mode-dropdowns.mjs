@@ -209,6 +209,7 @@ try {
       agentText: agent?.querySelector('.composer-chip-label')?.textContent || '',
       agentAria: agent?.getAttribute('aria-label'),
       agentHaspopup: agent?.getAttribute('aria-haspopup'),
+      agentTitle: agent?.getAttribute('title') || '',
       chips: document.querySelectorAll('.composer-chip').length,
       rows: document.querySelectorAll('.composer-row').length,
       groups: document.querySelectorAll('.composer-chip-group').length,
@@ -219,6 +220,7 @@ try {
   ok(initial.modeText.includes("Build"), "mode defaults to Build");
   ok(initial.modeHaspopup === "menu" && initial.agentHaspopup === "menu", "both triggers expose menu semantics");
   ok(initial.agentText === "Sole" && initial.agentAria === "Agent: Sole Agent", "agent defaults to short Sole label with full aria name");
+  ok(initial.agentTitle.includes("Agent · Sole Agent: one agent handles everything; delegation is off"), "Sole agent tooltip explains delegation is off");
   ok(initial.rows === 2 && initial.groups >= 2, "control bar has two rows with left and right groups");
   ok(!initial.modeLock, "Build has no edits-off lock indicator");
   ok(initial.composerOverflow <= 1, "composer has no horizontal overflow");
@@ -327,7 +329,8 @@ try {
   req = mockRequests[mockRequests.length - 1];
   console.log("BUILD_REQ", JSON.stringify({ hasEdit: req.tools.includes("edit"), hasWrite: req.tools.includes("write"), hasPlan: req.tools.includes("plan") }));
   ok(req.systemText.includes("CURRENT MODE: BUILD MODE — full access"), "Build prompt section sent to model");
-  ok(req.systemText.includes("CURRENT MODE: BUILD MODE — full access. edit/write/bash/delegation ON; all tools available."), "Build CURRENT MODE mention in runtime note");
+  ok(req.systemText.includes("CURRENT MODE: BUILD MODE — full access. edit/write/bash are ON; delegation follows CURRENT DELEGATION below; use only tools actually active."), "Build CURRENT MODE mention in runtime note");
+  ok(!req.systemText.includes("delegation ON") && !req.systemText.includes("all tools available"), "Build+sole runtime note does not claim delegation ON or all tools available");
   ok(req.systemText.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "Build prompt mentions CURRENT DELEGATION sole");
   ok(req.systemText.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "Build runtime_state sent to model");
   ok(req.tools.includes("edit") && req.tools.includes("write") && !req.tools.includes("plan"), "Build restores edit/write and hides plan tool");
@@ -350,14 +353,19 @@ try {
   ok(agentMenu.head === "Agent", "agent menu labeled Agent");
   ok(agentMenu.items.map((i) => i.label).join(",") === "Sole Agent,Swarm", "agent menu offers Sole Agent and Swarm");
   ok(agentMenu.items.find((i) => i.label === "Sole Agent")?.checked === "true", "Sole Agent checked initially");
+  const swarmAgentOption = agentMenu.items.find((i) => i.label === "Swarm");
+  ok(swarmAgentOption && swarmAgentOption.desc === "Build: mandatory delegation; Ask/Plan: optional read-only research", "Swarm agent menu description matches mandatory Build / optional read-only Ask+Plan contract");
+  ok(agentMenu.items.every((i) => !/recommended, not mandatory/i.test(i.desc || "") && !/^Recommended/i.test(i.desc || "")), "agent menu descriptions drop recommended-not-mandatory copy");
   ok(agentMenu.bottom <= agentMenu.triggerTop + 1, "agent dropdown opens upward");
   await shot("/tmp/pinook-agent-dropdown.png");
   await evaluate(`[...document.querySelectorAll('.chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === 'Swarm').click()`);
   await waitFor(async () => (await agentLabel()).includes("Swarm"), 5000);
   await waitFor(async () => (await swarmEntry())?.active === true, 6000);
-  const swarmUi = await evaluate(`({ label: document.querySelector('.composer-chip-agent .composer-chip-label')?.textContent, active: document.querySelector('.composer-chip-agent')?.classList.contains('is-active') })`);
+  const swarmUi = await evaluate(`({ label: document.querySelector('.composer-chip-agent .composer-chip-label')?.textContent, active: document.querySelector('.composer-chip-agent')?.classList.contains('is-active'), title: document.querySelector('.composer-chip-agent')?.getAttribute('title') || '' })`);
   console.log("SWARM_UI", JSON.stringify(swarmUi));
   ok(swarmUi.label === "Swarm" && swarmUi.active, "Swarm selected with active highlight");
+  ok(swarmUi.title.includes("in Build mode delegation is mandatory") && swarmUi.title.includes("in Ask/Plan only optional read-only research delegation") && swarmUi.title.includes("Sole disables delegation"), "Swarm agent tooltip states mandatory Build, optional read-only Ask/Plan and Sole-disables contract");
+  ok(!/recommended, not mandatory/i.test(swarmUi.title) && !/Recommended/i.test(swarmUi.title), "Swarm agent tooltip drops recommended-not-mandatory copy");
   await sendPrompt("CHECK_SWARM_PROMPT");
   req = mockRequests[mockRequests.length - 1];
   console.log("SWARM_REQ", JSON.stringify({ hasSole: req.systemText.includes("SOLE AGENT"), hasSwarm: req.systemText.includes("SWARM MODE — ON") }));
@@ -378,6 +386,8 @@ try {
   await evaluate(`[...document.querySelectorAll('.chip-select-item')].find((el) => el.querySelector('.chip-select-label')?.textContent === 'Sole Agent').click()`);
   await waitFor(async () => (await agentLabel()) === "Sole", 5000);
   await waitFor(async () => (await swarmEntry())?.active === false, 6000);
+  const soleUi = await evaluate(`({ label: document.querySelector('.composer-chip-agent .composer-chip-label')?.textContent, title: document.querySelector('.composer-chip-agent')?.getAttribute('title') || '' })`);
+  ok(soleUi.label === "Sole" && soleUi.title.includes("delegation is off") && !/recommended, not mandatory/i.test(soleUi.title), "Sole agent tooltip returns after switching back");
   const beforeSub = mockRequests.length;
   await evaluate(`document.querySelector('.composer-input').focus()`);
   await evaluate(`(() => {

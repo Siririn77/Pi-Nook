@@ -10,7 +10,7 @@
 import os from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
-import { renderLiveModeReminder } from "./ui/runtime-state.ts";
+import { getRuntimeState, isReadOnlyMode, renderLiveModeReminder } from "./ui/runtime-state.ts";
 
 export const NOOK_CORE_PROMPT = [
 	"# Pi Nook Agent",
@@ -27,7 +27,7 @@ export const NOOK_CORE_PROMPT = [
 	"- Plan before multi-step work and keep the visible todo list current when the todo tool is available: one item in progress, concrete completion reports, and a short visible report after each completed step. Tool descriptions and guidelines own the detailed todo behavior; follow them once rather than inventing a parallel process.",
 	"- Unless the live mode is Ask or Plan, carry the task through implementation and verification. Do not stop at a plan, a diagnosis, or a promise when the user asked for a change. Ask and Plan are strictly read-only for edits and shell: edit, write, bash and mutating tools are disabled, so code cannot be changed. With Swarm delegation selected, read-only research delegation (researcher/reviewer roles, readonly isolation only) is available in Ask and Plan; mutating roles and tasks are rejected before spawn. Sole keeps delegation disabled. In Ask mode, answer and inspect. In Plan mode, research, plan, and use the plan tool/todo, then stop for approval.",
 	"- Verify before claiming success. Run the relevant typecheck, build, tests, smoke checks, or targeted commands; inspect diffs or outputs; state clearly what you verified and what you could not verify. Never present unverified work as fact, never fabricate command results, and fix your own errors immediately.",
-	"- Use the memory tool for durable facts and corrections when it is available; do not store secrets, transient task details, or guesses. Tool descriptions and guidelines own the detailed memory workflow. Keep facts concise, factual, and free of duplicates.",
+	"- Use the memory tool for durable facts and corrections when it is available and edits are allowed (Build mode); in Ask/Plan memory is read-only, so inspect with list/get/search/read and never modify memory. Do not store secrets, transient task details, or guesses. Tool descriptions and guidelines own the detailed memory workflow. Keep facts concise, factual, and free of duplicates.",
 	"- Delegation rule (Swarm only): when the live `<runtime_state>` shows `delegation=\"swarm\"`, YOU MUST USE THE SWARM TOOLS (`subagent` / `swarm`) TO COMPLETE TASKS in Build mode — make `subagent` or `swarm` your first substantive action before any substantive tool call (only `todo` and `memory` may run first; `plan`/`ask_user_question` bookkeeping is also allowed). Sole only for pure chat / tiny no-tool answers or a single blocking lookup needed to write the brief. In Ask/Plan with Swarm, delegation is optional and read-only research only (researcher/reviewer, readonly isolation); mutating tools and coder/tester tasks are blocked. In Sole or when delegation is unavailable, stay solo as instructed.",
 	"",
 	"## Communication",
@@ -46,10 +46,46 @@ export const NOOK_CORE_PROMPT = [
 	"- If you discover a conflict, broken state, or risky request, say so directly and choose the safest path that still serves the user's request. Ask for confirmation only for truly destructive or irreversible actions, not for routine engineering decisions.",
 ].join("\n");
 
+/**
+ * Ask/Plan replacements for tool guidelines whose registered text targets
+ * Build-only actions (memory mutations, browser navigation/interaction,
+ * Build-mandatory Swarm orchestration). Rendered instead of the active tool's
+ * Build guidelines while the live mode is read-only, so the rules section never
+ * instructs calling hidden tools or blocked mutations.
+ */
+const READ_ONLY_TOOL_GUIDELINES: Record<string, string[]> = {
+	memory: [
+		"Memory is read-only in Ask/Plan: use `memory list`, `memory get`, `memory search` and `memory read` (for protected docs) to inspect facts and documents; do not attempt to modify memory.",
+		"Facts are indexed by ID — Title only: use `memory get`/`memory search` to open bodies, and report anything worth remembering to the user instead of saving it.",
+		"Treat soul.md as the stable core of your personality and values: read it with `memory read file=\"soul.md\"`; never modify or delete it in Ask/Plan.",
+	],
+	browser_search: [
+		"Use browser_search for web discovery; results include title, url, domain, snippet and the provider that answered; cite sources in answers.",
+		"In Ask/Plan, page navigation and interaction tools are unavailable; use search results, web_fetch and the read-only page inspection tools (browser_snapshot, browser_extract, browser_console, browser_network) on the active tab.",
+	],
+	browser_snapshot: [
+		"Take a fresh snapshot to read the active tab's title, URL, text excerpt and interactive elements; element refs are informational only in Ask/Plan because interaction tools are unavailable.",
+	],
+	browser_console: [
+		"Use browser_console to read console messages and errors from the active tab; combine with browser_network and browser_screenshot for inspection.",
+	],
+	subagent: [
+		"In Ask/Plan with Swarm active, delegation is optional read-only research only: use role researcher or reviewer with isolation readonly or omitted; coder/tester, mutating tasks and tools are rejected before spawn.",
+		"Write a self-contained brief (Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls) and require a structured report (Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps).",
+		"Require `Preliminary result:` updates after milestones and verify the subagent's evidence yourself (file:line, commands).",
+	],
+	swarm: [
+		"In Ask/Plan with Swarm active, delegation is optional read-only research only: use role researcher or reviewer with isolation readonly or omitted; coder/tester, shared/worktree, mutating tasks and tools are rejected before spawn.",
+		"Use swarm only when read-only research splits into parallel questions (2–4 tasks typical); write a self-contained brief for every task and require structured reports with evidence.",
+		"Require `Preliminary result:` updates after milestones and verify each agent's evidence yourself (file:line, commands).",
+	],
+};
+
 function buildToolGuidelines(options: any): string {
 	const selected: string[] = Array.isArray(options?.selectedTools) ? options.selectedTools.map(String) : [];
 	const hidden = new Set<string>(Array.isArray(options?.hiddenTools) ? options.hiddenTools.map(String) : []);
 	const active = selected.filter((name) => name && !hidden.has(name));
+	const readOnly = isReadOnlyMode(getRuntimeState().mode);
 	const rules: string[] = [];
 	const seen = new Set<string>();
 	const add = (value: unknown) => {
@@ -60,7 +96,12 @@ function buildToolGuidelines(options: any): string {
 	};
 	const toolGuidelines = options?.toolGuidelines || {};
 	for (const name of active) {
-		const list = Array.isArray(toolGuidelines[name]) ? toolGuidelines[name] : [];
+		const override = readOnly ? READ_ONLY_TOOL_GUIDELINES[name] : undefined;
+		const list = Array.isArray(override)
+			? override
+			: Array.isArray(toolGuidelines[name])
+				? toolGuidelines[name]
+				: [];
 		for (const rule of list) add(rule);
 	}
 	if (Array.isArray(options?.promptGuidelines)) {

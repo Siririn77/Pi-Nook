@@ -13,7 +13,12 @@ import type {
   ToolCatalogEntry,
   ToolDecision,
 } from "../../types";
-import { redactSecretText } from "../../../agent/extensions/ui/secret-redaction";
+import { containsSecretPattern, redactSecretText } from "../../../agent/extensions/ui/secret-redaction";
+import {
+  SHELL_EXECUTABLES,
+  WRAPPER_EXECUTABLES,
+  validateBashAllowPattern,
+} from "../../../agent/extensions/ui/tool-policy.ts";
 
 export const TOOL_DECISIONS: ToolDecision[] = ["allow", "ask", "deny"];
 export const PERMISSION_MODES: PermissionMode[] = ["always-ask", "smart", "never-ask"];
@@ -241,6 +246,10 @@ export function analyzeBashPattern(pattern: string): BashPatternAnalysis {
   }
   if (/[\r\n]/.test(trimmed)) return { error: "Pattern must be a single line." };
   if (trimmed.length > 240) return { error: "Pattern is too long (max 240 characters)." };
+  const validation = validateBashAllowPattern(trimmed);
+  if (!validation.ok) {
+    return { error: validation.error || "Pattern cannot be used as an allow rule." };
+  }
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   if (tokens.length < 2) {
     return { error: "Pattern is too broad: include arguments (for example \"git status\")." };
@@ -274,13 +283,37 @@ export function suggestBashPattern(command: string): string {
     .trim();
   if (!firstSegment) return "";
   const tokens = firstSegment.split(/\s+/).filter(Boolean);
-  while (tokens.length > 1 && /^[A-Za-z_][A-Za-z0-9_]*=\S+$/.test(tokens[0])) tokens.shift();
+  const stripEnvAssignments = () => {
+    while (tokens.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=\S+$/.test(tokens[0])) tokens.shift();
+  };
+  stripEnvAssignments();
+  let guard = 0;
+  while (tokens.length > 1 && guard < 8) {
+    guard += 1;
+    const head = tokens[0].replace(/[;&|]+$/, "").toLowerCase();
+    const base = head.split("/").pop() || head;
+    if (SHELL_EXECUTABLES.has(base) || WRAPPER_EXECUTABLES.has(base) || base === "env") {
+      if (SHELL_EXECUTABLES.has(base)) return "";
+      tokens.shift();
+      stripEnvAssignments();
+      if (base === "timeout" || base === "nice" || base === "ionice" || base === "stdbuf") {
+        while (tokens.length > 1 && (/^-/.test(tokens[0]) || /^\d+(?:\.\d+)?[smhd]?$/.test(tokens[0]))) tokens.shift();
+      }
+      continue;
+    }
+    break;
+  }
   if (tokens.length >= 2) {
     const head = tokens[0].replace(/[;&|]+$/, "");
-    const second = tokens[1].replace(/[;&|]+$/, "");
-    return `${head} ${second}`.trim();
+    let second = tokens[1].replace(/[;&|]+$/, "");
+    if (containsSecretPattern(second) || containsSecretPattern(`${head} ${second}`)) {
+      const eq = second.indexOf("=");
+      second = eq > 0 ? second.slice(0, eq) : redactSecretText(second, "••••");
+      if (containsSecretPattern(second) || containsSecretPattern(`${head} ${second}`)) return "";
+    }
+    return redactPreviewText(`${head} ${second}`.trim(), 240);
   }
-  return tokens[0] || "";
+  return redactPreviewText(tokens[0] || "", 240);
 }
 
 export function redactPreviewText(input: string, maxLength = 1200): string {
@@ -306,13 +339,14 @@ export function requestInputPreview(request: PermissionRequest): string {
 
 export function describeRuleRef(rule: PermissionRuleRef | undefined): string {
   if (!rule) return "";
+  const pattern = redactPreviewText(rule.pattern || "", 200);
   const target =
     rule.kind === "bash"
-      ? `bash command "${rule.pattern || ""}"`
+      ? `bash command "${pattern}"`
       : rule.kind === "preset"
-        ? `preset "${rule.preset || rule.pattern || ""}"`
+        ? `preset "${redactPreviewText(rule.preset || rule.pattern || "", 200)}"`
         : rule.kind === "tool"
-          ? `tool "${rule.pattern || ""}"`
+          ? `tool "${pattern}"`
           : rule.kind === "sandbox"
             ? "sandbox policy"
             : "permission mode";

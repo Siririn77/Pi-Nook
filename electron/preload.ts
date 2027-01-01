@@ -426,7 +426,8 @@ const api = {
     events: (payload: { groupId: string; limit?: number }) => ipcRenderer.invoke("swarm:events", payload),
     agentTranscript: (payload: { groupId: string; agentId: string }) => ipcRenderer.invoke("swarm:agent-transcript", payload),
     cancel: (payload: { groupId?: string; agentId?: string }) => ipcRenderer.invoke("swarm:cancel", payload),
-    steer: (payload: { agentId: string; message: string; extensionMs?: number }) => ipcRenderer.invoke("swarm:steer", payload),
+    steer: (payload: { groupId: string; agentId: string; message: string; extensionMs?: number }) =>
+      ipcRenderer.invoke("swarm:steer", payload),
     extend: (payload: { groupId: string; agentId?: string; extensionMs?: number }) => ipcRenderer.invoke("swarm:extend", payload),
     recall: (payload: { groupId: string; agentId?: string }) => ipcRenderer.invoke("swarm:recall", payload),
     agentDiff: (payload: { groupId: string; agentId: string }) => ipcRenderer.invoke("swarm:agent-diff", payload),

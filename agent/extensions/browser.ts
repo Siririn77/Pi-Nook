@@ -144,7 +144,7 @@ function browserExtension(pi: ExtensionAPI): void {
 		description: "Search the web with Pi Nook's configured provider chain (SearXNG, Exa, Brave, Tavily, Ollama, Firecrawl, Jina, DuckDuckGo fallback) and return normalized results.",
 		promptSnippet: "Search the web with the configured Pi Nook search providers",
 		promptGuidelines: [
-			"Use browser_search for discovery, then browser_open on a promising result URL.",
+			"Use browser_search for web discovery; when browser_open is active (Build mode), open a promising result URL, otherwise rely on search results and the read-only page inspection tools.",
 			"Results include title, url, domain, snippet and the provider that answered; cite sources in answers.",
 		],
 		parameters: Type.Object({
@@ -178,9 +178,11 @@ function browserExtension(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "browser_snapshot",
 		label: "Snapshot page",
-		description: "Return a compact snapshot of the active browser tab: title, URL, page text excerpt and up to 200 interactive elements with stable refs (e1, e2, …) for click/type.",
+		description: "Return a compact snapshot of the active browser tab: title, URL, page text excerpt and up to 200 interactive elements with stable refs (e1, e2, …). Interaction actions are available only in Build mode.",
 		promptSnippet: "Read a compact snapshot with interactive element refs from the active browser tab",
-		promptGuidelines: ["Take a fresh snapshot before using refs for browser_click/browser_type; refs are reassigned on every snapshot."],
+		promptGuidelines: [
+			"Take a fresh snapshot to read the active tab; when browser_click and browser_type are active (Build mode), use the latest refs because refs are reassigned on every snapshot.",
+		],
 		parameters: Type.Object({
 			tabId: Type.Optional(Type.String({ description: "Tab id (default: active tab)" })),
 		}),
@@ -495,7 +497,7 @@ function browserExtension(pi: ExtensionAPI): void {
 		label: "Console log",
 		description: "Read the ring buffer of console messages/errors from the active browser tab (up to 500 entries).",
 		promptSnippet: "Read console messages and errors from the embedded browser tab",
-		promptGuidelines: ["Use browser_console after navigation/interactions to catch page errors; combine with browser_network and browser_screenshot for Vision QA."],
+		promptGuidelines: ["Use browser_console to read console messages and errors on the active tab; combine with browser_network and browser_screenshot for inspection and Vision QA."],
 		parameters: Type.Object({
 			tabId: Type.Optional(Type.String({ description: "Tab id (default: active tab)" })),
 			level: Type.Optional(Type.String({ description: "Filter by level: error, warning, log, info…" })),
@@ -553,7 +555,7 @@ function browserExtension(pi: ExtensionAPI): void {
 		label: "Browser tabs",
 		description: "List browser tabs, or create/activate/close tabs (action list|new|activate|close).",
 		promptSnippet: "List and manage tabs in the embedded browser",
-		promptGuidelines: ["Use browser_tabs action new with a url to keep multiple pages open, then activate or close tabs by id."],
+		promptGuidelines: ["Use browser_tabs to list open tabs; creating, activating or closing tabs is available in Build mode."],
 		parameters: Type.Object({
 			action: Type.Optional(Type.String({ description: "list (default) | new | activate | close" })),
 			tabId: Type.Optional(Type.String({ description: "Tab id for activate/close" })),

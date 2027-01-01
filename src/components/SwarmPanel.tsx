@@ -253,7 +253,7 @@ function SwarmAgentRow({
     const text = steerText.trim();
     if (!text || sending) return;
     setSending(true);
-    const ok = await steerSwarmAgent(agent.id, text);
+    const ok = await steerSwarmAgent(group.id, agent.id, text);
     setSending(false);
     if (ok) {
       setSteerText("");
@@ -831,11 +831,11 @@ function SwarmAgentRow({
 function SwarmGroupCard({
   group,
   isCurrentChat,
-  focusAgentId,
+  focusAgentKey,
 }: {
   group: SwarmGroupState;
   isCurrentChat: boolean;
-  focusAgentId?: string | null;
+  focusAgentKey?: string | null;
 }) {
   const cancelSwarmGroup = useApp((s) => s.cancelSwarmGroup);
   const applySwarmGroup = useApp((s) => s.applySwarmGroup);
@@ -1107,8 +1107,8 @@ function SwarmGroupCard({
             agent={agent}
             group={group}
             workspaceShort={workspaceShort}
-            initiallyOpen={focusAgentId === agent.id}
-            focused={focusAgentId === agent.id}
+            initiallyOpen={focusAgentKey === `${group.id}:${agent.id}`}
+            focused={focusAgentKey === `${group.id}:${agent.id}`}
           />
         ))}
       </div>
@@ -1137,7 +1137,9 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
   const setModal = useApp((s) => s.setModal);
   const [filter, setFilter] = useState<SwarmFilter>("all");
   const [view, setView] = useState<SwarmView>(initialView || "list");
-  const [focusedAgentId, setFocusedAgentId] = useState<string | null>(initialAgentId || null);
+  const [focusedAgentKey, setFocusedAgentKey] = useState<string | null>(
+    initialGroupId && initialAgentId ? `${initialGroupId}:${initialAgentId}` : null,
+  );
   const [selectedBoardGroup, setSelectedBoardGroup] = useState<string | null>(initialGroupId || null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -1148,7 +1150,7 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
   useEffect(() => {
     if (initialView) setView(initialView);
     if (initialGroupId) setSelectedBoardGroup(initialGroupId);
-    if (initialAgentId) setFocusedAgentId(initialAgentId);
+    if (initialGroupId && initialAgentId) setFocusedAgentKey(`${initialGroupId}:${initialAgentId}`);
   }, [initialView, initialGroupId, initialAgentId]);
 
   const stats = useMemo(() => {
@@ -1190,7 +1192,7 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
 
   const focusAgentInList = (groupId: string, agentId: string) => {
     setSelectedBoardGroup(groupId);
-    setFocusedAgentId(agentId);
+    setFocusedAgentKey(`${groupId}:${agentId}`);
     setView("list");
   };
 
@@ -1411,7 +1413,7 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
         ) : (
           <div className="swarm-groups">
             {filtered.map((group) => (
-              <SwarmGroupCard key={group.id} group={group} isCurrentChat={isCurrentChat(group)} focusAgentId={focusedAgentId} />
+              <SwarmGroupCard key={group.id} group={group} isCurrentChat={isCurrentChat(group)} focusAgentKey={focusedAgentKey} />
             ))}
           </div>
         )}

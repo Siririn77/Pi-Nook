@@ -352,17 +352,25 @@ try {
   await commands.mode.handler("build", ctx);
   ok((await emitToolCall("routines")) === undefined, "plan extension allows routines tool in Build mode");
 
-  // 11. Permissions extension blocks routines outside Build (static source guard too).
+  // 11. Permissions extension blocks routines outside Build (shared tool-policy list).
+  const toolPolicy = await jiti.import(new URL("../../agent/extensions/ui/tool-policy.ts", import.meta.url).pathname);
+  ok(Array.isArray(toolPolicy.NON_BUILD_BLOCKED_TOOL_NAMES) && toolPolicy.NON_BUILD_BLOCKED_TOOL_NAMES.includes("routines"), "shared tool-policy lists routines in non-build blocked tools");
+  ok(toolPolicy.isToolBlockedInReadOnlyMode("routines") === true, "shared tool-policy blocks routines outside build");
   const permissionsExtSrc = readFileSync("agent/extensions/permissions.ts", "utf8");
-  ok(permissionsExtSrc.includes('"routines"'), "permissions extension lists routines in non-build blocked tools");
+  ok(permissionsExtSrc.includes("isToolBlockedInReadOnlyMode") && /isToolBlockedInReadOnlyMode\(\s*toolName\s*\)/.test(permissionsExtSrc), "permissions extension enforces shared non-build blocked tools");
   const planSrc = readFileSync("agent/extensions/plan.ts", "utf8");
-  ok(planSrc.includes('"routines"'), "plan extension lists routines in non-build blocked tools");
+  ok(planSrc.includes("NON_BUILD_BLOCKED_TOOL_NAMES") && planSrc.includes("isToolBlockedInReadOnlyMode"), "plan extension enforces shared non-build blocked tools");
   const runtimeSrc = readFileSync("agent/extensions/ui/runtime-state.ts", "utf8");
-  ok(runtimeSrc.includes('"routines"'), "runtime-state hides routines outside build");
+  ok(runtimeSrc.includes("isToolBlockedInReadOnlyMode"), "runtime-state hides routines outside build via shared policy");
   const runtimeMainSrc = readFileSync("electron/pi-runtime.ts", "utf8");
   ok(runtimeMainSrc.includes('"routines.ts"'), "pi-runtime bundles routines extension");
   const swarmSrc = readFileSync("electron/swarm.ts", "utf8");
-  ok(swarmSrc.includes('"routines"') && swarmSrc.includes('"--exclude-tools", "routines"'), "swarm excludes routines tool from subagents");
+  const swarmMod = await jiti.import(new URL("../../electron/swarm.ts", import.meta.url).pathname);
+  const coderArgs = swarmMod.buildSubagentToolArgs(["read", "bash", "edit", "routines"], false);
+  const excludeIndex = coderArgs.indexOf("--exclude-tools");
+  const excludedTools = excludeIndex >= 0 ? String(coderArgs[excludeIndex + 1] || "").split(",") : [];
+  ok(excludedTools.includes("routines") && !coderArgs.includes("routines"), "swarm buildSubagentToolArgs excludes routines tool from subagents");
+  ok(swarmSrc.includes("BASE_EXCLUDED_SUBAGENT_TOOLS") && /BASE_EXCLUDED_SUBAGENT_TOOLS\s*=\s*\[[^\]]*"routines"/.test(swarmSrc), "BASE_EXCLUDED_SUBAGENT_TOOLS includes routines");
   ok(swarmSrc.includes('PI_NOOK_ROUTINES_URL: ""') && swarmSrc.includes('PI_NOOK_ROUTINES_TOKEN: ""'), "swarm zeroes routines bridge env for subagents");
   const contextBdSrc = readFileSync("electron/context-breakdown.ts", "utf8");
   ok(contextBdSrc.includes('"routines"'), "context-breakdown recognizes routines tool name");

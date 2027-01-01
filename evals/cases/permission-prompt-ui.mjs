@@ -80,11 +80,13 @@ const __permInitial = {
 const __permClone = (value) => JSON.parse(JSON.stringify(value));
 let __permConfig = __permClone(__permInitial.config);
 const __permResponses = [];
+let __permPending = [];
 const __permSnapshot = () => ({
   config: __permClone(__permConfig),
   path: "/tmp/mock-permissions.json",
   sandbox: __permClone(__permInitial.sandbox),
-  catalog: __permClone(__permInitial.catalog)
+  catalog: __permClone(__permInitial.catalog),
+  pendingRequests: __permClone(__permPending)
 });
 const __permEmitChange = () => {
   for (const cb of __permListeners.change.slice()) {
@@ -155,6 +157,7 @@ const __permApi = {
   test: async (command, config) => __permEval(command, config ? __permClone(config) : __permConfig),
   respond: async (response) => {
     __permResponses.push(__permClone(response));
+    __permPending = __permPending.filter((item) => item && item.id !== response.id);
     for (const cb of __permListeners.resolved.slice()) {
       try { cb({ id: response.id }); } catch {}
     }
@@ -197,6 +200,11 @@ const __permMockApi = {
     return true;
   },
   emitChange: () => {
+    __permEmitChange();
+    return true;
+  },
+  setPending: (requests) => {
+    __permPending = __permClone(Array.isArray(requests) ? requests : []);
     __permEmitChange();
     return true;
   },
@@ -584,7 +592,7 @@ try {
 
   // 6. Permission prompt over an open modal (queue + Esc deny).
   const sandbox = await app.evaluate(`window.piDesktop.permissions.sandboxStatus()`);
-  const baseRequester = { sessionId: "sess-abcdef1234567890", agentName: "scout", role: "subagent", groupId: "grp-42", cwd: "/home/user/project" };
+  const baseRequester = { sessionId: "sess-abcdef1234567890", profileId: "profile-work", profileName: "Work Profile", agentName: "scout", role: "subagent", groupId: "grp-42", cwd: "/home/user/project" };
   await emitRequest({
     id: "req-over-modal",
     toolName: "bash",
@@ -671,6 +679,7 @@ try {
   ok(promptInfo.tool === "bash" && /high risk/i.test(promptInfo.risk || ""), "prompt shows tool name and risk badge");
   ok(/Sandbox: bwrap/i.test(promptInfo.sandbox || ""), "prompt shows sandbox badge");
   ok(/scout/i.test(promptInfo.requester) && /subagent/i.test(promptInfo.requester) && /grp-42/.test(promptInfo.requester) && /sess-abcdef/.test(promptInfo.requester) && /\/home\/user\/project/.test(promptInfo.requester), "prompt shows requester agent, role, group, session and cwd");
+  ok(/Profile/i.test(promptInfo.requester) && /Work Profile/.test(promptInfo.requester) && /profile-work/.test(promptInfo.requester), "prompt shows requester profile name and id: " + promptInfo.requester);
   ok(/network and reads a sensitive file/i.test(promptInfo.reason || ""), "prompt shows reason");
   ok(/bash command "curl\*"/i.test(promptInfo.matchedRule) && /ask/i.test(promptInfo.matchedRule), "prompt shows matched rule");
   ok(!promptInfo.preview.includes("sk-secret1234567890") && !promptInfo.preview.includes("Bearer sk-secret"), "secret token is redacted from the preview: " + promptInfo.preview);
@@ -802,6 +811,43 @@ try {
   await waitFor(() => app.evaluate(`!document.querySelector('.permission-card')`), 3000);
   recorded = await responses();
   ok(recorded.some((r) => r.id === "req-resolve-second" && r.action === "deny"), "Esc denies the next queued request");
+
+  // 7b. Pending request hydration from the permissions snapshot + credential redaction.
+  const hydrateRequest = {
+    ...requestB,
+    id: "req-hydrated-secret",
+    toolName: "bash",
+    input: { command: "psql postgres://alice:s3cret@db.example/app" },
+    inputSummary: "psql postgres://alice:s3cret@db.example/app",
+    reason: "Segment \"psql postgres://alice:s3cret@db.example/app\" requires approval.",
+    matchedRule: { kind: "bash", pattern: "psql postgres://alice:s3cret@db.example/app", decision: "ask" },
+    risk: "high",
+  };
+  await app.evaluate(`window.__nookPermMock.setPending([${JSON.stringify(hydrateRequest)}])`);
+  await waitFor(() => app.evaluate(`document.querySelector('.permission-card')?.dataset.requestId === 'req-hydrated-secret'`), 3000);
+  const hydratedInfo = await app.evaluate(`(() => {
+    const card = document.querySelector('.permission-card');
+    return {
+      text: card.innerText,
+      reason: card.querySelector('.permission-reason')?.textContent || '',
+      matchedRule: card.querySelector('.permission-matched-rule')?.innerText || '',
+      preview: card.querySelector('.permission-preview')?.textContent || '',
+    };
+  })()`);
+  ok(!hydratedInfo.text.includes("s3cret"), "hydrated prompt renders no raw credential in reason/rule/preview: " + hydratedInfo.text.slice(0, 240));
+  ok(!hydratedInfo.reason.includes("s3cret") && !hydratedInfo.matchedRule.includes("s3cret") && !hydratedInfo.preview.includes("s3cret"), "hydrated prompt redacts reason, matched rule and preview");
+  await app.evaluate(`document.querySelector('.permission-always-command')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('[data-rule-preview]'))`), 2500);
+  const hydratedEditor = await app.evaluate(`(() => ({
+    input: document.querySelector('.permission-pattern-input')?.value || '',
+    preview: document.querySelector('[data-rule-preview]')?.innerText || '',
+    suggestion: document.querySelector('.permission-suggest-btn')?.innerText || '',
+  }))()`);
+  ok(!hydratedEditor.input.includes("s3cret") && !hydratedEditor.preview.includes("s3cret") && !hydratedEditor.suggestion.includes("s3cret"), "always-allow editor suggestion and rule preview redact credentials: " + JSON.stringify(hydratedEditor));
+  await app.evaluate(`document.querySelector('.permission-deny')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.permission-card')`), 3000);
+  recorded = await responses();
+  ok(recorded.some((r) => r.id === "req-hydrated-secret" && r.action === "deny"), "hydrated pending request can be answered from the prompt");
 
   // 8. Unavailable sandbox warning (state-driven UI check via fallback? verify class styles exist only).
   const badConsole = app.consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error");

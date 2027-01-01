@@ -6,7 +6,7 @@
  * Ask/Plan, with a defense-in-depth mode check inside the tool itself.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -20,6 +20,7 @@ import {
 	type PermissionsConfig,
 	type SandboxStatus,
 } from "./ui/permission-policy.ts";
+import { collectSandboxMaskPaths, isInsideOrEqual } from "./ui/sandbox-masks.ts";
 import { getRuntimeState } from "./ui/runtime-state.ts";
 import { verboseAgentDir, vlog } from "./ui/verbose-log.ts";
 
@@ -261,6 +262,8 @@ interface SandboxArgvSpec {
 	env?: Record<string, string>;
 	degraded?: boolean;
 	reason?: string;
+	truncated?: boolean;
+	warnings?: string[];
 }
 
 interface SandboxArgvInput {
@@ -270,9 +273,55 @@ interface SandboxArgvInput {
 	cwd: string;
 	extraWritablePaths: string[];
 	command: string;
+	executable?: string;
 	agentDir?: string;
 	configRoot?: string;
 	homeDir?: string;
+	/** Fail closed when the workspace mask scan truncates (strict sandbox). */
+	failClosed?: boolean;
+}
+
+const LOCAL_BACKEND_EXECUTABLES: Record<"bwrap" | "sandbox-exec", string> = {
+	bwrap: "/usr/bin/bwrap",
+	"sandbox-exec": "/usr/bin/sandbox-exec",
+};
+
+function realpathOrSelf(candidate: string): string {
+	try {
+		return realpathSync(candidate);
+	} catch {
+		return candidate;
+	}
+}
+
+function isDeniedExecutablePath(candidate: string, roots: Array<string | undefined | null>): boolean {
+	const value = String(candidate || "").trim();
+	if (!value || !path.isAbsolute(value)) return true;
+	const resolved = path.normalize(value);
+	const real = realpathOrSelf(resolved);
+	for (const root of roots) {
+		const rawRoot = String(root || "").trim();
+		if (!rawRoot) continue;
+		const resolvedRoot = path.resolve(rawRoot);
+		if (isInsideOrEqual(resolvedRoot, resolved) || isInsideOrEqual(resolvedRoot, real)) return true;
+		const realRoot = realpathOrSelf(resolvedRoot);
+		if (realRoot && (isInsideOrEqual(realRoot, resolved) || isInsideOrEqual(realRoot, real))) return true;
+	}
+	return false;
+}
+
+function localSandboxDeniedRoots(opts: SandboxArgvInput): string[] {
+	const cwd = path.resolve(opts.cwd || ".");
+	const home = sandboxHomeDir(opts.homeDir);
+	const roots: string[] = [cwd];
+	for (const extra of opts.extraWritablePaths || []) {
+		const resolved = resolveSandboxWritable(extra, cwd, home);
+		if (resolved) roots.push(resolved);
+	}
+	if (opts.agentDir) roots.push(path.resolve(opts.agentDir));
+	const configRoot = opts.configRoot ? path.resolve(opts.configRoot) : derivePiNookConfigRoot(opts.agentDir);
+	if (configRoot) roots.push(configRoot);
+	return roots;
 }
 
 function isExecutableFile(candidate: string): boolean {
@@ -284,32 +333,40 @@ function isExecutableFile(candidate: string): boolean {
 	}
 }
 
-function findExecutableOnPath(name: string): string | null {
+function findExecutableOnPath(name: string, excludedRoots?: string[]): string | null {
 	const dirs = String(process.env.PATH || "").split(path.delimiter);
 	for (const dir of dirs) {
-		if (!dir) continue;
-		const candidate = path.join(dir, name);
-		if (isExecutableFile(candidate)) return candidate;
+		if (!dir || !path.isAbsolute(dir)) continue;
+		const candidate = path.resolve(dir, name);
+		if (!isExecutableFile(candidate)) continue;
+		if (excludedRoots && excludedRoots.length > 0 && isDeniedExecutablePath(candidate, excludedRoots)) continue;
+		return candidate;
 	}
 	return null;
 }
 
-export function detectLocalSandboxStatus(): SandboxStatus {
+export function detectLocalSandboxStatus(opts?: { excludedRoots?: string[] }): SandboxStatus {
 	const platform = process.platform;
+	const excludedRoots = opts?.excludedRoots || [];
 	if (platform === "win32") {
 		return { platform, backend: "none", available: false, detail: "Windows has no supported sandbox backend" };
 	}
 	if (platform === "darwin") {
 		const candidate = "/usr/bin/sandbox-exec";
-		if (isExecutableFile(candidate) || existsSync(candidate)) {
-			return { platform, backend: "sandbox-exec", available: true, detail: "macOS sandbox-exec available" };
+		if ((isExecutableFile(candidate) || existsSync(candidate)) && !isDeniedExecutablePath(candidate, excludedRoots)) {
+			return { platform, backend: "sandbox-exec", available: true, detail: "macOS sandbox-exec available", executable: candidate };
 		}
 		return { platform, backend: "none", available: false, detail: "sandbox-exec not found at /usr/bin/sandbox-exec" };
 	}
 	if (platform === "linux") {
-		const found = findExecutableOnPath("bwrap");
-		if (found) return { platform, backend: "bwrap", available: true, detail: `bwrap found at ${found}` };
-		return { platform, backend: "none", available: false, detail: "bwrap not found in PATH" };
+		const found = findExecutableOnPath("bwrap", excludedRoots);
+		if (found) return { platform, backend: "bwrap", available: true, detail: `bwrap found at ${found}`, executable: found };
+		return {
+			platform,
+			backend: "none",
+			available: false,
+			detail: excludedRoots.length > 0 ? "bwrap not found at a trusted PATH location" : "bwrap not found in PATH",
+		};
 	}
 	return { platform, backend: "none", available: false, detail: `Unsupported platform: ${platform}` };
 }
@@ -339,126 +396,6 @@ function resolveSandboxWritable(input: string, cwd: string, home: string): strin
 	return path.resolve(cwd, expanded);
 }
 
-const WORKSPACE_SKIP_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "build", "vendor", ".next", "out", "target", ".cache"]);
-const WORKSPACE_SENSITIVE_DIRS = new Set([".ssh", ".gnupg", ".aws", ".kube"]);
-const WORKSPACE_SENSITIVE_BASENAMES = new Set([".netrc", ".git-credentials", ".npmrc", ".pypirc", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]);
-const CONFIG_ROOT_CHILDREN = ["agent", "profiles", "vault", "remote", "local-api.json", "prefs.json", "permissions.json", "profiles.json", "auth.json", "models.json", "models-store.json", "settings.json", "themes.json", "web-search.json", "plugins", "routines", "inbox"];
-
-function isWorkspaceSecretName(name: string): boolean {
-	const base = name.toLowerCase();
-	if (base === ".env") return true;
-	if (base.startsWith(".env.") && !/^\.env\.(?:example|sample|template|dist)$/.test(base)) return true;
-	if (WORKSPACE_SENSITIVE_BASENAMES.has(base)) return true;
-	return /\.(?:pem|p12|pfx)$/.test(base);
-}
-
-function isInsideOrEqual(parent: string, child: string): boolean {
-	const p = path.resolve(parent);
-	const c = path.resolve(child);
-	return c === p || c.startsWith(`${p}${path.sep}`);
-}
-
-function collectWorkspaceSensitivePaths(cwd: string, masks: { dirs: string[]; files: string[] }): void {
-	let visited = 0;
-	const maxEntries = 2000;
-	const maxDepth = 4;
-	const addDir = (candidate: string) => {
-		const normalized = path.normalize(candidate);
-		if (!masks.dirs.includes(normalized)) masks.dirs.push(normalized);
-	};
-	const addFile = (candidate: string) => {
-		const normalized = path.normalize(candidate);
-		if (!masks.files.includes(normalized)) masks.files.push(normalized);
-	};
-	const walk = (dir: string, depth: number) => {
-		if (depth > maxDepth || visited >= maxEntries) return;
-		let entries: any[];
-		try {
-			entries = readdirSync(dir, { withFileTypes: true });
-		} catch {
-			return;
-		}
-		for (const entry of entries) {
-			if (visited >= maxEntries) break;
-			visited += 1;
-			const full = path.join(dir, entry.name);
-			if (entry.isSymbolicLink()) continue;
-			if (entry.isDirectory()) {
-				if (WORKSPACE_SKIP_DIRS.has(entry.name)) continue;
-				if (WORKSPACE_SENSITIVE_DIRS.has(String(entry.name).toLowerCase())) {
-					addDir(full);
-					continue;
-				}
-				walk(full, depth + 1);
-				continue;
-			}
-			if (isWorkspaceSecretName(entry.name)) addFile(full);
-		}
-	};
-	try {
-		if (lstatSync(path.resolve(cwd || ".")).isDirectory()) walk(path.resolve(cwd || "."), 0);
-	} catch {
-		// ignore missing workspace
-	}
-}
-
-function collectSandboxSensitivePaths(opts: SandboxArgvInput, home: string): { dirs: string[]; files: string[] } {
-	const dirs: string[] = [];
-	const files: string[] = [];
-	const addDir = (candidate: string) => {
-		if (!candidate) return;
-		const normalized = path.normalize(candidate);
-		if (!dirs.includes(normalized) && existsSync(normalized)) dirs.push(normalized);
-	};
-	const addDirAlways = (candidate: string) => {
-		if (!candidate) return;
-		const normalized = path.normalize(candidate);
-		if (normalized && normalized !== path.parse(normalized).root && !dirs.includes(normalized)) dirs.push(normalized);
-	};
-	const addFile = (candidate: string) => {
-		if (!candidate) return;
-		const normalized = path.normalize(candidate);
-		if (!files.includes(normalized) && existsSync(normalized)) files.push(normalized);
-	};
-	if (opts.agentDir) {
-		const agent = path.resolve(opts.agentDir);
-		if (agent && agent !== path.parse(agent).root && !dirs.includes(agent)) dirs.push(agent);
-	}
-	const configRoot = opts.configRoot ? path.resolve(opts.configRoot) : derivePiNookConfigRoot(opts.agentDir);
-	if (configRoot && configRoot !== path.parse(configRoot).root) {
-		const cwd = path.resolve(opts.cwd || ".");
-		if (!isInsideOrEqual(configRoot, cwd)) {
-			addDirAlways(configRoot);
-		} else {
-			for (const child of CONFIG_ROOT_CHILDREN) {
-				const candidate = path.join(configRoot, child);
-				if (isInsideOrEqual(candidate, cwd)) continue;
-				if (!existsSync(candidate)) continue;
-				try {
-					if (lstatSync(candidate).isDirectory()) addDir(candidate);
-					else addFile(candidate);
-				} catch {
-					// ignore
-				}
-			}
-		}
-	}
-	if (opts.cwd && String(opts.cwd).trim()) collectWorkspaceSensitivePaths(opts.cwd, { dirs, files });
-	if (home) {
-		addDir(path.join(home, ".ssh"));
-		addDir(path.join(home, ".gnupg"));
-		addDir(path.join(home, ".aws"));
-		addDir(path.join(home, ".kube"));
-		addDir(path.join(home, ".config", "gh"));
-		addFile(path.join(home, ".netrc"));
-		addFile(path.join(home, ".git-credentials"));
-		addFile(path.join(home, ".npmrc"));
-		addFile(path.join(home, ".pypirc"));
-		addFile(path.join(home, ".docker", "config.json"));
-	}
-	return { dirs, files };
-}
-
 function sandboxPathEnvValue(): string {
 	const value = String(process.env.PATH || "").trim();
 	return value || "/usr/local/bin:/usr/bin:/bin";
@@ -478,9 +415,32 @@ export function buildLocalSandboxArgv(opts: SandboxArgvInput): SandboxArgvSpec {
 			reason: `Sandbox backend unavailable: cannot enforce ${opts?.mode || "workspace-write"} sandbox on this platform`,
 		};
 	}
+	if (backend !== "bwrap" && backend !== "sandbox-exec") {
+		return { argv: [], degraded: true, reason: `Unknown sandbox backend: ${String(backend)}` };
+	}
+	const candidate = String(opts.executable || "").trim() || LOCAL_BACKEND_EXECUTABLES[backend];
+	if (!path.isAbsolute(candidate) || isDeniedExecutablePath(candidate, localSandboxDeniedRoots(opts))) {
+		return {
+			argv: [],
+			degraded: true,
+			reason: `Sandbox backend executable is inside a writable or untrusted path: ${candidate}`,
+		};
+	}
+	const executable = path.normalize(candidate);
 	const cwd = path.resolve(opts.cwd || ".");
 	const home = sandboxHomeDir(opts.homeDir);
-	const masks = collectSandboxSensitivePaths(opts, home);
+	const masks = collectSandboxMaskPaths(opts, home);
+	const truncation = masks.truncated ? "; workspace secret scan truncated" : "";
+	const warnings = masks.truncated ? ["Workspace secret scan hit its nested entry/depth cap; deep secrets may be unmasked"] : undefined;
+	if (masks.truncated && opts.failClosed) {
+		return {
+			argv: [],
+			degraded: true,
+			truncated: true,
+			reason: `Workspace secret scan truncated; failing closed (${backend} ${opts.mode}, network ${opts.network})`,
+			warnings,
+		};
+	}
 	const env: Record<string, string> = {
 		PI_NOOK_SANDBOX: "1",
 		PI_NOOK_SANDBOX_MODE: opts.mode,
@@ -488,7 +448,7 @@ export function buildLocalSandboxArgv(opts: SandboxArgvInput): SandboxArgvSpec {
 	};
 	if (home) env.HOME = home;
 	if (backend === "bwrap") {
-		const argv: string[] = ["bwrap", "--die-with-parent", "--ro-bind", "/", "/"];
+		const argv: string[] = [executable, "--die-with-parent", "--ro-bind", "/", "/"];
 		if (opts.mode === "workspace-write") {
 			argv.push("--bind", cwd, cwd);
 			for (const extra of opts.extraWritablePaths || []) {
@@ -504,41 +464,45 @@ export function buildLocalSandboxArgv(opts: SandboxArgvInput): SandboxArgvSpec {
 		if (process.env.TERM) argv.push("--setenv", "TERM", String(process.env.TERM));
 		argv.push(opts.network === "off" ? "--unshare-net" : "--share-net");
 		argv.push("--", "/bin/bash", "-lc", opts.command);
-		return { argv, env, degraded: false, reason: `bwrap sandbox (${opts.mode}, network ${opts.network})` };
-	}
-	if (backend === "sandbox-exec") {
-		const lines: string[] = [
-			"(version 1)",
-			"(deny default)",
-			"(allow process*)",
-			"(allow signal (target self))",
-			"(allow sysctl-read)",
-			"(allow file-read*)",
-			'(allow file-write* (literal "/dev/null") (subpath "/tmp") (subpath "/private/tmp"))',
-		];
-		if (opts.mode === "workspace-write") {
-			const writable = [cwd];
-			for (const extra of opts.extraWritablePaths || []) {
-				const resolved = resolveSandboxWritable(extra, cwd, home);
-				if (resolved) writable.push(resolved);
-			}
-			const subpaths = writable.map((entry) => `(subpath "${escapeSandboxProfileString(entry)}")`).join(" ");
-			lines.push(`(allow file-write* ${subpaths})`);
-		}
-		lines.push(opts.network === "off" ? "(deny network*)" : "(allow network*)");
-		for (const dir of masks.dirs) lines.push(`(deny file-read* file-write* (subpath "${escapeSandboxProfileString(dir)}"))`);
-		for (const file of masks.files) lines.push(`(deny file-read* file-write* (literal "${escapeSandboxProfileString(file)}"))`);
-		const profile = lines.join("\n");
-		const envArgv = ["/usr/bin/env", "-i", `PATH=${sandboxPathEnvValue()}`];
-		if (home) envArgv.push(`HOME=${home}`);
 		return {
-			argv: ["sandbox-exec", "-p", profile, ...envArgv, "/bin/bash", "-lc", opts.command],
+			argv,
 			env,
 			degraded: false,
-			reason: `sandbox-exec sandbox (${opts.mode}, network ${opts.network})`,
+			reason: `bwrap sandbox (${opts.mode}, network ${opts.network})${truncation}`,
+			...(masks.truncated ? { truncated: true, warnings } : {}),
 		};
 	}
-	return { argv: [], degraded: true, reason: `Unknown sandbox backend: ${String(backend)}` };
+	const lines: string[] = [
+		"(version 1)",
+		"(deny default)",
+		"(allow process*)",
+		"(allow signal (target self))",
+		"(allow sysctl-read)",
+		"(allow file-read*)",
+		'(allow file-write* (literal "/dev/null") (subpath "/tmp") (subpath "/private/tmp"))',
+	];
+	if (opts.mode === "workspace-write") {
+		const writable = [cwd];
+		for (const extra of opts.extraWritablePaths || []) {
+			const resolved = resolveSandboxWritable(extra, cwd, home);
+			if (resolved) writable.push(resolved);
+		}
+		const subpaths = writable.map((entry) => `(subpath "${escapeSandboxProfileString(entry)}")`).join(" ");
+		lines.push(`(allow file-write* ${subpaths})`);
+	}
+	lines.push(opts.network === "off" ? "(deny network*)" : "(allow network*)");
+	for (const dir of masks.dirs) lines.push(`(deny file-read* file-write* (subpath "${escapeSandboxProfileString(dir)}"))`);
+	for (const file of masks.files) lines.push(`(deny file-read* file-write* (literal "${escapeSandboxProfileString(file)}"))`);
+	const profile = lines.join("\n");
+	const envArgv = ["/usr/bin/env", "-i", `PATH=${sandboxPathEnvValue()}`];
+	if (home) envArgv.push(`HOME=${home}`);
+	return {
+		argv: [executable, "-p", profile, ...envArgv, "/bin/bash", "-lc", opts.command],
+		env,
+		degraded: false,
+		reason: `sandbox-exec sandbox (${opts.mode}, network ${opts.network})${truncation}`,
+		...(masks.truncated ? { truncated: true, warnings } : {}),
+	};
 }
 
 let sandboxModulePromise: Promise<any | null> | null = null;
@@ -559,16 +523,16 @@ function loadSandboxModule(): Promise<any | null> {
 	return sandboxModulePromise;
 }
 
-export async function detectSandboxCompat(): Promise<{ status: SandboxStatus; canonical: boolean }> {
+export async function detectSandboxCompat(opts?: { excludedRoots?: string[] }): Promise<{ status: SandboxStatus; canonical: boolean }> {
 	const mod = await loadSandboxModule();
 	if (mod) {
 		try {
-			return { status: mod.detectSandboxStatus(), canonical: true };
+			return { status: mod.detectSandboxStatus(opts), canonical: true };
 		} catch {
 			// fall through to local detection
 		}
 	}
-	return { status: detectLocalSandboxStatus(), canonical: false };
+	return { status: detectLocalSandboxStatus(opts), canonical: false };
 }
 
 export async function buildSandboxArgvCompat(opts: SandboxArgvInput): Promise<SandboxArgvSpec> {
@@ -601,13 +565,26 @@ interface ProcessSandbox {
 	argv: string[];
 	env?: Record<string, string>;
 	mode: string;
+	deniedRoots?: string[];
 }
 
 async function resolveProcessSandbox(command: string, cwd: string): Promise<ProcessSandbox | { error: string } | null> {
 	const { config, agentDir } = loadProcessPermissionsConfig();
 	const mode = config.sandbox?.mode || "off";
 	if (mode === "off") return null;
-	const { status } = await detectSandboxCompat();
+	const configRoot = derivePiNookConfigRoot(agentDir);
+	const extraWritablePaths = config.sandbox.extraWritablePaths || [];
+	const deniedRoots = localSandboxDeniedRoots({
+		backend: "bwrap",
+		mode,
+		network: config.sandbox.network,
+		cwd,
+		extraWritablePaths,
+		command,
+		agentDir,
+		configRoot,
+	});
+	const { status } = await detectSandboxCompat({ excludedRoots: deniedRoots });
 	if (!status.available) {
 		const detail = status.detail ? ` (${status.detail})` : "";
 		const message = `Sandbox backend unavailable on ${status.platform}${detail}`;
@@ -619,13 +596,15 @@ async function resolveProcessSandbox(command: string, cwd: string): Promise<Proc
 	}
 	const result = await buildSandboxArgvCompat({
 		backend: status.backend,
+		executable: status.executable,
 		mode,
 		network: config.sandbox.network,
 		cwd,
-		extraWritablePaths: config.sandbox.extraWritablePaths || [],
+		extraWritablePaths,
 		command,
 		agentDir,
-		configRoot: derivePiNookConfigRoot(agentDir),
+		configRoot,
+		failClosed: config.sandbox.failClosed,
 	});
 	if (!result || result.degraded || !Array.isArray(result.argv) || result.argv.length === 0) {
 		const message = result?.reason || "Sandbox argv could not be built";
@@ -635,7 +614,15 @@ async function resolveProcessSandbox(command: string, cwd: string): Promise<Proc
 		vlog("background_process_sandbox", { degraded: true, mode, reason: message });
 		return null;
 	}
-	return { argv: result.argv, env: result.env, mode };
+	if (!result.argv[0] || isDeniedExecutablePath(result.argv[0], deniedRoots)) {
+		const message = `Sandbox backend executable is inside a writable or untrusted path: ${result.argv[0] || "(empty)"}`;
+		if (config.sandbox.failClosed) {
+			return { error: `${message}; background process blocked because failClosed is enabled.` };
+		}
+		vlog("background_process_sandbox", { degraded: true, mode, reason: message });
+		return null;
+	}
+	return { argv: result.argv, env: result.env, mode, deniedRoots };
 }
 
 async function startProcess(command: string, cwd: string, name: string, group: string): Promise<ManagedProcess | { error: string }> {
@@ -655,6 +642,9 @@ async function startProcess(command: string, cwd: string, name: string, group: s
 	});
 	if (sandbox) {
 		executable = sandbox.argv[0]!;
+		if (!path.isAbsolute(executable) || isDeniedExecutablePath(executable, sandbox.deniedRoots || [])) {
+			return { error: `Sandbox backend executable is not trusted: ${executable}` };
+		}
 		args = sandbox.argv.slice(1);
 		env = buildSandboxChildEnv(process.env, sandbox.env);
 	}

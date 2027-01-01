@@ -218,7 +218,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
 
   const submitSteer = async () => {
     if (!selected || !steerText.trim()) return;
-    const ok = await steerSwarmAgent(selected.agentId, steerText);
+    const ok = await steerSwarmAgent(selected.groupId, selected.agentId, steerText);
     if (ok) {
       setSteerText("");
       setSteerOpen(false);
@@ -452,7 +452,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => void extendSwarmAgent(selected.groupId, selected.agentId)}
-                  title="Extend the soft deadline by 5 minutes"
+                  title="Add 5 minutes to the soft deadline"
                   disabled={selectedAgent.status !== "running" && !selectedAgent.awaitingDecision}
                 >
                   <IconClockPlus size={13} /> Extend +5m

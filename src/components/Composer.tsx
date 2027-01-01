@@ -182,7 +182,7 @@ const MODE_OPTIONS: ChipSelectOption<AgentMode>[] = [
 
 const AGENT_OPTIONS: ChipSelectOption<AgentChoice>[] = [
   { value: "sole", label: "Sole Agent", description: "One agent handles everything — delegation is off", icon: <IconUser size={15} /> },
-  { value: "swarm", label: "Swarm", description: "Recommended: delegate parallel or isolated work", icon: <IconSitemap size={15} /> },
+  { value: "swarm", label: "Swarm", description: "Build: mandatory delegation; Ask/Plan: optional read-only research", icon: <IconSitemap size={15} /> },
 ];
 
 const PERMISSION_MODE_META: Record<PermissionMode, { label: string; description: string; hint: string }> = {
@@ -1556,7 +1556,7 @@ export function Composer() {
                 label={swarmModeActive ? "Swarm" : "Sole"}
                 title={
                   (swarmModeActive
-                    ? "Agent · Swarm: delegation is recommended, not mandatory — delegate parallel, fresh-context or isolated work when it helps. Click to switch."
+                    ? "Agent · Swarm: in Build mode delegation is mandatory (you orchestrate, subagents do the heavy lifting); in Ask/Plan only optional read-only research delegation (researcher/reviewer, readonly isolation) is allowed. Sole disables delegation. Click to switch."
                     : "Agent · Sole Agent: one agent handles everything; delegation is off. Click to switch.") +
                   (compacting ? " Applies after compaction." : "")
                 }

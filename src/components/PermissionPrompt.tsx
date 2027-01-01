@@ -9,12 +9,13 @@ import {
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { HarnessSelect } from "./HarnessSelect";
-import type { PermissionResponse, PermissionRuleRef } from "../types";
+import type { PermissionRequest, PermissionResponse, PermissionRuleRef } from "../types";
 import {
   analyzeBashPattern,
   describeRuleRef,
   extractCommand,
   isBashLikeRequest,
+  redactPreviewText,
   requestInputPreview,
   suggestBashPattern,
 } from "./permissions/model";
@@ -28,7 +29,9 @@ function shortId(value: string): string {
 function hasRequesterInfo(requester: Record<string, unknown> | undefined): boolean {
   if (!requester) return false;
   return Boolean(
-    requester.agentName ||
+    requester.profileId ||
+      requester.profileName ||
+      requester.agentName ||
       requester.agentId ||
       requester.role ||
       requester.groupId ||
@@ -75,6 +78,31 @@ export function PermissionPrompt() {
     if (!permissionsSnapshot) void loadPermissions(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Hydrate pending requests included in permissions:get / permissions:changed
+  // snapshots (renderer reload or replacement while a request is still open).
+  useEffect(() => {
+    const snapshot = permissionsSnapshot as (typeof permissionsSnapshot & {
+      pending?: unknown;
+      pendingRequests?: unknown;
+    }) | null;
+    const rawPending = Array.isArray(snapshot?.pendingRequests)
+      ? snapshot.pendingRequests
+      : Array.isArray(snapshot?.pending)
+        ? snapshot.pending
+        : [];
+    if (rawPending.length === 0) return;
+    const pending = rawPending.filter(
+      (item): item is PermissionRequest => Boolean(item && typeof item === "object" && typeof (item as any).id === "string"),
+    );
+    if (pending.length === 0) return;
+    useApp.setState((state) => {
+      const existing = new Set(state.permissionRequests.map((item) => item.id));
+      const additions = pending.filter((item) => !existing.has(item.id));
+      if (additions.length === 0) return state;
+      return { permissionRequests: [...state.permissionRequests, ...additions] };
+    });
+  }, [permissionsSnapshot]);
 
   useEffect(() => {
     if (requestId) {
@@ -259,7 +287,7 @@ export function PermissionPrompt() {
         <div className="permission-body">
           <div className="permission-reason-row">
             <div className="permission-reason">
-              {request.reason || "This tool requires your approval before it can run."}
+              {redactPreviewText(request.reason || "This tool requires your approval before it can run.")}
             </div>
             {request.matchedRule && (
               <div className="permission-matched-rule" data-rule-kind={request.matchedRule.kind}>
@@ -272,6 +300,16 @@ export function PermissionPrompt() {
           <div className="permission-requester">
             <div className="permission-label">Requested by</div>
             <div className="permission-requester-grid">
+              {(requester.profileId || requester.profileName) && (
+                <div className="permission-meta-item">
+                  <span>Profile</span>
+                  <strong title={requester.profileId || requester.profileName}>
+                    {requester.profileName && requester.profileId && requester.profileName !== requester.profileId
+                      ? `${requester.profileName} (${requester.profileId})`
+                      : requester.profileName || requester.profileId}
+                  </strong>
+                </div>
+              )}
               {(requester.agentName || requester.agentId) && (
                 <div className="permission-meta-item">
                   <span>Agent</span>
@@ -388,7 +426,7 @@ export function PermissionPrompt() {
               <div className="permission-rule-preview" data-rule-preview="true">
                 <span className="permission-label">Rule preview</span>
                 <div className="permission-rule-preview-row">
-                  <code>{pattern.trim() || "…"}</code>
+                  <code>{redactPreviewText(pattern.trim() || "…", 240)}</code>
                   <IconArrowRight size={13} />
                   <span className="perm-decision-badge decision-allow">allow</span>
                   {selectedPreset && <span className="permission-rule-preset">in preset “{selectedPreset.name}”</span>}

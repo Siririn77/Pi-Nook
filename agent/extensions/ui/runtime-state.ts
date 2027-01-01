@@ -11,6 +11,9 @@
 export type RuntimeAgentMode = "ask" | "plan" | "build";
 export type RuntimeDelegation = "swarm" | "sole" | "unavailable";
 
+import { DELEGATION_TOOL_NAMES, isToolBlockedInReadOnlyMode } from "./tool-policy.ts";
+export { DELEGATION_TOOL_NAMES };
+
 /**
  * Ask/Plan read-only delegation contract: only read-only investigation roles
  * and read-only inspection tools are allowed. Mutating roles, isolation or
@@ -59,6 +62,14 @@ function store(): RuntimeState {
 	return current as RuntimeState;
 }
 
+function isForcedReadOnlyEnv(): boolean {
+	try {
+		return String(process.env.PI_NOOK_FORCE_READONLY || "").trim() === "1";
+	} catch {
+		return false;
+	}
+}
+
 export function getRuntimeState(): RuntimeState {
 	const state = store();
 	const mode: RuntimeAgentMode =
@@ -67,7 +78,9 @@ export function getRuntimeState(): RuntimeState {
 		state.delegation === "swarm" || state.delegation === "sole" || state.delegation === "unavailable"
 			? state.delegation
 			: "unavailable";
-	return { mode, delegation };
+	// PI_NOOK_FORCE_READONLY marks read-only swarm children; enforce read-only
+	// semantics centrally even before/without plan.ts state reconstruction.
+	return { mode: isForcedReadOnlyEnv() ? "ask" : mode, delegation };
 }
 
 export function setRuntimeAgentMode(mode: RuntimeAgentMode): void {
@@ -85,7 +98,7 @@ function modeSummary(mode: RuntimeAgentMode): string {
 	if (mode === "plan") {
 		return "CURRENT MODE: PLAN MODE — plan first; editing is completely off the table. edit/write/bash are OFF; plan tool ON. Read-only research delegation is available only with Swarm; Sole disables delegation.";
 	}
-	return "CURRENT MODE: BUILD MODE — full access. edit/write/bash/delegation ON; all tools available.";
+	return "CURRENT MODE: BUILD MODE — full access. edit/write/bash are ON; delegation follows CURRENT DELEGATION below; use only tools actually active.";
 }
 
 function delegationSummary(delegation: RuntimeDelegation, mode: RuntimeAgentMode): string {
@@ -149,9 +162,9 @@ export function renderLiveModeReminder(activeTools?: string[]): string {
 		];
 		lines.push(`- Edits and shell are allowed in Build mode (${toolBits.join(", ")}). Use only tools actually active.`);
 	} else {
-		lines.push("- Edit, write, bash, background_process, multi_edit, apply_patch, notebook_edit, nook_config, theme, plugins, routines, propose_edit and all other mutating tools are OFF: do not call them; they are hidden and blocked. Use read-only inspection tools.");
-		lines.push("- Memory is read-only in Ask/Plan: memory list/get/search/read are allowed; memory add/update/delete/write are blocked.");
-		lines.push("- Read-only web research is allowed in Ask/Plan: web_search, web_fetch, fetch_content, source_check, get_search_content, ollama_web_search, ollama_web_fetch and read-only browser_search/browser_snapshot/browser_extract/browser_screenshot/browser_console/browser_network; browser_open/browser_navigate and other mutating browser actions stay off.");
+		lines.push("- Edit, write, bash, background_process, multi_edit, apply_patch, notebook_edit, nook_config, theme, plugins, routines, propose_edit and all other mutating or unknown tools are OFF: do not call them; they are hidden and blocked. Use read-only inspection tools.");
+		lines.push("- Memory is read-only in Ask/Plan: only read-only memory inspection actions (list/get/search and protected-doc read) are allowed; all mutating memory actions are blocked.");
+		lines.push("- Read-only web research is allowed in Ask/Plan: web_search, web_fetch, fetch_content, source_check, get_search_content, ollama_web_search, ollama_web_fetch and read-only browser_search/browser_snapshot/browser_extract/browser_screenshot/browser_console/browser_network; browser_open/browser_navigate, all other mutating browser tools, MCP/codemode and unknown tools stay off.");
 		lines.push("- If the user asks you to modify files or run shell commands, refuse and explain that Ask/Plan mode is strictly read-only for edits and shell; suggest switching to Build mode.");
 		lines.push(mode === "plan" ? "- The plan tool is ON in Plan mode." : "- The plan tool is OFF in Ask mode.");
 	}
@@ -188,7 +201,7 @@ export function applyRuntimeStateToPromptOptions(options: any): void {
 // Delegation tool visibility (shared by plan.ts and swarm.ts)
 // ---------------------------------------------------------------------------
 
-export const DELEGATION_TOOL_NAMES = ["subagent", "swarm", "swarm_control"] as const;
+// Re-exported from tool-policy.ts above; kept for callers importing from this module.
 
 export function getRegisteredDelegationTools(pi: any): string[] {
 	try {
@@ -218,9 +231,13 @@ export function filterToolsForMode(
 ): string[] {
 	const next = new Set((baseTools || []).filter((name) => name !== "plan"));
 	if (mode !== "build") {
-		// Strict read-only modes for edits/shell: no tool that can create, modify
-		// or delete code. Delegation tools stay only for Swarm read-only research.
-		for (const name of ["edit", "write", "bash", "multi_edit", "apply_patch", "notebook_edit", "background_process", "theme", "plugins", "routines", "propose_edit", "nook_config", "browser", "browser_open", "browser_navigate"]) next.delete(name);
+		// Strict read-only modes: hide every mutating/unknown tool (all mutating
+		// browser tools, "nook_config", MCP/codemode, theme, shell/write tools) while keeping the
+		// known read-only set and the 6 read-only browser tools. Delegation tools
+		// stay only for Swarm read-only research.
+		for (const name of [...next]) {
+			if (isToolBlockedInReadOnlyMode(name)) next.delete(name);
+		}
 	}
 	if (mode === "plan") next.add("plan");
 	if (delegation !== "swarm") {

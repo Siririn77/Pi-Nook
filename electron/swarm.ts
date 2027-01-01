@@ -22,7 +22,8 @@ import path from "node:path";
 import { PiRpc } from "./pi-rpc.ts";
 import type { ResolvedPiRuntime } from "./pi-runtime.ts";
 import { CheckpointService } from "./checkpoints.ts";
-import { applyWorktreeChanges, findWorktreeConflicts, getWorktreeDiff, type ApplyWorktreeResult, type WorktreeDiffResult } from "./swarm-apply.ts";
+import { READONLY_DELEGATION_ROLES, READONLY_DELEGATION_TOOLS } from "../agent/extensions/ui/runtime-state.ts";
+import { applyWorktreeChanges, findWorktreeConflicts, getWorktreeDiff, listWorktreeChangedFiles, type ApplyWorktreeResult, type WorktreeDiffResult } from "./swarm-apply.ts";
 import { generateSwarmNames, stableSwarmName } from "./swarm-names.ts";
 import { readSwarmTranscript, type SwarmTranscriptResult } from "./swarm-transcript.ts";
 import { getPermissionBridge } from "./permissions-bridge.ts";
@@ -154,6 +155,8 @@ export interface SwarmAgentState {
   effectiveCwd?: string;
   worktreePath?: string;
   worktreeRepoRoot?: string;
+  /** Base commit SHA captured when the worktree was created (diff/apply anchor). */
+  worktreeBaseSha?: string;
   worktreeAvailable?: boolean;
   applied?: boolean;
   appliedFiles?: string[];
@@ -303,25 +306,43 @@ const MAX_GROUP_EVENTS = 200;
 const MAX_EVENT_ARGS_CHARS = 2_048;
 const MAX_EVENT_TEXT_CHARS = 2_000;
 const MAX_GROUPS = 30;
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
+// 64 tasks * 60,000 chars max brief plus JSON/control overhead fits comfortably.
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 const READONLY_TOOLS = ["read", "grep", "find", "ls"];
-const SWARM_READONLY_ALLOWED_ROLES = new Set(["researcher", "reviewer"]);
-const SWARM_READONLY_TOOL_ALLOWLIST = [
-  "read",
-  "grep",
-  "find",
-  "ls",
-  "web_search",
-  "web_fetch",
-  "fetch_content",
-  "source_check",
-  "get_search_content",
-  "ollama_web_search",
-  "ollama_web_fetch",
-] as const;
+const SWARM_READONLY_ALLOWED_ROLES = new Set<string>(READONLY_DELEGATION_ROLES);
+const SWARM_READONLY_TOOL_ALLOWLIST = READONLY_DELEGATION_TOOLS;
 const SWARM_READONLY_TOOL_SET = new Set<string>(SWARM_READONLY_TOOL_ALLOWLIST);
-const WRITE_TOOLS = new Set(["edit", "write"]);
+// Subagent tool exclusions are passed as one comma-separated --exclude-tools
+// argument (Pi CLI overwrites repeated flags). Equivalent per-flag forms from
+// earlier revisions: "--exclude-tools", "plugins"; "--exclude-tools", "routines"; "--exclude-tools", "propose_edit"; "--exclude-tools", "ide"; "--exclude-tools", "nook_config".
+const BASE_EXCLUDED_SUBAGENT_TOOLS = ["plugins", "routines", "propose_edit", "ide", "nook_config"];
+const READONLY_EXCLUDED_SUBAGENT_TOOLS = [
+  "edit",
+  "write",
+  "bash",
+  "powershell",
+  "multi_edit",
+  "apply_patch",
+  "notebook_edit",
+  "background_process",
+  "todo",
+  "memory",
+  "plan",
+  "theme",
+  "browser",
+  "browser_*",
+  "swarm",
+  "subagent",
+  "swarm_control",
+  "chat-control",
+  "checkpoints",
+  "lsp",
+  "processes",
+  "context",
+  "mcp-control",
+  "mcp__*",
+];
 const VALID_TOOLS = new Set([
   "read",
   "bash",
@@ -406,12 +427,12 @@ interface RolePolicy {
 
 const ROLE_POLICIES: Record<string, RolePolicy> = {
   researcher: {
-    tools: READONLY_TOOLS,
+    tools: [...SWARM_READONLY_TOOL_ALLOWLIST],
     isolation: "readonly",
-    description: "Read-only investigation: explores files, searches symbols and summarizes findings.",
+    description: "Read-only investigation: explores files, searches symbols, uses read-only web research and summarizes findings.",
   },
   reviewer: {
-    tools: READONLY_TOOLS,
+    tools: [...SWARM_READONLY_TOOL_ALLOWLIST],
     isolation: "readonly",
     description: "Read-only code review: checks diffs, risks, tests and gives concrete feedback.",
   },
@@ -481,37 +502,42 @@ function resolveTools(
   effectiveIsolation: SwarmIsolation,
   readOnlyPhase = false,
 ): string[] | { error: string; code?: string } {
-  let tools: string[];
-  if (readOnlyPhase && requestedTools !== undefined && requestedTools !== null) {
+  // Read-only roles and read-only isolation get the read-only inspection +
+  // read-only web allowlist in every phase (including Build).
+  const readonlyRole = policy.isolation === "readonly";
+  const enforceReadOnly = readOnlyPhase || readonlyRole || effectiveIsolation === "readonly";
+  const scopeLabel = readOnlyPhase ? "Ask/Plan read-only delegation" : `Read-only role "${role}"`;
+  if ((readOnlyPhase || readonlyRole) && requestedTools !== undefined && requestedTools !== null) {
     if (!Array.isArray(requestedTools) || requestedTools.length === 0) {
       return {
         code: "SWARM_READONLY_TOOL_REJECTED",
-        error: `Ask/Plan read-only delegation tools must be a non-empty array of read-only inspection tools (${SWARM_READONLY_TOOL_ALLOWLIST.join(", ")})`,
+        error: `${scopeLabel} tools must be a non-empty array of read-only inspection tools (${SWARM_READONLY_TOOL_ALLOWLIST.join(", ")})`,
       };
     }
   }
+  let tools: string[];
   if (Array.isArray(requestedTools) && requestedTools.length > 0) {
     const cleaned = requestedTools
       .map((tool) => String(tool ?? "").trim())
       .filter((tool) => tool.length > 0);
     if (cleaned.length === 0) {
       return {
-        code: readOnlyPhase ? "SWARM_READONLY_TOOL_REJECTED" : undefined,
+        code: enforceReadOnly ? "SWARM_READONLY_TOOL_REJECTED" : undefined,
         error: "tools must be a non-empty array of tool names",
       };
     }
     if (cleaned.length > 16) {
       return {
-        code: readOnlyPhase ? "SWARM_READONLY_TOOL_REJECTED" : undefined,
+        code: enforceReadOnly ? "SWARM_READONLY_TOOL_REJECTED" : undefined,
         error: "tools must contain at most 16 entries",
       };
     }
     for (const tool of cleaned) {
-      if (readOnlyPhase) {
+      if (enforceReadOnly) {
         if (!SWARM_READONLY_TOOL_SET.has(tool)) {
           return {
             code: "SWARM_READONLY_TOOL_REJECTED",
-            error: `Ask/Plan read-only delegation only allows read-only inspection tools (${SWARM_READONLY_TOOL_ALLOWLIST.join(", ")}); tool "${tool}" is rejected`,
+            error: `${scopeLabel} only allows read-only inspection tools (${SWARM_READONLY_TOOL_ALLOWLIST.join(", ")}); tool "${tool}" is rejected`,
           };
         }
       } else if (!VALID_TOOLS.has(tool)) {
@@ -520,27 +546,19 @@ function resolveTools(
     }
     tools = [...new Set(cleaned)];
   } else {
-    tools = readOnlyPhase ? [...SWARM_READONLY_TOOL_ALLOWLIST] : [...policy.tools];
+    tools = enforceReadOnly ? [...SWARM_READONLY_TOOL_ALLOWLIST] : [...policy.tools];
   }
 
-  if (readOnlyPhase) {
-    // Defense in depth: Ask/Plan children receive only the read-only research
-    // allowlist, never edit/write/bash or any tool that can mutate state.
+  if (enforceReadOnly) {
+    // Defense in depth: only read-only inspection and read-only web tools are
+    // exposed; edit/write/bash/memory/todo/plan and other mutating tools never
+    // reach a read-only role or isolation child.
     tools = tools.filter((tool) => SWARM_READONLY_TOOL_SET.has(tool));
     if (tools.length === 0) tools = [...SWARM_READONLY_TOOL_ALLOWLIST];
-  } else {
-    // Read-only roles and read-only isolation must never expose edit/write tools.
-    const readOnly = policy.isolation === "readonly" || effectiveIsolation === "readonly";
-    if (readOnly) {
-      tools = tools.filter((tool) => !WRITE_TOOLS.has(tool));
-      if (effectiveIsolation === "readonly") {
-        tools = tools.filter((tool) => READONLY_TOOLS.includes(tool));
-      }
-    }
   }
   // Never allow recursive delegation from a child (nested spawning is off by default).
   tools = tools.filter((tool) => tool !== "swarm" && tool !== "subagent" && tool !== "swarm_control");
-  if (tools.length === 0) tools = readOnlyPhase ? [...SWARM_READONLY_TOOL_ALLOWLIST] : [...READONLY_TOOLS];
+  if (tools.length === 0) tools = enforceReadOnly ? [...SWARM_READONLY_TOOL_ALLOWLIST] : [...READONLY_TOOLS];
   return [...new Set(tools)];
 }
 
@@ -590,7 +608,7 @@ function analyzeBrief(task: string): string[] {
   if (!/(?:verification|verify|definition of done|acceptance criteria|tests?|typecheck|build|checks?)/i.test(text)) {
     warnings.push("no verification / definition of done specified");
   }
-  if (!/(?:constraints?|non-?goals?|do not|don't|must not|out of scope|avoid|scope)/i.test(text)) {
+  if (!/(?:constraints?|non-?goals?|do not|don't|must not|out of scope|scope constraints?|avoid)/i.test(text)) {
     warnings.push("no constraints or non-goals specified");
   }
   return warnings;
@@ -721,9 +739,11 @@ function roleSystemPrompt(agent: InternalAgent): string {
     "The runtime parses this report and shows it to the orchestrator; missing sections produce non-blocking report warnings.",
   ];
   if (readonly) {
-    lines.push("- This role is READ-ONLY: do not modify files (edit/write are disabled).");
+    lines.push("- This role is READ-ONLY: do not modify files (edit/write/bash are disabled).");
     if (agent.readOnly || agent.phase === "ask" || agent.phase === "plan") {
       lines.push("- Ask/Plan read-only research mode: only read-only inspection tools are available (read/grep/find/ls and read-only web research tools if present); edit/write/bash, worktree isolation and nested spawning are blocked. Return findings with evidence; make no changes.");
+    } else {
+      lines.push("- Read-only role: only read-only inspection and read-only web research tools are available; edit/write/bash, worktree isolation and nested spawning are unavailable. Return findings with evidence; make no changes.");
     }
   } else if (agent.isolation === "worktree") {
     lines.push("- You are working in an isolated git worktree; changes do not affect the main workspace.");
@@ -803,33 +823,20 @@ function executeGit(
   });
 }
 
-async function listChangedFiles(cwd: string): Promise<string[]> {
-  const status = await executeGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-  if (!status.ok) return [];
-  const tokens = status.stdout.split("\0");
-  const files: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (!token || token.length < 4) continue;
-    const xy = token.slice(0, 2);
-    const filePath = token.slice(3);
-    if (filePath) files.push(filePath);
-    if (xy.includes("R") || xy.includes("C")) i += 1;
-    if (files.length >= 200) break;
-  }
-  return [...new Set(files)];
-}
-
 async function createWorktree(
   agentDir: string,
   groupId: string,
   agentId: string,
   cwd: string,
-): Promise<{ ok: true; path: string; repoRoot: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; path: string; repoRoot: string; baseSha: string } | { ok: false; error: string }> {
   const top = await executeGit(cwd, ["rev-parse", "--show-toplevel"], 5000);
   if (!top.ok) return { ok: false, error: "not a git repository" };
   const repoRoot = top.stdout.trim();
   if (!repoRoot) return { ok: false, error: "cannot resolve git repository root" };
+  const head = await executeGit(repoRoot, ["rev-parse", "HEAD"], 5000);
+  if (!head.ok) return { ok: false, error: head.stderr.trim() || "cannot resolve base commit" };
+  const baseSha = head.stdout.trim();
+  if (!/^[0-9a-f]{7,64}$/i.test(baseSha)) return { ok: false, error: "cannot resolve base commit" };
   const worktreePath = path.join(agentDir, "swarm", "worktrees", groupId, agentId);
   try {
     mkdirSync(path.dirname(worktreePath), { recursive: true });
@@ -844,7 +851,7 @@ async function createWorktree(
     } catch {}
     return { ok: false, error: add.stderr.trim() || add.stdout.trim() || "git worktree add failed" };
   }
-  return { ok: true, path: worktreePath, repoRoot };
+  return { ok: true, path: worktreePath, repoRoot, baseSha };
 }
 
 async function removeWorktree(repoRoot: string | undefined, worktreePath: string | undefined): Promise<void> {
@@ -898,6 +905,7 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean, preview = 
     effectiveCwd: agent.effectiveCwd,
     worktreePath: agent.worktreePath,
     worktreeRepoRoot: agent.worktreeRepoRoot,
+    worktreeBaseSha: agent.worktreeBaseSha,
     worktreeAvailable: agent.worktreeAvailable ?? Boolean(agent.worktreePath && existsSync(agent.worktreePath)),
     applied: agent.applied,
     appliedFiles: agent.appliedFiles ? [...agent.appliedFiles] : undefined,
@@ -1034,17 +1042,25 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 async function readJsonBody(req: IncomingMessage): Promise<any> {
   return await new Promise((resolve, reject) => {
     let size = 0;
+    let tooLarge = false;
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => {
+      if (tooLarge) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(new Error("Request body too large"));
-        req.destroy();
+        // Drain the request instead of destroying the socket so the handler can
+        // still deliver a structured 400 JSON response.
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (tooLarge) {
+        reject(new Error("Request body too large"));
+        return;
+      }
       try {
         const text = Buffer.concat(chunks).toString("utf8");
         resolve(text.trim() ? JSON.parse(text) : {});
@@ -1054,6 +1070,50 @@ async function readJsonBody(req: IncomingMessage): Promise<any> {
     });
     req.on("error", (error) => reject(error));
   });
+}
+
+/**
+ * Build the CLI tool flags for a subagent child. All exclusions are passed in a
+ * single comma-separated --exclude-tools argument because the Pi CLI parser
+ * overwrites repeated flags; read-only children always get an explicit --tools
+ * allowlist.
+ */
+export function buildSubagentToolArgs(tools: string[], readOnlyResearchChild: boolean): string[] {
+  const args: string[] = [];
+  const excluded = [
+    ...BASE_EXCLUDED_SUBAGENT_TOOLS,
+    ...(readOnlyResearchChild ? READONLY_EXCLUDED_SUBAGENT_TOOLS : []),
+  ];
+  const subagentTools = (Array.isArray(tools) ? tools : []).filter(
+    (name) => !BASE_EXCLUDED_SUBAGENT_TOOLS.includes(name),
+  );
+  const effectiveSubagentTools = readOnlyResearchChild
+    ? subagentTools.filter((name) => SWARM_READONLY_TOOL_SET.has(name))
+    : subagentTools;
+  if (readOnlyResearchChild) {
+    args.push(
+      "--tools",
+      (effectiveSubagentTools.length > 0 ? effectiveSubagentTools : [...SWARM_READONLY_TOOL_ALLOWLIST]).join(","),
+    );
+  } else if (effectiveSubagentTools.length > 0) {
+    args.push("--tools", effectiveSubagentTools.join(","));
+  }
+  if (excluded.length > 0) args.push("--exclude-tools", [...new Set(excluded)].join(","));
+  return args;
+}
+
+/**
+ * Resolve the profile id a subagent child must advertise in its env. Children
+ * inherit the Electron process env (electron/pi-rpc.ts), so a stale inherited
+ * PI_NOOK_PROFILE_ID must never override the target task/group profile.
+ */
+export function resolveSubagentProfileId(
+  agentProfileId?: string,
+  groupProfileId?: string,
+  activeProfileId?: string,
+): string {
+  const value = String(agentProfileId || groupProfileId || activeProfileId || "").trim();
+  return value || "default";
 }
 
 export class SwarmRuntime {
@@ -1073,6 +1133,23 @@ export class SwarmRuntime {
     this.options = options;
     this.log = options.log || (() => undefined);
     this.checkpoints = options.checkpoints || new CheckpointService();
+  }
+
+  private runningKey(groupId: string, agentId: string): string {
+    return `${groupId}:${agentId}`;
+  }
+
+  private getRunningHandle(groupId: string, agentId: string): RunningHandle | undefined {
+    return this.running.get(this.runningKey(groupId, agentId));
+  }
+
+  private setRunningHandle(handle: RunningHandle): void {
+    this.running.set(this.runningKey(handle.group.id, handle.agent.id), handle);
+  }
+
+  private deleteRunningHandle(groupId: string, agentId: string, handle?: RunningHandle): void {
+    const key = this.runningKey(groupId, agentId);
+    if (!handle || this.running.get(key) === handle) this.running.delete(key);
   }
 
   get bridgeUrl(): string {
@@ -1281,20 +1358,26 @@ export class SwarmRuntime {
     }
     group._recalled = true;
     const reason = "Recalled by orchestrator — partial result retained";
+    const singleTarget = Boolean(agentId);
     let recalled = 0;
     for (const agent of activeTargets) {
       agent.awaitingDecision = false;
+      let didRecall = false;
       if (agent.status === "queued") {
         agent.status = "recalled";
         agent.activity = "recalled";
         agent.endedAt = Date.now();
         agent.durationMs = 0;
         agent.stopReason = "recalled";
-        recalled += 1;
-        this.cascadeCancellation(group, agent.id, reason);
+        didRecall = true;
+        if (singleTarget) this.cascadeCancellation(group, agent.id, reason);
       } else if (agent.status === "running") {
-        if (this.cancelAgentById(group, agent.id, "recalled", reason, true)) recalled += 1;
+        // Group recall targets every active agent deterministically without
+        // cascade-skipping queued dependents that are themselves recalled.
+        didRecall = this.cancelAgentById(group, agent.id, "recalled", reason, singleTarget);
       }
+      if (!didRecall) continue;
+      recalled += 1;
       this.recordEvent(group, { recordType: "recall", agentId: agent.id, status: "recalled", partial: true, message: reason });
     }
     group.updatedAt = Date.now();
@@ -1311,7 +1394,7 @@ export class SwarmRuntime {
     if (!agent.worktreePath || !existsSync(agent.worktreePath)) {
       return { ok: false, diff: "", binary: false, truncated: false, files: [], error: "No retained worktree for this subagent" };
     }
-    return await getWorktreeDiff(agent.worktreePath);
+    return await getWorktreeDiff(agent.worktreePath, agent.worktreeBaseSha);
   }
 
   async applyAgent(groupId: string, agentId: string, files?: string[]): Promise<ApplyWorktreeResult & { agent?: SwarmAgentState }> {
@@ -1331,15 +1414,18 @@ export class SwarmRuntime {
       repoRoot = top.ok ? top.stdout.trim() : "";
     }
     if (!repoRoot) return { ok: false, appliedFiles: [], error: "Cannot resolve git repository root" };
-    if (!agent.changedFiles.length) {
-      // Refresh in case changedFiles was not captured yet.
-      agent.changedFiles = (await getWorktreeDiff(agent.worktreePath)).files || [];
+    const changed = await listWorktreeChangedFiles(agent.worktreePath, agent.worktreeBaseSha);
+    if (!changed.ok) {
+      return { ok: false, appliedFiles: [], error: changed.error || "Cannot read worktree changes" };
     }
+    agent.changedFiles = changed.files;
+    if (!agent.changedFiles.length) return { ok: false, appliedFiles: [], error: "This subagent did not change any files" };
     const result = await applyWorktreeChanges({
       repoRoot,
       worktreePath: agent.worktreePath,
       files: agent.changedFiles,
       selectedFiles: files,
+      baseSha: agent.worktreeBaseSha,
       checkpoints: this.checkpoints,
       sessionId: group.sessionId || "swarm",
       agentId: agent.id,
@@ -1348,6 +1434,8 @@ export class SwarmRuntime {
       const applied = new Set(agent.appliedFiles || []);
       for (const file of result.appliedFiles) applied.add(file);
       agent.appliedFiles = [...applied];
+      const latest = await listWorktreeChangedFiles(agent.worktreePath, agent.worktreeBaseSha);
+      if (latest.ok && !latest.truncated) agent.changedFiles = latest.files;
       agent.applied = agent.changedFiles.length > 0 && agent.changedFiles.every((file) => applied.has(file));
       agent.worktreeAvailable = existsSync(agent.worktreePath);
       group.updatedAt = Date.now();
@@ -1377,9 +1465,17 @@ export class SwarmRuntime {
     // Refresh changed files and resolve repository roots before touching anything.
     const prep: Array<{ agent: InternalAgent; files: string[]; repoRoot: string }> = [];
     for (const agent of candidates) {
-      if (!agent.changedFiles.length) {
-        agent.changedFiles = (await getWorktreeDiff(agent.worktreePath!)).files || [];
+      const changed = await listWorktreeChangedFiles(agent.worktreePath!, agent.worktreeBaseSha);
+      if (!changed.ok) {
+        return {
+          ok: false,
+          appliedFiles: [],
+          appliedAgents: [],
+          error: changed.error || "Cannot read worktree changes",
+          group: serializeGroup(group, true),
+        };
       }
+      agent.changedFiles = changed.files;
       if (!agent.changedFiles.length) continue;
       let repoRoot = agent.worktreeRepoRoot || "";
       if (!repoRoot) {
@@ -1420,7 +1516,7 @@ export class SwarmRuntime {
     // Pre-check conflicts against the main workspace for every agent before writing.
     const conflicts: string[] = [];
     for (const item of prep) {
-      const found = await findWorktreeConflicts(item.repoRoot, item.agent.worktreePath!, item.files);
+      const found = await findWorktreeConflicts(item.repoRoot, item.agent.worktreePath!, item.files, item.agent.worktreeBaseSha);
       for (const file of found) {
         if (!conflicts.includes(file)) conflicts.push(file);
       }
@@ -1445,6 +1541,7 @@ export class SwarmRuntime {
         worktreePath: item.agent.worktreePath!,
         files: item.files,
         selectedFiles: item.files,
+        baseSha: item.agent.worktreeBaseSha,
         checkpoints: this.checkpoints,
         sessionId: group.sessionId || "swarm",
         agentId: item.agent.id,
@@ -1457,7 +1554,7 @@ export class SwarmRuntime {
       const appliedSet = new Set(item.agent.appliedFiles || []);
       for (const file of result.appliedFiles) appliedSet.add(file);
       item.agent.appliedFiles = [...appliedSet];
-      item.agent.applied = item.agent.changedFiles.length > 0 && item.agent.changedFiles.every((file) => appliedSet.has(file));
+      item.agent.applied = item.files.length > 0 && item.files.every((file) => appliedSet.has(file));
       item.agent.worktreeAvailable = existsSync(item.agent.worktreePath!);
       for (const file of result.appliedFiles) {
         if (!appliedFiles.includes(file)) appliedFiles.push(file);
@@ -1499,6 +1596,7 @@ export class SwarmRuntime {
     }
     agent.worktreePath = undefined;
     agent.worktreeRepoRoot = undefined;
+    agent.worktreeBaseSha = undefined;
     agent.worktreeAvailable = false;
     agent.discarded = true;
     group.updatedAt = Date.now();
@@ -1507,32 +1605,58 @@ export class SwarmRuntime {
     return { ok: true };
   }
 
-  async steer(agentId: string, message: string, options?: { extensionMs?: number }): Promise<boolean> {
+  async steer(groupId: string, agentId: string, message: string, options?: { extensionMs?: number }): Promise<boolean>;
+  async steer(agentId: string, message: string, options?: { extensionMs?: number }): Promise<boolean>;
+  async steer(
+    groupIdOrAgentId: string,
+    agentIdOrMessage: string,
+    messageOrOptions?: string | { extensionMs?: number },
+    maybeOptions?: { extensionMs?: number },
+  ): Promise<boolean> {
+    let groupId = "";
+    let agentId = "";
+    let message = "";
+    let options: { extensionMs?: number } | undefined;
+    if (typeof messageOrOptions === "string") {
+      groupId = String(groupIdOrAgentId || "").trim();
+      agentId = String(agentIdOrMessage || "").trim();
+      message = messageOrOptions;
+      options = maybeOptions;
+    } else {
+      // Legacy (agentId, message, options) callers: resolve an active group.
+      agentId = String(groupIdOrAgentId || "").trim();
+      message = String(agentIdOrMessage || "");
+      options = messageOrOptions;
+      const active = [...this.groups.values()].find(
+        (group) =>
+          !group._finished &&
+          group.agents.some((agent) => agent.id === agentId && (agent.status === "running" || agent.status === "queued")),
+      );
+      groupId = active?.id || "";
+    }
     const text = String(message ?? "").trim();
-    if (!text) return false;
-    const handle = this.running.get(agentId);
+    if (!text || !groupId || !agentId) return false;
+    const handle = this.getRunningHandle(groupId, agentId);
     if (!handle || !handle.child.isRunning) return false;
     try {
       await handle.child.command({ type: "steer", message: text }, 5000);
       handle.agent.activity = "steered";
+      let appliedExtension: number | undefined;
       if (handle.agent.awaitingDecision || options?.extensionMs !== undefined) {
-        const timeout = clamp(
-          Math.floor(num(options?.extensionMs ?? handle.agent._timeoutMs ?? handle.agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
-          1000,
-          MAX_TASK_TIMEOUT_MS,
-        );
+        const ext = this.computeExtension(handle.agent, options?.extensionMs);
+        appliedExtension = ext.extensionMs;
         handle.agent.awaitingDecision = false;
         handle.agent.deadlineExceededAt = undefined;
         handle.agent.extensionCount = (handle.agent.extensionCount ?? 0) + 1;
-        handle.agent._timeoutMs = timeout;
-        handle.agent.timeoutMs = timeout;
-        this.armTimeoutTimer(handle, timeout);
+        handle.agent._timeoutMs = ext.timeoutMs;
+        handle.agent.timeoutMs = ext.timeoutMs;
+        this.armTimeoutTimer(handle, ext.timeoutMs, ext.deadlineAt);
       }
       this.recordEvent(handle.group, {
         recordType: "steer",
         agentId: handle.agent.id,
         message: text,
-        extensionMs: options?.extensionMs,
+        extensionMs: appliedExtension,
         extensionCount: handle.agent.extensionCount ?? 0,
       });
       this.scheduleEmit(handle.group);
@@ -1686,7 +1810,18 @@ export class SwarmRuntime {
           throw new Error(isolationResult.error);
         }
         requestedIsolation = isolationResult as SwarmIsolation | undefined;
-        effectiveIsolation = requestedIsolation || roleResult.policy.isolation;
+        if (roleResult.policy.isolation === "readonly") {
+          if (requestedIsolation && requestedIsolation !== "readonly") {
+            throw new SwarmValidationError(
+              "SWARM_READONLY_ISOLATION_REJECTED",
+              `Read-only role "${roleResult.role}" requires isolation readonly or omitted (got "${requestedIsolation}"); shared/worktree isolation and worktree creation are rejected.`,
+            );
+          }
+          requestedIsolation = "readonly";
+          effectiveIsolation = "readonly";
+        } else {
+          effectiveIsolation = requestedIsolation || roleResult.policy.isolation;
+        }
       }
       const toolsResult = resolveTools(roleResult.role, roleResult.policy, raw.tools, effectiveIsolation, readOnlyPhase);
       if (!Array.isArray(toolsResult)) {
@@ -1718,15 +1853,19 @@ export class SwarmRuntime {
         resolvedProfile = { id: resolved.id, name: resolved.name, agentDir: path.resolve(resolved.agentDir) };
       }
       const taskModel = parseModelSpec(raw.model);
-      const provider =
-        (typeof raw.provider === "string" && raw.provider.trim() ? raw.provider.trim() : undefined) ||
-        taskModel.provider ||
-        defaultProvider;
-      const model = (typeof raw.model === "string" && raw.model.trim() ? taskModel.model : undefined) || defaultModelId;
-      const thinking =
-        typeof raw.thinking === "string" && THINKING_LEVELS.has(raw.thinking)
-          ? raw.thinking
-          : defaultThinking;
+      const explicitProvider =
+        typeof raw.provider === "string" && raw.provider.trim() ? raw.provider.trim() : undefined;
+      const explicitModel =
+        typeof raw.model === "string" && raw.model.trim() ? taskModel.model : undefined;
+      const explicitThinking =
+        typeof raw.thinking === "string" && THINKING_LEVELS.has(raw.thinking) ? raw.thinking : undefined;
+      // Profile-as-subagent: without explicit task model/provider/thinking let
+      // the target profile's settings/models resolve its own defaults instead
+      // of forcing the active parent profile's model onto the child.
+      const inheritParentDefaults = !resolvedProfile;
+      const provider = explicitProvider || taskModel.provider || (inheritParentDefaults ? defaultProvider : undefined);
+      const model = explicitModel || (inheritParentDefaults ? defaultModelId : undefined);
+      const thinking = explicitThinking ?? (inheritParentDefaults ? defaultThinking : undefined);
       normalizedTasks.push({
         id,
         task: taskText,
@@ -1860,6 +1999,16 @@ export class SwarmRuntime {
       while (this.groups.size > MAX_GROUPS && finished.length > 0) {
         const oldest = finished.shift()!;
         this.groups.delete(oldest.id);
+        for (const agent of oldest.agents) {
+          if (!agent.worktreePath) continue;
+          const wtPath = agent.worktreePath;
+          const repoRoot = agent.worktreeRepoRoot;
+          agent.worktreePath = undefined;
+          agent.worktreeRepoRoot = undefined;
+          agent.worktreeBaseSha = undefined;
+          agent.worktreeAvailable = false;
+          void removeWorktree(repoRoot, wtPath);
+        }
       }
     }
     if (res) {
@@ -1968,21 +2117,17 @@ export class SwarmRuntime {
 
       if (agent.isolation === "worktree") {
         const worktree = await createWorktree(agentDir, group.id, agent.id, agent.cwd);
-        if (worktree.ok) {
-          effectiveCwd = worktree.path;
-          worktreeRepoRoot = worktree.repoRoot;
-          agent.worktreePath = worktree.path;
-          agent.worktreeRepoRoot = worktree.repoRoot;
-          agent.worktreeAvailable = true;
-        } else {
+        if (!worktree.ok) {
           const worktreeError = "error" in worktree ? worktree.error : "unknown error";
-          if (agent.requestedIsolation === "worktree") {
-            throw new Error(`Worktree isolation failed: ${worktreeError}`);
-          }
-          agent.isolation = "shared";
-          agent.isolationFallback = `worktree unavailable (${worktreeError}); running in shared workspace`;
-          effectiveCwd = agent.cwd;
+          // Fail closed: shared writes to the main workspace must be explicit.
+          throw new Error(`Worktree isolation failed: ${worktreeError}`);
         }
+        effectiveCwd = worktree.path;
+        worktreeRepoRoot = worktree.repoRoot;
+        agent.worktreePath = worktree.path;
+        agent.worktreeRepoRoot = worktree.repoRoot;
+        agent.worktreeBaseSha = worktree.baseSha;
+        agent.worktreeAvailable = true;
       }
       agent.effectiveCwd = effectiveCwd;
 
@@ -1991,6 +2136,7 @@ export class SwarmRuntime {
         if (agent.worktreePath) {
           agent.worktreePath = undefined;
           agent.worktreeRepoRoot = undefined;
+          agent.worktreeBaseSha = undefined;
           agent.worktreeAvailable = false;
         }
         this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
@@ -2020,12 +2166,18 @@ export class SwarmRuntime {
         effectiveCwd,
       };
       agent._handle = handle;
-      this.running.set(agent.id, handle);
+      this.setRunningHandle(handle);
       await this.launchHandleChild(handle);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (agent._cancel) {
         await removeWorktree(handle?.worktreeRepoRoot, agent.worktreePath);
+        if (agent.worktreePath) {
+          agent.worktreePath = undefined;
+          agent.worktreeRepoRoot = undefined;
+          agent.worktreeBaseSha = undefined;
+          agent.worktreeAvailable = false;
+        }
         this.completeAgent(group, agent, agent._cancel.status, agent._cancel.reason);
       } else {
         if (handle?.child.isRunning) {
@@ -2034,6 +2186,12 @@ export class SwarmRuntime {
           } catch {}
         }
         await removeWorktree(handle?.worktreeRepoRoot, agent.worktreePath);
+        if (agent.worktreePath) {
+          agent.worktreePath = undefined;
+          agent.worktreeRepoRoot = undefined;
+          agent.worktreeBaseSha = undefined;
+          agent.worktreeAvailable = false;
+        }
         if (promptDir) {
           try {
             rmSync(promptDir, { recursive: true, force: true });
@@ -2065,57 +2223,18 @@ export class SwarmRuntime {
     if (model) args.push("--model", model);
     if (agent.thinking) args.push("--thinking", agent.thinking);
     const readOnlyResearchChild =
-      agent.readOnly === true || group.phase === "ask" || group.phase === "plan";
-    const noMcpChild =
-      readOnlyResearchChild || agent.isolation === "readonly" || rolePolicy.isolation === "readonly";
-    const subagentTools = agent.tools.filter((name) => name !== "plugins" && name !== "routines" && name !== "propose_edit" && name !== "ide" && name !== "nook_config");
-    const effectiveSubagentTools = readOnlyResearchChild
-      ? subagentTools.filter((name) => SWARM_READONLY_TOOL_SET.has(name))
-      : subagentTools;
-    if (readOnlyResearchChild) args.push("--tools", (effectiveSubagentTools.length > 0 ? effectiveSubagentTools : [...SWARM_READONLY_TOOL_ALLOWLIST]).join(","));
-    else if (effectiveSubagentTools.length > 0) args.push("--tools", effectiveSubagentTools.join(","));
-    // Subagents never get the plugins/IDE bridge env or the plugins/propose_edit agent tools.
-    args.push("--exclude-tools", "plugins");
-    args.push("--exclude-tools", "routines");
-    args.push("--exclude-tools", "propose_edit");
-    args.push("--exclude-tools", "ide");
-    args.push("--exclude-tools", "nook_config");
-    if (readOnlyResearchChild) {
-      // Ask/Plan children get an explicit read-only research allowlist and
-      // defense-in-depth exclusions: no edit/write/bash, worktree, delegation or
-      // state-mutating tools can be declared or activated. Browser, IDE, LSP and
-      // MCP tools are intentionally excluded because child processes run without
-      // those bridge tokens/endpoints; only built-in file inspection and
-      // read-only web tools that are actually registered are exposed.
-      for (const excluded of [
-        "edit",
-        "write",
-        "bash",
-        "powershell",
-        "multi_edit",
-        "apply_patch",
-        "notebook_edit",
-        "background_process",
-        "todo",
-        "memory",
-        "plan",
-        "theme",
-        "browser",
-        "browser_*",
-        "swarm",
-        "subagent",
-        "swarm_control",
-        "chat-control",
-        "checkpoints",
-        "lsp",
-        "processes",
-        "context",
-        "mcp-control",
-        "mcp__*",
-      ]) {
-        args.push("--exclude-tools", excluded);
-      }
-    }
+      agent.readOnly === true ||
+      group.phase === "ask" ||
+      group.phase === "plan" ||
+      agent.isolation === "readonly" ||
+      rolePolicy.isolation === "readonly";
+    const noMcpChild = readOnlyResearchChild;
+    // Subagents never get the plugins/IDE bridge env or excluded agent tools.
+    // Read-only children also get an explicit read-only --tools allowlist and
+    // defense-in-depth exclusions: no edit/write/bash, worktree, delegation or
+    // state-mutating tools can be declared or activated. All exclusions are
+    // passed in one comma-separated --exclude-tools flag.
+    args.push(...buildSubagentToolArgs(agent.tools, readOnlyResearchChild));
     if (noMcpChild) {
       args.push("--no-mcp");
     }
@@ -2128,6 +2247,7 @@ export class SwarmRuntime {
         };
     const env: Record<string, string> = {
       ...runtime.env,
+      PI_NOOK_PROFILE_ID: resolveSubagentProfileId(agent.profileId, group.profileId, this.options.getProfileId?.()),
       PI_CODING_AGENT_DIR: agentDir,
       // Nested spawning is disabled: child processes never receive the bridge.
       PI_NOOK_SWARM_URL: "",
@@ -2548,28 +2668,51 @@ export class SwarmRuntime {
     handle.timeoutTimer.unref?.();
   }
 
-  private extendAgentInternal(group: InternalGroup, agent: InternalAgent, extensionMs?: number): boolean {
-    if (agent._finished || agent._finishing || agent.status !== "running") return false;
-    const timeout = clamp(
-      Math.floor(num(extensionMs ?? agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
+  private computeExtension(
+    agent: InternalAgent,
+    extensionMs?: number,
+  ): { deadlineAt: number; timeoutMs: number; extensionMs: number } {
+    const now = Date.now();
+    const currentTimeout = clamp(
+      Math.floor(num(agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)),
       1000,
       MAX_TASK_TIMEOUT_MS,
     );
+    const currentDeadline =
+      typeof agent.deadlineAt === "number" && Number.isFinite(agent.deadlineAt)
+        ? agent.deadlineAt
+        : now + currentTimeout;
+    if (extensionMs !== undefined && Number.isFinite(extensionMs) && extensionMs > 0) {
+      const add = clamp(Math.floor(extensionMs), 1000, MAX_TASK_TIMEOUT_MS);
+      const base = Math.max(now, currentDeadline);
+      const deadlineAt = base + add;
+      const startedAt = typeof agent.startedAt === "number" && Number.isFinite(agent.startedAt) ? agent.startedAt : now;
+      const timeoutMs = clamp(deadlineAt - startedAt, 1000, MAX_TASK_TIMEOUT_MS);
+      return { deadlineAt, timeoutMs, extensionMs: add };
+    }
+    // Default extension never shortens a running agent's existing deadline.
+    const deadlineAt = Math.max(currentDeadline, now + currentTimeout);
+    return { deadlineAt, timeoutMs: currentTimeout, extensionMs: currentTimeout };
+  }
+
+  private extendAgentInternal(group: InternalGroup, agent: InternalAgent, extensionMs?: number): boolean {
+    if (agent._finished || agent._finishing || agent.status !== "running") return false;
+    const ext = this.computeExtension(agent, extensionMs);
     agent.awaitingDecision = false;
     agent.deadlineExceededAt = undefined;
     agent.extensionCount = (agent.extensionCount ?? 0) + 1;
-    agent._timeoutMs = timeout;
-    agent.timeoutMs = timeout;
+    agent._timeoutMs = ext.timeoutMs;
+    agent.timeoutMs = ext.timeoutMs;
     agent.activity = "extended";
-    const handle = this.running.get(agent.id) || agent._handle;
-    if (handle) this.armTimeoutTimer(handle, timeout);
+    const handle = this.getRunningHandle(group.id, agent.id) || agent._handle;
+    if (handle) this.armTimeoutTimer(handle, ext.timeoutMs, ext.deadlineAt);
     group.updatedAt = Date.now();
     this.recordEvent(group, {
       recordType: "extend",
       agentId: agent.id,
-      extensionMs: timeout,
+      extensionMs: ext.extensionMs,
       extensionCount: agent.extensionCount ?? 0,
-      timeoutMs: timeout,
+      timeoutMs: ext.timeoutMs,
     });
     return true;
   }
@@ -2649,6 +2792,25 @@ export class SwarmRuntime {
     })();
   }
 
+  private async refreshAndCleanupWorktree(agent: InternalAgent, repoRootOverride?: string): Promise<void> {
+    if (!agent.worktreePath) return;
+    const changed = await listWorktreeChangedFiles(agent.worktreePath, agent.worktreeBaseSha);
+    agent.changedFiles = changed.ok && !changed.truncated ? changed.files : [];
+    agent.worktreeAvailable = existsSync(agent.worktreePath);
+    let hasCommits = false;
+    if (agent.worktreeBaseSha) {
+      const head = await executeGit(agent.worktreePath, ["rev-parse", "HEAD"], 5000);
+      hasCommits = !head.ok || head.stdout.trim() !== agent.worktreeBaseSha;
+    }
+    if (changed.ok && !changed.truncated && agent.changedFiles.length === 0 && !hasCommits) {
+      await removeWorktree(repoRootOverride || agent.worktreeRepoRoot, agent.worktreePath);
+      agent.worktreePath = undefined;
+      agent.worktreeRepoRoot = undefined;
+      agent.worktreeBaseSha = undefined;
+      agent.worktreeAvailable = false;
+    }
+  }
+
   private completeAgent(
     group: InternalGroup,
     agent: InternalAgent,
@@ -2657,9 +2819,11 @@ export class SwarmRuntime {
   ): void {
     if (agent._finished || agent._finishing) return;
     agent._finishing = true;
-    const handle = this.running.get(agent.id) || agent._handle;
+    const handle = this.getRunningHandle(group.id, agent.id) || agent._handle;
     if (handle) {
-      this.running.delete(agent.id);
+      if (this.getRunningHandle(group.id, agent.id) === handle) {
+        this.deleteRunningHandle(group.id, agent.id, handle);
+      }
       if (handle.timeoutTimer) {
         clearTimeout(handle.timeoutTimer);
         handle.timeoutTimer = undefined;
@@ -2677,30 +2841,14 @@ export class SwarmRuntime {
           if (handle.child.isRunning) {
             await handle.child.stop();
           }
-          if (agent.worktreePath) {
-            agent.changedFiles = await listChangedFiles(agent.worktreePath);
-            agent.worktreeAvailable = existsSync(agent.worktreePath);
-            if (agent.changedFiles.length === 0) {
-              await removeWorktree(handle.worktreeRepoRoot || agent.worktreeRepoRoot, agent.worktreePath);
-              agent.worktreePath = undefined;
-              agent.worktreeRepoRoot = undefined;
-              agent.worktreeAvailable = false;
-            }
-          }
+          await this.refreshAndCleanupWorktree(agent, handle.worktreeRepoRoot);
           if (handle.promptDir) {
             try {
               rmSync(handle.promptDir, { recursive: true, force: true });
             } catch {}
           }
-        } else if (agent.worktreePath) {
-          agent.changedFiles = await listChangedFiles(agent.worktreePath);
-          agent.worktreeAvailable = existsSync(agent.worktreePath);
-          if (agent.changedFiles.length === 0) {
-            await removeWorktree(agent.worktreeRepoRoot, agent.worktreePath);
-            agent.worktreePath = undefined;
-            agent.worktreeRepoRoot = undefined;
-            agent.worktreeAvailable = false;
-          }
+        } else {
+          await this.refreshAndCleanupWorktree(agent);
         }
       } catch {
         // best-effort cleanup
@@ -2769,7 +2917,7 @@ export class SwarmRuntime {
     agent.activity = "cancelling";
     group.updatedAt = Date.now();
     this.emitState(group, true);
-    const handle = this.running.get(agent.id) || agent._handle;
+    const handle = this.getRunningHandle(group.id, agent.id) || agent._handle;
     if (handle) {
       this.cancelRunningHandle(handle, reason);
     }
@@ -2836,8 +2984,10 @@ export class SwarmRuntime {
     const now = Date.now();
     const statuses = group.agents.map((agent) => agent.status);
     const hardFailure = statuses.some((status) => status === "failed" || status === "aborted");
+    const cancelledAny = statuses.some((status) => status === "cancelled");
     const skippedOnly = statuses.some((status) => status === "skipped");
-    group.partial = statuses.some((status) => status === "recalled");
+    const successOrPartial = statuses.some((status) => status === "completed" || status === "recalled");
+    group.partial = statuses.some((status) => status === "recalled") || (cancelledAny && successOrPartial);
     if (group._cancelled) {
       group.status = "cancelled";
       group.error = group.error || group._cancelReason || "Cancelled";
@@ -2847,6 +2997,9 @@ export class SwarmRuntime {
     } else if (hardFailure || (skippedOnly && !group._recalled)) {
       group.status = "failed";
       group.error = group.error || "One or more subagents failed";
+    } else if (cancelledAny) {
+      group.status = "cancelled";
+      group.error = group.error || "One or more subagents were cancelled";
     } else {
       group.status = "completed";
     }
@@ -3179,7 +3332,7 @@ export class SwarmRuntime {
           sendJson(res, 404, { ok: false, error: "Swarm group not found" });
           return;
         }
-        sendJson(res, 200, { ok: true, group: serializeGroup(group, true) });;
+        sendJson(res, 200, { ok: true, group: serializeGroup(group, true) });
         return;
       }
       if (req.method === "POST" && url.pathname === "/extend") {
@@ -3245,16 +3398,22 @@ export class SwarmRuntime {
       }
       if (req.method === "POST" && url.pathname === "/cancel") {
         const body = await readJsonBody(req).catch(() => ({}));
+        const groupId = typeof body?.groupId === "string" ? body.groupId.trim() : "";
+        const agentId = typeof body?.agentId === "string" && body.agentId ? String(body.agentId) : undefined;
         let cancelled = false;
-        if (body?.agentId) {
+        if (groupId) {
+          // groupId is authoritative: never fall through to a historical group
+          // that happens to share a default agent id like t1.
+          cancelled = this.cancel(groupId, agentId);
+        } else if (agentId) {
           for (const group of this.groups.values()) {
-            if (group.agents.some((agent) => agent.id === String(body.agentId))) {
-              cancelled = this.cancel(group.id, String(body.agentId));
+            if (group._finished) continue;
+            if (!group.agents.some((agent) => agent.id === agentId)) continue;
+            if (this.cancel(group.id, agentId)) {
+              cancelled = true;
               break;
             }
           }
-        } else if (body?.groupId) {
-          cancelled = this.cancel(String(body.groupId));
         } else {
           cancelled = this.cancelAll();
         }
@@ -3263,8 +3422,14 @@ export class SwarmRuntime {
       }
       if (req.method === "POST" && url.pathname === "/steer") {
         const body = await readJsonBody(req).catch(() => ({}));
+        const groupId = typeof body?.groupId === "string" ? body.groupId.trim() : "";
+        const agentId = typeof body?.agentId === "string" ? body.agentId.trim() : "";
+        if (!groupId || !agentId) {
+          sendJson(res, 400, { ok: false, steered: false, error: "groupId and agentId are required" });
+          return;
+        }
         const options = body?.extensionMs !== undefined ? { extensionMs: Number(body.extensionMs) } : undefined;
-        const ok = await this.steer(String(body?.agentId || ""), String(body?.message || ""), options);
+        const ok = await this.steer(groupId, agentId, String(body?.message || ""), options);
         sendJson(res, 200, { ok, steered: ok });
         return;
       }

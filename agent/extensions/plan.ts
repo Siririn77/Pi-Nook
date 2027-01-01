@@ -51,6 +51,7 @@ import {
 } from "./ui/plan-menu.ts";
 import { vlog } from "./ui/verbose-log.ts";
 import { isMutatingMemoryAction, memoryAction } from "./ui/permission-policy.ts";
+import { isToolBlockedInReadOnlyMode, NON_BUILD_BLOCKED_TOOL_NAMES } from "./ui/tool-policy.ts";
 
 // ---------------------------------------------------------------------------
 // Состояние
@@ -58,22 +59,10 @@ import { isMutatingMemoryAction, memoryAction } from "./ui/permission-policy.ts"
 
 const STATE_TYPE = "plan-mode";
 const PLAN_TOOL_NAME = "plan";
-const NON_BUILD_BLOCKED_TOOLS = new Set([
-	"edit",
-	"write",
-	"bash",
-	"multi_edit",
-	"apply_patch",
-	"notebook_edit",
-	"background_process",
-	"theme",
-	"plugins",
-	"routines",
+// Shared read-only policy (includes "nook_config", all mutating browser tools, theme, MCP/codemode/unknown tools).
+const NON_BUILD_BLOCKED_TOOLS = new Set<string>([
+	...NON_BUILD_BLOCKED_TOOL_NAMES,
 	"propose_edit",
-	"nook_config",
-	"browser",
-	"browser_open",
-	"browser_navigate",
 ]);
 const FORCED_READONLY_ENV = "PI_NOOK_FORCE_READONLY";
 
@@ -629,7 +618,8 @@ export default function planExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", async (event) => {
-		if (agentMode !== "build" && event.toolName === "memory" && isMutatingMemoryAction((event as any)?.input)) {
+		const readOnlyNow = isForcedReadOnlyChild() || agentMode !== "build";
+		if (readOnlyNow && event.toolName === "memory" && isMutatingMemoryAction((event as any)?.input)) {
 			const label = agentMode === "plan" ? "Plan mode" : "Ask mode";
 			const reason = `${label} is strictly read-only: memory ${memoryAction((event as any)?.input)} is off the table (use list/get/search/read only or switch to Build mode).`;
 			vlog("tool_call_block", {
@@ -641,7 +631,7 @@ export default function planExtension(pi: ExtensionAPI) {
 			});
 			return { block: true, reason };
 		}
-		if (agentMode !== "build" && NON_BUILD_BLOCKED_TOOLS.has(event.toolName)) {
+		if (readOnlyNow && (NON_BUILD_BLOCKED_TOOLS.has(event.toolName) || isToolBlockedInReadOnlyMode(event.toolName))) {
 			const label = agentMode === "plan" ? "Plan mode" : "Ask mode";
 			const reason =
 				event.toolName === "bash"

@@ -429,6 +429,159 @@ assert(runtimeOf(cycleUnchanged).length === 0, "cycle: unchanged state after cyc
 runtimeMod.setRuntimeAgentMode("build");
 runtimeMod.setRuntimeDelegation("sole");
 
+// --- Mode-aware tool guidelines (memory/browser/swarm) in Ask/Plan vs Build ---
+const agentFixtureDir = path.join(temp, "agent-fixture");
+mkdirSync(path.join(agentFixtureDir, "memory"), { recursive: true });
+writeFileSync(path.join(agentFixtureDir, "memory", "soul.md"), "# Soul\n\nFixture soul.\n");
+writeFileSync(path.join(agentFixtureDir, "memory", "01-user.md"), "# User\n\nFixture user.\n");
+process.env.PI_CODING_AGENT_DIR = agentFixtureDir;
+process.env.PI_NOOK_BROWSER_URL = "http://127.0.0.1:9";
+process.env.PI_NOOK_BROWSER_TOKEN = "fixture-token";
+process.env.PI_NOOK_SWARM_URL = "http://127.0.0.1:9";
+process.env.PI_NOOK_SWARM_TOKEN = "fixture-token";
+const memoryMod = await jiti.import(new URL("../../agent/extensions/memory.ts", import.meta.url).pathname);
+const browserMod = await jiti.import(new URL("../../agent/extensions/browser.ts", import.meta.url).pathname);
+const swarmMod = await jiti.import(new URL("../../agent/extensions/swarm.ts", import.meta.url).pathname);
+function toolRecorder() {
+	const hooks = {};
+	const tools = {};
+	const pi = {
+		on(event, handler) {
+			(hooks[event] ||= []).push(handler);
+		},
+		registerTool(def) {
+			tools[def.name] = def;
+		},
+		registerCommand() {},
+		registerShortcut() {},
+		appendEntry() {},
+		getActiveTools() {
+			return [];
+		},
+		setActiveTools() {},
+		getAllTools() {
+			return Object.values(tools).map((tool) => ({ name: tool.name }));
+		},
+		sendUserMessage() {},
+	};
+	return { pi, hooks, tools };
+}
+const memRec = toolRecorder();
+(memoryMod.default ?? memoryMod)(memRec.pi);
+const browserRec = toolRecorder();
+(browserMod.default ?? browserMod)(browserRec.pi);
+const swarmRec = toolRecorder();
+(swarmMod.default ?? swarmMod)(swarmRec.pi);
+
+const readOnlyTools = [
+	"read",
+	"todo",
+	"memory",
+	"browser_search",
+	"browser_snapshot",
+	"browser_console",
+	"browser_extract",
+	"browser_screenshot",
+	"browser_network",
+	"subagent",
+	"swarm",
+	"swarm_control",
+];
+const toolGuidelines = {
+	read: ["Read before editing."],
+	memory: memRec.tools.memory?.promptGuidelines || [],
+	browser_search: browserRec.tools.browser_search?.promptGuidelines || [],
+	browser_snapshot: browserRec.tools.browser_snapshot?.promptGuidelines || [],
+	browser_console: browserRec.tools.browser_console?.promptGuidelines || [],
+	browser_extract: browserRec.tools.browser_extract?.promptGuidelines || [],
+	browser_screenshot: browserRec.tools.browser_screenshot?.promptGuidelines || [],
+	browser_network: browserRec.tools.browser_network?.promptGuidelines || [],
+	subagent: swarmRec.tools.subagent?.promptGuidelines || [],
+	swarm: swarmRec.tools.swarm?.promptGuidelines || [],
+	swarm_control: swarmRec.tools.swarm_control?.promptGuidelines || [],
+};
+async function renderRulesForMode(mode) {
+	runtimeMod.setRuntimeAgentMode(mode);
+	const hooks = {};
+	const pi = {
+		on(event, handler) {
+			(hooks[event] ||= []).push(handler);
+		},
+		registerCommand() {},
+		registerTool() {},
+		appendEntry() {},
+		getActiveTools() {
+			return readOnlyTools;
+		},
+		getAllTools() {
+			return readOnlyTools.map((name) => ({ name }));
+		},
+	};
+	promptExtension(pi);
+	const options = {
+		sections: {},
+		selectedTools: readOnlyTools,
+		hiddenTools: ["edit", "write", "bash", "browser_open", "browser_click", "browser_type", "browser_tabs"],
+		toolGuidelines,
+		promptGuidelines: ["Keep the visible todo list current."],
+		contextFiles: [],
+		skills: [],
+		model: { provider: "mock", id: "mock-1", name: "Mock One" },
+		cwd: repo,
+	};
+	const event = { systemPromptOptions: options };
+	for (const handler of hooks.before_agent_start || []) {
+		await handler(event, { cwd: repo, sessionManager: { getBranch: () => [] } });
+	}
+	return options.sections.rules || "";
+}
+const askRules = await renderRulesForMode("ask");
+const planRules = await renderRulesForMode("plan");
+for (const [label, rules] of [
+	["ask", askRules],
+	["plan", planRules],
+]) {
+	assert(/memory list.*memory get.*memory search.*memory read/i.test(rules), `${label}: rules describe read-only memory actions`);
+	assert(!/\bmemory\s+(add|update|delete|write)\b/i.test(rules), `${label}: rules do not instruct memory mutations`);
+	assert(!/memory write file=/i.test(rules), `${label}: rules do not instruct memory write soul.md`);
+	assert(/browser_search/.test(rules) && /browser_snapshot/.test(rules) && /browser_console/.test(rules), `${label}: rules keep read-only browser tool guidance`);
+	assert(!/\bbrowser_(open|navigate|click|type|press|scroll|wait|tabs|back|forward|reload)\b/i.test(rules), `${label}: rules do not direct hidden browser tools`);
+	assert(!/YOU MUST USE THE SWARM TOOLS|MANDATORY FIRST ACTION RULE|delegation is MANDATORY/i.test(rules), `${label}: rules have no unqualified Build-mandatory Swarm wording`);
+	assert(/optional read-only research/i.test(rules) && /role researcher or reviewer/.test(rules), `${label}: rules describe optional read-only research delegation`);
+}
+
+runtimeMod.setRuntimeAgentMode("ask");
+const memoryAskEvent = { systemPromptOptions: { sections: { memory: "old" } } };
+const memoryAskMsg = (await memRec.hooks.before_agent_start[0](memoryAskEvent, { cwd: repo, sessionManager: { getBranch: () => [] } }))?.message;
+assert(memoryAskMsg?.details?.key === "nook/memory_context", "ask: memory context snapshot emitted");
+const memoryAskContext = memoryAskMsg.content;
+assert(/read-only in Ask\/Plan/i.test(memoryAskContext) && /memory list/.test(memoryAskContext) && /memory get/.test(memoryAskContext) && /memory search/.test(memoryAskContext) && /memory read/.test(memoryAskContext), "ask: memory context describes read-only actions");
+assert(!/\bmemory\s+(add|update|delete|write)\b/i.test(memoryAskContext), "ask: memory context has no mutation instructions");
+assert(!/memory write file=/i.test(memoryAskContext), "ask: memory context has no soul write instruction");
+
+runtimeMod.setRuntimeAgentMode("build");
+const buildRules = await renderRulesForMode("build");
+assert(/\bmemory add\b/.test(buildRules) && /\bmemory update\b/.test(buildRules) && /\bmemory delete\b/.test(buildRules), "build: memory mutation guidance preserved");
+assert(/\bbrowser_open\b/.test(buildRules) && /\bbrowser_click\b/.test(buildRules) && /\bbrowser_type\b/.test(buildRules), "build: browser navigation/interaction guidance preserved");
+assert(buildRules.includes("YOU MUST USE THE SWARM TOOLS") && buildRules.includes("MANDATORY FIRST ACTION RULE"), "build: mandatory Swarm guidance preserved");
+const memoryBuildMsg = (await memRec.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {} } }, { cwd: repo, sessionManager: { getBranch: () => [] } }))?.message;
+assert(memoryBuildMsg?.details?.key === "nook/memory_context" && /memory add/.test(memoryBuildMsg.content) && /memory write/.test(memoryBuildMsg.content), "build: memory context keeps curation wording");
+
+// Registered tool metadata is mode-safe/conditional even when rendered verbatim in tools_catalog.
+assert(/mutating curation actions are available only in Build mode \(Ask\/Plan are read-only\)/i.test(memRec.tools.memory.description), "memory tool description marks mutations as Build-only");
+assert(/use list\/get\/search to read facts and read to read protected docs/i.test(memRec.tools.memory.description) && !/memory (add|update|delete|write)/i.test(memRec.tools.memory.description), "memory tool description leads with read-only actions and does not name mutating actions");
+assert(memRec.tools.memory.promptGuidelines.some((g) => g.includes("memory add") && g.includes("Ask/Plan memory is read-only")), "memory tool guidelines are mode-conditional");
+assert(/when browser_open is active \(Build mode\)/i.test(browserRec.tools.browser_search.promptGuidelines.join(" ")), "browser_search guideline is Build-qualified");
+assert(/when browser_click and browser_type are active \(Build mode\)/i.test(browserRec.tools.browser_snapshot.promptGuidelines.join(" ")), "browser_snapshot guideline is Build-qualified");
+assert(!/browser_click|browser_type/.test(browserRec.tools.browser_console.promptGuidelines.join(" ")), "browser_console guideline does not direct interaction tools");
+assert(/available in Build mode/i.test(browserRec.tools.browser_tabs.promptGuidelines.join(" ")), "browser_tabs guideline is Build-qualified");
+const subDesc = String(swarmRec.tools.subagent.description || "");
+const swDesc = String(swarmRec.tools.swarm.description || "");
+assert(/In Build mode with Swarm active, YOU MUST USE THE SWARM TOOLS/.test(subDesc) && /In Ask and Plan modes, Swarm delegation is optional read-only research only/.test(subDesc), "subagent description qualifies mandatory Build wording");
+assert(/In Build mode with Swarm active, YOU MUST USE THE SWARM TOOLS/.test(swDesc) && /In Ask and Plan modes, Swarm delegation is optional read-only research only/.test(swDesc), "swarm description qualifies mandatory Build wording");
+runtimeMod.setRuntimeAgentMode("build");
+runtimeMod.setRuntimeDelegation("sole");
+
 // Build the full prompt with Pi and verify ordered sections + English-only system content.
 const built = sp.buildSystemPromptSections(h1.options);
 const keys = Object.keys(built);

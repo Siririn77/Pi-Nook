@@ -63,6 +63,17 @@ const MAX_TRANSCRIPT_EVENTS = 600;
 const SAMPLE_BYTES = 64;
 
 const transcriptCache = new Map<string, TranscriptCacheEntry>();
+const MAX_TRANSCRIPT_CACHE_ENTRIES = 64;
+
+function setCachedTranscript(key: string, entry: TranscriptCacheEntry): void {
+  transcriptCache.delete(key);
+  transcriptCache.set(key, entry);
+  while (transcriptCache.size > MAX_TRANSCRIPT_CACHE_ENTRIES) {
+    const oldest = transcriptCache.keys().next().value;
+    if (oldest === undefined) break;
+    transcriptCache.delete(oldest);
+  }
+}
 
 export function resetSwarmTranscriptCache(): void {
   transcriptCache.clear();
@@ -272,7 +283,7 @@ export function readSwarmTranscript(agentDir: string, sessionPath: unknown): Swa
   const inodeChanged = Boolean(cached && cached.inode !== undefined && stat.ino !== 0 && cached.inode !== stat.ino);
   if (!cached || inodeChanged || size < cached.offset) {
     cached = parseSwarmTranscriptFull(resolved, stat);
-    transcriptCache.set(resolved, cached);
+    setCachedTranscript(resolved, cached);
     return { sessionPath: resolved, events: [...cached.events] };
   }
   const stampChanged = Math.floor(cached.mtimeMs) !== Math.floor(mtimeMs) || Math.floor(cached.ctimeMs) !== Math.floor(ctimeMs);
@@ -280,7 +291,7 @@ export function readSwarmTranscript(agentDir: string, sessionPath: unknown): Swa
     // Same-size rewrite (mtime/ctime changed) invalidates the whole cache.
     if (stampChanged) {
       cached = parseSwarmTranscriptFull(resolved, stat);
-      transcriptCache.set(resolved, cached);
+      setCachedTranscript(resolved, cached);
     } else {
       cached.mtimeMs = mtimeMs;
       cached.ctimeMs = ctimeMs;
@@ -292,7 +303,7 @@ export function readSwarmTranscript(agentDir: string, sessionPath: unknown): Swa
   // compare the cached prefix/tail region before trusting incremental reads.
   if (stampChanged && !matchesCachedTranscriptRegion(resolved, cached)) {
     cached = parseSwarmTranscriptFull(resolved, stat);
-    transcriptCache.set(resolved, cached);
+    setCachedTranscript(resolved, cached);
     return { sessionPath: resolved, events: [...cached.events] };
   }
   try {

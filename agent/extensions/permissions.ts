@@ -21,6 +21,7 @@ import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createBashTool } from "@earendil-works/pi-coding-agent";
 import {
+	checkFileToolAccess,
 	checkPathAccess,
 	DEFAULT_PERMISSIONS,
 	derivePiNookConfigRoot,
@@ -36,7 +37,8 @@ import {
 import { DELEGATION_TOOL_NAMES, getRuntimeState } from "./ui/runtime-state.ts";
 import { verboseAgentDir, vlog } from "./ui/verbose-log.ts";
 import { buildSandboxArgvCompat, detectSandboxCompat } from "./processes.ts";
-import { isSensitiveKey, redactSecretText } from "./ui/secret-redaction.ts";
+import { containsSecretPattern, isSensitiveKey, redactSecretText } from "./ui/secret-redaction.ts";
+import { isToolBlockedInReadOnlyMode, validateBashAllowPattern } from "./ui/tool-policy.ts";
 
 type PermissionRequester = {
 	sessionId?: string;
@@ -85,22 +87,6 @@ function registerScrubbedBashTool(pi: ExtensionAPI): void {
 	}
 }
 
-const NON_BUILD_BLOCKED_TOOLS = new Set<string>([
-	"edit",
-	"write",
-	"bash",
-	"multi_edit",
-	"apply_patch",
-	"notebook_edit",
-	"background_process",
-	"plugins",
-	"routines",
-	"propose_edit",
-	"nook_config",
-	"browser",
-	"browser_open",
-	"browser_navigate",
-]);
 const DELEGATION_TOOLS = new Set<string>(DELEGATION_TOOL_NAMES);
 const FILE_WRITE_TOOLS = new Set(["write", "edit", "apply_patch", "multi_edit", "notebook_edit"]);
 const FILE_PATH_KEYS = ["path", "file_path", "filePath", "dir", "directory", "target"] as const;
@@ -182,12 +168,19 @@ function resolveCwd(ctx: ExtensionContext | undefined): string {
 	return fromEnv || process.cwd();
 }
 
-function requesterFromEnv(cwd: string): PermissionRequester {
+export function resolveRequesterProfileId(env: Record<string, string | undefined> = process.env): string {
+	const agentDir = String(env.PI_CODING_AGENT_DIR || env.PI_NOOK_AGENT_DIR || "").trim();
+	if (agentDir) return deriveProfileIdFromAgentDir(agentDir);
+	const explicit = String(env.PI_NOOK_PROFILE_ID || "").trim();
+	return explicit || "default";
+}
+
+export function requesterFromEnv(cwd: string): PermissionRequester {
 	const env = process.env;
 	const requester: PermissionRequester = { cwd: env.PI_NOOK_PERMISSION_CWD?.trim() || cwd };
 	const sessionId = env.PI_NOOK_PERMISSION_SESSION_ID?.trim();
 	if (sessionId) requester.sessionId = sessionId;
-	const profileId = env.PI_NOOK_PROFILE_ID?.trim() || deriveProfileIdFromAgentDir(env.PI_CODING_AGENT_DIR || env.PI_NOOK_AGENT_DIR);
+	const profileId = resolveRequesterProfileId(env);
 	if (profileId) requester.profileId = profileId;
 	const agentId = env.PI_NOOK_PERMISSION_AGENT_ID?.trim();
 	if (agentId) requester.agentId = agentId;
@@ -256,7 +249,9 @@ function applyBashSandboxArgv(event: any, argv: string[]): void {
 
 function isHardGuarded(toolName: string): boolean {
 	const state = getRuntimeState();
-	if (state.mode !== "build" && NON_BUILD_BLOCKED_TOOLS.has(toolName)) return true;
+	// Non-build asks hard-block shared read-only-blocked tools such as "nook_config",
+	// "theme", mutating browser tools, MCP/codemode and unknown tools.
+	if (state.mode !== "build" && isToolBlockedInReadOnlyMode(toolName)) return true;
 	if (toolName === "plan" && state.mode !== "plan") return true;
 	// Delegation without Swarm is hard-guarded by plan/swarm guards. With Swarm,
 	// Ask/Plan delegation reaches permissions normally and the swarm preflight /
@@ -342,11 +337,16 @@ function persistToolAllow(toolName: string): boolean {
 function commandAllowPattern(command: string): string | null {
 	const text = String(command ?? "").trim();
 	if (!text || text.length > 400 || /[\r\n;|&<>`]|\$\(/.test(text)) return null;
+	if (containsSecretPattern(text)) return null;
 	const tokens = text.split(/\s+/);
 	if (tokens.length < 2) return null;
 	if (DANGEROUS_EXECUTABLES.has(tokens[0]!.toLowerCase())) return null;
 	const escaped = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
-	return `^${escaped}(?:\\s|$)`;
+	const pattern = `^${escaped}(?:\\s|$)`;
+	const validation = validateBashAllowPattern(pattern);
+	if (!validation.ok) return null;
+	if (containsSecretPattern(pattern)) return null;
+	return pattern;
 }
 
 function persistCommandAllow(command: string): boolean {
@@ -378,7 +378,18 @@ async function applyLocalSandboxGate(
 ): Promise<{ decision?: ToolDecision; reason?: string; matchedRule?: PermissionRuleRef; sandboxArgv?: string[] }> {
 	const mode = config.sandbox?.mode || "off";
 	if (mode === "off") return {};
-	const { status } = await detectSandboxCompat();
+	const configRoot = derivePiNookConfigRoot(agentDir);
+	const excludedRoots = [
+		cwd,
+		...(config.sandbox.extraWritablePaths || []).map((entry) => {
+			const value = String(entry || "").trim();
+			if (!value) return "";
+			return path.isAbsolute(value) ? value : path.resolve(cwd, value);
+		}),
+		agentDir,
+		configRoot,
+	].filter((value): value is string => Boolean(value));
+	const { status } = await detectSandboxCompat({ excludedRoots });
 	if (!status.available) {
 		const detail = status.detail ? ` (${status.detail})` : "";
 		const message = `Sandbox backend unavailable on ${status.platform}${detail}`;
@@ -394,13 +405,15 @@ async function applyLocalSandboxGate(
 	if (!command.trim()) return {};
 	const result = await buildSandboxArgvCompat({
 		backend: status.backend,
+		executable: status.executable,
 		mode,
 		network: config.sandbox.network,
 		cwd,
 		extraWritablePaths: config.sandbox.extraWritablePaths || [],
 		command,
 		agentDir,
-		configRoot: derivePiNookConfigRoot(agentDir),
+		configRoot,
+		failClosed: config.sandbox.failClosed,
 	});
 	if (!result || result.degraded || !Array.isArray(result.argv) || result.argv.length === 0) {
 		const message = result?.reason || "Sandbox argv could not be built";
@@ -423,6 +436,7 @@ async function evaluateLocal(
 	loaded: { config: PermissionsConfig; agentDir: string; file: string },
 ): Promise<LocalEvaluation> {
 	const { config, agentDir } = loaded;
+	const configRoot = derivePiNookConfigRoot(agentDir);
 	const runtime = getRuntimeState();
 	const toolEval = resolveToolDecision(toolName, config, {
 		phase: runtime.mode,
@@ -447,7 +461,7 @@ async function evaluateLocal(
 		const command = commandFromInput(input);
 		if (startProcess) {
 			if (decision !== "deny" && command.trim()) {
-				const bash = evaluateBashCommand(command, config);
+				const bash = evaluateBashCommand(command, config, { agentDir, configRoot, cwd });
 				if (bash.decision === "deny") {
 					decision = "deny";
 					reason = bash.reason;
@@ -473,7 +487,7 @@ async function evaluateLocal(
 			}
 			if (decision !== "deny" && toolName === "background_process") {
 				const targetCwd = String(input.cwd || input.dir || "").trim() || cwd;
-				const pathAccess = checkPathAccess(targetCwd, config, { cwd, write: true, agentDir });
+				const pathAccess = checkPathAccess(targetCwd, config, { cwd, write: true, agentDir, configRoot });
 				const combined = mostRestrictive(decision, pathAccess.decision);
 				if (combined === "deny") {
 					decision = "deny";
@@ -493,10 +507,9 @@ async function evaluateLocal(
 			}
 		}
 	} else if (isFileTool && decision !== "deny") {
-		const targetPath = pathFromInput(input);
-		if (targetPath) {
-			const write = FILE_WRITE_TOOLS.has(toolName);
-			const pathAccess = checkPathAccess(targetPath, config, { cwd, write, agentDir });
+		const write = FILE_WRITE_TOOLS.has(toolName);
+		const pathAccess = checkFileToolAccess(toolName, input, config, { cwd, write, agentDir, configRoot });
+		if (pathAccess) {
 			const combined = mostRestrictive(decision, pathAccess.decision);
 			if (combined === "deny") {
 				decision = "deny";
@@ -541,7 +554,7 @@ async function resolveLocalAsk(
 			return "";
 		}
 	})();
-	const profileId = env.PI_NOOK_PROFILE_ID?.trim() || deriveProfileIdFromAgentDir(env.PI_CODING_AGENT_DIR || env.PI_NOOK_AGENT_DIR);
+	const profileId = resolveRequesterProfileId(env);
 	const key = sessionApprovalKey(toolName, input, sessionId, profileId);
 	if (key && sessionApprovals.has(key)) {
 		return { decision: "allow", reason: "Approved for this session", sandboxArgv: evaluation.sandboxArgv };
@@ -556,7 +569,7 @@ async function resolveLocalAsk(
 		};
 	}
 	const summary = summarizeInput(toolName, input);
-	const title = `Permission required: ${toolName}${summary ? ` — ${summary}` : ""}\n${evaluation.reason}`.slice(0, 600);
+	const title = redactText(`Permission required: ${toolName}${summary ? ` — ${summary}` : ""}\n${evaluation.reason}`, [], 600);
 	let choice: string | undefined;
 	try {
 		const dialogOpts: Record<string, unknown> = { timeout: DIALOG_TIMEOUT_MS };

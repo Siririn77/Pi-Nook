@@ -5,17 +5,24 @@
  * inspected, applied to the main workspace (with a mandatory safety checkpoint)
  * or discarded. Conflicts (main workspace has diverged for a selected file)
  * are reported and nothing is written.
+ *
+ * Worktree changes are computed relative to the worktree's creation base commit
+ * when known, so committed, staged, unstaged and untracked work is all visible
+ * and applyable.
  */
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { CheckpointService, runGitCheckpoint } from "./checkpoints.ts";
 
 export const MAX_AGENT_DIFF_CHARS = 240_000;
-const MAX_UNTRACKED_FILES = 40;
+const MAX_WORKTREE_STATUS_ENTRIES = 10_000;
+const MAX_WORKTREE_CHANGED_FILES = 10_000;
 
 export interface WorktreeStatusEntry {
   path: string;
   xy: string;
+  /** Rename/copy source path from porcelain v1 `-z` (second NUL token). */
+  origPath?: string;
 }
 
 export interface WorktreeDiffResult {
@@ -27,6 +34,20 @@ export interface WorktreeDiffResult {
   error?: string;
 }
 
+export interface WorktreeStatusResult {
+  ok: boolean;
+  entries: WorktreeStatusEntry[];
+  truncated: boolean;
+  error?: string;
+}
+
+export interface WorktreeChangedFilesResult {
+  ok: boolean;
+  files: string[];
+  truncated: boolean;
+  error?: string;
+}
+
 export interface ApplyWorktreeOptions {
   repoRoot: string;
   worktreePath: string;
@@ -34,6 +55,8 @@ export interface ApplyWorktreeOptions {
   files?: string[];
   /** Optional subset to apply; defaults to all changed files. */
   selectedFiles?: string[];
+  /** Worktree creation base commit; enables committed+staged+unstaged diffing. */
+  baseSha?: string;
   checkpoints: CheckpointService;
   sessionId?: string;
   agentId?: string;
@@ -89,37 +112,159 @@ function resolveInside(root: string, relative: string): string {
   return absolute;
 }
 
-export async function listWorktreeStatus(worktreePath: string): Promise<WorktreeStatusEntry[]> {
-  const res = await runGitCheckpoint(worktreePath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-  if (!res.ok) return [];
-  const tokens = res.stdout.split("\0");
+function parseWorktreeStatusZ(stdout: string): { entries: WorktreeStatusEntry[]; truncated: boolean } {
+  const tokens = stdout.split("\0");
   const entries: WorktreeStatusEntry[] = [];
+  let truncated = false;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (!token || token.length < 4) continue;
     const xy = token.slice(0, 2);
     const filePath = token.slice(3);
-    if (filePath) entries.push({ path: filePath, xy });
-    if (xy.includes("R") || xy.includes("C")) i += 1;
-    if (entries.length >= 200) break;
+    let origPath: string | undefined;
+    if (xy.includes("R") || xy.includes("C")) {
+      const orig = tokens[i + 1];
+      if (orig) origPath = orig;
+      i += 1;
+    }
+    if (!filePath) continue;
+    if (entries.length >= MAX_WORKTREE_STATUS_ENTRIES) {
+      truncated = true;
+      break;
+    }
+    entries.push(origPath ? { path: filePath, xy, origPath } : { path: filePath, xy });
   }
-  return entries;
+  return { entries, truncated };
 }
 
-export async function getWorktreeDiff(worktreePath: string): Promise<WorktreeDiffResult> {
+async function readWorktreeStatus(worktreePath: string): Promise<WorktreeStatusResult> {
+  const res = await runGitCheckpoint(worktreePath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (!res.ok) return { ok: false, entries: [], truncated: false, error: res.stderr.trim() || "git status failed" };
+  const parsed = parseWorktreeStatusZ(res.stdout);
+  return { ok: true, entries: parsed.entries, truncated: parsed.truncated };
+}
+
+export async function listWorktreeStatus(worktreePath: string): Promise<WorktreeStatusEntry[]> {
+  const result = await readWorktreeStatus(worktreePath);
+  if (result.truncated) {
+    throw new Error(`Too many worktree status entries (more than ${MAX_WORKTREE_STATUS_ENTRIES}); refusing to return a partial list`);
+  }
+  return result.entries;
+}
+
+function parseNameStatusZ(stdout: string): string[] {
+  const tokens = stdout.split("\0");
+  const files: string[] = [];
+  for (let i = 0; i < tokens.length; ) {
+    const status = tokens[i++];
+    if (!status) continue;
+    if (status.startsWith("R") || status.startsWith("C")) {
+      const source = tokens[i++] || "";
+      const dest = tokens[i++] || "";
+      if (dest) files.push(dest);
+      // Renames delete their source path in the worktree; copies keep it.
+      if (!status.startsWith("C") && source) files.push(source);
+    } else {
+      const filePath = tokens[i++] || "";
+      if (filePath) files.push(filePath);
+    }
+  }
+  return files;
+}
+
+/**
+ * Complete changed-file union for a worktree: committed + staged + unstaged +
+ * untracked (relative to baseSha when available), plus porcelain status paths
+ * (rename sources are included as deletion candidates, copy sources are not).
+ */
+export async function listWorktreeChangedFiles(
+  worktreePath: string,
+  baseSha?: string,
+): Promise<WorktreeChangedFilesResult> {
+  if (!worktreePath || !existsSync(worktreePath)) {
+    return { ok: false, files: [], truncated: false, error: "Worktree no longer exists on disk" };
+  }
+  const status = await readWorktreeStatus(worktreePath);
+  if (!status.ok) return { ok: false, files: [], truncated: false, error: status.error || "git status failed" };
+  if (status.truncated) {
+    return {
+      ok: false,
+      files: status.entries.map((entry) => entry.path),
+      truncated: true,
+      error: `Too many changed files in worktree (more than ${MAX_WORKTREE_STATUS_ENTRIES})`,
+    };
+  }
+  const files: string[] = [];
+  for (const entry of status.entries) {
+    if (entry.path) files.push(entry.path);
+    if (entry.origPath && entry.xy.includes("R") && !entry.xy.includes("C")) files.push(entry.origPath);
+  }
+  if (baseSha) {
+    const diff = await runGitCheckpoint(worktreePath, ["diff", "--name-status", "-z", "--no-renames", baseSha, "--"], {
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (!diff.ok) return { ok: false, files: [], truncated: false, error: diff.stderr.trim() || `git diff ${baseSha} failed` };
+    files.push(...parseNameStatusZ(diff.stdout));
+    const untracked = await runGitCheckpoint(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"], {
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (!untracked.ok) {
+      return { ok: false, files: [], truncated: false, error: untracked.stderr.trim() || "git ls-files failed" };
+    }
+    for (const token of untracked.stdout.split("\0")) if (token) files.push(token);
+  }
+  const unique = [...new Set(files.filter(Boolean))];
+  if (unique.length > MAX_WORKTREE_CHANGED_FILES) {
+    return {
+      ok: false,
+      files: unique.slice(0, MAX_WORKTREE_CHANGED_FILES),
+      truncated: true,
+      error: `Too many changed files (${unique.length} > ${MAX_WORKTREE_CHANGED_FILES})`,
+    };
+  }
+  return { ok: true, files: unique, truncated: false };
+}
+
+export async function getWorktreeDiff(worktreePath: string, baseSha?: string): Promise<WorktreeDiffResult> {
   if (!worktreePath || !existsSync(worktreePath)) {
     return { ok: false, diff: "", binary: false, truncated: false, files: [], error: "Worktree no longer exists on disk" };
   }
-  const status = await listWorktreeStatus(worktreePath);
-  if (!status.length) return { ok: true, diff: "", binary: false, truncated: false, files: [] };
-  const files = [...new Set(status.map((entry) => entry.path))];
-  const tracked = await runGitCheckpoint(worktreePath, ["--no-pager", "diff", "--no-color", "--no-ext-diff", "--unified=3", "HEAD", "--"], {
-    maxBuffer: 32 * 1024 * 1024,
-  });
-  let diff = tracked.ok ? tracked.stdout : "";
+  const changed = await listWorktreeChangedFiles(worktreePath, baseSha);
+  if (!changed.ok) {
+    return {
+      ok: false,
+      diff: "",
+      binary: false,
+      truncated: changed.truncated,
+      files: changed.files,
+      error: changed.error || "Cannot read worktree changes",
+    };
+  }
+  const files = changed.files;
+  if (!files.length) return { ok: true, diff: "", binary: false, truncated: false, files: [] };
+  const status = await readWorktreeStatus(worktreePath);
+  const diffBase = baseSha || "HEAD";
+  const tracked = await runGitCheckpoint(
+    worktreePath,
+    ["--no-pager", "diff", "--no-color", "--no-ext-diff", "--unified=3", diffBase, "--"],
+    { maxBuffer: 32 * 1024 * 1024 },
+  );
+  if (!tracked.ok) {
+    return {
+      ok: false,
+      diff: "",
+      binary: false,
+      truncated: false,
+      files,
+      error: tracked.stderr.trim() || `git diff ${diffBase} failed`,
+    };
+  }
+  let diff = tracked.stdout;
   let binary = /Binary files .* differ/.test(diff);
-  // Git diff HEAD does not include untracked files; add them explicitly.
-  for (const entry of status) {
+  // Git diff against base/HEAD does not include untracked files; add them explicitly.
+  for (const entry of status.entries) {
     if (entry.xy !== "??") continue;
     const absolute = path.resolve(worktreePath, entry.path);
     let size = 0;
@@ -194,6 +339,7 @@ export async function findWorktreeConflicts(
   repoRoot: string,
   worktreePath: string,
   selected: string[],
+  baseSha?: string,
 ): Promise<string[]> {
   const conflicts: string[] = [];
   for (const relative of selected) {
@@ -223,6 +369,15 @@ export async function findWorktreeConflicts(
     // status does not report ignored files and safety checkpoints (git add -A)
     // cannot capture them. Clean tracked files are the normal apply case.
     const unprotectedExisting = mainExists && !mainTracked;
+    if (!proposedExists && mainExists && baseSha) {
+      // Deleting a rename/deletion source in main is only safe while main's
+      // working tree still matches the worktree base commit.
+      const baseDiff = await runGitCheckpoint(repoRoot, ["diff", "--quiet", baseSha, "--", relative]);
+      if (baseDiff.code !== 0) {
+        conflicts.push(relative);
+        continue;
+      }
+    }
     if (!mainDirty && !unprotectedExisting) {
       // Refuse to create a new destination that main's ignore rules exclude:
       // the safety checkpoint would not be able to restore/remove it.
@@ -244,8 +399,11 @@ export async function applyWorktreeChanges(options: ApplyWorktreeOptions): Promi
   if (!worktreePath || !existsSync(worktreePath)) {
     return { ok: false, appliedFiles: [], error: "Worktree no longer exists on disk" };
   }
-  const status = await listWorktreeStatus(worktreePath);
-  const changed = [...new Set(status.map((entry) => entry.path))];
+  const changedResult = await listWorktreeChangedFiles(worktreePath, options.baseSha);
+  if (!changedResult.ok) {
+    return { ok: false, appliedFiles: [], error: changedResult.error || "Cannot read worktree changes" };
+  }
+  const changed = changedResult.files;
   const changedSet = new Set(changed);
   if (!changed.length) return { ok: false, appliedFiles: [], error: "This subagent did not change any files" };
 
@@ -276,7 +434,7 @@ export async function applyWorktreeChanges(options: ApplyWorktreeOptions): Promi
   }
 
   // Conflict detection against the current main workspace.
-  const conflicts = await findWorktreeConflicts(repoRoot, worktreePath, selected);
+  const conflicts = await findWorktreeConflicts(repoRoot, worktreePath, selected, options.baseSha);
   if (conflicts.length) {
     return {
       ok: false,
@@ -312,7 +470,8 @@ export async function applyWorktreeChanges(options: ApplyWorktreeOptions): Promi
       const worktreeFile = resolveInside(worktreePath, relative);
       const sourceExists = fileExists(worktreeFile);
       if (!sourceExists) {
-        // Deletion: remove the main file if present, prune empty dirs.
+        // Deletion (including the source path of a rename): remove the main
+        // file if present, prune empty dirs.
         try {
           const stat = lstatSync(mainPath);
           if (stat.isDirectory()) throw new Error(`Cannot delete directory ${relative}`);

@@ -293,6 +293,7 @@ export interface PermissionsSnapshot {
   path: string;
   sandbox: SandboxStatus;
   catalog: ToolCatalogEntry[];
+  pendingRequests?: PermissionRequest[];
 }
 
 export interface PermissionRuleRef {
@@ -304,6 +305,8 @@ export interface PermissionRuleRef {
 
 export interface PermissionRequester {
   sessionId?: string;
+  profileId?: string;
+  profileName?: string;
   agentId?: string;
   agentName?: string;
   groupId?: string;
@@ -1564,6 +1567,11 @@ export interface SwarmAgentState {
   displayName?: string;
   task: string;
   role: string;
+  profileId?: string;
+  profileName?: string;
+  agentDir?: string;
+  phase?: string;
+  readOnly?: boolean;
   model?: string;
   provider?: string;
   thinking?: string;
@@ -1575,6 +1583,7 @@ export interface SwarmAgentState {
   effectiveCwd?: string;
   worktreePath?: string;
   worktreeRepoRoot?: string;
+  worktreeBaseSha?: string;
   worktreeAvailable?: boolean;
   applied?: boolean;
   appliedFiles?: string[];
@@ -1618,8 +1627,12 @@ export interface SwarmGroupState {
   id: string;
   title: string;
   cwd: string;
+  profileId?: string;
+  agentDir?: string;
   sessionId?: string;
   sessionPath?: string;
+  phase?: string;
+  readOnly?: boolean;
   createdAt: number;
   updatedAt: number;
   endedAt?: number;
@@ -2932,7 +2945,7 @@ declare global {
         events: (payload: { groupId: string; limit?: number }) => Promise<SwarmTimelineEvent[]>;
         agentTranscript: (payload: { groupId: string; agentId: string }) => Promise<SwarmTranscriptResult>;
         cancel: (payload: { groupId?: string; agentId?: string }) => Promise<boolean>;
-        steer: (payload: { agentId: string; message: string; extensionMs?: number }) => Promise<boolean>;
+        steer: (payload: { groupId: string; agentId: string; message: string; extensionMs?: number }) => Promise<boolean>;
         extend: (payload: { groupId: string; agentId?: string; extensionMs?: number }) => Promise<{ ok: boolean; error?: string; group?: SwarmGroupState }>;
         recall: (payload: { groupId: string; agentId?: string }) => Promise<{ ok: boolean; recalled: number; error?: string; group?: SwarmGroupState }>;
         agentDiff: (payload: { groupId: string; agentId: string }) => Promise<WorktreeDiffResult>;

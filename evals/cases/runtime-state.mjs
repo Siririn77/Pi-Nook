@@ -6,6 +6,7 @@ const planMod = await jiti.import(new URL("../../agent/extensions/plan.ts", impo
 const planExtension = planMod.default ?? planMod;
 const swarmMod = await jiti.import(new URL("../../agent/extensions/swarm.ts", import.meta.url).pathname, { default: true });
 const swarmExtension = swarmMod.default ?? swarmMod;
+const runtimeMod = await jiti.import(new URL("../../agent/extensions/ui/runtime-state.ts", import.meta.url).pathname);
 const sp = await jiti.import(new URL("../../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js", import.meta.url).pathname);
 
 function harness(ext) {
@@ -41,6 +42,11 @@ function harness(ext) {
 const plan = harness(planExtension);
 const swarm = harness(swarmExtension);
 const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); };
+const assertNeutralBuildSummary = (text, label) => {
+  assert(text.includes("CURRENT MODE: BUILD MODE — full access. edit/write/bash are ON; delegation follows CURRENT DELEGATION below; use only tools actually active."), `${label}: neutral Build mode summary`);
+  assert(!/delegation ON/i.test(text), `${label}: no delegation ON claim`);
+  assert(!/all tools available/i.test(text), `${label}: no all tools available claim`);
+};
 
 async function promptText(mode, swarmOn, order = "plan-first") {
   // Set mode / delegation via real command handlers.
@@ -71,6 +77,7 @@ assert(/lead orchestrator/i.test(buildSwarm.text), "runtime note names the lead 
 assert(buildSwarm.text.includes("Sole only for pure chat / tiny no-tool answers."), "runtime note keeps pure-chat/tiny exception");
 assert(!/recommended, not mandatory/i.test(buildSwarm.text) && !/delegation is the DEFAULT/i.test(buildSwarm.text), "runtime note drops soft recommended-not-mandatory wording");
 assert(buildSwarm.text.includes("CURRENT MODE: BUILD MODE — full access"), "build mode mentioned in runtime note");
+assertNeutralBuildSummary(buildSwarm.text, "build+swarm");
 assert(buildSwarm.text.includes("ignore older mode/delegation claims"), "authoritative override line");
 const planSole = await promptText("plan", false, "swarm-first");
 assert(planSole.text.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="sole"/>'), "plan+sole attrs");
@@ -92,6 +99,20 @@ assert(askSwarm.options.sections && !JSON.stringify(askSwarm.options.sections ||
 const buildSole = await promptText("build", false);
 assert(buildSole.text.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "build+sole attrs");
 assert(buildSole.text.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "build+sole note");
+assertNeutralBuildSummary(buildSole.text, "build+sole");
+
+// Build + Unavailable (standalone/TUI without bridge) must not claim delegation ON or all tools available.
+runtimeMod.setRuntimeAgentMode("build");
+runtimeMod.setRuntimeDelegation("unavailable");
+const buildUnavailableBlock = runtimeMod.renderRuntimeStateBlock();
+assert(buildUnavailableBlock.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="unavailable"/>'), "build+unavailable attrs");
+assert(buildUnavailableBlock.includes("CURRENT DELEGATION: UNAVAILABLE — delegation tools are unavailable in this environment."), "build+unavailable delegation note");
+assertNeutralBuildSummary(buildUnavailableBlock, "build+unavailable block");
+const buildUnavailableReminder = runtimeMod.renderLiveModeReminder(["read", "edit", "write", "bash"]);
+assert(buildUnavailableReminder.includes("CURRENT MODE: BUILD MODE (full access)") && buildUnavailableReminder.includes("edit/write available, bash available"), "build+unavailable reminder reports active tools");
+assert(!/delegation ON/i.test(buildUnavailableReminder) && !/all tools available/i.test(buildUnavailableReminder) && buildUnavailableReminder.includes("CURRENT DELEGATION: UNAVAILABLE"), "build+unavailable reminder does not claim delegation ON or all tools available");
+runtimeMod.setRuntimeAgentMode("build");
+runtimeMod.setRuntimeDelegation("sole");
 
 // Swarm tool descriptions carry the orchestration contract; no duplicate swarm_mode system section.
 await swarm.commands.swarm.handler("on", swarm.ctx);

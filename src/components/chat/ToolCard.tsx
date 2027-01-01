@@ -702,7 +702,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan, live
                             event.preventDefault();
                             const text = cardSteerText.trim();
                             if (!text) return;
-                            void useApp.getState().steerSwarmAgent(item.id, text).then((ok) => {
+                            void useApp.getState().steerSwarmAgent(swarmGroupId, item.id, text).then((ok) => {
                               if (ok) {
                                 setCardSteerText("");
                                 setCardSteerAgent(null);

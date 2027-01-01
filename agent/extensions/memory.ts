@@ -38,6 +38,7 @@ import {
 } from "./ui/memory-menu.ts";
 import { refreshCockpit, updateBridge } from "./ui/bridge.ts";
 import { buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
+import { getRuntimeState, isReadOnlyMode } from "./ui/runtime-state.ts";
 import { pluralEn } from "./ui/kit.ts";
 import {
 	PROTECTED_DOCS,
@@ -135,6 +136,7 @@ function docContent(name: ProtectedDocName): string {
 
 function buildMemorySection(): string | null {
 	ensureInit();
+	const readOnly = isReadOnlyMode(getRuntimeState().mode);
 	const docs = listDocs(AGENT_DIR);
 	const soul = docContent("soul.md").trim();
 	const user = docContent("01-user.md").trim();
@@ -162,8 +164,12 @@ function buildMemorySection(): string | null {
 	}
 	const lines: string[] = [
 		"## Long-term memory",
-		"Core documents are loaded in full below; every other durable note is a fact in SQLite and only a compact `ID — Title` index is shown here. Load a body with `memory get <id>`, search with `memory search <query>`, and curate with `memory add` / `memory update` / `memory delete`.",
-		"Use `memory read` / `memory write` only for protected documents: `soul.md`, `01-user.md`, `AGENTS.md`. `soul.md` is the core of personality — edit it gently, never delete or empty it. Do not store secrets or transient task context; shorten titles, merge duplicates, and delete stale facts.",
+		readOnly
+			? "Core documents are loaded in full below; every other durable note is a fact in SQLite and only a compact `ID — Title` index is shown here. Memory is read-only in Ask/Plan: inspect facts with `memory list`, `memory get` and `memory search`, and inspect protected documents with `memory read`."
+			: "Core documents are loaded in full below; every other durable note is a fact in SQLite and only a compact `ID — Title` index is shown here. Load a body with `memory get <id>`, search with `memory search <query>`, and curate with `memory add` / `memory update` / `memory delete`.",
+		readOnly
+			? "Use `memory read` only for protected documents: `soul.md`, `01-user.md`, `AGENTS.md`. `soul.md` is the core of personality — never delete or empty it, and never attempt to modify memory in Ask/Plan. Do not store secrets or transient task context."
+			: "Use `memory read` / `memory write` only for protected documents: `soul.md`, `01-user.md`, `AGENTS.md`. `soul.md` is the core of personality — edit it gently, never delete or empty it. Do not store secrets or transient task context; shorten titles, merge duplicates, and delete stale facts.",
 	];
 	if (soul) lines.push(`## soul.md\n${soul}`);
 	if (user) lines.push(`## ${USER_FILE}\n${user}`);
@@ -171,7 +177,11 @@ function buildMemorySection(): string | null {
 		const hiddenNote = hiddenNonEnglish > 0 ? ` · ${hiddenNonEnglish} non-English-titled facts hidden from this English-only index (still searchable with \`memory search\`)` : "";
 		lines.push(`## Memory index\n${indexText}\n\n_${shownFacts}/${englishFacts.length} English-titled facts shown · ${formatBytes(Buffer.byteLength(indexText, "utf8"))} index · run \`memory get <id>\` for a full body${hiddenNote}._`);
 	} else {
-		lines.push("## Memory index\n(no English-titled facts yet — add durable knowledge with `memory add`)");
+		lines.push(
+			readOnly
+				? "## Memory index\n(no English-titled facts yet — memory is read-only in Ask/Plan)"
+				: "## Memory index\n(no English-titled facts yet — add durable knowledge with `memory add`)",
+		);
 	}
 	if (indexInfo.warning) lines.push(`> ${indexInfo.warning}`);
 	if (initError) lines.push(`> Memory migration warning: ${initError}`);
@@ -324,14 +334,14 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		name: "memory",
 		label: "Memory",
 		description:
-			"Indexed long-term memory: protected docs (soul.md, 01-user.md, AGENTS.md) stay full files; all other durable knowledge is stored as atomic facts in SQLite/FTS5. Only ID — Title is in the prompt — use get/search to load bodies, add/update/delete to curate facts, read/write only for protected docs.",
-		promptSnippet: "Read/curate durable facts by id (index in prompt) and protected docs",
+			"Indexed long-term memory: protected docs (soul.md, 01-user.md, AGENTS.md) stay full files; all other durable knowledge is stored as atomic facts in SQLite/FTS5. Only ID — Title is in the prompt — use list/get/search to read facts and read to read protected docs. Mutating curation actions are available only in Build mode (Ask/Plan are read-only); see the tool schema for the action set.",
+		promptSnippet: "Read durable facts by id (index in prompt) and protected docs; curate only in Build",
 		promptGuidelines: [
-			"Learn continuously: when you discover a durable fact, preference, correction, environment detail, or lesson, immediately save it with `memory add` or update an existing fact; do not store secrets or transient task context.",
-			"Before finishing a task, reflect briefly: if something durable was learned, save or update a fact; replace outdated notes instead of duplicating them.",
+			"Learn continuously: in Build mode, when you discover a durable fact, preference, correction, environment detail, or lesson, immediately save it with `memory add` or update an existing fact. In Ask/Plan memory is read-only: use `memory list`, `memory get`, `memory search` and `memory read` and report findings instead of saving; do not store secrets or transient task context.",
+			"Before finishing a task in Build mode, reflect briefly: if something durable was learned, save or update a fact; replace outdated notes instead of duplicating them. In Ask/Plan leave memory unchanged.",
 			"Facts are indexed by ID — Title only: keep titles short and factual, use tags to group related facts, and open bodies with `memory get`/`memory search` when needed.",
-			"Treat soul.md as the stable core of your personality and values: edit it gently via `memory write file=\"soul.md\"`; it cannot be deleted or emptied.",
-			"Use `memory list`, `memory search`, `memory get`, `memory update`, and `memory delete` to consolidate duplicates and keep the index compact.",
+			"Treat soul.md as the stable core of your personality and values: in Build mode edit it gently via `memory write file=\"soul.md\"`; it cannot be deleted or emptied. In Ask/Plan read it with `memory read file=\"soul.md\"` and never modify it.",
+			"Use `memory list`, `memory search`, `memory get` to inspect; in Build mode use `memory update` and `memory delete` to consolidate duplicates and keep the index compact.",
 		],
 		parameters: MemoryParams,
 		executionMode: "sequential",
@@ -618,12 +628,18 @@ export default function memoryExtension(pi: ExtensionAPI) {
 	}
 
 	function sendReviewPrompt(ctx: ExtensionContext): void {
-		const prompt = [
-			`Review indexed long-term memory in ${MEMORY_DIR} (SQLite facts: ${memoryDbPath(AGENT_DIR)}).`,
-			"Use the memory tool: list/search/get facts, merge duplicates, shorten titles, delete outdated notes, and add missing durable lessons/preferences/environment facts. Do not print full bodies unless necessary; keep the `ID — Title` index compact and factual.",
-			"Use `memory read`/`write` for protected docs only; edit soul.md gently. Never store secrets or transient task context.",
-			"If in plan mode, do not modify project files; update only memory facts/documents through the memory tool.",
-		].join(" ");
+		const readOnly = isReadOnlyMode(getRuntimeState().mode);
+		const prompt = readOnly
+			? [
+				`Review indexed long-term memory in ${MEMORY_DIR} (SQLite facts: ${memoryDbPath(AGENT_DIR)}).`,
+				"Memory is read-only in Ask/Plan: use the memory tool list/search/get/read actions to inspect facts and protected docs, then report findings and suggested changes to the user. Do not print full bodies unless necessary; keep the report compact and factual. Never store secrets or transient task context.",
+				"Do not modify project files or memory in Ask/Plan; suggest switching to Build mode to apply curation.",
+			].join(" ")
+			: [
+				`Review indexed long-term memory in ${MEMORY_DIR} (SQLite facts: ${memoryDbPath(AGENT_DIR)}).`,
+				"Use the memory tool: list/search/get facts, merge duplicates, shorten titles, delete outdated notes, and add missing durable lessons/preferences/environment facts. Do not print full bodies unless necessary; keep the `ID — Title` index compact and factual.",
+				"Use `memory read`/`write` for protected docs only; edit soul.md gently. Never store secrets or transient task context.",
+			].join(" ");
 		const idle = typeof (ctx as any).isIdle === "function" ? (ctx as any).isIdle() : true;
 		if (idle) pi.sendUserMessage(prompt);
 		else pi.sendUserMessage(prompt, { deliverAs: "followUp" });

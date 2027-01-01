@@ -725,7 +725,7 @@ export interface AppState {
   cancelSwarmGroup: (groupId: string) => Promise<void>;
   cancelSwarmAgent: (groupId: string, agentId: string) => Promise<void>;
   cancelAllSwarms: () => Promise<void>;
-  steerSwarmAgent: (agentId: string, message: string) => Promise<boolean>;
+  steerSwarmAgent: (groupId: string, agentId: string, message: string) => Promise<boolean>;
   extendSwarmAgent: (groupId: string, agentId?: string) => Promise<boolean>;
   recallSwarmAgent: (groupId: string, agentId?: string) => Promise<boolean>;
   diffSwarmAgent: (groupId: string, agentId: string) => Promise<WorktreeDiffResult>;
@@ -3229,11 +3229,11 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  steerSwarmAgent: async (agentId, message) => {
+  steerSwarmAgent: async (groupId, agentId, message) => {
     const text = message.trim();
     if (!text) return false;
     try {
-      const ok = await window.piDesktop.swarm.steer({ agentId, message: text });
+      const ok = await window.piDesktop.swarm.steer({ groupId, agentId, message: text });
       if (ok) {
         get().pushToast("Steer sent to subagent", "info");
         await get().refreshSwarm();
