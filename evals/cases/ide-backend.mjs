@@ -101,8 +101,16 @@ try {
     outfile: path.join(tmp, "ide-bridge.mjs"),
     platform: "node",
   });
+  await build({
+    entryPoints: ["src/lib/ide-syntax.ts"],
+    bundle: true,
+    format: "esm",
+    outfile: path.join(tmp, "ide-syntax.mjs"),
+    platform: "node",
+  });
   ide = await import(pathToFileURL(path.join(tmp, "ide.mjs")).href);
   bridgeModule = await import(pathToFileURL(path.join(tmp, "ide-bridge.mjs")).href);
+  const syntax = await import(pathToFileURL(path.join(tmp, "ide-syntax.mjs")).href);
 
   // 1. Workspace tree: sorted, ignores .git/node_modules/binary/escaping symlinks, caps depth.
   mkdirSync(path.join(root, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j"), { recursive: true });
@@ -379,6 +387,89 @@ try {
   const preloadSrc = readFileSync("electron/preload.ts", "utf8");
   ok(preloadSrc.includes('"ide:open-window"') && preloadSrc.includes('"ide:proposals:accept"') && preloadSrc.includes('"ide:comments:add"'), "preload exposes IDE API");
 
+  // 9. Pure syntax helper: >=30 languages, mapping, highlighting, escaping, fallback and caps.
+  const syntaxSrc = readFileSync("src/lib/ide-syntax.ts", "utf8");
+  ok(/highlight\.js\/lib\/core/.test(syntaxSrc) && !/from "(?:node:|electron|react)/.test(syntaxSrc), "ide-syntax imports highlight.js core only (pure renderer helper)");
+  const labels = syntax.supportedLanguageLabels();
+  ok(labels.length >= 30, "ide-syntax supports >= 30 language labels (" + labels.length + "): " + labels.join(", "));
+  const registered = new Set(syntax.registeredGrammarIds());
+  ok(syntax.IDE_LANGUAGES.every((lang) => registered.has(lang.id)), "every mapped IDE language resolves to a registered highlight.js grammar");
+  const labelCases = [
+    ["src/app.tsx", "TypeScript"],
+    ["src/app.jsx", "JavaScript"],
+    ["data.json", "JSON"],
+    ["index.html", "HTML"],
+    ["icon.svg", "SVG"],
+    ["App.vue", "Vue"],
+    ["styles.css", "CSS"],
+    ["styles.scss", "SCSS"],
+    ["styles.less", "Less"],
+    ["README.md", "Markdown"],
+    ["docs/page.mdx", "Markdown"],
+    ["deploy.sh", "Shell"],
+    ["script.zsh", "Shell"],
+    ["run.ps1", "PowerShell"],
+    ["main.py", "Python"],
+    ["lib.rs", "Rust"],
+    ["main.go", "Go"],
+    ["Main.java", "Java"],
+    ["Main.kt", "Kotlin"],
+    ["main.c", "C"],
+    ["main.cpp", "C++"],
+    ["Main.cs", "C#"],
+    ["index.php", "PHP"],
+    ["app.rb", "Ruby"],
+    ["App.swift", "Swift"],
+    ["init.lua", "Lua"],
+    ["script.pl", "Perl"],
+    ["analysis.r", "R"],
+    ["query.sql", "SQL"],
+    ["config.yaml", "YAML"],
+    ["Cargo.toml", "TOML"],
+    ["settings.ini", "INI"],
+    ["Dockerfile", "Dockerfile"],
+    ["Dockerfile.dev", "Dockerfile"],
+    ["Makefile", "Makefile"],
+    ["schema.graphql", "GraphQL"],
+    ["main.dart", "Dart"],
+  ];
+  for (const [file, label] of labelCases) {
+    ok(syntax.languageLabelFor(file) === label, `languageLabelFor(${file}) -> ${label} (got ${syntax.languageLabelFor(file)})`);
+  }
+  ok(new Set(labelCases.map(([, label]) => label)).size >= 30, "label mapping covers >= 30 distinct friendly language labels");
+  const tsResult = syntax.highlight("export const x = 42; // hi", "src/hello.ts");
+  ok(tsResult.language === "typescript" && tsResult.label === "TypeScript" && tsResult.highlighted === true, "TypeScript highlight returns language/label/highlighted");
+  ok(/hljs-keyword/.test(tsResult.html) && /hljs-number/.test(tsResult.html) && /hljs-comment/.test(tsResult.html), "TypeScript HTML contains keyword/number/comment token spans");
+  const pyResult = syntax.highlight('def hi(name):\n    return f"Hi {name}"', "script.py");
+  ok(pyResult.language === "python" && /hljs-keyword/.test(pyResult.html) && /hljs-string/.test(pyResult.html) && /hljs-title/.test(pyResult.html), "Python HTML contains keyword/title/string token spans");
+  const jsonResult = syntax.highlight('{"name": "nook", "count": 3}', "data.json");
+  ok(jsonResult.language === "json" && /hljs-attr/.test(jsonResult.html) && /hljs-string/.test(jsonResult.html) && /hljs-number/.test(jsonResult.html), "JSON HTML contains attr/string/number token spans");
+  const htmlResult = syntax.highlight('<div class="x">Hi</div>', "index.html");
+  ok(htmlResult.language === "xml" && htmlResult.label === "HTML" && /hljs-tag/.test(htmlResult.html) && /hljs-name/.test(htmlResult.html) && /hljs-attr/.test(htmlResult.html), "HTML uses the xml grammar with tag/name/attr tokens");
+  const tomlResult = syntax.highlight('[pkg]\nname = "nook"', "Cargo.toml");
+  ok(tomlResult.language === "ini" && tomlResult.label === "TOML" && /hljs-section/.test(tomlResult.html) && /hljs-string/.test(tomlResult.html), "TOML uses the ini grammar and TOML label");
+  const dockerResult = syntax.highlight("FROM node:20\nRUN echo hi", "Dockerfile");
+  ok(dockerResult.language === "dockerfile" && /hljs-keyword/.test(dockerResult.html), "Dockerfile highlights instructions");
+  const xss = syntax.highlight('<script>alert("x")</script>\nconst s = "a & b";\nconst close = "</code>";', "unsafe.ts");
+  ok(!/<script/i.test(xss.html) && !/<\/code/i.test(xss.html), "highlight HTML never contains raw script/code tags");
+  ok(xss.html.includes("&lt;script&gt;") && xss.html.includes("&amp;") && xss.html.includes("&lt;/code&gt;"), "highlight escapes <, >, & and </code>");
+  const plainResult = syntax.highlight('plain <b>text</b> & stuff\n', "weird.zzz");
+  ok(plainResult.language === null && plainResult.label === "ZZZ" && plainResult.highlighted === false && plainResult.html === "plain &lt;b&gt;text&lt;/b&gt; &amp; stuff\n", "unknown extension falls back to escaped plain text with uppercase label");
+  ok(syntax.languageLabelFor("notes.txt") === "Plain text" && syntax.languageLabelFor("LICENSE") === "Plain text", "plain text filenames use the Plain text label");
+  const bigBytes = syntax.highlight("const x = 1;\n".repeat(30000), "big.ts");
+  ok(bigBytes.highlighted === false && bigBytes.label === "TypeScript" && bigBytes.html.startsWith("const x = 1;"), "files above the byte cap fall back to escaped plain text");
+  const bigLines = syntax.highlight("const x = 1;\n".repeat(12001), "big-lines.ts");
+  ok(bigLines.highlighted === false && bigLines.html.includes("const x = 1;"), "files above the line cap fall back to escaped plain text");
+  const ideWorkbenchSrc = readFileSync("src/components/IdeWorkbench.tsx", "utf8");
+  ok(ideWorkbenchSrc.includes('className={`ide-highlight') && ideWorkbenchSrc.includes('aria-hidden="true"') && ideWorkbenchSrc.includes("dangerouslySetInnerHTML") && ideWorkbenchSrc.includes("syncHighlight") && ideWorkbenchSrc.includes("languageLabelFor"), "IdeWorkbench renders the synchronized aria-hidden highlight overlay and language labels");
+  const ideCss = readFileSync("src/styles/ide.css", "utf8");
+  ok(ideCss.includes(".ide-highlight") && ideCss.includes(".hljs-keyword") && ideCss.includes(".hljs-string") && ideCss.includes(".hljs-number") && ideCss.includes(".hljs-comment") && ideCss.includes(".hljs-addition") && ideCss.includes(".hljs-deletion"), "ide.css defines syntax overlay and token styles");
+  ok(/color-mix\(in srgb, var\(--/.test(ideCss.slice(ideCss.indexOf(".ide-highlight"), ideCss.indexOf(".ide-editor-empty"))), "IDE syntax tokens derive colors from theme variables");
+  ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(ideCss.replace(/\/\*[\s\S]*?\*\//g, "")), "ide.css has no hardcoded numeric palette colors");
+  ok(!/scrollbar-width\s*:|scrollbar-color\s*:/.test(ideCss), "ide.css has no native scrollbar overrides");
+  const topbarSrc = readFileSync("src/components/TopBar.tsx", "utf8");
+  ok(topbarSrc.includes("topbar-ide-open") && topbarSrc.includes("topbar-ide-window") && topbarSrc.includes("openIde()") && topbarSrc.includes("window.piDesktop?.ide?.openWindow") && topbarSrc.includes('t("ide.open")') && topbarSrc.includes('t("ide.detachedOpen")'), "TopBar exposes IDE open and detached-window buttons using existing store/IPC and i18n keys");
+  ok(topbarSrc.includes("disabled={!cwd}") && topbarSrc.includes("!ideWindowAvailable"), "TopBar IDE buttons disable when no workspace or detached API is unavailable");
   console.log(`IDE_BACKEND_OK (${checks} checks)`);
 } catch (error) {
   console.error("IDE_BACKEND_FAIL", error);

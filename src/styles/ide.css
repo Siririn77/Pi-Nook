@@ -1504,6 +1504,134 @@ button.ide-crumb:focus-visible {
   direction: ltr;
 }
 
+.ide-highlight {
+  position: absolute;
+  inset: 0 var(--ide-scrollbar-w, 0px) var(--ide-scrollbar-h, 0px) 0;
+  z-index: 0;
+  margin: 0;
+  padding: var(--ide-editor-pad-y) var(--ide-editor-pad-x);
+  box-sizing: border-box;
+  border: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  background-color: transparent;
+  color: var(--code-text);
+  font-family: var(--font-mono);
+  font-size: var(--ide-font-size, 13px);
+  font-weight: 400;
+  line-height: var(--ide-editor-line-height);
+  letter-spacing: 0.01em;
+  white-space: pre;
+  overflow-wrap: normal;
+  direction: ltr !important;
+  text-align: left !important;
+  unicode-bidi: embed;
+  tab-size: 2;
+}
+
+.ide-highlight code {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+  direction: ltr;
+  text-align: left;
+}
+
+.ide-highlight-eol {
+  display: inline;
+}
+
+/* Syntax tokens — scoped to the IDE overlay, theme-aware via semantic tokens. */
+.ide-highlight .hljs-comment,
+.ide-highlight .hljs-quote {
+  color: color-mix(in srgb, var(--text) 12%, var(--faint));
+  font-style: italic;
+}
+.ide-highlight .hljs-keyword,
+.ide-highlight .hljs-selector-tag,
+.ide-highlight .hljs-literal,
+.ide-highlight .hljs-doctag,
+.ide-highlight .hljs-template-tag {
+  color: var(--lavender);
+}
+.ide-highlight .hljs-string,
+.ide-highlight .hljs-regexp,
+.ide-highlight .hljs-link {
+  color: var(--teal);
+}
+.ide-highlight .hljs-number,
+.ide-highlight .hljs-symbol,
+.ide-highlight .hljs-bullet,
+.ide-highlight .hljs-variable.language_ {
+  color: var(--amber);
+}
+.ide-highlight .hljs-title,
+.ide-highlight .hljs-title.function_,
+.ide-highlight .hljs-title.function,
+.ide-highlight .hljs-section {
+  color: var(--cobalt);
+}
+.ide-highlight .hljs-title.class_,
+.ide-highlight .hljs-title.class,
+.ide-highlight .hljs-type,
+.ide-highlight .hljs-class .hljs-title {
+  color: color-mix(in srgb, var(--lavender) 55%, var(--cobalt));
+}
+.ide-highlight .hljs-name,
+.ide-highlight .hljs-selector-class,
+.ide-highlight .hljs-selector-id,
+.ide-highlight .hljs-selector-pseudo {
+  color: var(--accent-strong);
+}
+.ide-highlight .hljs-tag {
+  color: color-mix(in srgb, var(--text) 58%, var(--faint));
+}
+.ide-highlight .hljs-attr,
+.ide-highlight .hljs-attribute,
+.ide-highlight .hljs-variable,
+.ide-highlight .hljs-template-variable,
+.ide-highlight .hljs-property {
+  color: color-mix(in srgb, var(--accent-strong) 82%, var(--text));
+}
+.ide-highlight .hljs-built_in,
+.ide-highlight .hljs-params,
+.ide-highlight .hljs-subst {
+  color: color-mix(in srgb, var(--accent) 60%, var(--teal));
+}
+.ide-highlight .hljs-meta,
+.ide-highlight .hljs-meta .hljs-keyword {
+  color: color-mix(in srgb, var(--teal) 58%, var(--muted));
+}
+.ide-highlight .hljs-operator,
+.ide-highlight .hljs-punctuation {
+  color: color-mix(in srgb, var(--text) 58%, var(--faint));
+}
+.ide-highlight .hljs-addition {
+  color: var(--success);
+  background-color: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.ide-highlight .hljs-deletion {
+  color: var(--error);
+  background-color: color-mix(in srgb, var(--error) 12%, transparent);
+}
+.ide-highlight .hljs-emphasis {
+  font-style: italic;
+}
+.ide-highlight .hljs-strong {
+  font-weight: 600;
+}
+.ide-highlight .hljs-link {
+  text-decoration: underline;
+}
+
 .ide-editor-textarea {
   position: relative;
   z-index: 1;
@@ -1518,7 +1646,8 @@ button.ide-crumb:focus-visible {
   outline: none;
   resize: none;
   background-color: transparent;
-  color: var(--code-text);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
@@ -1533,8 +1662,9 @@ button.ide-crumb:focus-visible {
 }
 
 .ide-editor-textarea::selection {
-  background-color: color-mix(in srgb, var(--accent) 36%, transparent);
-  color: var(--text);
+  background-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 .ide-editor-empty {

@@ -700,6 +700,27 @@
   flex: 0 0 auto;
 }
 
+.topbar-ide-open,
+.topbar-ide-window {
+  -webkit-app-region: no-drag;
+}
+
+.topbar-ide-open:hover:not(:disabled),
+.topbar-ide-window:hover:not(:disabled) {
+  color: var(--accent-strong);
+}
+
+.topbar .icon-btn.topbar-ide-open:disabled,
+.topbar .icon-btn.topbar-ide-window:disabled {
+  opacity: 0.42;
+}
+
+.topbar .icon-btn.topbar-ide-open:disabled:hover,
+.topbar .icon-btn.topbar-ide-window:disabled:hover {
+  background: transparent;
+  color: var(--dim);
+}
+
 .topbar-title {
   display: inline-flex;
   align-items: center;

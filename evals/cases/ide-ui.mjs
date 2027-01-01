@@ -135,6 +135,11 @@ async function setEditorValue(value) {
   await sleep(90);
 }
 
+async function closeActiveTab() {
+  await app.evaluate(`document.querySelector('.ide-tab.is-active .ide-tab-close')?.click()`);
+  await sleep(100);
+}
+
 const shot = async (name) => {
   const file = artifactPath(name);
   await app.screenshot(file);
@@ -225,6 +230,24 @@ try {
   writeFileSync(workspaceFile, helloOriginal);
   chmodSync(workspaceFile, 0o644);
   writeFileSync(path.join(temp.workspace, "notes.md"), "# Notes\n\n- item one\n");
+  writeFileSync(
+    path.join(temp.workspace, "script.py"),
+    "# Sample Python\nimport math\n\ndef greet(name: str) -> str:\n    total = 3 + 4\n    return f\"Hello {name} {total}\"\n",
+  );
+  writeFileSync(
+    path.join(temp.workspace, "data.json"),
+    '{"name": "nook", "count": 3, "nested": {"ok": true}}\n',
+  );
+  writeFileSync(path.join(temp.workspace, "Dockerfile"), 'FROM node:20-alpine\nRUN echo "hi"\n');
+  writeFileSync(
+    path.join(temp.workspace, "unsafe.ts"),
+    '<script>alert("x")</script>\nconst s = "a & b";\nconst close = "</code>";\n',
+  );
+  writeFileSync(path.join(temp.workspace, "weird.zzz"), "plain <b>text</b> & stuff\n");
+  writeFileSync(
+    path.join(temp.workspace, "long.ts"),
+    Array.from({ length: 180 }, (_, index) => `export const line${String(index + 1).padStart(3, "0")} = ${index + 1};`).join("\n") + "\n",
+  );
   writeFileSync(path.join(temp.workspace, "binary.bin"), Buffer.from([0x01, 0x00, 0x02, 0x00, 255]));
 
   mock = await startMockProvider(({ res, payload, helpers }) => {
@@ -251,6 +274,135 @@ try {
   await app.send("Page.bringToFront");
   await waitReady(app, 30000);
   await waitFor(() => app.evaluate(`document.querySelectorAll('.message-assistant').length > 0`), 12000);
+  await waitFor(() => app.evaluate(`!document.getElementById('boot-splash')`), 5000);
+  await sleep(200);
+
+  // 0. TopBar IDE controls: in-app overlay button + detached window button.
+  const topbarState = await app.evaluate(`(() => {
+    const openBtn = document.querySelector('.topbar-ide-open');
+    const windowBtn = document.querySelector('.topbar-ide-window');
+    const right = document.querySelector('.topbar-right');
+    const buttons = [...document.querySelectorAll('.topbar-right button')];
+    return {
+      open: Boolean(openBtn),
+      window: Boolean(windowBtn),
+      openAria: openBtn?.getAttribute('aria-label') || '',
+      openTitle: openBtn?.getAttribute('title') || '',
+      windowAria: windowBtn?.getAttribute('aria-label') || '',
+      windowTitle: windowBtn?.getAttribute('title') || '',
+      openDisabled: Boolean(openBtn?.disabled),
+      windowDisabled: Boolean(windowBtn?.disabled),
+      openIcon: Boolean(openBtn?.querySelector('svg')),
+      windowIcon: Boolean(windowBtn?.querySelector('svg')),
+      iconClass: Boolean(openBtn?.classList.contains('icon-btn') && windowBtn?.classList.contains('icon-btn')),
+      afterTerminal: buttons.findIndex((el) => el.classList.contains('topbar-ide-open')) > buttons.findIndex((el) => el.classList.contains('topbar-terminal')),
+      beforeSpotlight: buttons.findIndex((el) => el.classList.contains('topbar-ide-window')) < buttons.findIndex((el) => el.classList.contains('topbar-spotlight')),
+      rightRect: right ? { left: Math.round(right.getBoundingClientRect().left), right: Math.round(right.getBoundingClientRect().right) } : null,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      viewport: window.innerWidth,
+    };
+  })()`);
+  ok(
+    topbarState.open && topbarState.window && topbarState.openIcon && topbarState.windowIcon && topbarState.iconClass,
+    "TopBar exposes IDE Mode and separate-window icon buttons in the right cluster",
+  );
+  ok(
+    topbarState.openAria === "Open IDE Mode" && topbarState.openTitle === "Open IDE Mode",
+    "TopBar IDE Mode button has aria-label/title: " + JSON.stringify({ aria: topbarState.openAria, title: topbarState.openTitle }),
+  );
+  ok(
+    topbarState.windowAria === "Separate window" && topbarState.windowTitle === "Separate window",
+    "TopBar IDE window button has aria-label/title: " + JSON.stringify({ aria: topbarState.windowAria, title: topbarState.windowTitle }),
+  );
+  ok(
+    !topbarState.openDisabled && !topbarState.windowDisabled && topbarState.afterTerminal && topbarState.beforeSpotlight,
+    "TopBar IDE buttons are enabled with a workspace and preserve existing icon order",
+  );
+  ok(
+    topbarState.overflow <= 0 && topbarState.rightRect && topbarState.rightRect.right <= topbarState.viewport && topbarState.rightRect.left >= 0,
+    "TopBar icon cluster fits at 1440x920: " + JSON.stringify(topbarState),
+  );
+  const topbarShot = await shot("ide-topbar-1440.png");
+  ok(existsSync(topbarShot), "ide-topbar-1440.png captured");
+  await metrics(1024, 600);
+  await sleep(160);
+  const topbarNarrow = await app.evaluate(`(() => {
+    const right = document.querySelector('.topbar-right')?.getBoundingClientRect();
+    const openBtn = document.querySelector('.topbar-ide-open')?.getBoundingClientRect();
+    const windowBtn = document.querySelector('.topbar-ide-window')?.getBoundingClientRect();
+    return {
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      right: right ? { left: Math.round(right.left), right: Math.round(right.right) } : null,
+      open: openBtn ? { left: Math.round(openBtn.left), right: Math.round(openBtn.right), w: Math.round(openBtn.width) } : null,
+      window: windowBtn ? { left: Math.round(windowBtn.left), right: Math.round(windowBtn.right), w: Math.round(windowBtn.width) } : null,
+      viewport: window.innerWidth,
+    };
+  })()`);
+  ok(
+    topbarNarrow.overflow <= 0 &&
+      topbarNarrow.right &&
+      topbarNarrow.right.right <= topbarNarrow.viewport &&
+      topbarNarrow.open?.w >= 24 &&
+      topbarNarrow.window?.w >= 24,
+    "TopBar IDE buttons fit at 1024x600 without overflow: " + JSON.stringify(topbarNarrow),
+  );
+  const topbarNarrowShot = await shot("ide-topbar-1024.png");
+  ok(existsSync(topbarNarrowShot), "ide-topbar-1024.png captured");
+  await metrics(1440, 920);
+  await sleep(150);
+
+  await app.evaluate(`document.querySelector('.topbar-ide-open')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.ide-workbench'))`), 6000);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.ide-tree-row').length > 0`), 6000);
+  const topbarOpenState = await app.evaluate(`(() => ({
+    workbench: Boolean(document.querySelector('.ide-workbench')),
+    overlay: Boolean(document.querySelector('.ide-overlay')),
+    settings: Boolean(document.querySelector('.modal-settings')),
+    pressed: document.querySelector('.topbar-ide-open')?.getAttribute('aria-pressed'),
+  }))()`);
+  ok(
+    topbarOpenState.workbench && topbarOpenState.overlay && !topbarOpenState.settings && topbarOpenState.pressed === "true",
+    "TopBar IDE button opens the in-app IDE overlay and marks itself active",
+  );
+  await app.evaluate(`document.querySelector('.ide-close-btn')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.ide-workbench')`), 4000);
+  ok(
+    await app.evaluate(`document.querySelector('.topbar-ide-open')?.getAttribute('aria-pressed') === 'false'`),
+    "closing the IDE overlay resets the TopBar IDE button state",
+  );
+  await app.evaluate(`document.querySelector('.topbar-ide-window')?.click()`);
+  detached = await connectTarget((target) => /[?&]ide=1/.test(target.url || ""));
+  await waitFor(() => detached.evaluate(`Boolean(document.querySelector('.ide-workbench.is-detached'))`), 8000);
+  await waitFor(() => detached.evaluate(`document.querySelectorAll('.ide-tree-row').length > 0`), 6000);
+  const topbarDetachedState = await detached.evaluate(`(() => ({
+    detached: Boolean(document.querySelector('.ide-workbench.is-detached')),
+    workspace: document.querySelector('.ide-workbench')?.dataset.ideWorkspace || '',
+    tree: document.querySelectorAll('.ide-tree-row').length,
+  }))()`);
+  ok(
+    topbarDetachedState.detached && topbarDetachedState.tree > 0,
+    "TopBar IDE window button opens the detached IDE window for the active workspace: " + JSON.stringify(topbarDetachedState),
+  );
+  const topbarToastShown = await waitFor(
+    () => app.evaluate(`Boolean([...document.querySelectorAll('.toast-text')].find((el) => el.textContent.includes('Detached editor window opened')))`),
+    4000,
+  )
+    .then(() => true)
+    .catch(() => false);
+  ok(topbarToastShown, "TopBar detached IDE action reports the opened window via toast");
+  detached.send("Runtime.evaluate", { expression: "window.piDesktop.window.close()" }).catch(() => {});
+  await waitFor(async () => {
+    try {
+      const targets = await (await fetch(`http://127.0.0.1:${EVAL_CDP_PORT}/json`)).json();
+      return !targets.some((target) => /[?&]ide=1/.test(target.url || ""));
+    } catch {
+      return false;
+    }
+  }, 8000);
+  await detached.close();
+  detached = null;
+  await app.evaluate(`document.querySelector('.toast-close')?.click()`);
+  await sleep(100);
 
   // 1. Settings → Editor & IDE prefs + entry point.
   await openSettings();
@@ -376,6 +528,190 @@ try {
   );
   const overhaulShot = await shot("ide-overhaul-1440.png");
   ok(existsSync(overhaulShot), "ide-overhaul-1440.png captured");
+
+  // 2a-2. Syntax highlighting overlay, alignment, escaping, labels and scroll sync.
+  const syntaxState = await app.evaluate(`(() => {
+    const ta = document.querySelector('.ide-editor-textarea');
+    const pre = document.querySelector('.ide-highlight');
+    const code = pre?.querySelector('code');
+    return {
+      overlay: Boolean(pre),
+      ariaHidden: pre?.getAttribute('aria-hidden'),
+      dataLanguage: pre?.dataset.language,
+      dataHighlighted: pre?.dataset.highlighted,
+      pointerEvents: pre ? getComputedStyle(pre).pointerEvents : '',
+      tokens: [...new Set([...(code?.querySelectorAll('[class*="hljs-"]') || [])].map((el) => el.className))],
+      text: (code?.textContent || '').replace(/\u200b/g, ''),
+      value: ta?.value || '',
+      scriptTags: code?.querySelectorAll('script').length || 0,
+      langLabel: document.querySelector('.ide-status-lang')?.textContent?.trim() || '',
+      langData: document.querySelector('.ide-status-lang')?.getAttribute('data-language') || '',
+    };
+  })()`);
+  ok(
+    syntaxState.overlay && syntaxState.ariaHidden === "true" && syntaxState.pointerEvents === "none",
+    "editor renders an aria-hidden pointer-events-none highlight overlay",
+  );
+  ok(
+    syntaxState.dataLanguage === "typescript" &&
+      syntaxState.dataHighlighted === "true" &&
+      syntaxState.tokens.some((name) => name.includes("hljs-keyword")) &&
+      syntaxState.tokens.some((name) => name.includes("hljs-number")),
+    "TypeScript file renders highlight.js token spans: " + JSON.stringify(syntaxState.tokens),
+  );
+  ok(
+    syntaxState.text === syntaxState.value && syntaxState.scriptTags === 0,
+    "highlight overlay text matches the textarea value and contains no raw script elements",
+  );
+  ok(
+    syntaxState.langLabel.includes("TypeScript") && syntaxState.langData === "typescript",
+    "status bar shows the mapped TypeScript language: " + syntaxState.langLabel,
+  );
+  const align = await app.evaluate(`(() => {
+    const ta = document.querySelector('.ide-editor-textarea');
+    const pre = document.querySelector('.ide-highlight');
+    const props = ['fontFamily','fontSize','fontWeight','lineHeight','letterSpacing','paddingTop','paddingRight','paddingBottom','paddingLeft','tabSize','whiteSpace','overflowWrap','boxSizing','direction','textAlign','borderTopWidth','borderLeftWidth'];
+    const pick = (el) => Object.fromEntries(props.map((prop) => [prop, getComputedStyle(el)[prop]]));
+    const ts = pick(ta);
+    const ps = pick(pre);
+    const preRect = pre.getBoundingClientRect();
+    const taRect = ta.getBoundingClientRect();
+    const taStyle = getComputedStyle(ta);
+    return {
+      diffs: props.filter((prop) => ts[prop] !== ps[prop]),
+      taColor: taStyle.color,
+      taFill: taStyle.webkitTextFillColor || taStyle.getPropertyValue('-webkit-text-fill-color'),
+      caret: taStyle.caretColor,
+      preTop: Math.round(preRect.top),
+      taTop: Math.round(taRect.top),
+      preLeft: Math.round(preRect.left),
+      taLeft: Math.round(taRect.left),
+      preZ: getComputedStyle(pre).zIndex,
+      taZ: taStyle.zIndex,
+    };
+  })()`);
+  ok(align.diffs.length === 0, "highlight overlay matches editor typography/layout metrics: " + JSON.stringify(align.diffs));
+  ok(
+    /rgba\(0, 0, 0, 0\)|transparent/.test(align.taColor) && /rgba\(0, 0, 0, 0\)|transparent/.test(align.taFill),
+    "textarea text is transparent so overlay tokens remain visible: " + JSON.stringify({ color: align.taColor, fill: align.taFill }),
+  );
+  ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(align.caret), "textarea keeps a visible caret: " + align.caret);
+  ok(
+    Math.abs(align.preTop - align.taTop) <= 1 && Math.abs(align.preLeft - align.taLeft) <= 1,
+    "highlight overlay aligns with the textarea box: " + JSON.stringify(align),
+  );
+
+  const inspectActiveFile = async (filePath) => {
+    await openWorkspaceFile(filePath);
+    return app.evaluate(`(() => {
+      const pre = document.querySelector('.ide-highlight');
+      const code = pre?.querySelector('code');
+      return {
+        label: document.querySelector('.ide-status-lang')?.textContent?.trim() || '',
+        language: pre?.dataset.language || '',
+        highlighted: pre?.dataset.highlighted || '',
+        classes: [...new Set([...(code?.querySelectorAll('[class*="hljs-"]') || [])].map((el) => el.className))],
+        html: code?.innerHTML || '',
+        text: (code?.textContent || '').replace(/\u200b/g, ''),
+        value: document.querySelector('.ide-editor-textarea')?.value || '',
+        scripts: code?.querySelectorAll('script').length || 0,
+        nestedCode: code?.querySelectorAll('code').length || 0,
+      };
+    })()`);
+  };
+  const pyState = await inspectActiveFile("script.py");
+  ok(
+    pyState.label === "Python" &&
+      pyState.language === "python" &&
+      pyState.highlighted === "true" &&
+      pyState.classes.some((name) => name.includes("hljs-keyword")) &&
+      pyState.classes.some((name) => name.includes("hljs-title")) &&
+      pyState.classes.some((name) => name.includes("hljs-string")) &&
+      pyState.classes.some((name) => name.includes("hljs-number")) &&
+      pyState.classes.some((name) => name.includes("hljs-comment")),
+    "Python file highlights keyword/title/string/number/comment and updates the status label: " + JSON.stringify(pyState.classes),
+  );
+  const syntaxShot = await shot("ide-syntax-1440.png");
+  ok(existsSync(syntaxShot), "ide-syntax-1440.png captured");
+  await closeActiveTab();
+  const jsonState = await inspectActiveFile("data.json");
+  ok(
+    jsonState.label === "JSON" &&
+      jsonState.language === "json" &&
+      jsonState.classes.some((name) => name.includes("hljs-attr")) &&
+      jsonState.classes.some((name) => name.includes("hljs-string")) &&
+      jsonState.classes.some((name) => name.includes("hljs-number")),
+    "JSON file highlights attr/string/number tokens: " + JSON.stringify(jsonState.classes),
+  );
+  await closeActiveTab();
+  const dockerState = await inspectActiveFile("Dockerfile");
+  ok(
+    dockerState.label === "Dockerfile" &&
+      dockerState.language === "dockerfile" &&
+      dockerState.classes.some((name) => name.includes("hljs-keyword")),
+    "Dockerfile is recognized by filename with Dockerfile label and tokens",
+  );
+  await closeActiveTab();
+  const unsafeState = await inspectActiveFile("unsafe.ts");
+  ok(
+    unsafeState.html.includes("&lt;script&gt;") &&
+      unsafeState.html.includes("&amp;") &&
+      unsafeState.html.includes("&lt;/code&gt;") &&
+      unsafeState.scripts === 0 &&
+      unsafeState.nestedCode === 0 &&
+      unsafeState.text === unsafeState.value,
+    "TypeScript highlight escapes <script>, & and </code> as text without injecting elements",
+  );
+  await closeActiveTab();
+  const unknownState = await inspectActiveFile("weird.zzz");
+  ok(
+    unknownState.label === "ZZZ" &&
+      unknownState.language === "plain" &&
+      unknownState.highlighted === "false" &&
+      unknownState.html.startsWith("plain &lt;b&gt;text&lt;/b&gt; &amp; stuff\n") &&
+      !unknownState.html.includes("<b>") &&
+      unknownState.text === unknownState.value,
+    "unknown extension falls back to escaped plain text with uppercase status label: " + JSON.stringify({ label: unknownState.label, language: unknownState.language, highlighted: unknownState.highlighted, html: unknownState.html }),
+  );
+  await closeActiveTab();
+  const mdState = await inspectActiveFile("notes.md");
+  ok(mdState.label === "Markdown" && mdState.language === "markdown" && mdState.highlighted === "true", "Markdown label and grammar are mapped");
+  await closeActiveTab();
+  await openWorkspaceFile("long.ts");
+  const scrollSync = await app.evaluate(`(async () => {
+    const ta = document.querySelector('.ide-editor-textarea');
+    const pre = document.querySelector('.ide-highlight');
+    ta.scrollTop = 600;
+    ta.scrollLeft = 0;
+    ta.dispatchEvent(new Event('scroll', { bubbles: true }));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return {
+      ta: ta.scrollTop,
+      pre: pre.scrollTop,
+      gutter: document.querySelector('.ide-lines')?.scrollTop || 0,
+      activeTransform: document.querySelector('.ide-active-line')?.style.transform || '',
+      scrollable: ta.scrollHeight > ta.clientHeight,
+      preScrollable: pre.scrollHeight > pre.clientHeight,
+      preClientH: pre.clientHeight,
+      taClientH: ta.clientHeight,
+      label: document.querySelector('.ide-status-lang')?.textContent?.trim() || '',
+    };
+  })()`);
+  ok(
+    scrollSync.scrollable && scrollSync.preScrollable && scrollSync.ta > 0 && Math.abs(scrollSync.pre - scrollSync.ta) <= 1,
+    "highlight overlay scrollTop follows textarea scroll: " + JSON.stringify(scrollSync),
+  );
+  ok(
+    Math.abs(scrollSync.gutter - scrollSync.ta) <= 1 && scrollSync.activeTransform.includes(`-${scrollSync.ta}px`),
+    "gutter and active-line highlight stay synced with editor scroll",
+  );
+  ok(scrollSync.label === "TypeScript", "long.ts label maps to TypeScript");
+  await closeActiveTab();
+  await openWorkspaceFile("src/hello.ts");
+  ok(
+    await app.evaluate(`document.querySelector('.ide-status-lang')?.textContent?.trim() === 'TypeScript' && document.querySelector('.ide-highlight')?.dataset.language === 'typescript'`),
+    "switching tabs back to src/hello.ts restores the TypeScript label and overlay",
+  );
 
   // 2b. Explorer controls, quick open and rail views.
   await setInput(".ide-filter", "hello");
@@ -729,11 +1065,34 @@ try {
   );
   const narrowShot = await shot("ide-overhaul-1024.png");
   ok(existsSync(narrowShot), "ide-overhaul-1024.png captured");
+  const narrowSyntax = await app.evaluate(`(() => {
+    const pre = document.querySelector('.ide-highlight');
+    const code = pre?.querySelector('code');
+    const preRect = pre?.getBoundingClientRect();
+    const taRect = document.querySelector('.ide-editor-textarea')?.getBoundingClientRect();
+    return {
+      overlay: Boolean(pre),
+      tokens: code?.querySelectorAll('[class*="hljs-"]').length || 0,
+      preW: preRect ? Math.round(preRect.width) : 0,
+      taW: taRect ? Math.round(taRect.width) : 0,
+      label: document.querySelector('.ide-status-lang')?.textContent?.trim() || '',
+    };
+  })()`);
+  ok(
+    narrowSyntax.overlay &&
+      narrowSyntax.tokens > 0 &&
+      Math.abs(narrowSyntax.preW - narrowSyntax.taW) <= 12 &&
+      narrowSyntax.label.includes("TypeScript"),
+    "1024×600 editor keeps the syntax overlay aligned with visible tokens: " + JSON.stringify(narrowSyntax),
+  );
+  const narrowSyntaxShot = await shot("ide-syntax-1024.png");
+  ok(existsSync(narrowSyntaxShot), "ide-syntax-1024.png captured");
   await metrics(1440, 920);
   await sleep(150);
 
   // 10. Forest Terminal recolor: IDE surfaces follow theme variables.
   const colorBefore = await app.evaluate(`getComputedStyle(document.querySelector('.ide-workbench')).backgroundColor`);
+  const tokenColorBefore = await app.evaluate(`getComputedStyle(document.querySelector('.ide-highlight .hljs-keyword')).color`);
   await app.evaluate(`window.piDesktop.themes.setActive('forest-terminal')`);
   await waitFor(() => app.evaluate(`document.documentElement.dataset.themeId === 'forest-terminal'`), 5000);
   await sleep(200);
@@ -742,8 +1101,10 @@ try {
     surface: document.documentElement.style.getPropertyValue('--panel').trim(),
     bg: getComputedStyle(document.querySelector('.ide-workbench')).backgroundColor,
     sideBg: getComputedStyle(document.querySelector('.ide-sidebar')).backgroundColor,
+    token: getComputedStyle(document.querySelector('.ide-highlight .hljs-keyword')).color,
   }))()`);
   ok(themeState.stage && themeState.surface && themeState.bg !== colorBefore, "Forest Terminal recolors IDE surfaces via theme vars: " + JSON.stringify({ before: colorBefore, after: themeState.bg }));
+  ok(themeState.token && themeState.token !== tokenColorBefore, "Forest Terminal recolors syntax tokens via theme vars: " + tokenColorBefore + " -> " + themeState.token);
   await app.evaluate(`window.piDesktop.themes.setActive('nocturne')`);
   await waitFor(() => app.evaluate(`document.documentElement.dataset.themeId === 'nocturne'`), 5000);
   await sleep(150);
@@ -771,10 +1132,11 @@ try {
       paneDirection: pane ? getComputedStyle(pane).direction : '',
       headerAlign: header ? getComputedStyle(header).textAlign : '',
       title: document.querySelector('.ide-title')?.textContent?.trim(),
+      highlightDir: document.querySelector('.ide-highlight') ? getComputedStyle(document.querySelector('.ide-highlight')).direction : '',
     };
   })()`);
   ok(rtl.docDir === "rtl" && rtl.taDir === "ltr" && rtl.taDirection === "ltr" && rtl.taAlign === "left", "RTL UI keeps the editor textarea LTR: " + JSON.stringify(rtl));
-  ok(rtl.wrapDirection === "ltr" && rtl.paneDirection === "ltr", "RTL UI keeps editor wrapper/pane LTR");
+  ok(rtl.wrapDirection === "ltr" && rtl.paneDirection === "ltr" && rtl.highlightDir === "ltr", "RTL UI keeps editor wrapper/pane and highlight overlay LTR");
   ok(rtl.title && rtl.title !== "IDE Mode", "IDE chrome localizes in Arabic: " + rtl.title);
   const rtlChrome = await app.evaluate(`(() => {
     const crumbs = document.querySelector('.ide-breadcrumbs');

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -27,6 +27,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useI18n } from "../lib/i18n";
+import { highlight as highlightIdeCode, languageLabelFor } from "../lib/ide-syntax";
 import type { UiIdePrefs } from "../lib/settings-registry";
 import type { IdeChangedPayload, IdeComment, IdeProposal, IdeProposalEvent, IdeTreeEntry } from "../types";
 import { LogoMark } from "./LogoMark";
@@ -116,44 +117,6 @@ const KIND_BY_EXT: Record<string, FileKind> = {
   php: "code",
 };
 
-const LANGUAGE_BY_EXT: Record<string, string> = {
-  ts: "TypeScript",
-  tsx: "TypeScript JSX",
-  mts: "TypeScript",
-  cts: "TypeScript",
-  js: "JavaScript",
-  jsx: "JavaScript JSX",
-  mjs: "JavaScript",
-  cjs: "JavaScript",
-  json: "JSON",
-  jsonc: "JSON",
-  css: "CSS",
-  scss: "SCSS",
-  less: "Less",
-  html: "HTML",
-  htm: "HTML",
-  md: "Markdown",
-  mdx: "MDX",
-  py: "Python",
-  rs: "Rust",
-  go: "Go",
-  sh: "Shell",
-  bash: "Shell",
-  zsh: "Shell",
-  yml: "YAML",
-  yaml: "YAML",
-  toml: "TOML",
-  xml: "XML",
-  sql: "SQL",
-  c: "C",
-  h: "C",
-  cpp: "C++",
-  java: "Java",
-  rb: "Ruby",
-  php: "PHP",
-  txt: "Plain text",
-};
-
 const INLINE_CHIPS = [
   { key: "ide.inlineChipExplain", prompt: "Explain this file" },
   { key: "ide.inlineChipReview", prompt: "Review this file for bugs and edge cases" },
@@ -187,12 +150,6 @@ function fileKindOf(name: string): FileKind {
   const ext = extensionOf(name);
   if (!ext) return "text";
   return KIND_BY_EXT[ext] || "text";
-}
-
-function languageOf(name: string, plainLabel: string): string {
-  const ext = extensionOf(name);
-  if (!ext) return plainLabel;
-  return LANGUAGE_BY_EXT[ext] || ext.toUpperCase();
 }
 
 function FileGlyph({ kind, size = 15 }: { kind: FileKind; size?: number }) {
@@ -385,6 +342,7 @@ export function IdeWorkbench({
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const highlightRef = useRef<HTMLPreElement | null>(null);
   const selectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
   const openingRef = useRef<Set<string>>(new Set());
   const autoSaveTimerRef = useRef<number | null>(null);
@@ -418,6 +376,19 @@ export function IdeWorkbench({
   );
   const dirty = activeTab ? activeTab.text !== activeTab.savedText : false;
   const lineCount = activeTab ? activeTab.text.split("\n").length : 1;
+  const highlightResult = useMemo(() => {
+    if (!activeTab || activeTab.loading || activeTab.readOnly) return null;
+    const result = highlightIdeCode(activeTab.text, activeTab.path || activeTab.name);
+    // A trailing newline (or empty file) needs a zero-width anchor so the <pre>
+    // overlay keeps the same line count and scroll height as the textarea.
+    const html =
+      result.html === ""
+        ? '<span class="ide-highlight-eol">\u200b</span>'
+        : activeTab.text.endsWith("\n")
+          ? `${result.html}<span class="ide-highlight-eol">\u200b</span>`
+          : result.html;
+    return { ...result, html };
+  }, [activeTab?.text, activeTab?.path, activeTab?.name, activeTab?.loading, activeTab?.readOnly]);
   const renderedSidebarWidth = narrow ? Math.min(sidebarWidth, SIDEBAR_NARROW) : sidebarWidth;
 
   const treeFiles = useMemo(() => tree.filter((entry) => entry.type === "file"), [tree]);
@@ -763,7 +734,20 @@ export function IdeWorkbench({
     setCursorColumn(position.column);
   };
 
+  const syncHighlight = useCallback(() => {
+    const textarea = textareaRef.current;
+    const overlay = highlightRef.current;
+    if (!textarea || !overlay) return;
+    const scrollbarWidth = Math.max(0, textarea.offsetWidth - textarea.clientWidth);
+    const scrollbarHeight = Math.max(0, textarea.offsetHeight - textarea.clientHeight);
+    overlay.style.setProperty("--ide-scrollbar-w", `${scrollbarWidth}px`);
+    overlay.style.setProperty("--ide-scrollbar-h", `${scrollbarHeight}px`);
+    overlay.scrollTop = textarea.scrollTop;
+    overlay.scrollLeft = textarea.scrollLeft;
+  }, []);
+
   const measureActiveLine = useCallback(() => {
+    syncHighlight();
     const textarea = textareaRef.current;
     if (!textarea || !activeTab || activeTab.loading) return;
     const styles = window.getComputedStyle(textarea);
@@ -809,7 +793,11 @@ export function IdeWorkbench({
     mirror.appendChild(marker);
     const top = marker.offsetTop;
     setActiveLineTop(padTop + (Number.isFinite(top) ? top : 0));
-  }, [activeTab, cursorLine, uiPrefs.fontSize, uiPrefs.tabSize, uiPrefs.wordWrap]);
+  }, [activeTab, cursorLine, uiPrefs.fontSize, uiPrefs.tabSize, uiPrefs.wordWrap, syncHighlight]);
+
+  useLayoutEffect(() => {
+    syncHighlight();
+  }, [syncHighlight, activeTab?.text, activeTab?.path, activeTab?.loading, activeTab?.readOnly, highlightResult, uiPrefs.fontSize, uiPrefs.tabSize, uiPrefs.wordWrap]);
 
   useEffect(() => {
     if (!activeTab || activeTab.loading || activeTab.readOnly) return;
@@ -1519,7 +1507,9 @@ export function IdeWorkbench({
 
   const workspaceName = basenameOf(workspaceRoot) || t("ide.noWorkspace");
   const activeKind = activeTab ? fileKindOf(activeTab.name) : "text";
-  const activeLanguage = activeTab ? languageOf(activeTab.name, t("ide.plainText")) : t("ide.plainText");
+  const activeLanguage = activeTab
+    ? languageLabelFor(activeTab.path || activeTab.name, t("ide.plainText"))
+    : t("ide.plainText");
   const gutterDigits = Math.max(2, String(lineCount).length);
   const quickListId = "ide-quickopen-list";
   const quickOptionId = (index: number) => `ide-quickopen-option-${index}`;
@@ -2096,6 +2086,26 @@ export function IdeWorkbench({
                       aria-hidden="true"
                       style={{ top: `${activeLineTop}px` }}
                     />
+                    <pre
+                      ref={highlightRef}
+                      className={`ide-highlight ${highlightResult?.highlighted ? "has-tokens" : "is-plain"}`}
+                      aria-hidden="true"
+                      dir="ltr"
+                      lang="en"
+                      data-language={highlightResult?.language || "plain"}
+                      data-highlighted={highlightResult?.highlighted ? "true" : "false"}
+                      style={{
+                        fontSize: `${uiPrefs.fontSize}px`,
+                        tabSize: String(uiPrefs.tabSize) as any,
+                        whiteSpace: uiPrefs.wordWrap ? "pre-wrap" : "pre",
+                        overflowWrap: uiPrefs.wordWrap ? "anywhere" : "normal",
+                      }}
+                    >
+                      <code
+                        className="hljs"
+                        dangerouslySetInnerHTML={{ __html: highlightResult?.html || "" }}
+                      />
+                    </pre>
                     <div ref={mirrorRef} className="ide-editor-mirror" aria-hidden="true" />
                     <textarea
                       ref={textareaRef}
@@ -2133,6 +2143,7 @@ export function IdeWorkbench({
                         if (activeLineRef.current) {
                           activeLineRef.current.style.transform = `translateY(${-scrollTop}px)`;
                         }
+                        syncHighlight();
                       }}
                     />
                   </div>
@@ -2274,7 +2285,10 @@ export function IdeWorkbench({
                 {t("ide.statusPosition", { line: cursorLine, col: cursorColumn })}
               </span>
               <span className="ide-status-sep" aria-hidden="true" />
-              <span className="ide-status-item ide-status-lang">
+              <span
+                className="ide-status-item ide-status-lang"
+                data-language={highlightResult?.language || "plain"}
+              >
                 <span className={`ide-status-lang-dot is-kind-${activeKind}`} aria-hidden="true" />
                 {activeLanguage}
               </span>

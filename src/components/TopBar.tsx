@@ -1,5 +1,7 @@
-import React from "react";
+import React, { useState } from "react";
 import {
+  IconAppWindow,
+  IconCode,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconFolder,
@@ -32,6 +34,10 @@ export function TopBar() {
   const planState = useApp((s) => s.planState);
   const agentMode = planState.mode || (planState.active ? "plan" : "build");
   const setModal = useApp((s) => s.setModal);
+  const ideOpen = useApp((s) => s.ideOpen);
+  const openIde = useApp((s) => s.openIde);
+  const pushToast = useApp((s) => s.pushToast);
+  const [openingIdeWindow, setOpeningIdeWindow] = useState(false);
   const appInfo = useApp((s) => s.appInfo);
   const gitInfo = useApp((s) => s.gitInfo);
   const terminalOpen = useApp((s) => s.terminalOpen);
@@ -53,6 +59,26 @@ export function TopBar() {
   const gitTitle = gitInfo?.isRepo
     ? `Git · ${gitBranch}${gitDirty ? ` · ${gitInfo.changedCount} changed file${gitInfo.changedCount === 1 ? "" : "s"}` : " · working tree clean"} (Ctrl+5)`
     : "Open git repository (Ctrl+5)";
+  const ideWindowAvailable = typeof window !== "undefined" && typeof window.piDesktop?.ide?.openWindow === "function";
+  const ideOpenTitle = cwd ? t("ide.open") : `${t("ide.open")} · ${t("ide.noWorkspace")}`;
+  const ideWindowTitle = cwd ? t("ide.detachedOpen") : `${t("ide.detachedOpen")} · ${t("ide.noWorkspace")}`;
+
+  const openIdeWindow = async () => {
+    const workspaceRoot = cwd;
+    if (!workspaceRoot || openingIdeWindow) return;
+    const openWindow = window.piDesktop?.ide?.openWindow;
+    if (typeof openWindow !== "function") return;
+    setOpeningIdeWindow(true);
+    try {
+      await openWindow({ workspaceRoot });
+      pushToast(t("ide.detachedOpened"), "info");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushToast(`${t("ide.detachedOpen")}: ${message}`, "error");
+    } finally {
+      setOpeningIdeWindow(false);
+    }
+  };
 
   return (
     <div className="topbar">
@@ -142,6 +168,26 @@ export function TopBar() {
         >
           <IconTerminal2 size={14} />
           <span>Terminal</span>
+        </button>
+        <button
+          className={`icon-btn topbar-ide-open ${ideOpen ? "is-active" : ""}`}
+          onClick={() => openIde()}
+          title={ideOpenTitle}
+          aria-label={t("ide.open")}
+          aria-pressed={ideOpen}
+          disabled={!cwd}
+        >
+          <IconCode size={17} />
+        </button>
+        <button
+          className="icon-btn topbar-ide-window"
+          onClick={() => void openIdeWindow()}
+          title={ideWindowTitle}
+          aria-label={t("ide.detachedOpen")}
+          aria-busy={openingIdeWindow || undefined}
+          disabled={!cwd || !ideWindowAvailable || openingIdeWindow}
+        >
+          <IconAppWindow size={17} />
         </button>
         <button
           className="icon-btn topbar-spotlight"
