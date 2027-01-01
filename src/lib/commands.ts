@@ -59,6 +59,9 @@ export function parseDeckQuery(raw: string): DeckQuery {
 export const COMMAND_SPECS: CommandSpec[] = [
   { id: "new", label: "New chat", keywords: ["new", "session", "chat", "create"], shortcut: "Ctrl+N", group: "Session" },
   { id: "recall", label: "Search all chats (Recall)", keywords: ["recall", "search", "history", "chats", "find"], shortcut: "Ctrl+Shift+F", group: "Search" },
+  { id: "spotlight", label: "Spotlight", keywords: ["spotlight", "search", "command", "palette", "everything", "actions", "settings", "inbox"], shortcut: "Ctrl+K", group: "Search" },
+  { id: "quick-capture", label: "Quick Capture", keywords: ["quick", "capture", "note", "task", "link", "idea", "snippet", "inbox", "jot"], shortcut: "Ctrl+Shift+Space", group: "Capture" },
+  { id: "inbox", label: "Open Inbox", keywords: ["inbox", "notes", "tasks", "links", "ideas", "snippets", "capture"], group: "Capture" },
   { id: "workbench", label: "Open Workbench", keywords: ["workbench", "inspector", "files", "changes", "diagnostics", "memory", "history"], group: "Inspect" },
   { id: "workbench-files", label: "Workbench: Files", keywords: ["workbench", "files", "workspace", "browse"], group: "Inspect" },
   { id: "workbench-changes", label: "Workbench: Changes", keywords: ["workbench", "git", "changes", "diff"], group: "Inspect" },

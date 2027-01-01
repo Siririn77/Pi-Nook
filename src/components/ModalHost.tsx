@@ -52,6 +52,9 @@ import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { SHORTCUT_ROWS } from "../lib/keymap";
 import { CommandDeck } from "./CommandDeck";
+import { Spotlight } from "./Spotlight";
+import { QuickCapture } from "./QuickCapture";
+import { InboxModal } from "./InboxModal";
 import { WorkbenchModal } from "./Workbench";
 import { ProviderHub } from "./ProviderHub";
 import { DoctorModal } from "./DoctorModal";
@@ -517,6 +520,12 @@ export function ModalHost() {
       return <AboutModal />;
     case "command":
       return <CommandDeck />;
+    case "spotlight":
+      return <Spotlight />;
+    case "quickCapture":
+      return <QuickCapture />;
+    case "inbox":
+      return <InboxModal />;
     case "workbench":
       return <WorkbenchModal />;
     case "recall":

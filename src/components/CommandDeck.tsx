@@ -11,6 +11,7 @@ import {
   IconFolderOpen,
   IconGitBranch,
   IconHistory,
+  IconInbox,
   IconInfoCircle,
   IconKeyboard,
   IconLayoutDashboard,
@@ -91,6 +92,9 @@ const ACTION_ICONS: Record<string, React.ReactNode> = {
   shortcuts: <IconKeyboard size={15} />,
   settings: <IconSettings size={15} />,
   about: <IconSparkles size={15} />,
+  spotlight: <IconSearch size={15} />,
+  "quick-capture": <IconInbox size={15} />,
+  inbox: <IconInbox size={15} />,
 };
 
 type DeckRow = {
@@ -245,6 +249,9 @@ export function CommandDeck() {
       "theme-studio": () => app.setModal({ kind: "themeStudio" }),
       settings: () => app.setModal({ kind: "settings" }),
       about: () => app.setModal({ kind: "about" }),
+      spotlight: () => app.setModal({ kind: "spotlight" }),
+      "quick-capture": () => app.setModal({ kind: "quickCapture" }),
+      inbox: () => app.setModal({ kind: "inbox" }),
     };
     const handler = specs[id];
     if (!handler) return;

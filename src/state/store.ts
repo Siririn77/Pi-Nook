@@ -7,6 +7,12 @@ import type {
   CompactionSettingsResult,
   ExtensionDialog,
   GitInfo,
+  InboxAddInput,
+  InboxCounts,
+  InboxItem,
+  InboxListFilter,
+  InboxListResult,
+  InboxUpdateInput,
   LspDiagnosticsSummary,
   McpState,
   MemoryFileInfo,
@@ -107,7 +113,7 @@ import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLa
 import type { LocalePack } from "../lib/locale-spec";
 import type { ContextBreakdownResult } from "../lib/context-breakdown";
 
-export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
+export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
 export type ModalState = {
   [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
 }[ModalKind];
@@ -418,6 +424,10 @@ export interface AppState {
   remoteAudit: RemoteAuditQueryResult | null;
   remoteAdapters: RemoteAdapterStatus[];
   remoteError: string | null;
+  inbox: InboxItem[];
+  inboxCounts: InboxCounts;
+  inboxLoading: boolean;
+  inboxError: string | null;
   settings: AppSettings;
   uiPrefs: UiPrefs;
   ideOpen: boolean;
@@ -603,6 +613,13 @@ export interface AppState {
   startRemoteAdapter: (platform: RemotePlatform) => Promise<boolean>;
   stopRemoteAdapter: (platform: RemotePlatform) => Promise<boolean>;
   testRemoteAdapter: (platform: RemotePlatform) => Promise<boolean>;
+  loadInbox: (filters?: InboxListFilter) => Promise<InboxListResult | null>;
+  addInboxItem: (input: InboxAddInput) => Promise<InboxItem | null>;
+  updateInboxItem: (id: string, patch: InboxUpdateInput) => Promise<InboxItem | null>;
+  toggleInboxItem: (id: string, done?: boolean) => Promise<InboxItem | null>;
+  archiveInboxItem: (id: string, archived?: boolean) => Promise<InboxItem | null>;
+  deleteInboxItem: (id: string) => Promise<boolean>;
+  clearArchivedInbox: () => Promise<number>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -758,6 +775,10 @@ export const useApp = create<AppState>((set, get) => ({
   remoteAudit: null,
   remoteAdapters: [],
   remoteError: null,
+  inbox: [],
+  inboxCounts: { total: 0, active: 0, open: 0, archived: 0, done: 0, byKind: { note: 0, task: 0, link: 0, idea: 0, snippet: 0 } },
+  inboxLoading: false,
+  inboxError: null,
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   ideOpen: false,
@@ -869,7 +890,12 @@ export const useApp = create<AppState>((set, get) => ({
             })
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration] = await Promise.all([
+      const inboxPromise = window.piDesktop?.inbox?.list
+        ? Promise.resolve()
+            .then(() => window.piDesktop.inbox.list({ archived: "all" }))
+            .catch(() => null)
+        : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -882,6 +908,7 @@ export const useApp = create<AppState>((set, get) => ({
         pluginsPromise,
         pluginTemplatesPromise,
         remotePromise,
+        inboxPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -936,6 +963,12 @@ export const useApp = create<AppState>((set, get) => ({
               remoteConfig: remoteHydration.config || null,
               remoteVault: remoteHydration.status?.vault || null,
               remoteAdapters: Array.isArray(remoteHydration.status?.adapters) ? remoteHydration.status.adapters : [],
+            }
+          : {}),
+        ...(inboxHydration
+          ? {
+              inbox: Array.isArray(inboxHydration.items) ? inboxHydration.items : [],
+              inboxCounts: inboxHydration.counts || get().inboxCounts,
             }
           : {}),
       });
@@ -3291,6 +3324,107 @@ export const useApp = create<AppState>((set, get) => ({
       set({ remoteError: message });
       get().pushToast(`Adapter test failed: ${message}`, "error");
       return false;
+    }
+  },
+
+  loadInbox: async (filters = { archived: "all" }) => {
+    const api = window.piDesktop?.inbox;
+    if (!api?.list) return null;
+    set({ inboxLoading: true, inboxError: null });
+    try {
+      const result = await api.list(filters);
+      const items = Array.isArray(result?.items) ? result.items : [];
+      const counts = result?.counts || get().inboxCounts;
+      set({ inbox: items, inboxCounts: counts, inboxLoading: false, inboxError: null });
+      return { items, counts };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ inboxLoading: false, inboxError: message });
+      return null;
+    }
+  },
+
+  addInboxItem: async (input) => {
+    const api = window.piDesktop?.inbox;
+    if (!api?.add) return null;
+    try {
+      const item = await api.add(input);
+      await get().loadInbox();
+      return item;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Could not save to Inbox: ${message}`, "error");
+      return null;
+    }
+  },
+
+  updateInboxItem: async (id, patch) => {
+    const api = window.piDesktop?.inbox;
+    if (!api?.update) return null;
+    try {
+      const item = await api.update(id, patch);
+      await get().loadInbox();
+      return item;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Could not update Inbox: ${message}`, "error");
+      return null;
+    }
+  },
+
+  toggleInboxItem: async (id, done) => {
+    const api = window.piDesktop?.inbox;
+    if (!api?.toggle) return null;
+    try {
+      const item = await api.toggle(id, done);
+      await get().loadInbox();
+      return item;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Could not update Inbox: ${message}`, "error");
+      return null;
+    }
+  },
+
+  archiveInboxItem: async (id, archived = true) => {
+    const api = window.piDesktop?.inbox;
+    if (!api?.archive) return null;
+    try {
+      const item = await api.archive(id, archived);
+      await get().loadInbox();
+      return item;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Could not archive Inbox item: ${message}`, "error");
+      return null;
+    }
+  },
+
+  deleteInboxItem: async (id) => {
+    const api = window.piDesktop?.inbox;
+    if (!api?.delete) return false;
+    try {
+      const result = await api.delete(id);
+      await get().loadInbox();
+      return Boolean(result?.removed);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Could not delete Inbox item: ${message}`, "error");
+      return false;
+    }
+  },
+
+  clearArchivedInbox: async () => {
+    const api = window.piDesktop?.inbox;
+    if (!api?.clearArchived) return 0;
+    try {
+      const result = await api.clearArchived();
+      await get().loadInbox();
+      return Number(result?.removed) || 0;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      get().pushToast(`Could not clear archived Inbox items: ${message}`, "error");
+      return 0;
     }
   },
 

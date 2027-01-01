@@ -97,7 +97,7 @@ try {
       chats: [...document.querySelectorAll('.deck-item[data-kind="chat"] .deck-item-label')].map((el) => el.textContent.trim()),
     };
   })()`);
-  ok(deckInfo.title === "Command Deck", "Ctrl+K opens Command Deck: " + deckInfo.title);
+  ok(deckInfo.title === "Spotlight", "Ctrl+K opens Spotlight (legacy deck hooks): " + deckInfo.title);
   ok(deckInfo.input && deckInfo.scopes.join("|") === "> actions|@ files|# facts", "scope chips rendered: " + deckInfo.scopes.join("|"));
   ok(deckInfo.kinds.includes("action") && deckInfo.kinds.includes("chat"), "initial deck lists actions and chats");
   ok(deckInfo.chats.some((t) => t.toLowerCase().includes("deck session")), "initial deck lists chat: " + JSON.stringify(deckInfo.chats));

@@ -10,6 +10,7 @@ export interface KeyEventLike {
 export type ShortcutId =
   | "commandPalette"
   | "commandPaletteF1"
+  | "quickCapture"
   | "openTodoF2"
   | "togglePlanModeF3"
   | "openPlanF4"
@@ -65,8 +66,18 @@ function panel(index: number): (event: KeyEventLike) => boolean {
 export const KEYMAP: ShortcutDef[] = [
   { id: "newChat", keys: "Ctrl/Cmd + N", label: "New chat", match: (event) => withMod(event, "n") },
   { id: "toggleSidebar", keys: "Ctrl/Cmd + B", label: "Toggle sidebar", match: (event) => withMod(event, "b") },
-  { id: "commandPalette", keys: "Ctrl/Cmd + K", label: "Command palette", match: (event) => withMod(event, "k") },
+  { id: "commandPalette", keys: "Ctrl/Cmd + K", label: "Spotlight", match: (event) => withMod(event, "k") },
   { id: "commandPaletteF1", keys: "F1", label: "Command palette", match: (event) => plainKey(event, "F1") },
+  {
+    id: "quickCapture",
+    keys: "Ctrl/Cmd + Shift + Space",
+    label: "Quick Capture",
+    match: (event) =>
+      mod(event) &&
+      !event.altKey &&
+      event.shiftKey &&
+      (event.code === "Space" || event.key === " " || event.key === "Spacebar"),
+  },
   { id: "openTodoF2", keys: "F2", label: "Open todo", match: (event) => plainKey(event, "F2") },
   { id: "togglePlanModeF3", keys: "F3", label: "Toggle Plan / Build mode", match: (event) => plainKey(event, "F3") },
   { id: "openPlanF4", keys: "F4", label: "Open plan", match: (event) => plainKey(event, "F4") },

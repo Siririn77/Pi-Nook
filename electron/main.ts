@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   Notification,
@@ -115,6 +116,16 @@ import { MatrixAdapter } from "./remote-matrix.ts";
 import { MattermostAdapter } from "./remote-mattermost.ts";
 import { WeComAdapter } from "./remote-wecom.ts";
 import { RemoteError, redactSecretString } from "../src/lib/remote-spec.ts";
+import {
+  addInboxItem,
+  archiveInboxItem,
+  clearArchivedInbox,
+  deleteInboxItem,
+  listInbox,
+  toggleInboxItem,
+  updateInboxItem,
+} from "./inbox.ts";
+import type { ShortcutRegistrationStatus } from "../src/types.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -143,6 +154,11 @@ let ideService: IdeService | null = null;
 let ideBridge: IdeBridge | null = null;
 let ideWindow: BrowserWindow | null = null;
 let ideWindowWorkspace = "";
+let quickCaptureShortcutStatus: ShortcutRegistrationStatus = {
+  accelerator: "CommandOrControl+Shift+Space",
+  registered: false,
+  skipped: true,
+};
 let remoteManager: RemoteManager | null = null;
 let mcpService: McpService | null = null;
 let lspService: LspService | null = null;
@@ -686,6 +702,45 @@ function openIdeWindow(rawWorkspaceRoot: unknown, initialFile?: unknown): { open
   return { opened: true, reused: false, workspaceRoot };
 }
 
+function inboxConfigRoot(): string {
+  return path.dirname(getBaseAgentDir());
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (HEADLESS_EVAL) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function registerQuickCaptureShortcut(): void {
+  const accelerator = "CommandOrControl+Shift+Space";
+  if (HEADLESS_EVAL) {
+    quickCaptureShortcutStatus = { accelerator, registered: false, skipped: true };
+    return;
+  }
+  try {
+    const registered = globalShortcut.register(accelerator, () => {
+      showMainWindow();
+      broadcastToWindows("quick-capture:open");
+    });
+    quickCaptureShortcutStatus = registered
+      ? { accelerator, registered: true, skipped: false }
+      : { accelerator, registered: false, skipped: false, error: "Shortcut is unavailable" };
+  } catch (error) {
+    quickCaptureShortcutStatus = {
+      accelerator,
+      registered: false,
+      skipped: false,
+      error: error instanceof Error ? error.message.slice(0, 120) : "Shortcut registration failed",
+    };
+  }
+  if (!quickCaptureShortcutStatus.registered) {
+    process.stderr.write(`[pi-nook] quick capture global shortcut unavailable: ${quickCaptureShortcutStatus.error || "unknown"}\n`);
+  }
+}
+
 function createWindow(): void {
   const prefs = loadPrefs();
   const bounds = prefs.windowBounds;
@@ -974,7 +1029,52 @@ function registerIpc(): void {
       legacyAgentDir: legacyPiAgentDir(),
       legacySessionRoot: legacyPiSessionRoot(),
       userData: app.getPath("userData"),
+      shortcuts: {
+        quickCapture: { ...quickCaptureShortcutStatus },
+      },
     };
+  });
+
+  ipcMain.handle("inbox:list", (_event, filters: Record<string, unknown> = {}) => listInbox(inboxConfigRoot(), filters as any));
+  ipcMain.handle("inbox:add", (_event, input: Record<string, unknown> = {}) => {
+    const item = addInboxItem(inboxConfigRoot(), input as any);
+    broadcastToWindows("inbox:changed", { reason: "add", id: item.id });
+    return item;
+  });
+  ipcMain.handle("inbox:update", (_event, payload: { id?: string; patch?: Record<string, unknown> } = {}) => {
+    const item = updateInboxItem(inboxConfigRoot(), payload?.id, (payload?.patch || {}) as any);
+    broadcastToWindows("inbox:changed", { reason: "update", id: item.id });
+    return item;
+  });
+  ipcMain.handle("inbox:toggle", (_event, payload: { id?: string; done?: boolean } = {}) => {
+    const item = toggleInboxItem(inboxConfigRoot(), payload?.id, payload?.done);
+    broadcastToWindows("inbox:changed", { reason: "toggle", id: item.id });
+    return item;
+  });
+  ipcMain.handle("inbox:archive", (_event, payload: { id?: string; archived?: boolean } = {}) => {
+    const item = archiveInboxItem(inboxConfigRoot(), payload?.id, payload?.archived === undefined ? true : payload?.archived);
+    broadcastToWindows("inbox:changed", { reason: "archive", id: item.id });
+    return item;
+  });
+  ipcMain.handle("inbox:delete", (_event, payload: { id?: string } = {}) => {
+    const result = deleteInboxItem(inboxConfigRoot(), payload?.id);
+    if (result.removed) broadcastToWindows("inbox:changed", { reason: "delete", id: result.id });
+    return result;
+  });
+  ipcMain.handle("inbox:clear-archived", () => {
+    const result = clearArchivedInbox(inboxConfigRoot());
+    if (result.removed > 0) broadcastToWindows("inbox:changed", { reason: "clear-archived", removed: result.removed });
+    return result;
+  });
+  ipcMain.handle("spotlight:open", () => {
+    showMainWindow();
+    broadcastToWindows("spotlight:open");
+    return { ok: true };
+  });
+  ipcMain.handle("quick-capture:open", () => {
+    showMainWindow();
+    broadcastToWindows("quick-capture:open");
+    return { ok: true };
   });
 
   ipcMain.handle("rpc:start", async (_event, options: { cwd: string; sessionPath?: string | null }) => {
@@ -2337,6 +2437,7 @@ app.whenReady().then(async () => {
   }
   registerIpc();
   createWindow();
+  registerQuickCaptureShortcut();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -2345,6 +2446,11 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   quitting = true;
+  try {
+    globalShortcut.unregister("CommandOrControl+Shift+Space");
+  } catch {
+    // best effort
+  }
   vlog("app_quit", { activeRpcKey, poolSize: rpcPool.size });
   terminal.killAll();
   void swarm.stop();

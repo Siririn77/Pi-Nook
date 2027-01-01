@@ -220,9 +220,16 @@ export default function App() {
 
       switch (shortcut) {
         case "commandPalette":
+          event.preventDefault();
+          state.setModal({ kind: "spotlight" });
+          break;
         case "commandPaletteF1":
           event.preventDefault();
           state.setModal({ kind: "command" });
+          break;
+        case "quickCapture":
+          event.preventDefault();
+          if (!event.repeat) state.setModal({ kind: "quickCapture" });
           break;
         case "openTodoF2":
           event.preventDefault();

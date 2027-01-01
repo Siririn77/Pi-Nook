@@ -11,14 +11,19 @@ import {
   IconSitemap,
   IconTerminal2,
   IconStethoscope,
+  IconSearch,
+  IconInbox,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { basenameOf, homeShorten } from "../lib/format";
 import { ContextRing } from "./ContextRing";
 import { MoreMenu } from "./MoreMenu";
+import { useI18n } from "../lib/i18n";
 
 export function TopBar() {
+  const { t } = useI18n();
   const cwd = useApp((s) => s.cwd);
+  const inboxOpen = useApp((s) => s.inboxCounts.open);
   const sidebarOpen = useApp((s) => s.sidebarOpen);
   const setSidebarOpen = useApp((s) => s.setSidebarOpen);
   const planState = useApp((s) => s.planState);
@@ -134,6 +139,27 @@ export function TopBar() {
         >
           <IconTerminal2 size={14} />
           <span>Terminal</span>
+        </button>
+        <button
+          className="icon-btn topbar-spotlight"
+          onClick={() => setModal({ kind: "spotlight" })}
+          title={`${t("spotlight.title")} (Ctrl/Cmd+K)`}
+          aria-label={t("spotlight.title")}
+        >
+          <IconSearch size={17} />
+        </button>
+        <button
+          className={`icon-btn topbar-inbox ${inboxOpen > 0 ? "has-items" : ""}`}
+          onClick={() => setModal({ kind: "inbox" })}
+          title={`${t("inbox.title")}${inboxOpen > 0 ? ` · ${t("inbox.statOpen", { count: inboxOpen })}` : ""}`}
+          aria-label={t("inbox.open")}
+        >
+          <IconInbox size={17} />
+          {inboxOpen > 0 && (
+            <span className="topbar-inbox-count" aria-hidden="true">
+              {inboxOpen > 99 ? "99+" : inboxOpen}
+            </span>
+          )}
         </button>
         <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
           <ContextRing />

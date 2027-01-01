@@ -355,6 +355,9 @@ export interface ModalPayloadMap {
   thinking: Loose<Record<string, any>>;
   rename: Loose<Record<string, any>>;
   command: Loose<Record<string, any>>;
+  spotlight: Loose<{ query?: string }>;
+  inbox: Loose<{ itemId?: string }>;
+  quickCapture: Loose<{ text?: string; kind?: string }>;
   fork: Loose<Record<string, any>>;
   plan: Loose<Record<string, any>>;
   todo: Loose<Record<string, any>>;
@@ -633,6 +636,89 @@ export interface DoctorReport {
   checks: DoctorCheck[];
 }
 
+export type InboxKind = "note" | "task" | "link" | "idea" | "snippet";
+export type InboxSource = "quick-capture" | "spotlight" | "manual" | "assistant";
+
+export interface InboxItem {
+  id: string;
+  kind: InboxKind;
+  text: string;
+  title?: string;
+  source: InboxSource;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+  done: boolean;
+  archived: boolean;
+  sessionPath?: string;
+  workspace?: string;
+}
+
+export interface InboxListFilter {
+  kind?: InboxKind | "all";
+  archived?: boolean | "all";
+  done?: boolean | "all";
+  query?: string;
+}
+
+export interface InboxCounts {
+  total: number;
+  active: number;
+  open: number;
+  archived: number;
+  done: number;
+  byKind: Record<InboxKind, number>;
+}
+
+export interface InboxListResult {
+  items: InboxItem[];
+  counts: InboxCounts;
+}
+
+export interface InboxAddInput {
+  kind: InboxKind;
+  text: string;
+  title?: string;
+  source?: InboxSource;
+  tags?: string[];
+  done?: boolean;
+  archived?: boolean;
+  sessionPath?: string;
+  workspace?: string;
+}
+
+export interface InboxUpdateInput {
+  kind?: InboxKind;
+  text?: string;
+  title?: string | null;
+  source?: InboxSource;
+  tags?: string[];
+  done?: boolean;
+  archived?: boolean;
+  sessionPath?: string | null;
+  workspace?: string | null;
+}
+
+export interface InboxDeleteResult {
+  removed: boolean;
+  id: string;
+}
+
+export interface InboxClearArchivedResult {
+  removed: number;
+}
+
+export interface ShortcutRegistrationStatus {
+  accelerator: string;
+  registered: boolean;
+  skipped: boolean;
+  error?: string;
+}
+
+export interface ShortcutStatusMap {
+  quickCapture: ShortcutRegistrationStatus;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -653,6 +739,7 @@ export interface AppInfo {
   legacyAgentDir?: string;
   legacySessionRoot?: string;
   userData: string;
+  shortcuts?: ShortcutStatusMap;
 }
 
 export interface MigrationResult {
@@ -1905,6 +1992,24 @@ declare global {
   interface Window {
     piDesktop: {
       appInfo: () => Promise<AppInfo>;
+      inbox: {
+        list: (filters?: InboxListFilter) => Promise<InboxListResult>;
+        add: (input: InboxAddInput) => Promise<InboxItem>;
+        update: (id: string, patch: InboxUpdateInput) => Promise<InboxItem>;
+        toggle: (id: string, done?: boolean) => Promise<InboxItem>;
+        archive: (id: string, archived?: boolean) => Promise<InboxItem>;
+        delete: (id: string) => Promise<InboxDeleteResult>;
+        clearArchived: () => Promise<InboxClearArchivedResult>;
+        onChanged: (callback: (payload: unknown) => void) => () => void;
+      };
+      spotlight: {
+        open: () => Promise<{ ok: boolean }>;
+        onOpen: (callback: () => void) => () => void;
+      };
+      quickCapture: {
+        open: () => Promise<{ ok: boolean }>;
+        onOpen: (callback: () => void) => () => void;
+      };
       context: {
         breakdown: (payload?: ContextBreakdownRequest) => Promise<ContextBreakdownResult>;
       };

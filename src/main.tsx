@@ -16,6 +16,7 @@ import "./styles/context-breakdown.css";
 import "./styles/ide.css";
 import "./styles/settings-v3.css";
 import "./styles/remote.css";
+import "./styles/spotlight.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
@@ -103,6 +104,27 @@ try {
   });
 } catch {
   // Remote Access bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.inbox?.onChanged?.(() => {
+    void useApp.getState().loadInbox();
+  });
+} catch {
+  // Inbox bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.spotlight?.onOpen?.(() => {
+    useApp.getState().setModal({ kind: "spotlight" });
+  });
+} catch {
+  // Spotlight bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.quickCapture?.onOpen?.(() => {
+    useApp.getState().setModal({ kind: "quickCapture" });
+  });
+} catch {
+  // Quick Capture bridge is optional in older preloads.
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {

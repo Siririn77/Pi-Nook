@@ -2,6 +2,36 @@ import { contextBridge, ipcRenderer } from "electron";
 
 const api = {
   appInfo: () => ipcRenderer.invoke("app:info"),
+  inbox: {
+    list: (filters?: Record<string, unknown>) => ipcRenderer.invoke("inbox:list", filters || {}),
+    add: (input: Record<string, unknown>) => ipcRenderer.invoke("inbox:add", input),
+    update: (id: string, patch: Record<string, unknown>) => ipcRenderer.invoke("inbox:update", { id, patch: patch || {} }),
+    toggle: (id: string, done?: boolean) => ipcRenderer.invoke("inbox:toggle", { id, ...(typeof done === "boolean" ? { done } : {}) }),
+    archive: (id: string, archived = true) => ipcRenderer.invoke("inbox:archive", { id, archived }),
+    delete: (id: string) => ipcRenderer.invoke("inbox:delete", { id }),
+    clearArchived: () => ipcRenderer.invoke("inbox:clear-archived"),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("inbox:changed", listener);
+      return () => ipcRenderer.removeListener("inbox:changed", listener);
+    },
+  },
+  spotlight: {
+    open: () => ipcRenderer.invoke("spotlight:open"),
+    onOpen: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("spotlight:open", listener);
+      return () => ipcRenderer.removeListener("spotlight:open", listener);
+    },
+  },
+  quickCapture: {
+    open: () => ipcRenderer.invoke("quick-capture:open"),
+    onOpen: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("quick-capture:open", listener);
+      return () => ipcRenderer.removeListener("quick-capture:open", listener);
+    },
+  },
   context: {
     breakdown: (payload?: Record<string, unknown>) => ipcRenderer.invoke("context:breakdown", payload || {}),
   },

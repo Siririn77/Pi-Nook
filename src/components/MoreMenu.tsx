@@ -3,6 +3,9 @@ import {
   IconBook2,
   IconDots,
   IconHistory,
+  IconInbox,
+  IconPlus,
+  IconSearch,
   IconPencil,
   IconRefresh,
   IconRotateClockwise,
@@ -14,6 +17,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { Spinner } from "./Spinner";
+import { useI18n } from "../lib/i18n";
 
 export interface MoreMenuProps {
   placement?: "down" | "up";
@@ -30,7 +34,9 @@ export function MoreMenu({
   ariaLabel = "More actions",
   disabled = false,
 }: MoreMenuProps) {
+  const { t } = useI18n();
   const setModal = useApp((s) => s.setModal);
+  const inboxOpen = useApp((s) => s.inboxCounts.open);
   const compactSession = useApp((s) => s.compactSession);
   const compacting = useApp((s) => s.compacting);
   const reloadApp = useApp((s) => s.reloadApp);
@@ -96,6 +102,16 @@ export function MoreMenu({
       </button>
       {open && (
         <div className="dropdown-menu" role="menu">
+          <div className="menu-section-label">Capture</div>
+          {item(() => setModal({ kind: "spotlight" }), t("spotlight.title"), <IconSearch size={14} />, <span className="menu-shortcut">Ctrl K</span>)}
+          {item(() => setModal({ kind: "quickCapture" }), t("quickCapture.title"), <IconPlus size={14} />, <span className="menu-shortcut">Ctrl Shift Space</span>)}
+          {item(
+            () => setModal({ kind: "inbox" }),
+            t("inbox.title"),
+            <IconInbox size={14} />,
+            <span className="menu-shortcut">{inboxOpen > 0 ? inboxOpen : "0"}</span>,
+          )}
+          <div className="popover-divider" />
           <div className="menu-section-label">Session</div>
           {item(() => setModal({ kind: "rename" }), "Rename chat", <IconPencil size={14} />)}
           <button
