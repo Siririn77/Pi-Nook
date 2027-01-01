@@ -155,7 +155,7 @@ for (const [mode, delegation, label] of order) {
   assert(prompt.match[1] === mode, `${key}: runtime_state mode`);
   assert(prompt.match[2] === (mode === "build" ? "on" : "off"), `${key}: edits attr`);
   assert(prompt.match[3] === (mode === "plan" ? "on" : "off"), `${key}: plan_tool attr`);
-  const effectiveDelegation = mode === "build" ? delegation : "unavailable";
+  const effectiveDelegation = delegation;
   assert(prompt.match[4] === effectiveDelegation, `${key}: delegation attr (${effectiveDelegation})`);
   assert(runtimeNote.includes(mode === "ask" ? "CURRENT MODE: ASK MODE" : mode === "plan" ? "CURRENT MODE: PLAN MODE" : "CURRENT MODE: BUILD MODE"), `${key}: runtime mode summary`);
   if (mode === "build") {
@@ -165,15 +165,21 @@ for (const [mode, delegation, label] of order) {
       assert(runtimeNote.includes("Sole only for pure chat / tiny no-tool answers."), `${key}: tiny pure-chat exception`);
       assert(!/recommended, not mandatory/i.test(runtimeNote), `${key}: no soft delegation wording`);
     }
+  } else if (delegation === "swarm") {
+    assert(runtimeNote.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)"), `${key}: runtime read-only swarm summary`);
+    assert(runtimeNote.includes("role researcher or reviewer (case-insensitive) with isolation readonly or omitted"), `${key}: runtime read-only swarm roles/isolation`);
+    assert(!runtimeNote.includes("CURRENT DELEGATION: UNAVAILABLE"), `${key}: no unavailable delegation claim in Ask/Plan+Swarm`);
   } else {
-    assert(runtimeNote.includes("CURRENT DELEGATION: UNAVAILABLE"), `${key}: runtime delegation unavailable in read-only mode`);
+    assert(runtimeNote.includes("CURRENT DELEGATION: SOLE AGENT"), `${key}: runtime sole summary in read-only mode`);
+    assert(!runtimeNote.includes("CURRENT DELEGATION: UNAVAILABLE"), `${key}: no unavailable delegation claim in Ask/Plan+Sole`);
   }
 
   // One authoritative runtime state; legacy duplicate mode sections are gone.
   assert(section.agent_mode === undefined && section.swarm_mode === undefined, `${key}: duplicate mode sections removed`);
   assert(typeof section.tools_catalog === "string" && section.tools_catalog.length > 100, `${key}: tools_catalog preserved`);
 
-  // Mode tool contract: Ask/Plan are strictly read-only (no bash/edit/write/delegation).
+  // Mode tool contract: Ask/Plan are strictly read-only for edits/shell; with
+  // Swarm they keep delegation tools for read-only research only.
   if (mode === "ask") {
     assert(!active.includes("edit") && !active.includes("write") && !active.includes("bash") && !active.includes("background_process") && !active.includes("plan"), `${key}: Ask hides edit/write/bash/background_process/plan`);
     assert(active.includes("read"), `${key}: Ask keeps read`);
@@ -185,12 +191,39 @@ for (const [mode, delegation, label] of order) {
   }
 
   // Delegation tool contract.
-  if (mode !== "build") {
-    assert(!active.includes("subagent") && !active.includes("swarm") && !active.includes("swarm_control"), `${key}: Ask/Plan hides delegation tools`);
+  if (mode !== "build" && delegation === "swarm") {
+    assert(active.includes("subagent") && active.includes("swarm") && active.includes("swarm_control"), `${key}: Ask/Plan+Swarm exposes subagent/swarm/swarm_control`);
+    assert((await blockOf("subagent", { task: "research", role: "Researcher", isolation: "readonly", tools: ["read", "grep"] })) === undefined, `${key}: Ask/Plan+Swarm allows researcher readonly subagent`);
+    assert((await blockOf("subagent", { task: "review", role: "REVIEWER" })) === undefined, `${key}: Ask/Plan+Swarm allows reviewer omitted isolation`);
+    assert((await blockOf("swarm", { tasks: [{ task: "research", role: "researcher" }] })) === undefined, `${key}: Ask/Plan+Swarm allows read-only swarm task`);
+    assert((await blockOf("swarm_control", { action: "status" })) === undefined, `${key}: Ask/Plan+Swarm allows swarm_control`);
+    for (const [label, toolName, input] of [
+      ["omitted role", "subagent", { task: "research" }],
+      ["coder role", "subagent", { task: "edit", role: "coder" }],
+      ["tester role", "subagent", { task: "test", role: "tester" }],
+      ["role alias", "subagent", { task: "research", role: "explore" }],
+      ["shared isolation", "subagent", { task: "research", role: "researcher", isolation: "shared" }],
+      ["worktree isolation", "subagent", { task: "edit", role: "reviewer", isolation: "worktree" }],
+      ["mutating tool edit", "subagent", { task: "research", role: "researcher", tools: ["read", "edit"] }],
+      ["mutating tool bash", "subagent", { task: "research", role: "reviewer", tools: ["bash"] }],
+      ["empty tools", "subagent", { task: "research", role: "researcher", tools: [] }],
+      ["swarm string shorthand", "swarm", { tasks: ["research"] }],
+      ["swarm coder", "swarm", { tasks: [{ task: "edit", role: "coder" }] }],
+      ["swarm mixed", "swarm", { tasks: [{ task: "research", role: "researcher" }, { task: "edit", role: "coder" }] }],
+      ["swarm worktree", "swarm", { tasks: [{ task: "edit", role: "researcher", isolation: "worktree" }] }],
+      ["swarm shared", "swarm", { tasks: [{ task: "edit", role: "reviewer", isolation: "shared" }] }],
+      ["swarm mutating tool", "swarm", { tasks: [{ task: "research", role: "researcher", tools: ["write"] }] }],
+    ]) {
+      const blocked = await blockOf(toolName, input);
+      assert(blocked?.block === true, `${key}: rejects ${label} before spawn`);
+      assert(/SWARM_READONLY_/.test(blocked.reason || ""), `${key}: ${label} reason uses structured read-only code (${blocked.reason})`);
+    }
+  } else if (mode !== "build") {
+    assert(!active.includes("subagent") && !active.includes("swarm") && !active.includes("swarm_control"), `${key}: Ask/Plan+Sole hides delegation tools`);
     for (const toolName of ["subagent", "swarm", "swarm_control"]) {
-      const blocked = await blockOf(toolName, { task: "x", tasks: [{ task: "x" }], action: "status", groupId: "g" });
-      assert(blocked?.block === true, `${key}: ${toolName} blocked in read-only mode`);
-      assert(/strictly read-only/i.test(blocked.reason || ""), `${key}: ${toolName} block reason names strict read-only`);
+      const blocked = await blockOf(toolName, { task: "x", role: "researcher", tasks: [{ task: "x", role: "researcher" }], action: "status", groupId: "g" });
+      assert(blocked?.block === true, `${key}: ${toolName} blocked in Ask/Plan+Sole`);
+      assert(/Sole Agent mode/i.test(blocked.reason || ""), `${key}: ${toolName} block reason names Sole Agent mode`);
     }
   } else if (delegation === "swarm") {
     assert(active.includes("subagent") && active.includes("swarm") && active.includes("swarm_control"), `${key}: Swarm exposes subagent/swarm/swarm_control`);
@@ -237,8 +270,8 @@ for (const [mode, delegation, label] of order) {
   for (const name of ["plan", "edit", "write", "subagent", "swarm", "swarm_control"]) {
     if (!active.includes(name)) assert(!catalog.includes(`## ${name}\n`) && !catalog.includes(`## ${name} —`), `${key}: catalog excludes inactive ${name}`);
   }
-  if (mode === "build" && delegation === "swarm") {
-    assert(catalog.includes("## subagent") && catalog.includes("## swarm") && catalog.includes("## swarm_control"), `${key}: Build+Swarm catalog includes delegation tools`);
+  if ((mode === "build" && delegation === "swarm") || (mode !== "build" && delegation === "swarm")) {
+    assert(catalog.includes("## subagent") && catalog.includes("## swarm") && catalog.includes("## swarm_control"), `${key}: Swarm catalog includes delegation tools`);
   } else {
     assert(!catalog.includes("## subagent") && !catalog.includes("## swarm") && !catalog.includes("## swarm_control"), `${key}: catalog excludes delegation tools`);
   }
@@ -270,11 +303,11 @@ const finalBlock = await blockOf("subagent", { task: "x" });
 assert(finalBlock?.block === true, "Sole hook still blocks after cycles");
 
 // Toggle Swarm on while in Ask/Plan and back to Build: delegation tools come back
-// and the plan baseline still contains edit/write.
+// for read-only research, and the plan baseline still contains edit/write.
 await commands.mode.handler("plan", ctx);
 assert(!pi.getActiveTools().includes("subagent") && !pi.getActiveTools().includes("swarm") && !pi.getActiveTools().includes("swarm_control"), "Plan/Sole hides delegation tools");
 await commands.swarm.handler("on", ctx);
-assert(!pi.getActiveTools().includes("subagent") && !pi.getActiveTools().includes("swarm") && !pi.getActiveTools().includes("swarm_control"), "Swarm on during Plan keeps delegation hidden (strict read-only)");
+assert(pi.getActiveTools().includes("subagent") && pi.getActiveTools().includes("swarm") && pi.getActiveTools().includes("swarm_control"), "Swarm on during Plan exposes read-only delegation tools");
 assert(pi.getActiveTools().includes("plan") && !pi.getActiveTools().includes("edit") && !pi.getActiveTools().includes("bash"), "Swarm on during Plan keeps plan mode restrictions");
 await commands.mode.handler("build", ctx);
 assert(pi.getActiveTools().includes("edit") && pi.getActiveTools().includes("write") && pi.getActiveTools().includes("bash"), "Build restores edit/write/bash after Plan+Swarm");

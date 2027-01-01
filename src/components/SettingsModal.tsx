@@ -47,6 +47,7 @@ import { RoutinesSettings } from "./RoutinesSettings";
 import { ModelRouterSettings } from "./ModelRouterSettings";
 import { AccessibilitySettings } from "./AccessibilitySettings";
 import { VoiceSettings } from "./VoiceSettings";
+import { UpdatesSettings } from "./UpdatesSettings";
 import { FocusSettingsSection } from "./FocusCoach";
 import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
@@ -652,6 +653,7 @@ export function SettingsModal() {
                 </div>
                 <span className="settings-value-pill">{appInfo?.version ? `v${appInfo.version}` : "Pi Nook"}</span>
               </div>
+              <UpdatesSettings fallbackVersion={appInfo?.version || ""} />
               <div className="settings-row">
                 <div>
                   <div className="settings-label">{t("settings.v3.general.piRepository")}</div>

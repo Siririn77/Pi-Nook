@@ -73,14 +73,22 @@ assert(!/recommended, not mandatory/i.test(buildSwarm.text) && !/delegation is t
 assert(buildSwarm.text.includes("CURRENT MODE: BUILD MODE — full access"), "build mode mentioned in runtime note");
 assert(buildSwarm.text.includes("ignore older mode/delegation claims"), "authoritative override line");
 const planSole = await promptText("plan", false, "swarm-first");
-assert(planSole.text.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="unavailable"/>'), "plan+sole attrs");
-assert(planSole.text.includes("CURRENT DELEGATION: UNAVAILABLE"), "plan effective delegation unavailable");
+assert(planSole.text.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="sole"/>'), "plan+sole attrs");
+assert(planSole.text.includes("CURRENT DELEGATION: SOLE AGENT"), "plan+sole delegation summary");
+assert(!planSole.text.includes("CURRENT DELEGATION: UNAVAILABLE"), "plan+sole does not claim unavailable delegation");
 const planSwarm = await promptText("plan", true, "swarm-first");
-assert(planSwarm.text.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="unavailable"/>'), "plan+swarm attrs unavailable");
-assert(planSwarm.text.includes("UNAVAILABLE in Ask/Plan"), "plan+swarm note explains hidden delegation");
+assert(planSwarm.text.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="swarm"/>'), "plan+swarm attrs");
+assert(planSwarm.text.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)"), "plan+swarm read-only swarm note");
+assert(planSwarm.text.includes("role researcher or reviewer (case-insensitive) with isolation readonly or omitted"), "plan+swarm note names read-only roles/isolation");
+assert(planSwarm.text.includes("rejected before spawn") && planSwarm.text.includes("Parent edit/write/bash remain OFF"), "plan+swarm note explains rejection and parent restrictions");
+assert(!planSwarm.text.includes("UNAVAILABLE in Ask/Plan"), "plan+swarm does not claim hidden delegation");
 const askSole = await promptText("ask", false);
-assert(askSole.text.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>'), "ask+sole attrs");
-assert(askSole.text.includes("CURRENT MODE: ASK MODE — answer and inspect; editing is completely off the table. edit/write/bash/delegation are OFF; plan is OFF."), "ask mode summary");
+assert(askSole.text.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="sole"/>'), "ask+sole attrs");
+assert(askSole.text.includes("CURRENT MODE: ASK MODE — answer and inspect; editing is completely off the table. edit/write/bash are OFF; plan is OFF. Read-only research delegation is available only with Swarm; Sole disables delegation."), "ask mode summary");
+const askSwarm = await promptText("ask", true);
+assert(askSwarm.text.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="swarm"/>'), "ask+swarm attrs");
+assert(askSwarm.text.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)"), "ask+swarm read-only swarm note");
+assert(askSwarm.options.sections && !JSON.stringify(askSwarm.options.sections || {}).includes("delegation are OFF"), "ask+swarm does not use stale delegation-off wording");
 const buildSole = await promptText("build", false);
 assert(buildSole.text.includes('<runtime_state mode="build" edits="on" plan_tool="off" delegation="sole"/>'), "build+sole attrs");
 assert(buildSole.text.includes("CURRENT DELEGATION: SOLE AGENT — no delegation"), "build+sole note");
@@ -103,6 +111,7 @@ assert(swarmDesc.includes("Preliminary result:") && swarmDesc.includes("Outcome,
 assert(swarmDesc.includes("Zippy Archibald") && swarmDesc.includes("agentId"), "display names documented and addressing stays by agentId");
 assert(swarmDesc.includes("worktree") && swarmDesc.includes("readonly") && swarmDesc.includes("dependsOn"), "role/isolation/DAG conventions");
 assert(swarmDesc.includes("file:line") && swarmDesc.includes("verify evidence"), "verification convention");
+assert(swarmDesc.includes("In Ask and Plan modes, Swarm delegation is read-only research only") && swarmDesc.includes("role researcher or reviewer") && swarmDesc.includes("read-only inspection tool allowlist"), "tool descriptions document Ask/Plan read-only research contract");
 assert(swarmDesc.includes("2–4 tasks typical"), "small DAG convention");
 assert(!/actively delegate/i.test(swarmDesc), "no forced delegation wording");
 

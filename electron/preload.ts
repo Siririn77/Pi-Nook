@@ -588,6 +588,19 @@ const api = {
     import: (payload: Record<string, unknown>) => ipcRenderer.invoke("backup:import", payload || {}),
     pickPath: (kind: "export" | "import") => ipcRenderer.invoke("backup:pick-path", { kind }),
   },
+  updates: {
+    state: () => ipcRenderer.invoke("updates:state"),
+    check: () => ipcRenderer.invoke("updates:check"),
+    download: () => ipcRenderer.invoke("updates:download"),
+    cancel: () => ipcRenderer.invoke("updates:cancel"),
+    install: () => ipcRenderer.invoke("updates:install"),
+    openRelease: () => ipcRenderer.invoke("updates:open-release"),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("updates:changed", listener);
+      return () => ipcRenderer.removeListener("updates:changed", listener);
+    },
+  },
   window: {
     minimize: () => ipcRenderer.invoke("window:minimize"),
     maximize: () => ipcRenderer.invoke("window:maximize"),

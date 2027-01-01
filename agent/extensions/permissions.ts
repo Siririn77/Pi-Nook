@@ -70,7 +70,6 @@ const NON_BUILD_BLOCKED_TOOLS = new Set<string>([
 	"routines",
 	"propose_edit",
 	"nook_config",
-	...DELEGATION_TOOL_NAMES,
 ]);
 const DELEGATION_TOOLS = new Set<string>(DELEGATION_TOOL_NAMES);
 const FILE_WRITE_TOOLS = new Set(["write", "edit", "apply_patch", "multi_edit", "notebook_edit"]);
@@ -215,7 +214,10 @@ function isHardGuarded(toolName: string): boolean {
 	const state = getRuntimeState();
 	if (state.mode !== "build" && NON_BUILD_BLOCKED_TOOLS.has(toolName)) return true;
 	if (toolName === "plan" && state.mode !== "plan") return true;
-	if (DELEGATION_TOOLS.has(toolName) && state.mode === "build" && state.delegation !== "swarm") return true;
+	// Delegation without Swarm is hard-guarded by plan/swarm guards. With Swarm,
+	// Ask/Plan delegation reaches permissions normally and the swarm preflight /
+	// server validator enforces the read-only role/isolation/tool contract.
+	if (DELEGATION_TOOLS.has(toolName) && state.delegation !== "swarm") return true;
 	return false;
 }
 

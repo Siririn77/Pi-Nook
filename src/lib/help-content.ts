@@ -425,7 +425,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     summary: "Ask is read-only, Plan drafts before changing, Build has full tools with permissions.",
     keywords: ["ask", "plan", "build", "mode", "read-only", "permission", "f3", "safety"],
     body: [
-      "Modes control what the agent may do in a run. Ask and Plan are strictly read-only: edit, write, shell and delegation tools are hidden and blocked, and the runtime state reminds the model of the active mode on every call. Build enables the full tool set while Pi permissions and sandbox rules still apply.",
+      "Modes control what the agent may do in a run. Ask and Plan are strictly read-only for edits and shell: edit, write, bash and mutating tools are hidden and blocked, and the runtime state reminds the model of the active mode on every call. With Swarm selected, Ask and Plan allow read-only research delegation (researcher/reviewer roles, readonly isolation only); coder/tester and mutating tasks are rejected before spawn. Build enables the full tool set while Pi permissions and sandbox rules still apply.",
       "Ask is for questions, explanations and code reading. Plan is for research and a written plan before making changes. Build is the normal working mode for implementing, running tests and delegating tasks.",
       "Switch modes from the composer mode dropdown, the TopBar mode badge or F3 (toggles Plan/Build). The active mode is shown in the runtime state and the tools catalog so the model always knows what is allowed.",
     ],
@@ -437,7 +437,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     ],
     tips: [
       "Ask and Plan keep read-only web research tools available for documentation lookups.",
-      "Subagents inherit the mode restrictions; delegation is unavailable in Ask and Plan.",
+      "Subagents inherit the mode restrictions: with Swarm in Ask/Plan they run read-only research with an inspection-only tool allowlist; delegation stays disabled in Sole.",
     ],
     related: [
       { label: "Permissions and sandbox", topicId: "permissions" },
@@ -484,7 +484,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     keywords: ["sole", "swarm", "subagent", "delegation", "agent", "parallel", "mission", "office"],
     body: [
       "Sole mode keeps one agent handling the task directly. Swarm mode exposes the subagent and swarm tools so the lead agent can delegate independent slices to child agents in parallel worktrees or shared contexts.",
-      "Swarm children inherit the active mode, permissions and sandbox. Ask and Plan keep delegation blocked. Mission Control and Nook Office show running groups, agent roles, files and progress; you can steer, extend or recall a child without losing the main thread.",
+      "Swarm children inherit the active mode, permissions and sandbox. Ask and Plan allow read-only research delegation in Swarm (researcher/reviewer, readonly isolation, inspection-only tools); coder/tester and mutating tasks are rejected before spawn. Mission Control and Nook Office show running groups, agent roles, files and progress; you can steer, extend or recall a child without losing the main thread.",
       "Use Swarm for independent research, reviews or implementation slices; keep tiny single-step tasks in Sole to avoid overhead.",
     ],
     steps: [

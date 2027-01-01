@@ -1,8 +1,11 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   IconAlertTriangle,
+  IconArrowsMinimize,
   IconArrowBackUp,
   IconCheck,
+  IconChevronRight,
   IconCopy,
   IconFileText,
   IconHistory,
@@ -19,6 +22,7 @@ import { Markdown } from "./Markdown";
 import { PacedMarkdown } from "./PacedMarkdown";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { TodoGroupCard, ToolCard } from "./ToolCard";
+import { ModalShell } from "../ModalShell";
 
 interface MessageItemProps {
   message: UIMessage;
@@ -384,17 +388,82 @@ function AssistantMessage({
   );
 }
 
+function CompactionNotice({ message, highlighted = false }: { message: UIMessage; highlighted?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const noteRef = useRef<HTMLButtonElement>(null);
+  const summary = typeof message.summary === "string" ? message.summary : "";
+  const hasSummary = summary.trim().length > 0;
+  const closeModal = () => {
+    setOpen(false);
+    window.requestAnimationFrame(() => noteRef.current?.focus());
+  };
+  return (
+    <div
+      className={`message-row message-notice ${highlighted ? "is-recall-highlight" : ""}`}
+      data-message-key={message.key}
+    >
+      <div className="compaction-note-wrap">
+        <button
+          ref={noteRef}
+          type="button"
+          className={`compaction-note ${hasSummary ? "" : "is-empty"}`.trim()}
+          data-compaction-note="true"
+          disabled={!hasSummary}
+          aria-haspopup={hasSummary ? "dialog" : undefined}
+          aria-expanded={hasSummary ? open : undefined}
+          aria-label={hasSummary ? "Context compacted — open conversation summary" : "Context compacted — no summary stored"}
+          title={hasSummary ? "Open conversation summary" : "No summary stored"}
+          onClick={() => {
+            if (hasSummary) setOpen(true);
+          }}
+          onKeyDown={(event) => {
+            if (!hasSummary) return;
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              setOpen(true);
+            }
+          }}
+        >
+          <span className="compaction-note-icon" aria-hidden="true">
+            <IconArrowsMinimize size={14} />
+          </span>
+          <span className="compaction-note-title">Context compacted</span>
+          <span className="compaction-note-hint">{hasSummary ? "Conversation summary · open" : "No summary stored"}</span>
+          <span className="compaction-note-state" aria-hidden="true">
+            <IconCheck size={13} className="compaction-note-check" />
+            <IconChevronRight size={14} className="compaction-note-chevron rtl-flip" />
+          </span>
+        </button>
+      </div>
+      {open && hasSummary &&
+        createPortal(
+          <ModalShell
+            title="Context compacted"
+            subtitle="Full conversation summary kept for the model"
+            size="large"
+            className="compaction-modal"
+            onClose={closeModal}
+          >
+            <div className="compaction-modal-body">
+              <Markdown compact>{summary}</Markdown>
+            </div>
+            <div className="compaction-modal-foot">
+              <span className="compaction-modal-foot-note">This summary replaced earlier turns in the model context.</span>
+              <button type="button" className="btn btn-ghost btn-small" onClick={closeModal}>
+                Close
+              </button>
+            </div>
+          </ModalShell>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 function NoticeMessage({ message, highlighted = false }: { message: UIMessage; highlighted?: boolean }) {
   const rowClass = `message-row message-notice ${highlighted ? "is-recall-highlight" : ""}`;
   if (message.role === "compactionSummary") {
-    return (
-      <div className={rowClass} data-message-key={message.key}>
-        <div className="notice-card">
-          <div className="notice-title">Context compacted</div>
-          {message.summary && <Markdown compact>{String(message.summary)}</Markdown>}
-        </div>
-      </div>
-    );
+    return <CompactionNotice message={message} highlighted={highlighted} />;
   }
   if (message.role === "branchSummary") {
     return (

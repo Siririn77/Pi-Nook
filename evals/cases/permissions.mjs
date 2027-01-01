@@ -111,6 +111,20 @@ try {
   eq(policy.resolveToolDecision("bash", smart, { phase: "ask" }).decision, "deny", "ask phase denies bash");
   eq(policy.resolveToolDecision("subagent", smart, { delegation: "unavailable" }).decision, "deny", "delegation unavailable denies subagent");
   eq(policy.resolveToolDecision("read", smart, { delegation: "unavailable" }).decision, "allow", "delegation unavailable still allows read");
+  for (const name of ["subagent", "swarm", "swarm_control"]) {
+    eq(policy.resolveToolDecision(name, smart, { phase: "ask", delegation: "swarm" }).decision, "allow", `ask+swarm allows delegation tool ${name} to reach swarm preflight`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "plan", delegation: "swarm" }).decision, "allow", `plan+swarm allows delegation tool ${name} to reach swarm preflight`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "ask", delegation: "sole" }).decision, "deny", `ask+sole denies delegation tool ${name}`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "plan", delegation: "sole" }).decision, "deny", `plan+sole denies delegation tool ${name}`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "build", delegation: "sole" }).decision, "deny", `build+sole denies delegation tool ${name}`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "ask", delegation: "unavailable" }).decision, "deny", `ask+unavailable denies delegation tool ${name}`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "plan" }).decision, "deny", `plan without delegation denies delegation tool ${name}`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "ask" }).decision, "deny", `ask without delegation denies delegation tool ${name}`);
+  }
+  for (const name of ["edit", "write", "bash"]) {
+    eq(policy.resolveToolDecision(name, smart, { phase: "ask", delegation: "swarm" }).decision, "deny", `ask+swarm still denies parent ${name}`);
+    eq(policy.resolveToolDecision(name, smart, { phase: "plan", delegation: "swarm" }).decision, "deny", `plan+swarm still denies parent ${name}`);
+  }
 
   const explicitAsk = policy.normalizePermissionsConfig({ mode: "always-ask" });
   eq(policy.resolveToolDecision("read", explicitAsk).decision, "ask", "always-ask asks by default");
@@ -456,6 +470,47 @@ try {
     if (savedAgentDir === undefined) delete process.env.PI_NOOK_AGENT_DIR; else process.env.PI_NOOK_AGENT_DIR = savedAgentDir;
     if (savedBridgeUrl === undefined) delete process.env.PI_NOOK_PERMISSION_URL; else process.env.PI_NOOK_PERMISSION_URL = savedBridgeUrl;
     if (savedBridgeToken === undefined) delete process.env.PI_NOOK_PERMISSION_TOKEN; else process.env.PI_NOOK_PERMISSION_TOKEN = savedBridgeToken;
+    runtimeMod.setRuntimeAgentMode("build");
+    runtimeMod.setRuntimeDelegation("unavailable");
+  }
+
+  // Permissions extension: Ask/Plan+Swarm delegation reaches normal permission
+  // resolution (headless always-ask denies with permission reason); parent
+  // mutating tools and Sole stay hard-guarded and never enter permission flow.
+  {
+    process.env.PI_NOOK_AGENT_DIR = agentDir;
+    delete process.env.PI_NOOK_PERMISSION_URL;
+    delete process.env.PI_NOOK_PERMISSION_TOKEN;
+    const savedHeadless = process.env.PI_NOOK_EVAL_HEADLESS;
+    process.env.PI_NOOK_EVAL_HEADLESS = "1";
+    writeFileSync(
+      path.join(agentDir, "permissions.json"),
+      JSON.stringify({ mode: "always-ask", tools: {}, bash: { activePresetIds: ["dangerous-deny"], presets: [] }, sandbox: { mode: "off", network: "off", failClosed: true, extraWritablePaths: [] } }),
+      { mode: 0o600 },
+    );
+    const ctx = { cwd, hasUI: true, ui: { select: async () => "Allow once" } };
+    const reachesPermissionFlow = async (toolName, input, label) => {
+      const res = await extHandler({ toolName, input, toolCallId: `perm-${label}` }, ctx);
+      ok(res?.block === true && /permission required; no UI available/i.test(res.reason || ""), `permissions extension lets ${label} reach permission flow (${res?.reason || "no block"})`);
+    };
+    try {
+      runtimeMod.setRuntimeAgentMode("ask");
+      runtimeMod.setRuntimeDelegation("swarm");
+      await reachesPermissionFlow("subagent", { task: "research", role: "researcher" }, "Ask+Swarm subagent");
+      await reachesPermissionFlow("swarm", { tasks: [{ task: "research", role: "reviewer" }] }, "Ask+Swarm swarm");
+      await reachesPermissionFlow("swarm_control", { action: "status" }, "Ask+Swarm swarm_control");
+      eq(await extHandler({ toolName: "edit", input: { path: "/tmp/x" }, toolCallId: "ask-swarm-edit" }, ctx), undefined, "permissions extension hard-guards edit in Ask+Swarm (plan guard blocks later)");
+      runtimeMod.setRuntimeAgentMode("plan");
+      await reachesPermissionFlow("subagent", { task: "research", role: "researcher" }, "Plan+Swarm subagent");
+      runtimeMod.setRuntimeDelegation("sole");
+      eq(await extHandler({ toolName: "subagent", input: { task: "research", role: "researcher" }, toolCallId: "plan-sole-sub" }, ctx), undefined, "permissions extension defers Plan+Sole subagent to swarm guard");
+      runtimeMod.setRuntimeAgentMode("ask");
+      eq(await extHandler({ toolName: "subagent", input: { task: "research", role: "researcher" }, toolCallId: "ask-sole-sub" }, ctx), undefined, "permissions extension defers Ask+Sole subagent to swarm guard");
+    } finally {
+      if (savedHeadless === undefined) delete process.env.PI_NOOK_EVAL_HEADLESS; else process.env.PI_NOOK_EVAL_HEADLESS = savedHeadless;
+      runtimeMod.setRuntimeAgentMode("build");
+      runtimeMod.setRuntimeDelegation("unavailable");
+    }
   }
 
   console.log(`PERMISSIONS_OK (${checks} checks)`);

@@ -18,6 +18,11 @@ import {
   IconCommand,
   IconInbox,
   IconPin,
+  IconBook2,
+  IconPlug,
+  IconServer,
+  IconStethoscope,
+  IconClock,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
@@ -248,9 +253,63 @@ export function Sidebar() {
     );
   };
 
+  const quickActions: Array<{
+    id: "skills" | "plugins" | "mcp" | "lsp" | "automations";
+    label: string;
+    icon: React.ReactNode;
+    onClick: () => void;
+  }> = [
+    {
+      id: "skills",
+      label: t("launchpad.skills"),
+      icon: <IconBook2 size={14} className="sidebar-quick-icon" />,
+      onClick: () => setModal({ kind: "skills" }),
+    },
+    {
+      id: "plugins",
+      label: t("launchpad.plugins"),
+      icon: <IconPlug size={14} className="sidebar-quick-icon" />,
+      onClick: () => setModal({ kind: "settings", payload: { category: "extensions", section: "plugins" } }),
+    },
+    {
+      id: "mcp",
+      label: "MCP",
+      icon: <IconServer size={14} className="sidebar-quick-icon" />,
+      onClick: () => setModal({ kind: "mcp" }),
+    },
+    {
+      id: "lsp",
+      label: t("launchpad.lsp"),
+      icon: <IconStethoscope size={14} className="sidebar-quick-icon" />,
+      onClick: () => setModal({ kind: "diagnostics" }),
+    },
+    {
+      id: "automations",
+      label: "Automations",
+      icon: <IconClock size={14} className="sidebar-quick-icon" />,
+      onClick: () => setModal({ kind: "settings", payload: { category: "routines" } }),
+    },
+  ];
+
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
+        <div className="sidebar-quick-actions" role="group" aria-label="Quick actions">
+          {quickActions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="sidebar-quick-btn"
+              data-sidebar-quick={action.id}
+              aria-label={action.label}
+              title={action.label}
+              onClick={action.onClick}
+            >
+              {action.icon}
+              <span className="sidebar-quick-label">{action.label}</span>
+            </button>
+          ))}
+        </div>
         <button className="btn btn-new-chat" onClick={() => void newChat(cwd)} title={`${t("app.newChat")} (Ctrl/Cmd+N)`}>
           <IconPlus size={16} />
           <span>{t("app.newChat")}</span>

@@ -396,12 +396,12 @@ try {
   const compactionReq = compactionRequests[0];
   ok(compactionReq.model === "mock-model", "running compaction used the old model snapshot, not mock-pro");
   const afterReq = mockRequests.find((r) => r.allText.includes("AFTER_COMPACTION"));
-  console.log("AFTER_REQ", JSON.stringify({ model: afterReq?.model, reasoning: afterReq?.reasoningEffort, askReminder: afterReq?.allText.includes("CURRENT MODE: ASK MODE"), swarmReminder: afterReq?.allText.includes("CURRENT DELEGATION: UNAVAILABLE"), tools: afterReq?.tools }));
+  console.log("AFTER_REQ", JSON.stringify({ model: afterReq?.model, reasoning: afterReq?.reasoningEffort, askReminder: afterReq?.allText.includes("CURRENT MODE: ASK MODE"), swarmReminder: afterReq?.allText.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)"), tools: afterReq?.tools }));
   ok(afterReq?.model === "mock-pro", "queued prompt uses the newly selected model");
   ok(afterReq?.reasoningEffort === "high", "queued prompt uses the newly selected reasoning level");
   ok(afterReq?.allText.includes("CURRENT MODE: ASK MODE"), "queued prompt uses Ask mode");
-  ok(afterReq?.allText.includes("CURRENT DELEGATION: UNAVAILABLE"), "queued prompt uses Swarm mode (delegation unavailable in Ask/Plan)");
-  ok(!afterReq?.tools.includes("edit") && !afterReq?.tools.includes("write") && !afterReq?.tools.includes("plan") && !afterReq?.tools.includes("bash") && !afterReq?.tools.includes("subagent"), "Ask mode active tools applied after compaction (strictly read-only)");
+  ok(afterReq?.allText.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)"), "queued prompt uses Ask+Swarm read-only research delegation");
+  ok(!afterReq?.tools.includes("edit") && !afterReq?.tools.includes("write") && !afterReq?.tools.includes("plan") && !afterReq?.tools.includes("bash") && afterReq?.tools.includes("subagent") && afterReq?.tools.includes("swarm") && afterReq?.tools.includes("swarm_control"), "Ask+Swarm active tools applied after compaction (read-only + delegation)");
   ok(afterReq?.tools.includes("read") && afterReq?.tools.includes("todo"), "baseline read/todo tools remain active");
 
   const sessionAfter = sessionLines();

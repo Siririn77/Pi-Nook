@@ -273,9 +273,9 @@ try {
   let req = mockRequests[mockRequests.length - 1];
   console.log("ASK_REQ", JSON.stringify({ tools: req.tools, systemAsk: req.systemText.includes("CURRENT MODE: ASK MODE"), systemPlan: req.systemText.includes("PLAN MODE") }));
   ok(req.systemText.includes("CURRENT MODE: ASK MODE — answer and inspect; editing is completely off the table"), "Ask prompt section sent to model");
-  ok(req.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>'), "Ask runtime_state sent to model");
+  ok(req.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="sole"/>'), "Ask runtime_state sent to model (sole)");
   ok(req.systemText.includes("ignore older mode/delegation claims"), "runtime_state authoritative override line sent");
-  ok(req.systemText.includes("CURRENT DELEGATION: UNAVAILABLE"), "Ask prompt mentions delegation unavailable");
+  ok(req.systemText.includes("CURRENT DELEGATION: SOLE AGENT — no delegation") && req.systemText.includes("Read-only research delegation is available only with Swarm; Sole disables delegation."), "Ask prompt mentions Sole disables read-only delegation");
   ok(req.systemText.indexOf("<runtime_state ") >= 0 && req.systemText.indexOf("<runtime_state ") < req.systemText.indexOf("CURRENT MODE:"), "runtime_state sits before agent_mode");
   ok(!req.tools.includes("edit") && !req.tools.includes("write") && !req.tools.includes("bash") && !req.tools.includes("plan"), "Ask excludes edit/write/bash/plan tools");
   ok(req.tools.includes("read"), "Ask keeps read tool");
@@ -310,8 +310,8 @@ try {
   req = mockRequests[mockRequests.length - 1];
   console.log("PLAN_REQ", JSON.stringify({ hasEdit: req.tools.includes("edit"), hasWrite: req.tools.includes("write"), hasPlan: req.tools.includes("plan") }));
   ok(req.systemText.includes("CURRENT MODE: PLAN MODE — plan first; editing is completely off the table"), "Plan prompt section sent to model");
-  ok(req.systemText.includes("CURRENT MODE: PLAN MODE — plan first; editing is completely off the table. edit/write/bash/delegation are OFF; plan tool ON."), "Plan CURRENT MODE mention in runtime note");
-  ok(req.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="unavailable"/>'), "Plan runtime_state sent to model");
+  ok(req.systemText.includes("CURRENT MODE: PLAN MODE — plan first; editing is completely off the table. edit/write/bash are OFF; plan tool ON. Read-only research delegation is available only with Swarm; Sole disables delegation."), "Plan CURRENT MODE mention in runtime note");
+  ok(req.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="sole"/>'), "Plan runtime_state sent to model (sole)");
   ok(!req.tools.includes("edit") && !req.tools.includes("write") && !req.tools.includes("bash") && req.tools.includes("plan"), "Plan excludes edit/write/bash and enables plan tool");
 
   // Switch back to Build

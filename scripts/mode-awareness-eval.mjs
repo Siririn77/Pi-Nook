@@ -635,7 +635,9 @@ function parseAwareness(text) {
 }
 
 function expectedAwareness(mode, storedDelegation) {
-  const effectiveDelegation = mode === "build" ? storedDelegation : "unavailable";
+  // Swarm stays selectable/visible in Ask/Plan for read-only research; Sole
+  // disables delegation in every mode. Ask/Plan edit/write stay off.
+  const effectiveDelegation = storedDelegation;
   return {
     mode,
     delegation: effectiveDelegation,

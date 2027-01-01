@@ -1,0 +1,1452 @@
+/**
+ * updater — cross-platform in-app GitHub updater service.
+ *
+ * Pure Node (no Electron imports) so it can be unit-tested with injected
+ * fetch/fs/spawn/app/shell dependencies. Electron wiring lives in `main.ts`.
+ *
+ * Safety model:
+ *  - only allowlisted HTTPS GitHub hosts (manual redirects, max 3 hops);
+ *  - fail closed if SHA256SUMS.txt is missing or the digest does not match;
+ *  - never shell-interpolate asset names or URLs;
+ *  - no automatic download/install without an explicit user action;
+ *  - no automatic installation in dev / unpackaged runs.
+ */
+import { spawn as nodeSpawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import * as fsPromises from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import {
+  CHECKSUM_ASSET_NAME,
+  CHECKSUM_MAX_BYTES,
+  CHECK_TIMEOUT_MS,
+  DOWNLOAD_HEADERS_TIMEOUT_MS,
+  GITHUB_API_LATEST_URL,
+  GITHUB_RELEASES_PAGE_URL,
+  MAX_DOWNLOAD_BYTES,
+  MAX_REDIRECTS,
+  RELEASE_PAYLOAD_MAX_BYTES,
+  UPDATE_ERROR_CODES,
+  compareVersions,
+  createInitialUpdateState,
+  formatBytes,
+  isAllowedDownloadUrl,
+  isAllowedReleasePageUrl,
+  normalizePlatform,
+  parseAllowedUrl,
+  parseReleasePayload,
+  parseSha256Sums,
+  progressPercent,
+  sanitizeAssetFilename,
+  selectReleaseAsset,
+  type AssetSelection,
+  type ReleaseAsset,
+  type ReleaseInfo,
+  type UpdateInstallKind,
+  type UpdateState,
+  type UpdateStatus,
+} from "../src/lib/updater-spec.ts";
+
+export type FetchLike = (input: string, init?: any) => Promise<any>;
+
+export interface UpdaterFileHandle {
+  write(data: Uint8Array): Promise<any>;
+  close(): Promise<void>;
+}
+
+export interface UpdaterFs {
+  mkdir(path: string, options?: any): Promise<any>;
+  readdir(path: string, options?: any): Promise<any>;
+  rm(path: string, options?: any): Promise<void>;
+  stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean; size: number }>;
+  chmod(path: string, mode: number): Promise<void>;
+  rename(oldPath: string, newPath: string): Promise<void>;
+  copyFile(src: string, dest: string): Promise<void>;
+  writeFile(path: string, data: any, options?: any): Promise<void>;
+  readFile(path: string, encoding?: any): Promise<any>;
+  open(path: string, flags: string, mode?: number): Promise<UpdaterFileHandle>;
+  access(path: string, mode?: number): Promise<void>;
+}
+
+export interface UpdaterChildLike {
+  pid?: number;
+  once?(event: string, listener: (...args: any[]) => void): unknown;
+  on?(event: string, listener: (...args: any[]) => void): unknown;
+  unref?(): void;
+}
+
+export type SpawnLike = (command: string, args: string[], options?: any) => UpdaterChildLike;
+
+export interface UpdaterAppLike {
+  getVersion?(): string;
+  isPackaged?: boolean;
+  getAppPath?(): string;
+  relaunch(): void;
+  exit(code?: number): void;
+  quit(): void;
+}
+
+export interface UpdaterShellLike {
+  openExternal(url: string): Promise<unknown> | unknown;
+}
+
+export interface UpdaterDeps {
+  fetchImpl?: FetchLike;
+  fs?: UpdaterFs;
+  spawnImpl?: SpawnLike;
+  extractMacZip?: (zipPath: string, destDir: string) => Promise<void>;
+  platform?: string;
+  arch?: string;
+  currentVersion?: string;
+  isPackaged?: boolean;
+  env?: NodeJS.ProcessEnv;
+  app?: UpdaterAppLike;
+  shell?: UpdaterShellLike;
+  appPath?: string;
+  configDir?: string | (() => string);
+  pid?: number;
+  now?: () => number;
+  onState?: (state: UpdateState) => void;
+}
+
+export class UpdaterError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "UpdaterError";
+    this.code = code;
+  }
+}
+
+class ManualFallbackError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ManualFallbackError";
+  }
+}
+
+interface PendingRelease {
+  release: ReleaseInfo;
+  selection: AssetSelection;
+  asset: ReleaseAsset | null;
+}
+
+interface VerifiedAsset {
+  asset: ReleaseAsset;
+  path: string;
+  release: ReleaseInfo;
+}
+
+interface Capability {
+  canAutoInstall: boolean;
+  installKind: UpdateInstallKind;
+}
+
+interface RedirectFetchResult {
+  response: any;
+  finalUrl: string;
+  clearHeaderTimer: () => void;
+  dispose: () => void;
+}
+
+const WRITE_ACCESS_MODE = fsConstants?.W_OK ?? 2;
+const DEFAULT_FS = fsPromises as unknown as UpdaterFs;
+
+/** Static macOS helper: waits for the old PID, swaps the `.app` with rollback, then opens it. */
+export const MAC_UPDATE_HELPER_SCRIPT = [
+  'pid="$PI_NOOK_UPDATE_PID"',
+  'target="$PI_NOOK_UPDATE_TARGET"',
+  'source="$PI_NOOK_UPDATE_SOURCE"',
+  'backup="$PI_NOOK_UPDATE_BACKUP"',
+  'if [ -z "$pid" ] || [ -z "$target" ] || [ -z "$source" ] || [ -z "$backup" ]; then exit 2; fi',
+  'while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done',
+  'rm -rf "$backup"',
+  'if [ -e "$target" ]; then mv "$target" "$backup" || exit 1; fi',
+  'if mv "$source" "$target"; then',
+  "  rm -rf \"$backup\"",
+  '  open "$target"',
+  "else",
+  '  rm -rf "$target" 2>/dev/null',
+  '  if [ -e "$backup" ]; then mv "$backup" "$target"; fi',
+  "  exit 1",
+  "fi",
+].join("\n");
+
+export function isTranslocatedPath(target: string): boolean {
+  return /\/AppTranslocation\//i.test(String(target || ""));
+}
+
+/** Resolve the enclosing `.app` bundle path from an app path or executable path. */
+export function resolveMacAppBundlePath(appPathOrExec: string | null | undefined): string | null {
+  if (!appPathOrExec || typeof appPathOrExec !== "string") return null;
+  const resolved = path.resolve(appPathOrExec.trim());
+  if (!resolved) return null;
+  const parsed = path.parse(resolved);
+  const segments = resolved.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  for (let i = segments.length; i > 0; i -= 1) {
+    if (segments[i - 1].toLowerCase().endsWith(".app")) {
+      return path.join(parsed.root, ...segments.slice(0, i));
+    }
+  }
+  return null;
+}
+
+function defaultConfigRoot(platform: string, env: NodeJS.ProcessEnv): string {
+  if (platform === "win32") {
+    const appData = env.APPDATA && env.APPDATA.trim() ? env.APPDATA.trim() : path.join(homedir(), "AppData", "Roaming");
+    return path.join(appData, "pi-nook");
+  }
+  if (platform === "darwin") {
+    return path.join(homedir(), "Library", "Application Support", "pi-nook");
+  }
+  const xdg = env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.trim() ? env.XDG_CONFIG_HOME.trim() : path.join(homedir(), ".config");
+  return path.join(xdg, "pi-nook");
+}
+
+function headerValue(response: any, name: string): string {
+  try {
+    if (response?.headers?.get) {
+      const value = response.headers.get(name);
+      if (value !== null && value !== undefined) return String(value);
+    }
+  } catch {
+    // ignore malformed headers
+  }
+  return "";
+}
+
+function responseStatus(response: any): number {
+  const status = Number(response?.status);
+  return Number.isFinite(status) ? status : 0;
+}
+
+function responseOk(response: any): boolean {
+  if (typeof response?.ok === "boolean") return response.ok;
+  const status = responseStatus(response);
+  return status >= 200 && status < 300;
+}
+
+function parseContentLength(response: any): number {
+  const raw = headerValue(response, "content-length");
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+}
+
+function concatUint8(chunks: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.byteLength;
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+async function readBodyLimited(response: any, maxBytes: number, tooLargeCode: string, tooLargeMessage: string): Promise<string> {
+  const declared = parseContentLength(response);
+  if (declared > maxBytes) throw new UpdaterError(tooLargeCode, tooLargeMessage);
+  if (response?.body && typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || !value.byteLength) continue;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          try {
+            await reader.cancel();
+          } catch {
+            // ignore cancel failure
+          }
+          throw new UpdaterError(tooLargeCode, tooLargeMessage);
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      try {
+        reader.releaseLock?.();
+      } catch {
+        // ignore
+      }
+    }
+    return new TextDecoder().decode(concatUint8(chunks));
+  }
+  if (typeof response?.arrayBuffer === "function") {
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    if (buffer.byteLength > maxBytes) throw new UpdaterError(tooLargeCode, tooLargeMessage);
+    return new TextDecoder().decode(buffer);
+  }
+  const text = String((await response?.text?.()) ?? "");
+  if (text.length > maxBytes) throw new UpdaterError(tooLargeCode, tooLargeMessage);
+  return text;
+}
+
+async function writeAll(handle: UpdaterFileHandle, chunk: Uint8Array): Promise<void> {
+  let offset = 0;
+  while (offset < chunk.byteLength) {
+    const result = await handle.write(chunk.subarray(offset));
+    const written =
+      typeof result?.bytesWritten === "number" && result.bytesWritten > 0 ? result.bytesWritten : chunk.byteLength - offset;
+    offset += written;
+  }
+}
+
+function errorMessageOf(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error || "Unknown error");
+}
+
+export class UpdaterService {
+  private readonly opts: UpdaterDeps;
+  private readonly fetchImpl: FetchLike;
+  private readonly fs: UpdaterFs;
+  private readonly spawnImpl: SpawnLike;
+  private readonly extractMacZipImpl: (zipPath: string, destDir: string) => Promise<void>;
+  private readonly app: UpdaterAppLike;
+  private readonly shell?: UpdaterShellLike;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly platformRaw: string;
+  private readonly platform: string;
+  private readonly arch: string;
+  private readonly currentVersion: string;
+  private readonly isPackaged: boolean;
+  private readonly pid: number;
+  private readonly now: () => number;
+  private readonly configDirOption?: string | (() => string);
+  private state: UpdateState;
+  private pending: PendingRelease | null = null;
+  private verified: VerifiedAsset | null = null;
+  private capability: Capability = { canAutoInstall: false, installKind: "manual" };
+  private downloadAbort: AbortController | null = null;
+  private cancelled = false;
+
+  constructor(deps: UpdaterDeps = {}) {
+    this.opts = deps;
+    this.fetchImpl = deps.fetchImpl ?? ((globalThis as any).fetch as FetchLike);
+    if (typeof this.fetchImpl !== "function") {
+      throw new Error("UpdaterService requires a fetch implementation");
+    }
+    this.fs = deps.fs ?? DEFAULT_FS;
+    this.spawnImpl = deps.spawnImpl ?? (nodeSpawn as unknown as SpawnLike);
+    this.env = deps.env ?? process.env;
+    this.platformRaw = String(deps.platform ?? process.platform);
+    this.platform = normalizePlatform(this.platformRaw) ?? this.platformRaw;
+    this.arch = String(deps.arch ?? process.arch);
+    this.currentVersion = String(deps.currentVersion ?? deps.app?.getVersion?.() ?? "0.0.0");
+    this.isPackaged = Boolean(deps.isPackaged ?? deps.app?.isPackaged ?? false);
+    this.app = deps.app ?? {
+      relaunch: () => {},
+      exit: () => {},
+      quit: () => {},
+    };
+    this.shell = deps.shell;
+    this.pid = Number.isFinite(deps.pid) ? Number(deps.pid) : process.pid;
+    this.now = deps.now ?? (() => Date.now());
+    this.configDirOption = deps.configDir;
+    this.extractMacZipImpl =
+      deps.extractMacZip ??
+      ((zipPath, destDir) => this.runDittoExtraction(zipPath, destDir));
+    this.state = createInitialUpdateState({
+      status: "idle",
+      currentVersion: this.currentVersion,
+      platform: this.platform,
+      arch: this.arch,
+      releasePageUrl: GITHUB_RELEASES_PAGE_URL,
+    });
+  }
+
+  getState(): UpdateState {
+    return { ...this.state };
+  }
+
+  private isoNow(): string {
+    return new Date(this.now()).toISOString();
+  }
+
+  private setState(patch: Partial<UpdateState>, notify = true): void {
+    this.state = { ...this.state, ...patch };
+    if (notify) {
+      try {
+        this.opts.onState?.(this.getState());
+      } catch {
+        // listeners must never break the updater
+      }
+    }
+  }
+
+  private configRoot(): string {
+    const option = this.configDirOption;
+    if (typeof option === "function") return path.resolve(String(option() || ""));
+    if (typeof option === "string" && option.trim()) return path.resolve(option);
+    return path.resolve(defaultConfigRoot(this.platform, this.env));
+  }
+
+  private updatesDir(): string {
+    return path.join(this.configRoot(), "updates");
+  }
+
+  private getAppPath(): string | undefined {
+    if (this.opts.appPath) return this.opts.appPath;
+    try {
+      const fromApp = this.app?.getAppPath?.();
+      if (fromApp) return fromApp;
+    } catch {
+      // ignore
+    }
+    return (process as any).execPath;
+  }
+
+  private getAppImagePath(): string | null {
+    const raw = typeof this.env.APPIMAGE === "string" ? this.env.APPIMAGE.trim() : "";
+    if (!raw || !path.isAbsolute(raw)) return null;
+    return raw;
+  }
+
+  private async isWritable(target: string): Promise<boolean> {
+    try {
+      await this.fs.access(target, WRITE_ACCESS_MODE);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async cleanupUpdatesDir(): Promise<void> {
+    const dir = this.updatesDir();
+    let entries: any[] = [];
+    try {
+      entries = await this.fs.readdir(dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries || []) {
+      const name = typeof entry === "string" ? entry : String(entry?.name ?? "");
+      if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) continue;
+      try {
+        await this.fs.rm(path.join(dir, name), { recursive: true, force: true });
+      } catch {
+        // best effort
+      }
+    }
+  }
+
+  /** Remove staged downloads. Skips while installing so the installer/helper can finish. */
+  async cleanupStaging(options: { force?: boolean } = {}): Promise<void> {
+    if (!options.force && this.state.status === "installing") return;
+    if (!options.force && (this.state.status === "downloading" || this.state.status === "verifying")) {
+      this.cancelled = true;
+      try {
+        this.downloadAbort?.abort();
+      } catch {
+        // ignore
+      }
+    }
+    await this.cleanupUpdatesDir();
+    this.verified = null;
+  }
+
+  private makeAbortError(): UpdaterError {
+    return new UpdaterError(UPDATE_ERROR_CODES.TIMEOUT, "The GitHub request timed out.");
+  }
+
+  private async fetchWithRedirects(
+    url: string,
+    options: {
+      timeoutMs: number;
+      headers?: Record<string, string>;
+      signal?: AbortSignal;
+      maxRedirects?: number;
+    },
+  ): Promise<RedirectFetchResult> {
+    const maxRedirects = Math.max(0, Math.min(MAX_REDIRECTS, options.maxRedirects ?? MAX_REDIRECTS));
+    let current = String(url || "");
+    if (!isAllowedDownloadUrl(current)) {
+      throw new UpdaterError(
+        UPDATE_ERROR_CODES.INVALID_URL,
+        "Release URL is not an allowlisted HTTPS GitHub address.",
+      );
+    }
+    const controller = new AbortController();
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const external = options.signal;
+    const onExternalAbort = () => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    };
+    if (external) {
+      if (external.aborted) {
+        throw new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled.");
+      }
+      external.addEventListener?.("abort", onExternalAbort, { once: true });
+    }
+    const clearHeaderTimer = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const dispose = () => {
+      clearHeaderTimer();
+      if (external) {
+        try {
+          external.removeEventListener?.("abort", onExternalAbort);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }, Math.max(1000, options.timeoutMs));
+    (timer as any)?.unref?.();
+
+    try {
+      for (let hop = 0; hop <= maxRedirects; hop += 1) {
+        let response: any;
+        try {
+          response = await this.fetchImpl(current, {
+            method: "GET",
+            redirect: "manual",
+            headers: {
+              "User-Agent": "Pi-Nook-Updater",
+              Accept: "application/vnd.github+json",
+              ...(options.headers || {}),
+            },
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (timedOut) throw new UpdaterError(UPDATE_ERROR_CODES.TIMEOUT, "The GitHub request timed out.");
+          if (external?.aborted) {
+            throw new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled.");
+          }
+          if (error instanceof UpdaterError) throw error;
+          throw new UpdaterError(
+            UPDATE_ERROR_CODES.NETWORK,
+            `Could not reach GitHub: ${errorMessageOf(error)}`,
+          );
+        }
+        const status = responseStatus(response);
+        if ([301, 302, 303, 307, 308].includes(status)) {
+          const location = headerValue(response, "location").trim();
+          if (!location) {
+            throw new UpdaterError(UPDATE_ERROR_CODES.HTTP, `GitHub returned HTTP ${status} without a redirect location.`);
+          }
+          let next: string;
+          try {
+            next = new URL(location, current).toString();
+          } catch {
+            throw new UpdaterError(UPDATE_ERROR_CODES.INVALID_URL, "GitHub returned an invalid redirect URL.");
+          }
+          if (!isAllowedDownloadUrl(next)) {
+            throw new UpdaterError(
+              UPDATE_ERROR_CODES.INVALID_URL,
+              "GitHub redirected to a host outside the updater allowlist.",
+            );
+          }
+          if (hop >= maxRedirects) {
+            throw new UpdaterError(UPDATE_ERROR_CODES.TOO_MANY_REDIRECTS, "Too many redirects while downloading the update.");
+          }
+          current = next;
+          continue;
+        }
+        return {
+          response,
+          finalUrl: current,
+          clearHeaderTimer,
+          dispose,
+        };
+      }
+      throw new UpdaterError(UPDATE_ERROR_CODES.TOO_MANY_REDIRECTS, "Too many redirects while downloading the update.");
+    } catch (error) {
+      dispose();
+      throw error;
+    }
+  }
+
+  private fail(code: string, message: string, patch: Partial<UpdateState> = {}): UpdateState {
+    this.setState({
+      status: "error",
+      errorCode: code,
+      errorMessage: message,
+      downloadedBytes: 0,
+      progress: 0,
+      canAutoInstall: false,
+      manualRequired: true,
+      ...patch,
+    });
+    return this.getState();
+  }
+
+  private checkError(code: string, message: string): UpdateState {
+    this.pending = null;
+    this.verified = null;
+    this.capability = { canAutoInstall: false, installKind: "manual" };
+    return this.fail(code, message, {
+      checkedAt: this.isoNow(),
+      latestVersion: null,
+      releaseName: null,
+      notes: null,
+      publishedAt: null,
+      htmlUrl: null,
+      releasePageUrl: GITHUB_RELEASES_PAGE_URL,
+      assetName: null,
+      assetSize: null,
+      installKind: null,
+    });
+  }
+
+  /** Check GitHub for the latest published release. Never downloads anything. */
+  async check(): Promise<UpdateState> {
+    if (
+      this.state.status === "checking" ||
+      this.state.status === "downloading" ||
+      this.state.status === "verifying" ||
+      this.state.status === "installing"
+    ) {
+      return this.getState();
+    }
+    this.pending = null;
+    this.verified = null;
+    this.capability = { canAutoInstall: false, installKind: "manual" };
+    this.cancelled = false;
+    this.setState({
+      status: "checking",
+      latestVersion: null,
+      releaseName: null,
+      notes: null,
+      publishedAt: null,
+      htmlUrl: null,
+      releasePageUrl: GITHUB_RELEASES_PAGE_URL,
+      assetName: null,
+      assetSize: null,
+      downloadedBytes: 0,
+      progress: 0,
+      errorCode: null,
+      errorMessage: null,
+      canAutoInstall: false,
+      manualRequired: false,
+      installKind: null,
+      checkedAt: null,
+    });
+
+    let fetchResult: RedirectFetchResult | null = null;
+    try {
+      fetchResult = await this.fetchWithRedirects(GITHUB_API_LATEST_URL, {
+        timeoutMs: CHECK_TIMEOUT_MS,
+      });
+      const response = fetchResult.response;
+      const status = responseStatus(response);
+      if (status === 404) {
+        return this.checkError(
+          UPDATE_ERROR_CODES.NO_RELEASE,
+          "No published release yet. The latest release may still be a draft.",
+        );
+      }
+      if (status === 429 || status === 403) {
+        let body = "";
+        try {
+          body = await readBodyLimited(response, 8192, UPDATE_ERROR_CODES.INVALID_RELEASE, "GitHub response is too large.");
+        } catch {
+          body = "";
+        }
+        const remaining = headerValue(response, "x-ratelimit-remaining");
+        if (status === 429 || remaining === "0" || /rate limit/i.test(body)) {
+          return this.checkError(
+            UPDATE_ERROR_CODES.RATE_LIMIT,
+            "GitHub API rate limit reached. Try again later.",
+          );
+        }
+        return this.checkError(UPDATE_ERROR_CODES.HTTP, `GitHub API request failed with HTTP ${status}.`);
+      }
+      if (!responseOk(response)) {
+        return this.checkError(UPDATE_ERROR_CODES.HTTP, `GitHub API request failed with HTTP ${status || "unknown"}.`);
+      }
+      const text = await readBodyLimited(
+        response,
+        RELEASE_PAYLOAD_MAX_BYTES,
+        UPDATE_ERROR_CODES.INVALID_RELEASE,
+        "The GitHub release payload is unexpectedly large.",
+      );
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        return this.checkError(UPDATE_ERROR_CODES.INVALID_RELEASE, "GitHub returned an invalid release payload.");
+      }
+      const release = parseReleasePayload(payload);
+      if (!release) {
+        return this.checkError(
+          UPDATE_ERROR_CODES.INVALID_RELEASE,
+          "The latest GitHub release is a draft, prerelease, or has invalid assets.",
+        );
+      }
+      const comparison = compareVersions(release.version, this.currentVersion);
+      if (comparison === null) {
+        return this.checkError(
+          UPDATE_ERROR_CODES.INVALID_VERSION,
+          `Could not compare release version ${release.version} with current version ${this.currentVersion}.`,
+        );
+      }
+      const checkedAt = this.isoNow();
+      const basePatch: Partial<UpdateState> = {
+        latestVersion: release.version,
+        releaseName: release.releaseName,
+        notes: release.notes,
+        publishedAt: release.publishedAt,
+        htmlUrl: release.htmlUrl,
+        releasePageUrl: release.htmlUrl || GITHUB_RELEASES_PAGE_URL,
+        checkedAt,
+        errorCode: null,
+        errorMessage: null,
+        downloadedBytes: 0,
+        progress: 0,
+      };
+      if (comparison <= 0) {
+        this.setState({
+          ...basePatch,
+          status: "up_to_date",
+          assetName: null,
+          assetSize: null,
+          canAutoInstall: false,
+          manualRequired: false,
+          installKind: null,
+        });
+        return this.getState();
+      }
+
+      const selection = selectReleaseAsset(release, {
+        platform: this.platform,
+        arch: this.arch,
+        installKind: this.platform === "linux" && this.getAppImagePath() ? "appimage" : null,
+        appImagePath: this.platform === "linux" ? this.getAppImagePath() : null,
+      });
+      let canAutoInstall = Boolean(selection.canAutoInstall && this.isPackaged);
+      if (selection.canAutoInstall && this.isPackaged) {
+        if (this.platform === "linux") {
+          const appImagePath = this.getAppImagePath();
+          if (!appImagePath) canAutoInstall = false;
+          else if (!(await this.isWritable(appImagePath))) canAutoInstall = false;
+        } else if (this.platform === "darwin") {
+          const appBundle = resolveMacAppBundlePath(this.getAppPath());
+          if (!appBundle || isTranslocatedPath(appBundle) || !(await this.isWritable(path.dirname(appBundle)))) {
+            canAutoInstall = false;
+          }
+        } else if (this.platform !== "win32") {
+          canAutoInstall = false;
+        }
+      }
+      this.pending = { release, selection, asset: selection.asset };
+      this.capability = {
+        canAutoInstall,
+        installKind: selection.installKind,
+      };
+      this.setState({
+        ...basePatch,
+        status: "available",
+        assetName: selection.asset?.name ?? null,
+        assetSize: selection.asset ? selection.asset.size : null,
+        canAutoInstall,
+        manualRequired: !canAutoInstall,
+        installKind: selection.installKind,
+      });
+      return this.getState();
+    } catch (error) {
+      if (error instanceof UpdaterError) {
+        return this.checkError(error.code, error.message);
+      }
+      return this.checkError(UPDATE_ERROR_CODES.NETWORK, `Could not check for updates: ${errorMessageOf(error)}`);
+    } finally {
+      fetchResult?.dispose();
+    }
+  }
+
+  /** Download + verify the selected asset for the pending release. */
+  async download(): Promise<UpdateState> {
+    if (
+      this.state.status === "downloading" ||
+      this.state.status === "verifying" ||
+      this.state.status === "installing" ||
+      this.state.status === "ready"
+    ) {
+      return this.getState();
+    }
+    const pending = this.pending;
+    if (!pending || !pending.asset) {
+      return this.fail(
+        UPDATE_ERROR_CODES.NOT_READY,
+        "No downloadable update is selected. Check for updates first.",
+      );
+    }
+    if (this.state.status !== "available" && this.state.status !== "error") {
+      return this.getState();
+    }
+    const asset = pending.asset;
+    const release = pending.release;
+    const assetName = sanitizeAssetFilename(asset.name);
+    if (!assetName || !isAllowedDownloadUrl(asset.url)) {
+      return this.fail(UPDATE_ERROR_CODES.INVALID_ASSET, "The selected release asset is invalid.");
+    }
+    if (asset.size > MAX_DOWNLOAD_BYTES) {
+      return this.fail(
+        UPDATE_ERROR_CODES.ASSET_TOO_LARGE,
+        `The update asset is larger than the ${formatBytes(MAX_DOWNLOAD_BYTES)} download limit.`,
+      );
+    }
+    this.cancelled = false;
+    this.verified = null;
+    this.setState({
+      status: "downloading",
+      errorCode: null,
+      errorMessage: null,
+      downloadedBytes: 0,
+      progress: 0,
+      canAutoInstall: this.capability.canAutoInstall,
+      manualRequired: !this.capability.canAutoInstall,
+      installKind: this.capability.installKind,
+    });
+
+    const updatesDir = this.updatesDir();
+    const tempPath = path.join(updatesDir, `${assetName}.part`);
+    let fetchResult: RedirectFetchResult | null = null;
+    let handle: UpdaterFileHandle | null = null;
+    let abortController: AbortController | null = null;
+
+    try {
+      // 1. Resolve the published checksum before touching the network for the binary.
+      const checksumAsset = release.assets.find(
+        (candidate) => candidate.name === CHECKSUM_ASSET_NAME || candidate.name.toLowerCase() === "sha256sums.txt",
+      );
+      if (!checksumAsset) {
+        return this.fail(
+          UPDATE_ERROR_CODES.CHECKSUM_MISSING,
+          "The release does not include SHA256SUMS.txt; the update was stopped.",
+        );
+      }
+      fetchResult = await this.fetchWithRedirects(checksumAsset.url, {
+        timeoutMs: CHECK_TIMEOUT_MS,
+      });
+      if (!responseOk(fetchResult.response)) {
+        return this.fail(
+          UPDATE_ERROR_CODES.CHECKSUM_MISSING,
+          `Could not fetch SHA256SUMS.txt (HTTP ${responseStatus(fetchResult.response) || "unknown"}).`,
+        );
+      }
+      const checksumText = await readBodyLimited(
+        fetchResult.response,
+        CHECKSUM_MAX_BYTES,
+        UPDATE_ERROR_CODES.CHECKSUM_TOO_LARGE,
+        "SHA256SUMS.txt is unexpectedly large.",
+      );
+      fetchResult.dispose();
+      fetchResult = null;
+      const checksums = parseSha256Sums(checksumText);
+      const expectedHash = checksums[assetName];
+      if (!expectedHash) {
+        return this.fail(
+          UPDATE_ERROR_CODES.CHECKSUM_MISSING,
+          `No SHA-256 checksum was published for ${assetName}; the update was stopped.`,
+        );
+      }
+
+      // 2. Prepare private staging directory/file.
+      await this.cleanupUpdatesDir();
+      await this.fs.mkdir(updatesDir, { recursive: true, mode: 0o700 });
+      try {
+        await this.fs.chmod(updatesDir, 0o700);
+      } catch {
+        // best effort on filesystems without POSIX modes
+      }
+      try {
+        await this.fs.rm(tempPath, { force: true });
+      } catch {
+        // ignore
+      }
+      handle = await this.fs.open(tempPath, "wx", 0o600);
+
+      const abortControllerLocal = new AbortController();
+      abortController = abortControllerLocal;
+      this.downloadAbort = abortControllerLocal;
+      fetchResult = await this.fetchWithRedirects(asset.url, {
+        timeoutMs: DOWNLOAD_HEADERS_TIMEOUT_MS,
+        signal: abortControllerLocal.signal,
+      });
+      fetchResult.clearHeaderTimer();
+      const response = fetchResult.response;
+      if (!responseOk(response)) {
+        throw new UpdaterError(
+          UPDATE_ERROR_CODES.DOWNLOAD_FAILED,
+          `Update download failed with HTTP ${responseStatus(response) || "unknown"}.`,
+        );
+      }
+      const contentLength = parseContentLength(response);
+      if (contentLength > MAX_DOWNLOAD_BYTES) {
+        throw new UpdaterError(
+          UPDATE_ERROR_CODES.ASSET_TOO_LARGE,
+          `The update download exceeds the ${formatBytes(MAX_DOWNLOAD_BYTES)} limit.`,
+        );
+      }
+
+      const hash = createHash("sha256");
+      let downloaded = 0;
+      const expectedSize = asset.size > 0 ? asset.size : contentLength;
+      let lastNotify = this.now();
+      const reportProgress = (force = false) => {
+        this.state = {
+          ...this.state,
+          downloadedBytes: downloaded,
+          progress: expectedSize > 0 ? progressPercent(downloaded, expectedSize) : 0,
+        };
+        if (force || this.now() - lastNotify >= 100) {
+          lastNotify = this.now();
+          this.setState({});
+        }
+      };
+
+      if (response?.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        try {
+          for (;;) {
+            if (this.cancelled) {
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore
+              }
+              throw new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled.");
+            }
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || !value.byteLength) continue;
+            const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+            downloaded += chunk.byteLength;
+            if (downloaded > MAX_DOWNLOAD_BYTES) {
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore
+              }
+              throw new UpdaterError(
+                UPDATE_ERROR_CODES.ASSET_TOO_LARGE,
+                `The update download exceeds the ${formatBytes(MAX_DOWNLOAD_BYTES)} limit.`,
+              );
+            }
+            hash.update(chunk);
+            await writeAll(handle, chunk);
+            reportProgress();
+          }
+        } finally {
+          try {
+            reader.releaseLock?.();
+          } catch {
+            // ignore
+          }
+        }
+      } else if (typeof response?.arrayBuffer === "function") {
+        const buffer = new Uint8Array(await response.arrayBuffer());
+        if (buffer.byteLength > MAX_DOWNLOAD_BYTES) {
+          throw new UpdaterError(
+            UPDATE_ERROR_CODES.ASSET_TOO_LARGE,
+            `The update download exceeds the ${formatBytes(MAX_DOWNLOAD_BYTES)} limit.`,
+          );
+        }
+        downloaded = buffer.byteLength;
+        hash.update(buffer);
+        await writeAll(handle, buffer);
+        reportProgress(true);
+      } else {
+        const text = String((await response?.text?.()) ?? "");
+        const buffer = new TextEncoder().encode(text);
+        if (buffer.byteLength > MAX_DOWNLOAD_BYTES) {
+          throw new UpdaterError(
+            UPDATE_ERROR_CODES.ASSET_TOO_LARGE,
+            `The update download exceeds the ${formatBytes(MAX_DOWNLOAD_BYTES)} limit.`,
+          );
+        }
+        downloaded = buffer.byteLength;
+        hash.update(buffer);
+        await writeAll(handle, buffer);
+        reportProgress(true);
+      }
+
+      await handle.close().catch(() => {});
+      handle = null;
+      if (this.cancelled) {
+        throw new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled.");
+      }
+
+      this.setState({
+        status: "verifying",
+        downloadedBytes: downloaded,
+        progress: 100,
+        errorCode: null,
+        errorMessage: null,
+      });
+      const digest = hash.digest("hex");
+      if (digest !== expectedHash) {
+        try {
+          await this.fs.rm(tempPath, { force: true });
+        } catch {
+          // ignore
+        }
+        return this.fail(
+          UPDATE_ERROR_CODES.CHECKSUM_MISMATCH,
+          `SHA-256 checksum mismatch for ${assetName}. The update was not installed.`,
+          { installKind: this.capability.installKind },
+        );
+      }
+      if (this.cancelled) {
+        throw new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled.");
+      }
+      const finalPath = path.join(updatesDir, assetName);
+      try {
+        await this.fs.rm(finalPath, { force: true });
+      } catch {
+        // ignore
+      }
+      await this.fs.rename(tempPath, finalPath);
+      try {
+        await this.fs.chmod(finalPath, 0o600);
+      } catch {
+        // best effort
+      }
+      this.verified = { asset, path: finalPath, release };
+      this.setState({
+        status: "ready",
+        assetName,
+        assetSize: asset.size > 0 ? asset.size : downloaded,
+        downloadedBytes: downloaded,
+        progress: 100,
+        errorCode: null,
+        errorMessage: null,
+        canAutoInstall: this.capability.canAutoInstall,
+        manualRequired: !this.capability.canAutoInstall,
+        installKind: this.capability.installKind,
+      });
+      return this.getState();
+    } catch (error) {
+      if (handle) {
+        try {
+          await handle.close();
+        } catch {
+          // ignore
+        }
+        handle = null;
+      }
+      try {
+        await this.fs.rm(tempPath, { force: true });
+      } catch {
+        // ignore
+      }
+      if (this.cancelled || (error instanceof UpdaterError && error.code === UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED)) {
+        if (this.state.status !== "available") {
+          this.setState({
+            status: "available",
+            downloadedBytes: 0,
+            progress: 0,
+            errorCode: null,
+            errorMessage: null,
+            canAutoInstall: this.capability.canAutoInstall,
+            manualRequired: !this.capability.canAutoInstall,
+            installKind: this.capability.installKind,
+          });
+        }
+        return this.getState();
+      }
+      if (error instanceof UpdaterError) {
+        return this.fail(error.code, error.message, { installKind: this.capability.installKind });
+      }
+      return this.fail(
+        UPDATE_ERROR_CODES.DOWNLOAD_FAILED,
+        `Update download failed: ${errorMessageOf(error)}`,
+        { installKind: this.capability.installKind },
+      );
+    } finally {
+      fetchResult?.dispose();
+      if (this.downloadAbort === abortController) {
+        this.downloadAbort = null;
+        this.cancelled = false;
+      }
+    }
+  }
+
+  /** Cancel an in-flight download and return to the `available` state. */
+  cancel(): UpdateState {
+    if (this.state.status !== "downloading" && this.state.status !== "verifying") {
+      return this.getState();
+    }
+    this.cancelled = true;
+    try {
+      this.downloadAbort?.abort();
+    } catch {
+      // ignore
+    }
+    this.setState({
+      status: this.pending ? "available" : "idle",
+      downloadedBytes: 0,
+      progress: 0,
+      errorCode: null,
+      errorMessage: null,
+      canAutoInstall: this.pending ? this.capability.canAutoInstall : false,
+      manualRequired: this.pending ? !this.capability.canAutoInstall : false,
+      installKind: this.pending ? this.capability.installKind : null,
+    });
+    return this.getState();
+  }
+
+  private async manualFallback(message: string, openPage = true): Promise<UpdateState> {
+    this.setState({
+      status: "error",
+      errorCode: UPDATE_ERROR_CODES.MANUAL_INSTALL,
+      errorMessage: message,
+      manualRequired: true,
+      canAutoInstall: false,
+    });
+    if (openPage) {
+      try {
+        await this.openReleasePage();
+      } catch {
+        // best effort
+      }
+    }
+    return this.getState();
+  }
+
+  /** Install the verified update using the platform-specific safe path. */
+  async install(): Promise<UpdateState> {
+    if (this.state.status === "installing") return this.getState();
+    if (this.state.status !== "ready" || !this.verified || !this.pending) {
+      if (this.state.status === "error" && this.state.manualRequired) return this.getState();
+      return this.fail(UPDATE_ERROR_CODES.NOT_READY, "Download and verify an update before installing.");
+    }
+    const verified = this.verified;
+    const pending = this.pending;
+    if (!this.isPackaged) {
+      return this.fail(
+        UPDATE_ERROR_CODES.DEV_BUILD,
+        "Automatic installation is disabled in development or unpackaged builds.",
+      );
+    }
+    if (!this.capability.canAutoInstall || !pending.selection.canAutoInstall) {
+      return this.manualFallback(
+        "Automatic installation is not available for this install type. Download the release from GitHub instead.",
+      );
+    }
+    this.setState({ status: "installing", errorCode: null, errorMessage: null });
+    try {
+      if (this.platform === "linux") {
+        await this.installLinuxAppImage(verified);
+      } else if (this.platform === "win32") {
+        await this.installWindowsNsis(verified, pending);
+      } else if (this.platform === "darwin") {
+        await this.installMacZip(verified);
+      } else {
+        throw new ManualFallbackError(`Automatic installation is not supported on ${this.platform}.`);
+      }
+      return this.getState();
+    } catch (error) {
+      if (error instanceof ManualFallbackError) {
+        return this.manualFallback(error.message);
+      }
+      return this.fail(
+        UPDATE_ERROR_CODES.INSTALL_FAILED,
+        `Could not install the update: ${errorMessageOf(error)}`,
+      );
+    }
+  }
+
+  private async installLinuxAppImage(verified: VerifiedAsset): Promise<void> {
+    const appImage = this.getAppImagePath();
+    if (!appImage) {
+      throw new ManualFallbackError(
+        "Not running from an AppImage. Automatic updates need a writable AppImage; download the release from GitHub.",
+      );
+    }
+    let currentStat: { isFile(): boolean };
+    try {
+      currentStat = await this.fs.stat(appImage);
+    } catch {
+      throw new ManualFallbackError("The running AppImage could not be located; download the release from GitHub.");
+    }
+    if (!currentStat.isFile()) {
+      throw new ManualFallbackError("The running AppImage path is not a file; download the release from GitHub.");
+    }
+    if (!(await this.isWritable(appImage))) {
+      throw new ManualFallbackError("The running AppImage is not writable; download the release from GitHub.");
+    }
+    let verifiedStat: { isFile(): boolean; size: number };
+    try {
+      verifiedStat = await this.fs.stat(verified.path);
+    } catch {
+      throw new Error("The verified update file is missing.");
+    }
+    if (!verifiedStat.isFile() || verifiedStat.size <= 0) {
+      throw new Error("The verified update file is empty.");
+    }
+    const tempPath = `${appImage}.update-${this.pid}`;
+    const backupPath = `${appImage}.backup-${this.pid}`;
+    await this.fs.rm(tempPath, { force: true }).catch(() => {});
+    await this.fs.rm(backupPath, { force: true }).catch(() => {});
+    await this.fs.copyFile(verified.path, tempPath);
+    await this.fs.chmod(tempPath, 0o755);
+    let backedUp = false;
+    let installed = false;
+    try {
+      await this.fs.rename(appImage, backupPath);
+      backedUp = true;
+      try {
+        await this.fs.rename(tempPath, appImage);
+        installed = true;
+      } catch (error) {
+        try {
+          await this.fs.rename(backupPath, appImage);
+          backedUp = false;
+        } catch {
+          // preserve backup for manual recovery
+        }
+        throw error;
+      }
+      try {
+        await this.fs.chmod(appImage, 0o755);
+      } catch {
+        // best effort
+      }
+      await this.fs.rm(backupPath, { force: true }).catch(() => {});
+      backedUp = false;
+      this.app.relaunch();
+      this.app.exit(0);
+    } catch (error) {
+      if (!installed) {
+        await this.fs.rm(tempPath, { force: true }).catch(() => {});
+        if (backedUp) {
+          try {
+            const exists = await this.fs.stat(appImage);
+            if (exists) await this.fs.rename(backupPath, appImage);
+          } catch {
+            try {
+              await this.fs.rename(backupPath, appImage);
+            } catch {
+              // best effort rollback
+            }
+          }
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async installWindowsNsis(verified: VerifiedAsset, pending: PendingRelease): Promise<void> {
+    if (pending.selection.installKind !== "nsis" || !/\.exe$/i.test(verified.asset.name)) {
+      throw new ManualFallbackError(
+        "Windows automatic updates require the NSIS .exe installer. Download the release from GitHub.",
+      );
+    }
+    let stat: { isFile(): boolean; size: number };
+    try {
+      stat = await this.fs.stat(verified.path);
+    } catch {
+      throw new Error("The verified installer is missing.");
+    }
+    if (!stat.isFile() || stat.size <= 0) {
+      throw new Error("The verified installer is empty.");
+    }
+    await this.spawnDetached(verified.path, ["/S", "--updated", "--force-run"], { windowsHide: true });
+    this.app.quit();
+  }
+
+  private async installMacZip(verified: VerifiedAsset): Promise<void> {
+    if (!/\.zip$/i.test(verified.asset.name)) {
+      throw new ManualFallbackError(
+        "macOS automatic updates require the app .zip archive. Download the release from GitHub.",
+      );
+    }
+    const appBundle = resolveMacAppBundlePath(this.getAppPath());
+    if (!appBundle) {
+      throw new ManualFallbackError(
+        "Could not locate the Pi Nook .app bundle. Download the release from GitHub and replace the app manually.",
+      );
+    }
+    if (isTranslocatedPath(appBundle)) {
+      throw new ManualFallbackError(
+        "Pi Nook is running from a read-only App Translocation path. Move it to Applications and download the release from GitHub.",
+      );
+    }
+    if (!(await this.isWritable(path.dirname(appBundle)))) {
+      throw new ManualFallbackError(
+        "The Applications folder is not writable. Download the release from GitHub and replace the app manually.",
+      );
+    }
+    const extractDir = path.join(this.updatesDir(), `extract-${this.pid}`);
+    await this.fs.rm(extractDir, { recursive: true, force: true }).catch(() => {});
+    await this.fs.mkdir(extractDir, { recursive: true, mode: 0o700 });
+    try {
+      try {
+        await this.extractMacZipImpl(verified.path, extractDir);
+      } catch (error) {
+        throw new ManualFallbackError(
+          `Could not extract the macOS update archive: ${errorMessageOf(error)}. Download the release from GitHub.`,
+        );
+      }
+      let entries: any[];
+      try {
+        entries = await this.fs.readdir(extractDir);
+      } catch {
+        entries = [];
+      }
+      const names = (Array.isArray(entries) ? entries : []).map((entry) =>
+        typeof entry === "string" ? entry : String(entry?.name ?? ""),
+      );
+      const appEntry = names.find((name) => name.toLowerCase().endsWith(".app") && !name.includes("/"));
+      if (!appEntry) {
+        throw new ManualFallbackError(
+          "The downloaded macOS archive does not contain a .app bundle. Download the release from GitHub.",
+        );
+      }
+      const sourceApp = path.join(extractDir, appEntry);
+      let sourceStat: { isDirectory(): boolean; isFile(): boolean };
+      try {
+        sourceStat = await this.fs.stat(sourceApp);
+      } catch {
+        throw new ManualFallbackError("The extracted macOS app bundle could not be found. Download the release from GitHub.");
+      }
+      if (!sourceStat.isDirectory()) {
+        throw new ManualFallbackError(
+          "The downloaded macOS archive does not contain a valid .app bundle. Download the release from GitHub.",
+        );
+      }
+      const backupPath = `${appBundle}.pi-nook-backup-${this.pid}`;
+      const helperEnv: NodeJS.ProcessEnv = {
+        ...this.env,
+        PI_NOOK_UPDATE_PID: String(this.pid),
+        PI_NOOK_UPDATE_TARGET: appBundle,
+        PI_NOOK_UPDATE_SOURCE: sourceApp,
+        PI_NOOK_UPDATE_BACKUP: backupPath,
+      };
+      await this.spawnDetached("/bin/sh", ["-c", MAC_UPDATE_HELPER_SCRIPT], {
+        env: helperEnv,
+        windowsHide: true,
+      });
+      // The helper waits for this PID to exit, then swaps the bundle and opens it.
+      this.app.quit();
+    } catch (error) {
+      if (error instanceof ManualFallbackError) {
+        await this.fs.rm(extractDir, { recursive: true, force: true }).catch(() => {});
+      }
+      throw error;
+    }
+  }
+
+  private async spawnDetached(
+    command: string,
+    args: string[],
+    extra: { env?: NodeJS.ProcessEnv; windowsHide?: boolean } = {},
+  ): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      let child: UpdaterChildLike;
+      try {
+        child = this.spawnImpl(command, args, {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: extra.windowsHide ?? true,
+          ...(extra.env ? { env: extra.env } : {}),
+        });
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (error) reject(error);
+        else resolve();
+      };
+      try {
+        if (child && typeof child.once === "function") {
+          child.once("error", (error: any) => finish(error instanceof Error ? error : new Error(String(error))));
+          child.once("spawn", () => finish());
+          timer = setTimeout(() => finish(), 250);
+          (timer as any)?.unref?.();
+        } else {
+          finish();
+        }
+        if (child && typeof child.unref === "function") child.unref();
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  private async runDittoExtraction(zipPath: string, destDir: string): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      let child: UpdaterChildLike;
+      try {
+        child = this.spawnImpl("/usr/bin/ditto", ["-x", "-k", zipPath, destDir], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      if (!child || typeof child.on !== "function") {
+        resolve();
+        return;
+      }
+      let settled = false;
+      child.on("error", (error: any) => {
+        if (settled) return;
+        settled = true;
+        reject(error instanceof Error ? error : new Error(String(error)));
+      });
+      child.on("close", (code: number | null) => {
+        if (settled) return;
+        settled = true;
+        if (code === 0) resolve();
+        else reject(new Error(`ditto exited with code ${code ?? "unknown"}`));
+      });
+    });
+  }
+
+  async openReleasePage(): Promise<boolean> {
+    const candidate = this.state.htmlUrl || this.state.releasePageUrl || GITHUB_RELEASES_PAGE_URL;
+    const url = isAllowedReleasePageUrl(candidate) ? candidate : GITHUB_RELEASES_PAGE_URL;
+    if (!this.shell || typeof this.shell.openExternal !== "function") return false;
+    try {
+      await this.shell.openExternal(url);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function createUpdaterService(deps: UpdaterDeps = {}): UpdaterService {
+  return new UpdaterService(deps);
+}
+
+export function isUpdaterBusy(status: UpdateStatus | string | null | undefined): boolean {
+  return status === "checking" || status === "downloading" || status === "verifying" || status === "installing";
+}
+
+export { GITHUB_API_LATEST_URL, GITHUB_RELEASES_PAGE_URL, formatBytes };

@@ -94,6 +94,11 @@ if (WITH) {
         res.end(JSON.stringify({ ok: true, cancelled: true }));
       } else if (pathname === "/spawn") {
         spawnBodies.push(parsed);
+        if (parsed.title === "server-reject") {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: "SWARM_READONLY_ROLE_REJECTED", error: "Plan mode read-only delegation only allows role researcher or reviewer" }));
+          return;
+        }
         if (parsed.title === "timeout") {
           const g = groupFor("g-timeout");
           res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -149,6 +154,7 @@ const { createJiti } = await import("../../node_modules/jiti/lib/jiti.mjs");
 const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
 const mod = await jiti.import(new URL("../../agent/extensions/swarm.ts", import.meta.url).pathname, { default: true });
 const ext = mod.default ?? mod;
+const runtimeMod = await jiti.import(new URL("../../agent/extensions/ui/runtime-state.ts", import.meta.url).pathname);
 
 const hooks = {};
 const commands = {};
@@ -318,6 +324,82 @@ try {
     if (hangRes && !hangRes.writableEnded) { try { hangRes.end(); } catch {} }
     const aborted = await hangPromise;
     assert(aborted.details.isError === true && aborted.content[0].text.toLowerCase().includes("cancel"), "abort result");
+
+    // Ask/Plan + Swarm read-only preflight: only researcher/reviewer readonly
+    // tasks reach the bridge; mutating shapes are rejected before spawn.
+    const hookBlock = async (toolName, input) => {
+      for (const h of hooks.tool_call || []) {
+        const res = await h({ toolName, input });
+        if (res) return res;
+      }
+      return undefined;
+    };
+    runtimeMod.setRuntimeAgentMode("ask");
+    const evAsk = { systemPromptOptions: { sections: {} } };
+    await emit("before_agent_start", evAsk);
+    const askNote = evAsk.systemPromptOptions.appendSystemPrompt || "";
+    assert(askNote.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="swarm"/>'), "ask+swarm runtime_state attrs");
+    assert(askNote.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)") && askNote.includes("role researcher or reviewer") && askNote.includes("rejected before spawn"), "ask+swarm runtime note documents read-only research contract");
+    const beforeAskSpawns = spawnBodies.length;
+    const askSub = await tools.subagent.execute("ask-ok", { task: "Research docs", role: " Researcher ", isolation: " READONLY ", tools: ["read", "grep", "web_search", "ollama_web_search"] }, undefined, () => {}, ctx);
+    const askBody = spawnBodies.at(-1);
+    assert(spawnBodies.length === beforeAskSpawns + 1 && askSub.details.isError === false, "ask+swarm valid researcher reaches bridge");
+    assert(askBody.phase === "ask" && askBody.delegation === "swarm", "ask+swarm request forwards phase/delegation");
+    assert(askBody.tasks[0].role === "researcher" && askBody.tasks[0].isolation === "readonly", "ask+swarm normalizes role/isolation to readonly");
+    assert(askBody.tasks[0].tools.join(",") === "read,grep,web_search,ollama_web_search", "ask+swarm read-only web tools forwarded as requested");
+
+    const askSwarm = await tools.swarm.execute("ask-dag-ok", { title: "Ask DAG", tasks: [{ id: "a", task: "Research A", role: "RESEARCHER" }, { id: "b", task: "Review B", role: "reviewer", isolation: "readonly", tools: ["read", "grep"] }] }, undefined, () => {}, ctx);
+    const askDagBody = spawnBodies.at(-1);
+    assert(askSwarm.details.isError === false && askDagBody.phase === "ask" && askDagBody.delegation === "swarm", "ask+swarm valid DAG reaches bridge with phase/delegation");
+    assert(askDagBody.tasks.every((t) => t.isolation === "readonly" && (t.role === "researcher" || t.role === "reviewer")), "ask+swarm DAG normalizes roles and forces readonly isolation");
+
+    const invalidCases = [
+      ["subagent", { task: "x" }, "SWARM_READONLY_ROLE_REJECTED"],
+      ["subagent", { task: "x", role: "coder" }, "SWARM_READONLY_ROLE_REJECTED"],
+      ["subagent", { task: "x", role: "tester" }, "SWARM_READONLY_ROLE_REJECTED"],
+      ["subagent", { task: "x", role: "explore" }, "SWARM_READONLY_ROLE_REJECTED"],
+      ["subagent", { task: "x", role: "researcher", isolation: "shared" }, "SWARM_READONLY_ISOLATION_REJECTED"],
+      ["subagent", { task: "x", role: "reviewer", isolation: "worktree" }, "SWARM_READONLY_ISOLATION_REJECTED"],
+      ["subagent", { task: "x", role: "researcher", tools: ["read", "edit"] }, "SWARM_READONLY_TOOL_REJECTED"],
+      ["subagent", { task: "x", role: "researcher", tools: ["bash"] }, "SWARM_READONLY_TOOL_REJECTED"],
+      ["subagent", { task: "x", role: "researcher", tools: [] }, "SWARM_READONLY_TOOL_REJECTED"],
+      ["subagent", { task: "x", role: "researcher", tools: ["mystery"] }, "SWARM_READONLY_TOOL_REJECTED"],
+      ["swarm", { tasks: ["string shorthand"] }, "SWARM_READONLY_TASK_SHAPE_REJECTED"],
+      ["swarm", { tasks: [{ task: "x", role: "coder" }] }, "SWARM_READONLY_ROLE_REJECTED"],
+      ["swarm", { tasks: [{ task: "x", role: "researcher" }, { task: "y", role: "coder" }] }, "SWARM_READONLY_ROLE_REJECTED"],
+      ["swarm", { tasks: [{ task: "x", role: "researcher", isolation: "shared" }] }, "SWARM_READONLY_ISOLATION_REJECTED"],
+      ["swarm", { tasks: [{ task: "x", role: "reviewer", isolation: "worktree" }] }, "SWARM_READONLY_ISOLATION_REJECTED"],
+      ["swarm", { tasks: [{ task: "x", role: "researcher", tools: ["write"] }] }, "SWARM_READONLY_TOOL_REJECTED"],
+      ["swarm", { tasks: [] }, "SWARM_READONLY_TASK_SHAPE_REJECTED"],
+    ];
+    for (const [toolName, input, code] of invalidCases) {
+      const hookRes = await hookBlock(toolName, input);
+      assert(hookRes?.block === true && String(hookRes.reason || "").includes(`[${code}]`), `ask preflight hook rejects ${toolName} ${JSON.stringify(input)} with ${code}`);
+      const before = spawnBodies.length;
+      const result = await tools[toolName].execute("ask-reject", input, undefined, () => {}, ctx);
+      assert(result.details.isError === true && result.details.errorCode === code && String(result.content[0].text || "").includes(code), `ask execute rejects ${toolName} with ${code}`);
+      assert(spawnBodies.length === before, `ask rejected ${toolName} never calls bridge`);
+    }
+
+    runtimeMod.setRuntimeAgentMode("plan");
+    const evPlan = { systemPromptOptions: { sections: {} } };
+    await emit("before_agent_start", evPlan);
+    assert((evPlan.systemPromptOptions.appendSystemPrompt || "").includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="swarm"/>'), "plan+swarm runtime_state attrs");
+    const beforePlanSpawns = spawnBodies.length;
+    const planSub = await tools.subagent.execute("plan-ok", { task: "Review code", role: "REVIEWER" }, undefined, () => {}, ctx);
+    const planBody = spawnBodies.at(-1);
+    assert(spawnBodies.length === beforePlanSpawns + 1 && planSub.details.isError === false, "plan+swarm valid reviewer reaches bridge");
+    assert(planBody.phase === "plan" && planBody.delegation === "swarm" && planBody.tasks[0].role === "reviewer" && planBody.tasks[0].isolation === "readonly", "plan+swarm request forwards phase/delegation and forces readonly");
+    const planCoder = await tools.subagent.execute("plan-reject", { task: "Implement", role: "coder", isolation: "worktree" }, undefined, () => {}, ctx);
+    assert(planCoder.details.isError === true && planCoder.details.errorCode === "SWARM_READONLY_ROLE_REJECTED" && spawnBodies.length === beforePlanSpawns + 1, "plan+swarm rejects coder/worktree before bridge");
+    const planHook = await hookBlock("subagent", { task: "Implement", role: "coder", isolation: "worktree" });
+    assert(planHook?.block === true && String(planHook.reason || "").includes("[SWARM_READONLY_ROLE_REJECTED]"), "plan preflight hook rejects coder/worktree");
+
+    // Server-side structured rejection is surfaced through tool details.errorCode.
+    runtimeMod.setRuntimeAgentMode("build");
+    runtimeMod.setRuntimeDelegation("swarm");
+    const serverReject = await tools.subagent.execute("server-reject", { title: "server-reject", task: "x", role: "researcher" }, undefined, () => {}, ctx);
+    assert(serverReject.details.isError === true && serverReject.details.errorCode === "SWARM_READONLY_ROLE_REJECTED" && String(serverReject.content[0].text || "").includes("Plan mode read-only delegation"), "bridge 400 error code propagated to tool details");
 
     // off returns to sole agent section and runtime_state delegation
     await commands.swarm.handler("off", ctx);

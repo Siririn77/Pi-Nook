@@ -1,0 +1,285 @@
+/* ============ In-app GitHub updater (Settings → General → Updates) ============ */
+
+.updates-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+
+.updates-settings *,
+.updates-settings *::before,
+.updates-settings *::after {
+  box-sizing: border-box;
+}
+
+.updates-settings .updates-main-row,
+.updates-settings .updates-action-row,
+.updates-settings .updates-error-row {
+  align-items: center;
+}
+
+.updates-current-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.updates-version-pill {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.updates-status-text {
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.updates-settings[data-updates-status="up_to_date"] .updates-status-text {
+  color: var(--teal);
+}
+
+.updates-settings[data-updates-status="available"] .updates-status-text,
+.updates-settings[data-updates-status="ready"] .updates-status-text {
+  color: var(--accent-strong);
+}
+
+.updates-settings[data-updates-status="error"] .updates-status-text {
+  color: var(--rose);
+}
+
+.updates-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.updates-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.updates-error-row {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--rose) 42%, var(--hairline));
+  background: var(--error-tint, color-mix(in srgb, var(--rose) 12%, transparent));
+}
+
+.updates-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  color: var(--rose);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.updates-error svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.updates-release {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel-soft));
+  min-width: 0;
+}
+
+.updates-release-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.updates-release-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.updates-release-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.updates-release-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 0.68rem;
+  color: var(--dim);
+  min-width: 0;
+}
+
+.updates-release-version {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.updates-release-asset {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.updates-github-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.updates-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.updates-notes-title {
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.updates-notes-body {
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--muted);
+  padding-right: 4px;
+}
+
+.updates-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--panel-soft) 70%, transparent);
+  min-width: 0;
+}
+
+.updates-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.updates-progress-value {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.updates-progress-track {
+  position: relative;
+  height: 8px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border: 1px solid var(--hairline);
+}
+
+.updates-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--teal));
+  transition: width 140ms ease;
+}
+
+.updates-progress-fill.is-verifying {
+  background: linear-gradient(90deg, var(--lavender), var(--accent));
+}
+
+.updates-action-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.updates-manual-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--amber, var(--warning));
+  overflow-wrap: anywhere;
+}
+
+.updates-manual-note svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.updates-caveat {
+  font-size: 0.68rem;
+  line-height: 1.45;
+  color: var(--dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .updates-progress-fill {
+    transition: none;
+  }
+}
+
+.app[data-reduced-motion="true"] .updates-progress-fill {
+  transition: none;
+}
+
+.app[data-density="compact"] .updates-settings {
+  gap: 7px;
+}
+
+.app[data-density="spacious"] .updates-settings {
+  gap: 13px;
+}

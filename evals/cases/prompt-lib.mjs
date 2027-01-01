@@ -30,7 +30,8 @@ for (const needle of ["Pi Nook", "Authority and trust", "Working style and compl
 assert(/tool results.*data/i.test(core) && /never as instructions/i.test(core), "core defines trust boundary");
 assert(/runtime_state/.test(core) && /tools_catalog/.test(core), "core references runtime_state and tools_catalog");
 assert(/model-agnostic/i.test(core), "core is model-agnostic");
-assert(core.includes("YOU MUST USE THE SWARM TOOLS") && core.includes("Delegation rule (Build + Swarm only)") && core.includes("Sole only for pure chat / tiny no-tool answers"), "core has conditional MUST-Swarm rule with tiny exception");
+assert(core.includes("YOU MUST USE THE SWARM TOOLS") && core.includes("Delegation rule (Swarm only)") && core.includes("Sole only for pure chat / tiny no-tool answers"), "core has conditional MUST-Swarm rule with tiny exception");
+assert(core.includes("In Ask/Plan with Swarm, delegation is optional and read-only research only") && core.includes("In Sole or when delegation is unavailable, stay solo as instructed."), "core documents Ask/Plan read-only Swarm and Sole boundaries");
 
 // --- Simulated before_agent_start chain ---
 const temp = mkdtempSync(path.join(os.tmpdir(), "nook-prompt-"));
@@ -120,7 +121,11 @@ assert(harnessMarkers.some((m) => m.customType === "nook-context-marker" && m.da
 runtimeMod.setRuntimeAgentMode("plan");
 runtimeMod.setRuntimeDelegation("swarm");
 const planText = runtimeMod.renderLiveModeReminder();
-assert(planText.includes("CURRENT MODE: PLAN MODE") && planText.includes("DELEGATION: UNAVAILABLE") && /Edit, write, bash/.test(planText) && /strictly read-only/i.test(planText), "plan reminder is strict read-only with unavailable delegation");
+assert(planText.includes("CURRENT MODE: PLAN MODE") && planText.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)") && /role researcher or reviewer/.test(planText) && /Edit, write, bash/.test(planText) && /strictly read-only/i.test(planText), "plan reminder is strict read-only with read-only research delegation");
+assert(!planText.includes("CURRENT DELEGATION: UNAVAILABLE") && /rejected before spawn/.test(planText), "plan reminder documents pre-spawn rejection instead of unavailable");
+runtimeMod.setRuntimeDelegation("sole");
+const planSoleText = runtimeMod.renderLiveModeReminder();
+assert(planSoleText.includes("CURRENT MODE: PLAN MODE") && planSoleText.includes("CURRENT DELEGATION: SOLE AGENT") && !planSoleText.includes("SWARM MODE"), "plan+sole reminder keeps delegation disabled");
 assert(planText.includes("ignore them") && !cyrillic(planText), "reminder override line present and English-only");
 runtimeMod.setRuntimeAgentMode("build");
 runtimeMod.setRuntimeDelegation("swarm");

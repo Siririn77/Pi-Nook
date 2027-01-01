@@ -365,6 +365,72 @@
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
+/* Sidebar quick actions */
+.sidebar-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.sidebar-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--surface) 42%, transparent);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+.sidebar-quick-btn:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+.sidebar-quick-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 1px;
+  color: var(--text);
+}
+.sidebar-quick-icon {
+  flex: 0 0 auto;
+  color: var(--cobalt);
+}
+.sidebar-quick-btn[data-sidebar-quick="skills"] .sidebar-quick-icon {
+  color: var(--lavender);
+}
+.sidebar-quick-btn[data-sidebar-quick="plugins"] .sidebar-quick-icon {
+  color: var(--cobalt);
+}
+.sidebar-quick-btn[data-sidebar-quick="mcp"] .sidebar-quick-icon {
+  color: var(--teal);
+}
+.sidebar-quick-btn[data-sidebar-quick="lsp"] .sidebar-quick-icon {
+  color: var(--accent-strong);
+}
+.sidebar-quick-btn[data-sidebar-quick="automations"] .sidebar-quick-icon {
+  color: var(--success);
+}
+.sidebar-quick-btn:hover .sidebar-quick-icon,
+.sidebar-quick-btn:focus-visible .sidebar-quick-icon {
+  color: var(--accent-strong);
+}
+@media (max-width: 980px) {
+  .sidebar-quick-actions {
+    gap: 4px;
+  }
+  .sidebar-quick-btn {
+    padding: 4px 6px;
+    font-size: 0.64rem;
+  }
+}
+
 .sidebar-search {
   display: flex;
   align-items: center;
@@ -1241,6 +1307,112 @@
 }
 .message-notice {
   padding: 0 2px;
+}
+
+/* ============ Compaction note + summary modal ============ */
+
+.compaction-note-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.compaction-note {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 3px;
+  padding-inline: 2px 6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-align: start;
+  cursor: pointer;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.compaction-note:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 4.5%, transparent);
+  color: var(--text);
+}
+.compaction-note:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 1px;
+}
+.compaction-note:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+.compaction-note-icon {
+  width: 25px;
+  height: 25px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--accent-alt) 10%, transparent));
+  color: var(--accent-strong);
+}
+.compaction-note-title {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-weight: 500;
+}
+.compaction-note-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 0.72rem;
+}
+.compaction-note-state {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+.compaction-note-check {
+  color: var(--teal);
+}
+.compaction-note-chevron {
+  opacity: 0.65;
+  transition: opacity 140ms var(--ease);
+}
+.compaction-note:hover:not(:disabled) .compaction-note-chevron {
+  opacity: 1;
+}
+.compaction-note.is-empty .compaction-note-icon {
+  color: var(--faint);
+}
+.compaction-modal-body {
+  max-height: min(64vh, 620px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--stage-deep) 42%, transparent);
+  overscroll-behavior: contain;
+}
+.compaction-modal-body .markdown {
+  font-size: 0.86rem;
+  line-height: 1.62;
+}
+.compaction-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+.compaction-modal-foot-note {
+  color: var(--faint);
+  font-size: 0.7rem;
+  line-height: 1.45;
 }
 
 /* ============ Markdown ============ */

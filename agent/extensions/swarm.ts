@@ -21,9 +21,12 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
+  READONLY_DELEGATION_ROLES,
+  READONLY_DELEGATION_TOOLS,
   applyDelegationToolVisibility,
   applyRuntimeStateToPromptOptions,
   getRuntimeState,
+  isReadOnlyMode,
   setRuntimeDelegation,
 } from "./ui/runtime-state.ts";
 import { vlog } from "./ui/verbose-log.ts";
@@ -75,10 +78,145 @@ const ROLE_DESCRIPTIONS: Record<string, string> = {
   reviewer:
     "read-only review of diffs, risks and tests (read/grep/find/ls); isolation readonly by default",
   tester:
-    "runs tests/builds/checks with bash without edit/write; isolation worktree by default",
+    "runs tests/builds/checks with bash without edit/write; isolation worktree by default (Build only; rejected in Ask/Plan)",
   coder:
-    "implements changes with edit/write/bash in an isolated git worktree by default",
+    "implements changes with edit/write/bash in an isolated git worktree by default (Build only; rejected in Ask/Plan)",
 };
+
+const READONLY_ROLE_SET = new Set<string>(READONLY_DELEGATION_ROLES);
+const READONLY_TOOL_SET = new Set<string>(READONLY_DELEGATION_TOOLS);
+const READ_ONLY_DELEGATION_GUIDANCE =
+  "In Ask and Plan modes, Swarm delegation is read-only research only: tasks must use role researcher or reviewer (case-insensitive) with isolation readonly or omitted; coder/tester, shared/worktree isolation, worktree creation, nested spawn and mutating tasks/tools are rejected before spawn, and children run with a read-only inspection tool allowlist.";
+
+export interface DelegationPreflightError {
+  code: string;
+  message: string;
+}
+
+class SwarmRequestError extends Error {
+  code?: string;
+  status?: number;
+  constructor(message: string, code?: string, status?: number) {
+    super(message);
+    this.name = "SwarmRequestError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function readOnlyModeLabel(mode: string): string {
+  return mode === "plan" ? "Plan mode" : "Ask mode";
+}
+
+/**
+ * Extension-side preflight for Ask/Plan Swarm delegation. Mirrors the
+ * electron/swarm.ts validator so mutating tasks are rejected before any bridge
+ * request or group creation. Build mode returns null (full semantics).
+ */
+export function validateDelegationParamsForMode(
+  toolName: string,
+  params: any,
+  mode: string = getRuntimeState().mode,
+): DelegationPreflightError | null {
+  if (!isReadOnlyMode(mode as any)) return null;
+  if (toolName !== "subagent" && toolName !== "swarm") return null;
+  const label = readOnlyModeLabel(mode);
+  if (BRIDGE_DEPTH > 0) {
+    return {
+      code: "SWARM_READONLY_NESTED_REJECTED",
+      message: `${label} read-only delegation cannot nested-spawn subagents.`,
+    };
+  }
+  const validateTask = (task: any): DelegationPreflightError | null => {
+    if (!task || typeof task !== "object" || Array.isArray(task)) {
+      return {
+        code: "SWARM_READONLY_TASK_SHAPE_REJECTED",
+        message: `${label} read-only delegation requires task objects with an explicit role researcher or reviewer; string shorthand and missing roles would default to coder.`,
+      };
+    }
+    const role = typeof task.role === "string" ? task.role.trim().toLowerCase() : "";
+    if (!role) {
+      return {
+        code: "SWARM_READONLY_ROLE_REJECTED",
+        message: `${label} read-only delegation requires role researcher or reviewer; an omitted role defaults to coder and is rejected.`,
+      };
+    }
+    if (!READONLY_ROLE_SET.has(role)) {
+      return {
+        code: "SWARM_READONLY_ROLE_REJECTED",
+        message: `${label} read-only delegation only allows role researcher or reviewer (got "${String(task.role)}"); coder/tester and mutating roles are rejected.`,
+      };
+    }
+    const isolationRaw = task.isolation;
+    if (isolationRaw !== undefined && isolationRaw !== null && String(isolationRaw).trim() !== "") {
+      const isolation = String(isolationRaw).trim().toLowerCase();
+      if (isolation !== "readonly") {
+        return {
+          code: "SWARM_READONLY_ISOLATION_REJECTED",
+          message: `${label} read-only delegation requires isolation readonly or omitted (got "${String(isolationRaw)}"); shared/worktree isolation and worktree creation are rejected.`,
+        };
+      }
+    }
+    if (task.tools !== undefined) {
+      if (!Array.isArray(task.tools) || task.tools.length === 0) {
+        return {
+          code: "SWARM_READONLY_TOOL_REJECTED",
+          message: `${label} read-only delegation tools must be a non-empty array of read-only inspection tool names (${READONLY_DELEGATION_TOOLS.join(", ")}).`,
+        };
+      }
+      if (task.tools.length > 16) {
+        return {
+          code: "SWARM_READONLY_TOOL_REJECTED",
+          message: `${label} read-only delegation tools must contain at most 16 entries.`,
+        };
+      }
+      for (const rawTool of task.tools) {
+        const tool = String(rawTool ?? "").trim();
+        if (!tool || !READONLY_TOOL_SET.has(tool)) {
+          return {
+            code: "SWARM_READONLY_TOOL_REJECTED",
+            message: `${label} read-only delegation only allows read-only inspection tools (${READONLY_DELEGATION_TOOLS.join(", ")}); tool "${tool || String(rawTool)}" is rejected.`,
+          };
+        }
+      }
+    }
+    return null;
+  };
+  if (toolName === "subagent") {
+    if (!String(params?.task || "").trim()) {
+      return {
+        code: "SWARM_READONLY_TASK_SHAPE_REJECTED",
+        message: `${label} read-only delegation requires a non-empty task brief.`,
+      };
+    }
+    return validateTask(params);
+  }
+  const tasks = Array.isArray(params?.tasks) ? params.tasks : [];
+  if (tasks.length === 0) {
+    return {
+      code: "SWARM_READONLY_TASK_SHAPE_REJECTED",
+      message: `${label} read-only delegation requires at least one task object with role researcher or reviewer.`,
+    };
+  }
+  for (let index = 0; index < tasks.length; index++) {
+    const task = tasks[index];
+    if (typeof task === "string") {
+      return {
+        code: "SWARM_READONLY_TASK_SHAPE_REJECTED",
+        message: `${label} read-only delegation does not accept string shorthand tasks (they default to coder); use { task, role: "researcher" | "reviewer", isolation?: "readonly" }.`,
+      };
+    }
+    if (!task || typeof task !== "object" || typeof task.task !== "string" || !task.task.trim()) {
+      return {
+        code: "SWARM_READONLY_TASK_SHAPE_REJECTED",
+        message: `${label} read-only delegation task #${index + 1} requires a non-empty task string and explicit role researcher or reviewer.`,
+      };
+    }
+    const error = validateTask(task);
+    if (error) return error;
+  }
+  return null;
+}
 
 interface SwarmUsage {
   input: number;
@@ -388,7 +526,12 @@ async function bridgeJson(path: string, init: RequestInit, signal?: AbortSignal)
     data = null;
   }
   if (!response.ok) {
-    throw new Error(data?.error || text || `Swarm bridge error ${response.status}`);
+    let code: string | undefined;
+    try {
+      const parsed = data;
+      if (parsed && typeof parsed.code === "string") code = parsed.code;
+    } catch {}
+    throw new SwarmRequestError(data?.error || text || `Swarm bridge error ${response.status}`, code, response.status);
   }
   return data;
 }
@@ -412,11 +555,13 @@ async function streamSwarmRequest(
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     let message = text;
+    let code: string | undefined;
     try {
       const data = JSON.parse(text);
       message = data?.error || text;
+      if (typeof data?.code === "string") code = data.code;
     } catch {}
-    throw new Error(message || `Swarm bridge error ${response.status}`);
+    throw new SwarmRequestError(message || `Swarm bridge error ${response.status}`, code, response.status);
   }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Swarm bridge returned no response body");
@@ -459,7 +604,7 @@ async function streamSwarmRequest(
     } else if (event.type === "result" && event.group) {
       result = { group: event.group, text: String(event.text || "") };
     } else if (event.type === "error") {
-      throw new Error(String(event.error || "Swarm failed"));
+      throw new SwarmRequestError(String(event.error || "Swarm failed"), typeof event.code === "string" ? event.code : undefined);
     }
   };
   try {
@@ -581,9 +726,12 @@ function awaitingDecisionText(group: SwarmGroupSnapshot, mode: "subagent" | "swa
 }
 
 function commonRequestFields(ctx: ExtensionContext): Record<string, unknown> {
+  const runtime = getRuntimeState();
   const fields: Record<string, unknown> = {
     cwd: typeof ctx.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd(),
     depth: BRIDGE_DEPTH,
+    phase: runtime.mode,
+    delegation: runtime.delegation,
   };
   try {
     const sessionManager = ctx.sessionManager as any;
@@ -648,9 +796,13 @@ export default function swarmExtension(pi: ExtensionAPI) {
       activeToolsAfter: pi.getActiveTools(),
     });
     updateStatus(ctx);
+    const currentMode = getRuntimeState().mode;
+    const readOnlyMode = isReadOnlyMode(currentMode);
     ctx.ui.notify(
       active
-        ? "swarm · Swarm on — YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS: you lead/orchestrate, subagents do the heavy lifting (Sole only for pure chat / tiny no-tool answers). Use /swarm status to inspect, /swarm off to return to Sole Agent."
+        ? readOnlyMode
+          ? `swarm · Swarm on — ${currentMode === "plan" ? "Plan" : "Ask"} read-only research delegation: only researcher/reviewer tasks with readonly isolation are accepted; coder/tester, worktree and mutating tools are rejected before spawn. Use /swarm status to inspect, /swarm off for Sole Agent.`
+          : "swarm · Swarm on — YOU MUST USE THE SWARM TOOLS (subagent / swarm) TO COMPLETE TASKS: you lead/orchestrate, subagents do the heavy lifting (Sole only for pure chat / tiny no-tool answers). Use /swarm status to inspect, /swarm off to return to Sole Agent."
         : "swarm · Sole Agent on — delegation disabled; the agent works alone. Switch to Swarm in the composer agent dropdown to delegate.",
       "info",
     );
@@ -697,6 +849,21 @@ export default function swarmExtension(pi: ExtensionAPI) {
         reason,
       });
       return { block: true, reason };
+    }
+    if (swarmModeActive && isReadOnlyMode(getRuntimeState().mode) && (toolName === "subagent" || toolName === "swarm")) {
+      const preflight = validateDelegationParamsForMode(toolName, event.input, getRuntimeState().mode);
+      if (preflight) {
+        const reason = `[${preflight.code}] ${preflight.message}`;
+        vlog("tool_call_block", {
+          toolName: event.toolName,
+          toolCallId: event.toolCallId,
+          source: "swarm_readonly_preflight",
+          runtime: getRuntimeState(),
+          activeTools: typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [],
+          reason,
+        });
+        return { block: true, reason };
+      }
     }
     if (swarmModeActive && getRuntimeState().mode === "build") {
       if (toolName === "subagent" || toolName === "swarm") {
@@ -752,12 +919,12 @@ export default function swarmExtension(pi: ExtensionAPI) {
       }
       if (action === "roles") {
         const lines = Object.entries(ROLE_DESCRIPTIONS).map(([role, text]) => `• ${role} — ${text}`);
-        ctx.ui.notify(`swarm · roles\n${lines.join("\n")}\nIsolation: shared | readonly | worktree.`, "info");
+        ctx.ui.notify(`swarm · roles\n${lines.join("\n")}\nIsolation: shared | readonly | worktree.\nAsk/Plan read-only: only researcher/reviewer with readonly isolation (or omitted) are accepted; coder/tester and shared/worktree are rejected.`, "info");
         return;
       }
       if (action === "help") {
         ctx.ui.notify(
-          "swarm · /swarm [status|on|off|roles|stop [groupId]|help]\nTools: subagent (single), swarm (DAG, dependsOn, concurrency ≤8, budgets), swarm_control (status/extend/steer/recall/cancel). Soft timeout asks the orchestrator for a decision and keeps provisional results. Bridge: " +
+          "swarm · /swarm [status|on|off|roles|stop [groupId]|help]\nTools: subagent (single), swarm (DAG, dependsOn, concurrency ≤8, budgets), swarm_control (status/extend/steer/recall/cancel). Soft timeout asks the orchestrator for a decision and keeps provisional results. Ask/Plan read-only: only researcher/reviewer readonly tasks are accepted. Bridge: " +
             (BRIDGE_AVAILABLE ? "connected" : "unavailable (only inside Pi Nook)"),
           "info",
         );
@@ -831,13 +998,13 @@ export default function swarmExtension(pi: ExtensionAPI) {
     role: Type.Optional(
       Type.String({
         description:
-          "Subagent role: coder (edit/write/bash, worktree default), researcher/reviewer (read-only), tester (bash without edit/write). Default: coder.",
+          "Subagent role: coder (edit/write/bash, worktree default), researcher/reviewer (read-only), tester (bash without edit/write). Default: coder in Build; Ask/Plan require researcher or reviewer explicitly and reject coder/tester.",
       }),
     ),
     model: Type.Optional(Type.String({ description: "Optional model override (id or provider/id)" })),
     thinking: Type.Optional(Type.String({ description: "Optional thinking level override (off|low|medium|high|max)" })),
     isolation: Type.Optional(
-      Type.String({ description: "Isolation: worktree (default for coder/tester), readonly, shared" }),
+      Type.String({ description: "Isolation: worktree (default for coder/tester), readonly, shared. Ask/Plan allow only readonly or omitted (forced readonly); shared/worktree are rejected." }),
     ),
     cwd: Type.Optional(Type.String({ description: "Working directory relative to the workspace" })),
     profile: Type.Optional(
@@ -846,7 +1013,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
           "Target profile id or name; the child runs with that profile's memory/docs/sessions/settings/permissions and model/auth. Omit for the active profile.",
       }),
     ),
-    tools: Type.Optional(Type.Array(Type.String(), { description: "Optional explicit tool allowlist" })),
+    tools: Type.Optional(Type.Array(Type.String(), { description: "Optional explicit tool allowlist (Ask/Plan: read-only inspection tools only; edit/write/bash and mutating tools are rejected)" })),
     timeoutMs: Type.Optional(Type.Number({ description: "Soft task deadline in milliseconds (default 900000 = 15 min; max 3600000 = 60 min). On expiry the subagent keeps running and the tool returns awaiting_decision with provisional results for swarm_control." })),
     title: Type.Optional(Type.String({ description: "Short run title" })),
   });
@@ -854,10 +1021,10 @@ export default function swarmExtension(pi: ExtensionAPI) {
   const SwarmTaskParams = Type.Object({
     id: Type.Optional(Type.String({ description: "Task id (defaults to t1, t2, ...)" })),
     task: Type.String({ description: "Detailed self-contained brief for this subagent. Include: Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls." }),
-    role: Type.Optional(Type.String({ description: "Role: coder, researcher, reviewer, tester" })),
+    role: Type.Optional(Type.String({ description: "Role: coder, researcher, reviewer, tester. Ask/Plan require researcher or reviewer and reject coder/tester." })),
     model: Type.Optional(Type.String({ description: "Optional model override (id or provider/id)" })),
     thinking: Type.Optional(Type.String({ description: "Optional thinking level override" })),
-    isolation: Type.Optional(Type.String({ description: "Isolation: worktree, readonly, shared" })),
+    isolation: Type.Optional(Type.String({ description: "Isolation: worktree, readonly, shared. Ask/Plan allow only readonly or omitted (forced readonly)." })),
     cwd: Type.Optional(Type.String({ description: "Working directory relative to the workspace" })),
     profile: Type.Optional(
       Type.String({
@@ -866,7 +1033,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       }),
     ),
     dependsOn: Type.Optional(Type.Array(Type.String(), { description: "Task ids that must complete before this task starts" })),
-    tools: Type.Optional(Type.Array(Type.String(), { description: "Optional explicit tool allowlist" })),
+    tools: Type.Optional(Type.Array(Type.String(), { description: "Optional explicit tool allowlist (Ask/Plan: read-only inspection tools only; edit/write/bash and mutating tools are rejected)" })),
     timeoutMs: Type.Optional(Type.Number({ description: "Soft task deadline in milliseconds (default 900000 = 15 min; max 3600000)" })),
   });
 
@@ -895,6 +1062,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "The subagent gets a fun random display name (e.g. Zippy Archibald) next to its stable id; use name + id in updates and address actions by agentId. Subagents write `Preliminary result:` updates after milestones and finish with a structured report (Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps).",
       "The subagent runs in its own Pi session with its own tools; coder/tester roles default to an isolated git worktree (changes are not applied to the workspace; only the changed-file list is returned).",
       "Use readonly roles (researcher/reviewer) for investigation and review; use coder for scoped implementation in a worktree.",
+      READ_ONLY_DELEGATION_GUIDANCE,
       "Soft deadline: a timeout never kills the subagent. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and the subagent keeps running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
       ...(PROFILE_GUIDANCE ? [PROFILE_GUIDANCE] : []),
     ].join(" "),
@@ -906,6 +1074,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Require and read the subagent's structured report: Preliminary result: updates after milestones and a final report with Outcome, Changes, Verification, Evidence, Risks / blockers and Recommended next steps. Inspect reportWarnings, verify evidence (file:line, changed files, commands) yourself — a summary is not proof.",
       "Subagents get fun random display names (adjective + western name) shown alongside their id. Use `Name [id]` in updates; tool actions still address `agentId`. Each subagent's display name is preserved in state/history.",
       "Use readonly roles (researcher/reviewer) when no files should change; coder/tester run in an isolated worktree by default (only changed files are returned, not applied).",
+      "In Ask and Plan modes, only read-only research delegation is allowed: use role researcher or reviewer and isolation readonly (or omit isolation); coder/tester, shared/worktree, nested spawn and mutating tools are rejected before spawn.",
       "Give large codebase tasks a generous timeoutMs (900000–1800000, default 900000); subagents write `Preliminary result:` updates after each milestone. Never treat awaiting_decision as failure — inspect provisional output and use swarm_control to status, extend, steer, recall (keep partial) or cancel.",
       "Nested spawning is disabled; subagents cannot spawn other subagents.",
       ...(PROFILE_GUIDANCE ? [PROFILE_GUIDANCE] : []),
@@ -913,6 +1082,18 @@ export default function swarmExtension(pi: ExtensionAPI) {
     parameters: SubagentParams,
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
       try {
+        const currentMode = getRuntimeState().mode;
+        const readOnly = isReadOnlyMode(currentMode);
+        if (readOnly) {
+          const preflight = validateDelegationParamsForMode("subagent", params, currentMode);
+          if (preflight) {
+            return failedResult(`[${preflight.code}] ${preflight.message}`, "subagent", {
+              errorCode: preflight.code,
+              error: preflight.message,
+              phase: currentMode,
+            });
+          }
+        }
         const payload: Record<string, unknown> = {
           ...commonRequestFields(ctx),
           title: params?.title || "Subagent",
@@ -920,10 +1101,10 @@ export default function swarmExtension(pi: ExtensionAPI) {
             {
               id: "t1",
               task: String(params?.task || ""),
-              role: params?.role,
+              role: readOnly ? String(params?.role || "").trim().toLowerCase() : params?.role,
               model: params?.model,
               thinking: params?.thinking,
-              isolation: params?.isolation,
+              isolation: readOnly ? "readonly" : params?.isolation,
               cwd: params?.cwd,
               profile: params?.profile,
               tools: params?.tools,
@@ -958,7 +1139,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
       } catch (error) {
         if (signal?.aborted || isAbortError(error)) return cancelledResult("subagent");
         const message = error instanceof Error ? error.message : String(error);
-        return failedResult(`Subagent failed: ${message}`, "subagent");
+        const errorCode = error instanceof SwarmRequestError ? error.code : undefined;
+        return failedResult(`Subagent failed: ${message}`, "subagent", errorCode ? { errorCode, error: message } : undefined);
       }
     },
     renderCall(args: any, theme: any) {
@@ -1003,6 +1185,7 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Every task needs a detailed self-contained brief (Goal; Why/Context; Scope & exact paths; Constraints & non-goals; Deliverable & output format; Verification/definition of done; Evidence required; Risks/pitfalls), not a vague one-liner. Tasks get fun display names + stable ids; subagents write Preliminary result updates and finish with structured reports (Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps).",
       "Tasks run in parallel when ready; dependency outputs are passed as context (with agent display names). Failures skip dependents; cancellation cascades.",
       "Roles: researcher/reviewer (read-only), tester (bash without edit/write, worktree), coder (edit/write/bash, worktree default). Isolation: worktree/readonly/shared.",
+      READ_ONLY_DELEGATION_GUIDANCE,
       "Tasks may be objects ({ id?, task, role?, dependsOn?, ... }) or plain strings shorthand (equivalent to { task }).",
       "Soft deadline: a timeout never kills agents. On expiry the tool returns awaiting_decision with provisionalText/interimSummaries and agents keep running; use swarm_control (status|extend|steer|recall|cancel) to decide. Default soft deadline is 900000 ms (15 min) — pass 900000–1800000 for large codebase work.",
       ...(PROFILE_GUIDANCE ? [PROFILE_GUIDANCE] : []),
@@ -1015,12 +1198,25 @@ export default function swarmExtension(pi: ExtensionAPI) {
       "Require and read each agent's structured report: Preliminary result: updates after milestones and a final report with Outcome, Changes, Verification, Evidence, Risks / blockers, Recommended next steps. Inspect reportWarnings and verify results yourself (diffs, tests, file:line evidence) — summaries are not proof.",
       "Agents get fun random display names (adjective + western name) shown with their ids; refer to them by name + id in updates and address swarm_control actions by agentId.",
       "Respect role policies: researcher/reviewer read-only; tester/coder isolated worktree by default (changes returned as changed files, not applied); shared writes to the workspace and must be explicit.",
+      "In Ask and Plan modes, only read-only research delegation is allowed: use role researcher or reviewer and isolation readonly (or omit isolation); string shorthand tasks, coder/tester, shared/worktree, nested spawn and mutating tools are rejected before spawn.",
       "Nested spawning is disabled; budgets cancel the run when exceeded. Use generous timeoutMs (900000–1800000 for broad codebase audits; default 900000); subagents write `Preliminary result:` updates after each milestone. On awaiting_decision, inspect provisional results and call swarm_control: status (query anytime), extend (more time, waits), steer (guidance, waits), recall (stop and keep partial), or cancel.",
       ...(PROFILE_GUIDANCE ? [PROFILE_GUIDANCE] : []),
     ],
     parameters: SwarmParams,
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionContext) {
       try {
+        const currentMode = getRuntimeState().mode;
+        const readOnly = isReadOnlyMode(currentMode);
+        if (readOnly) {
+          const preflight = validateDelegationParamsForMode("swarm", params, currentMode);
+          if (preflight) {
+            return failedResult(`[${preflight.code}] ${preflight.message}`, "swarm", {
+              errorCode: preflight.code,
+              error: preflight.message,
+              phase: currentMode,
+            });
+          }
+        }
         const rawTasks = Array.isArray(params?.tasks) ? params.tasks : [];
         const tasks = rawTasks
           .map((item: any, index: number) => {
@@ -1028,6 +1224,10 @@ export default function swarmExtension(pi: ExtensionAPI) {
             if (!item || typeof item !== "object" || typeof item.task !== "string" || !item.task.trim()) return item;
             const mapped: Record<string, unknown> = { ...item };
             if (typeof item.profile === "string" && item.profile.trim()) mapped.profile = item.profile.trim();
+            if (readOnly) {
+              mapped.role = String(item.role || "").trim().toLowerCase();
+              mapped.isolation = "readonly";
+            }
             return mapped;
           })
           .filter((item: any) => item && typeof item === "object" && typeof item.task === "string" && item.task.trim());
@@ -1083,7 +1283,8 @@ export default function swarmExtension(pi: ExtensionAPI) {
       } catch (error) {
         if (signal?.aborted || isAbortError(error)) return cancelledResult("swarm");
         const message = error instanceof Error ? error.message : String(error);
-        return failedResult(`Swarm failed: ${message}`, "swarm");
+        const errorCode = error instanceof SwarmRequestError ? error.code : undefined;
+        return failedResult(`Swarm failed: ${message}`, "swarm", errorCode ? { errorCode, error: message } : undefined);
       }
     },
     renderCall(args: any, theme: any) {

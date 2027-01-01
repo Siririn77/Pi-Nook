@@ -26,6 +26,7 @@ import "./styles/access-vault.css";
 import "./styles/accessibility.css";
 import "./styles/help.css";
 import "./styles/voice.css";
+import "./styles/updater.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
@@ -184,6 +185,22 @@ try {
   });
 } catch {
   // Quick Capture bridge is optional in older preloads.
+}
+try {
+  const updatesApi = window.piDesktop?.updates;
+  const offUpdatesChanged = updatesApi?.onChanged?.((state) => {
+    useApp.getState().applyUpdatesState(state);
+  });
+  void useApp.getState().refreshUpdates();
+  if (offUpdatesChanged && import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      try {
+        offUpdatesChanged();
+      } catch {}
+    });
+  }
+} catch {
+  // Updater bridge is optional in older preloads.
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {

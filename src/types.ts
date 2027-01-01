@@ -1,5 +1,7 @@
 
 import type { SettingsCategoryId, UiPrefs } from "./lib/settings-registry";
+import type { UpdateState } from "./lib/updater-spec";
+export type { UpdateState, UpdateStatus, ReleaseAsset, ReleaseInfo, AssetSelection, UpdateInstallKind } from "./lib/updater-spec";
 import type { HelpAutoOpenDecision, HelpState, HelpStatePatch } from "./lib/help-content";
 export type { HelpAutoOpenDecision, HelpState, HelpStatePatch };
 import type { ContextBreakdownResult } from "./lib/context-breakdown";
@@ -2661,6 +2663,15 @@ declare global {
   interface Window {
     piDesktop: {
       appInfo: () => Promise<AppInfo>;
+      updates?: {
+        state: () => Promise<UpdateState>;
+        check: () => Promise<UpdateState>;
+        download: () => Promise<UpdateState>;
+        cancel: () => Promise<UpdateState>;
+        install: () => Promise<UpdateState>;
+        openRelease: () => Promise<boolean>;
+        onChanged: (callback: (state: UpdateState) => void) => () => void;
+      };
       inbox: {
         list: (filters?: InboxListFilter) => Promise<InboxListResult>;
         add: (input: InboxAddInput) => Promise<InboxItem>;

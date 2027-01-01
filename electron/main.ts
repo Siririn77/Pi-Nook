@@ -86,6 +86,7 @@ import { RemoteImageService } from "./media.ts";
 import { VisualContextService, type ClipboardLike, type ClipboardItemCtor } from "./visual-context.ts";
 import { getUsageSummary as getRouterUsageSummary, loadRouterConfig, previewRoute, recordUsage as recordRouterUsage, resetUsage as resetRouterUsage, saveRouterConfig } from "./router.ts";
 import { SttError, createSttService } from "./stt.ts";
+import { UpdaterService } from "./updater.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 import { StageService } from "./stage.ts";
 import { buildChronicle } from "./chronicle.ts";
@@ -835,6 +836,33 @@ function getSttService(): ReturnType<typeof createSttService> {
   return sttService;
 }
 
+let updaterService: UpdaterService | null = null;
+
+function getUpdaterService(): UpdaterService {
+  if (!updaterService) {
+    updaterService = new UpdaterService({
+      platform: process.platform,
+      arch: process.arch,
+      currentVersion: app.getVersion(),
+      isPackaged: app.isPackaged,
+      env: process.env,
+      configDir: () => inboxConfigRoot(),
+      appPath: app.getAppPath(),
+      app: {
+        getVersion: () => app.getVersion(),
+        isPackaged: app.isPackaged,
+        getAppPath: () => app.getAppPath(),
+        relaunch: () => app.relaunch(),
+        exit: (code?: number) => app.exit(code ?? 0),
+        quit: () => app.quit(),
+      },
+      shell: { openExternal: (url: string) => shell.openExternal(url) },
+      onState: (state) => broadcastToWindows("updates:changed", state),
+    });
+  }
+  return updaterService;
+}
+
 /**
  * Local microphone permission gate: only audio-only `media` requests from the
  * app's own renderer are granted (on an explicit user gesture in the UI).
@@ -1511,6 +1539,13 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle("stt:cancel", () => getSttService().cancel());
+
+  ipcMain.handle("updates:state", () => getUpdaterService().getState());
+  ipcMain.handle("updates:check", () => getUpdaterService().check());
+  ipcMain.handle("updates:download", () => getUpdaterService().download());
+  ipcMain.handle("updates:cancel", () => getUpdaterService().cancel());
+  ipcMain.handle("updates:install", () => getUpdaterService().install());
+  ipcMain.handle("updates:open-release", () => getUpdaterService().openReleasePage());
 
   // ---- Visual Context Capture (v0.5.0 step 20) ----
   ipcMain.handle("visual:sources", async () => await getVisualContextService().listSources());
@@ -3182,6 +3217,7 @@ app.whenReady().then(async () => {
     process.stderr.write(`[pi-nook] failed to start local API: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   registerIpc();
+  void getUpdaterService().cleanupStaging({ force: true }).catch(() => {});
   createWindow();
   registerQuickCaptureShortcut();
 
@@ -3257,6 +3293,10 @@ app.on("before-quit", () => {
   if (lspService) {
     void lspService.shutdown();
     lspService = null;
+  }
+  if (updaterService) {
+    void updaterService.cleanupStaging().catch(() => {});
+    updaterService = null;
   }
   mcpService = null;
   skillsService = null;

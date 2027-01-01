@@ -39,7 +39,9 @@ export const FALLBACK_CATALOG: ToolCatalogEntry[] = [
   { name: "routines", group: "Automation", description: "List, create and manage local Pi Nook scheduled routines.", risk: "write", defaultDecision: "ask" },
   { name: "nook_config", group: "Configuration", description: "Configure Pi Nook itself: providers, permission rules, settings and skills.", risk: "write", defaultDecision: "ask" },
   { name: "propose_edit", group: "Editor", description: "Propose a reviewable edit in Pi Nook IDE (never writes until accepted).", risk: "write", defaultDecision: "ask" },
-  { name: "swarm", group: "Swarm", description: "Delegate work to subagents and control runs.", risk: "write", defaultDecision: "ask" },
+  { name: "subagent", group: "Swarm", description: "Delegate work to a subagent (Ask/Plan: read-only research only).", risk: "read", defaultDecision: "allow" },
+  { name: "swarm", group: "Swarm", description: "Delegate work to subagents and control runs (Ask/Plan: read-only research only).", risk: "read", defaultDecision: "allow" },
+  { name: "swarm_control", group: "Swarm", description: "Inspect, steer, recall or cancel swarm agents.", risk: "read", defaultDecision: "allow" },
   { name: "mcp_call", group: "MCP/Codemode", description: "Invoke a tool exposed by an MCP server.", risk: "unknown", defaultDecision: "ask" },
   { name: "codemode", group: "MCP/Codemode", description: "Run a codemode script that calls MCP tools.", risk: "unknown", defaultDecision: "ask" },
 ];

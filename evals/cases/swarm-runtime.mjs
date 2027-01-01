@@ -1,6 +1,6 @@
 import http from "node:http";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { build } from "../../node_modules/esbuild/lib/main.js";
@@ -273,6 +273,7 @@ const briefB = [
 ].join("\n");
 const results = {};
 let runtime2;
+let runtime4;
 
 try {
   // HTTP auth + NDJSON bridge
@@ -809,6 +810,120 @@ try {
     restoredSeqOk: restoredEvents.every((e, idx) => (idx === 0 ? e.seq >= 1 : e.seq > restoredEvents[idx - 1].seq)),
   };
   await runtime2.stop();
+
+  // -------------------------------------------------------------------------
+  // Ask/Plan read-only Swarm contract: server-side validation + child allowlist
+  // -------------------------------------------------------------------------
+  const assertReadOnly = (cond, message) => { if (!cond) throw new Error("ASSERT: " + message); };
+  runtime4 = new SwarmRuntime({
+    getAgentDir: () => agentDir,
+    getProfileId: () => "default",
+    resolveProfile: resolveProfileRef,
+    resolveRuntime: (cwd, dir) => resolvePiRuntime({ projectRoot: root, packaged: false, resourcesPath: "", prefs: {}, agentDir: dir, cwd }),
+    checkpoints: new CheckpointService({ checkpointsDir: path.join(tmp, "checkpoints") }),
+    log: () => {},
+  });
+  await runtime4.start();
+  const listWorktrees = () => {
+    const dir = path.join(agentDir, "swarm", "worktrees");
+    return existsSync(dir) ? readdirSync(dir).sort().join(",") : "";
+  };
+  const validateReject = async (label, request, code) => {
+    const beforeGroups = runtime4.listGroups().length;
+    const beforeWorktrees = listWorktrees();
+    let error = null;
+    try {
+      await runtime4.run({ ...base, ...request });
+    } catch (caught) {
+      error = caught;
+    }
+    assertReadOnly(Boolean(error), `server rejects ${label}`);
+    assertReadOnly(error.code === code && error.status === 400, `server ${label} code/status expected ${code} (got ${error.code}/${error.status}: ${error.message})`);
+    assertReadOnly(runtime4.listGroups().length === beforeGroups, `server ${label} creates no group`);
+    assertReadOnly(listWorktrees() === beforeWorktrees, `server ${label} creates no worktree`);
+  };
+  const readOnlyTask = { id: "r", task: "ASK_READONLY_CHILD research", role: "researcher" };
+  await validateReject("ask without delegation", { phase: "ask", tasks: [readOnlyTask] }, "SWARM_READONLY_DELEGATION_REQUIRED");
+  await validateReject("plan with sole delegation", { phase: "plan", delegation: "sole", tasks: [readOnlyTask] }, "SWARM_DELEGATION_DISABLED");
+  await validateReject("invalid phase", { phase: "turbo", delegation: "swarm", tasks: [readOnlyTask] }, "SWARM_INVALID_PHASE");
+  await validateReject("nested depth", { phase: "ask", delegation: "swarm", depth: 1, tasks: [readOnlyTask] }, "SWARM_READONLY_NESTED_REJECTED");
+  await validateReject("missing role", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x" }] }, "SWARM_READONLY_ROLE_REJECTED");
+  await validateReject("string shorthand task", { phase: "ask", delegation: "swarm", tasks: ["string shorthand"] }, "SWARM_READONLY_TASK_SHAPE_REJECTED");
+  await validateReject("empty task text", { phase: "plan", delegation: "swarm", tasks: [{ id: "x", task: "", role: "researcher" }] }, "SWARM_READONLY_TASK_SHAPE_REJECTED");
+  await validateReject("coder role", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "coder" }] }, "SWARM_READONLY_ROLE_REJECTED");
+  await validateReject("tester role", { phase: "plan", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "tester" }] }, "SWARM_READONLY_ROLE_REJECTED");
+  await validateReject("role alias", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "explore" }] }, "SWARM_READONLY_ROLE_REJECTED");
+  await validateReject("shared isolation", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", isolation: "shared" }] }, "SWARM_READONLY_ISOLATION_REJECTED");
+  await validateReject("worktree isolation", { phase: "plan", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "reviewer", isolation: "worktree" }] }, "SWARM_READONLY_ISOLATION_REJECTED");
+  await validateReject("mutating tool edit", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", tools: ["read", "edit"] }] }, "SWARM_READONLY_TOOL_REJECTED");
+  await validateReject("mutating tool bash", { phase: "plan", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "reviewer", tools: ["bash"] }] }, "SWARM_READONLY_TOOL_REJECTED");
+  await validateReject("empty tools", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", tools: [] }] }, "SWARM_READONLY_TOOL_REJECTED");
+  await validateReject("non-array tools", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", tools: "read" }] }, "SWARM_READONLY_TOOL_REJECTED");
+  await validateReject("unknown tool", { phase: "ask", delegation: "swarm", tasks: [{ id: "x", task: "x", role: "researcher", tools: ["mystery"] }] }, "SWARM_READONLY_TOOL_REJECTED");
+
+  // HTTP /spawn surfaces structured 400 JSON with code before creating a group.
+  const httpBefore = runtime4.listGroups().length;
+  const httpRejectRes = await fetch(`${runtime4.bridgeUrl}/spawn`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${runtime4.bridgeToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...base, phase: "plan", delegation: "swarm", tasks: [{ id: "x", task: "HTTP_REJECT", role: "coder", isolation: "worktree" }] }),
+  });
+  const httpRejectJson = await httpRejectRes.json();
+  assertReadOnly(httpRejectRes.status === 400 && httpRejectJson.ok === false && httpRejectJson.code === "SWARM_READONLY_ROLE_REJECTED", "HTTP /spawn rejects coder with 400 + code: " + JSON.stringify(httpRejectJson));
+  assertReadOnly(runtime4.listGroups().length === httpBefore, "HTTP rejection creates no group");
+
+  const askOnlyGroup = await runtime4.run({
+    ...base,
+    title: "Ask read-only",
+    phase: "ask",
+    delegation: "swarm",
+    tasks: [{ id: "a", task: "ASK_READONLY_CHILD research README", role: "Researcher", isolation: "readonly" }],
+  });
+  const askAgent = askOnlyGroup.agents[0];
+  const allowlist = ["read", "grep", "find", "ls", "web_search", "web_fetch", "fetch_content", "source_check", "get_search_content", "ollama_web_search", "ollama_web_fetch"];
+  const forbiddenChildTools = ["edit", "write", "bash", "powershell", "multi_edit", "apply_patch", "notebook_edit", "background_process", "todo", "memory", "plan", "swarm", "subagent", "swarm_control", "nook_config", "browser", "browser_open", "browser_click", "theme", "plugins", "routines", "propose_edit"];
+  assertReadOnly(askOnlyGroup.status === "completed" && askOnlyGroup.phase === "ask" && askOnlyGroup.readOnly === true, "Ask group preserves phase/readOnly metadata");
+  assertReadOnly(askAgent.status === "completed" && askAgent.role === "researcher" && askAgent.isolation === "readonly" && askAgent.requestedIsolation === "readonly", "Ask researcher forced readonly isolation");
+  assertReadOnly(!askAgent.worktreePath && !askAgent.worktreeAvailable, "Ask researcher creates no worktree");
+  assertReadOnly(allowlist.every((tool) => askAgent.tools.includes(tool)) && askAgent.tools.every((tool) => allowlist.includes(tool)), "Ask agent tools are exactly the read-only allowlist: " + JSON.stringify(askAgent.tools));
+  const askChildReq = [...requests].reverse().find((r) => r.text.includes("ASK_READONLY_CHILD"));
+  assertReadOnly(Boolean(askChildReq), "Ask child made a real provider request");
+  assertReadOnly(["read", "grep", "find", "ls"].every((tool) => askChildReq.tools.includes(tool)), "Ask child declares read-only inspection tools: " + JSON.stringify(askChildReq.tools));
+  assertReadOnly(askChildReq.tools.every((tool) => allowlist.includes(tool)) && !forbiddenChildTools.some((tool) => askChildReq.tools.includes(tool)), "Ask child tools are restricted to read-only allowlist: " + JSON.stringify(askChildReq.tools));
+  assertReadOnly(askChildReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>') && askChildReq.systemText.includes("CURRENT MODE: ASK MODE"), "Ask child forced into read-only Ask mode (no Build escape): " + askChildReq.systemText.slice(0, 300));
+  assertReadOnly(askChildReq.systemText.includes("Ask/Plan read-only research mode"), "Ask child prompt names Ask/Plan read-only research mode");
+
+  const planOnlyGroup = await runtime4.run({
+    ...base,
+    title: "Plan read-only",
+    phase: "plan",
+    delegation: "swarm",
+    tasks: [{ id: "p", task: "PLAN_READONLY_CHILD review README", role: "REVIEWER" }],
+  });
+  const planAgent = planOnlyGroup.agents[0];
+  assertReadOnly(planOnlyGroup.status === "completed" && planOnlyGroup.phase === "plan" && planOnlyGroup.readOnly === true, "Plan group preserves phase/readOnly metadata");
+  assertReadOnly(planAgent.role === "reviewer" && planAgent.isolation === "readonly" && planAgent.requestedIsolation === "readonly" && !planAgent.worktreePath, "Plan reviewer forced readonly isolation with no worktree");
+  assertReadOnly(allowlist.every((tool) => planAgent.tools.includes(tool)) && planAgent.tools.every((tool) => allowlist.includes(tool)), "Plan agent tools are exactly the read-only allowlist");
+  const planChildReq = [...requests].reverse().find((r) => r.text.includes("PLAN_READONLY_CHILD"));
+  assertReadOnly(Boolean(planChildReq), "Plan child made a real provider request");
+  assertReadOnly(planChildReq.tools.every((tool) => allowlist.includes(tool)) && !forbiddenChildTools.some((tool) => planChildReq.tools.includes(tool)), "Plan child tools exclude edit/write/bash/plan/nook_config/browser: " + JSON.stringify(planChildReq.tools));
+  assertReadOnly(planChildReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>'), "Plan child forced read-only Ask mode");
+  results.readOnly = {
+    askGroupStatus: askOnlyGroup.status,
+    askPhase: askOnlyGroup.phase,
+    askAgentTools: askAgent.tools,
+    askChildTools: askChildReq.tools,
+    askChildSystemModeAsk: askChildReq.systemText.includes("CURRENT MODE: ASK MODE"),
+    planGroupStatus: planOnlyGroup.status,
+    planPhase: planOnlyGroup.phase,
+    planAgentTools: planAgent.tools,
+    planChildTools: planChildReq.tools,
+    httpRejectStatus: httpRejectRes.status,
+    httpRejectCode: httpRejectJson.code,
+  };
+
+  await runtime4.stop();
+
   console.log("HEALTH:", JSON.stringify(results.health));
   console.log("BRIDGE:", JSON.stringify(results.bridge));
   console.log("LIVE_STREAM:", JSON.stringify(results.liveStream));
@@ -827,6 +942,7 @@ try {
   console.log("PROFILE:", JSON.stringify(results.profile));
   console.log("PROFILE_HISTORY:", JSON.stringify(results.profileHistory));
   console.log("PROFILE_ISOLATION:", JSON.stringify(results.profileIsolation));
+  console.log("READONLY:", JSON.stringify(results.readOnly));
 
   const assert = (cond, message) => { if (!cond) throw new Error("ASSERT: " + message); };
   assert(results.health.noAuth === 401 && results.health.auth === 200, "bridge auth health");
@@ -941,10 +1057,12 @@ try {
   assert(isolation.defaultListExcludesOtherProfileGroup && isolation.activeOtherOnlyOwnDir && isolation.activeOtherPreviewOnlyOwnDir && isolation.activeOtherListIds.length === 1 && isolation.baseGroupFoundWhenOtherActive, "list/preview scope to active profile dir while cross-profile lookup still works: " + JSON.stringify(isolation));
   assert(isolation.profileHistoryAfterHasProfileGroup && !isolation.profileHistoryAfterHasDefaultGroup && isolation.profileHistoryAfterOnlyOwnDir && !isolation.baseHistoryAfterHasProfileGroup && isolation.baseHistoryAfterHasDefaultGroup && isolation.baseHistoryAfterHasProfileTaskOwnedByDefault, "swarm history files are partitioned by group profile dir without cross-contamination: " + JSON.stringify(isolation));
   assert(isolation.finalProfileHistoryHasProfileGroup && !isolation.finalProfileHistoryHasDefaultGroup && !isolation.finalBaseHistoryHasProfileGroup && isolation.finalBaseHistoryHasDefaultGroup, "persistHistory keeps profile files isolated after restart: " + JSON.stringify(isolation));
+  assertReadOnly(results.readOnly?.askPhase === "ask" && results.readOnly?.planPhase === "plan" && results.readOnly?.askChildSystemModeAsk === true, "read-only summary checks");
   console.log("RETRY:", JSON.stringify({ inner: results.retryInner, outer: results.retryOuter, auth: results.retryAuth }));
   console.log("SWARM_RUNTIME_OK");
 } finally {
   try { await runtime2?.stop(); } catch {}
+  try { await runtime4?.stop(); } catch {}
   await runtime.stop();
   server.close();
   try { rmSync(tmp, { recursive: true, force: true }); } catch {}

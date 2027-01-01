@@ -526,8 +526,8 @@ export const TOOL_RISK_CATALOG: ToolCatalogEntry[] = [
 	catalogEntry("ask_user_question", "Core", "Ask the user a structured question", "read", "allow"),
 	catalogEntry("context", "Memory & Todo", "Inspect dynamic context snapshots", "read", "allow"),
 	catalogEntry("tools-catalog", "Core", "Inspect available tool schemas", "read", "allow"),
-	catalogEntry("subagent", "Swarm", "Delegate work to a subagent", "read", "allow"),
-	catalogEntry("swarm", "Swarm", "Start a swarm group", "read", "allow"),
+	catalogEntry("subagent", "Swarm", "Delegate work to a subagent (Ask/Plan: read-only research only)", "read", "allow"),
+	catalogEntry("swarm", "Swarm", "Start a swarm group (Ask/Plan: read-only research only)", "read", "allow"),
 	catalogEntry("swarm_control", "Swarm", "Steer, recall or cancel swarm agents", "read", "allow"),
 	catalogEntry("web_search", "Browser & Web", "Search the web (read-only)", "read", "allow"),
 	catalogEntry("web_fetch", "Browser & Web", "Fetch a web page as text (read-only)", "read", "allow"),
@@ -1201,7 +1201,6 @@ export function evaluateBashCommand(command: string, config: PermissionsConfig):
 /* ------------------------------------------------------------------ */
 
 function isMutatingToolName(name: string, entry: ToolCatalogEntry): boolean {
-	if (DELEGATION_TOOLS.has(name)) return true;
 	return entry.risk !== "read";
 }
 
@@ -1218,7 +1217,11 @@ export function resolveToolDecision(
 
 	// Hard guards come before explicit allows.
 	if (phase === "ask" || phase === "plan") {
-		if (isMutatingToolName(name, catalog)) {
+		// Delegation tools are not auto-denied here: Ask/Plan Swarm delegation is
+		// validated by the swarm extension preflight and electron/swarm.ts (only
+		// read-only researcher/reviewer tasks are accepted). Mutating tools stay
+		// hard-denied in Ask/Plan.
+		if (!DELEGATION_TOOLS.has(name) && isMutatingToolName(name, catalog)) {
 			return {
 				decision: "deny",
 				rule: { kind: "mode", decision: "deny", pattern: phase },
@@ -1226,12 +1229,28 @@ export function resolveToolDecision(
 			};
 		}
 	}
-	if (delegation === "unavailable" && DELEGATION_TOOLS.has(name)) {
-		return {
-			decision: "deny",
-			rule: { kind: "mode", decision: "deny", pattern: "delegation:unavailable" },
-			reason: `Tool "${name}" is unavailable while delegation is off`,
-		};
+	if (DELEGATION_TOOLS.has(name)) {
+		if (delegation === "unavailable") {
+			return {
+				decision: "deny",
+				rule: { kind: "mode", decision: "deny", pattern: "delegation:unavailable" },
+				reason: `Tool "${name}" is unavailable while delegation is off`,
+			};
+		}
+		if (delegation === "sole") {
+			return {
+				decision: "deny",
+				rule: { kind: "mode", decision: "deny", pattern: "delegation:sole" },
+				reason: `Tool "${name}" is disabled in Sole Agent mode`,
+			};
+		}
+		if ((phase === "ask" || phase === "plan") && delegation !== "swarm") {
+			return {
+				decision: "deny",
+				rule: { kind: "mode", decision: "deny", pattern: "delegation:required" },
+				reason: `Tool "${name}" requires Swarm delegation in ${phase} mode`,
+			};
+		}
 	}
 
 	const explicit = matchToolRules(name, cfg.tools || {});

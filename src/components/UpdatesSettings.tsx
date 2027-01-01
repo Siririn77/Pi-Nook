@@ -1,0 +1,292 @@
+import { useEffect, useMemo } from "react";
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconDownload,
+  IconExternalLink,
+  IconRefresh,
+  IconX,
+} from "@tabler/icons-react";
+import { useI18n } from "../lib/i18n";
+import {
+  formatBytes,
+  isUpdateInProgress,
+  type UpdateStatus,
+} from "../lib/updater-spec";
+import { useApp } from "../state/store";
+
+const RETRYABLE_DOWNLOAD_ERRORS = new Set([
+  "E_CHECKSUM_MISMATCH",
+  "E_CHECKSUM_MISSING",
+  "E_CHECKSUM_TOO_LARGE",
+  "E_DOWNLOAD_FAILED",
+  "E_DOWNLOAD_TOO_LARGE",
+  "E_NETWORK",
+  "E_TIMEOUT",
+  "E_HTTP",
+  "E_RATE_LIMIT",
+]);
+
+function displayVersion(version: string | null | undefined): string {
+  const trimmed = String(version || "").trim();
+  if (!trimmed) return "";
+  return /^v/i.test(trimmed) ? trimmed : `v${trimmed}`;
+}
+
+function formatPublishedDate(value: string | null | undefined, language: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat(language || undefined, { dateStyle: "medium" }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: string }) {
+  const { t, language } = useI18n();
+  const updateState = useApp((s) => s.updateState);
+  const actionError = useApp((s) => s.updateActionError);
+  const refreshUpdates = useApp((s) => s.refreshUpdates);
+  const checkForUpdates = useApp((s) => s.checkForUpdates);
+  const downloadUpdate = useApp((s) => s.downloadUpdate);
+  const cancelUpdate = useApp((s) => s.cancelUpdate);
+  const installUpdate = useApp((s) => s.installUpdate);
+  const openUpdateRelease = useApp((s) => s.openUpdateRelease);
+
+  useEffect(() => {
+    void refreshUpdates();
+  }, [refreshUpdates]);
+
+  const status: UpdateStatus = updateState?.status || "idle";
+  const busy = isUpdateInProgress(status);
+  const currentVersion = displayVersion(updateState?.currentVersion || fallbackVersion);
+  const latestVersion = displayVersion(updateState?.latestVersion);
+  const assetName = updateState?.assetName || "";
+  const assetSize = updateState?.assetSize || 0;
+  const downloadedBytes = updateState?.downloadedBytes || 0;
+  const progress = Math.min(100, Math.max(0, Math.round(Number(updateState?.progress) || 0)));
+  const published = formatPublishedDate(updateState?.publishedAt, language);
+  const hasRelease = Boolean(updateState?.latestVersion);
+  const showDetails =
+    hasRelease && status !== "idle" && status !== "checking" && status !== "up_to_date" && status !== "error"
+      ? true
+      : hasRelease && status === "error" && Boolean(updateState?.assetName);
+  const showProgress = status === "downloading" || status === "verifying";
+  const showCancel = status === "downloading";
+  const retryableError = status === "error" && Boolean(updateState?.assetName) && RETRYABLE_DOWNLOAD_ERRORS.has(updateState?.errorCode || "");
+  const showDownload = status === "available" || retryableError;
+  const showInstall = status === "ready" && Boolean(updateState?.canAutoInstall);
+  const showManualNote =
+    Boolean(updateState?.manualRequired) &&
+    !busy &&
+    (status === "available" || status === "ready" || status === "error" || status === "up_to_date");
+  const showReleaseButton = Boolean(updateState) && (hasRelease || status === "error");
+  const errorText = actionError
+    ? actionError
+    : status === "error"
+      ? updateState?.errorCode === "ENO_RELEASE"
+        ? t("updates.errorNoRelease")
+        : updateState?.errorCode === "E_DEV_BUILD"
+          ? t("updates.devBuild")
+          : updateState?.errorMessage || t("updates.errorGeneric", { error: updateState?.errorCode || "unknown" })
+      : "";
+  const macCaveat = (updateState?.platform || "") === "darwin" && (status === "ready" || status === "available");
+
+  const progressText = useMemo(() => {
+    const percent = t("updates.percent", { percent: progress });
+    const bytes =
+      assetSize > 0
+        ? t("updates.bytesProgress", { downloaded: formatBytes(downloadedBytes), total: formatBytes(assetSize) })
+        : t("updates.bytesUnknown", { downloaded: formatBytes(downloadedBytes) });
+    return `${percent} · ${bytes}`;
+  }, [assetSize, downloadedBytes, progress, t]);
+
+  let statusText: string;
+  switch (status) {
+    case "checking":
+      statusText = t("updates.checking");
+      break;
+    case "up_to_date":
+      statusText = t("updates.upToDate");
+      break;
+    case "available":
+      statusText = t("updates.available", { version: latestVersion });
+      break;
+    case "downloading":
+      statusText = t("updates.downloading");
+      break;
+    case "verifying":
+      statusText = t("updates.verifying");
+      break;
+    case "ready":
+      statusText = t("updates.ready");
+      break;
+    case "installing":
+      statusText = t("updates.installing");
+      break;
+    case "error":
+      statusText = t("updates.errorStatus");
+      break;
+    default:
+      statusText = t("updates.idle");
+      break;
+  }
+
+  const assetMeta = assetName
+    ? `${assetName}${assetSize > 0 ? ` · ${formatBytes(assetSize)}` : ""}`
+    : "";
+
+  return (
+    <div className="updates-settings" data-updates-status={status} data-updates-platform={updateState?.platform || ""}>
+      <div className="settings-row updates-main-row">
+        <div>
+          <div className="settings-label">{t("updates.currentVersion")}</div>
+          <div className="settings-desc updates-current-line">
+            <span className="settings-value-pill updates-version-pill" data-updates-current-version>
+              {currentVersion || "Pi Nook"}
+            </span>
+            <span className="updates-status-text" role="status" aria-live="polite" data-updates-status-text>
+              {statusText}
+            </span>
+          </div>
+        </div>
+        <div className="settings-actions updates-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-small updates-check-btn"
+            onClick={() => void checkForUpdates()}
+            disabled={busy}
+            aria-busy={status === "checking"}
+            aria-label={t("updates.check")}
+          >
+            <IconRefresh size={14} /> {status === "checking" ? t("updates.checkingButton") : t("updates.check")}
+          </button>
+        </div>
+      </div>
+
+      {errorText ? (
+        <div className="settings-row updates-error-row" role="alert">
+          <div className="updates-error">
+            <IconAlertTriangle size={15} />
+            <span>{errorText}</span>
+          </div>
+        </div>
+      ) : null}
+
+      {showDetails ? (
+        <div className="updates-release" data-updates-release>
+          <div className="updates-release-head">
+            <div className="updates-release-copy">
+              <div className="updates-release-name">
+                {updateState?.releaseName || `Pi Nook ${latestVersion}`}
+              </div>
+              <div className="updates-release-meta">
+                {latestVersion ? <span className="updates-release-version">{latestVersion}</span> : null}
+                {published ? <span>{t("updates.published", { date: published })}</span> : null}
+                {assetMeta ? <span className="updates-release-asset" title={assetMeta}>{assetMeta}</span> : null}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-small updates-github-btn"
+              onClick={() => void openUpdateRelease()}
+            >
+              <IconExternalLink size={14} /> {t("updates.viewOnGitHub")}
+            </button>
+          </div>
+          {updateState?.notes ? (
+            <div className="updates-notes">
+              <div className="updates-notes-title">{t("updates.releaseNotes")}</div>
+              <div className="updates-notes-body">{updateState.notes}</div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {showProgress ? (
+        <div className="updates-progress" data-updates-progress>
+          <div className="updates-progress-head">
+            <span>{status === "verifying" ? t("updates.verifying") : t("updates.downloading")}</span>
+            <span className="updates-progress-value" data-updates-progress-value>
+              {progressText}
+            </span>
+          </div>
+          <div
+            className="updates-progress-track"
+            role="progressbar"
+            aria-label={t("updates.statusLabel")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress}
+            aria-valuetext={progressText}
+          >
+            <span
+              className={`updates-progress-fill${status === "verifying" ? " is-verifying" : ""}`}
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {(showDownload || showInstall || showCancel || showReleaseButton || showManualNote || showInstall || macCaveat) && (
+        <div className="settings-row updates-action-row">
+          <div className="updates-action-copy">
+            {status === "ready" && showInstall ? (
+              <>
+                <div className="settings-label">{t("updates.ready")}</div>
+                <div className="settings-desc">{t("updates.installHint")}</div>
+              </>
+            ) : null}
+            {showManualNote && status !== "error" ? (
+              <div className="updates-manual-note">
+                <IconAlertTriangle size={14} />
+                <span>{t("updates.manualRequired")}</span>
+              </div>
+            ) : null}
+            {macCaveat ? <div className="updates-caveat">{t("updates.macGatekeeper")}</div> : null}
+          </div>
+          <div className="settings-actions updates-actions">
+            {showCancel ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-small updates-cancel-btn"
+                onClick={() => void cancelUpdate()}
+              >
+                <IconX size={14} /> {t("updates.cancel")}
+              </button>
+            ) : null}
+            {showDownload ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-small updates-download-btn"
+                onClick={() => void downloadUpdate()}
+              >
+                <IconDownload size={14} /> {retryableError ? t("updates.retryDownload") : t("updates.download")}
+              </button>
+            ) : null}
+            {showInstall ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-small updates-install-btn"
+                onClick={() => void installUpdate()}
+              >
+                <IconCheck size={14} /> {t("updates.install")}
+              </button>
+            ) : null}
+            {showReleaseButton ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-small updates-release-btn"
+                onClick={() => void openUpdateRelease()}
+              >
+                <IconExternalLink size={14} /> {t("updates.openRelease")}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

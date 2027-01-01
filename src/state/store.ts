@@ -139,6 +139,7 @@ import type {
   SttStatus,
   SttTranscribeInput,
   SttTranscribeResult,
+  UpdateState,
 } from "../types";
 import {
   contentImages,
@@ -418,6 +419,18 @@ function ipcErrorText(error: unknown): string {
   return message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "").trim() || message;
 }
 
+async function invokeUpdates(method: "state" | "check" | "download" | "cancel" | "install"): Promise<UpdateState> {
+  const api = window.piDesktop?.updates;
+  if (!api || typeof (api as any)[method] !== "function") {
+    throw new Error("Application updates are unavailable in this build.");
+  }
+  const result = await (api as any)[method]();
+  if (!result || typeof result !== "object") {
+    throw new Error("The updater returned an invalid state.");
+  }
+  return result as UpdateState;
+}
+
 /**
  * Pi reports `tokens: null` after compaction until the next assistant response,
  * and a fresh session has no provider usage yet. Attach a clearly marked
@@ -555,6 +568,8 @@ export interface AppState {
   sttDownloading: string | null;
   sttInstallStep: string | null;
   sttError: string | null;
+  updateState: UpdateState | null;
+  updateActionError: string | null;
   vaultStatus: VaultStatus | null;
   vaultSecrets: VaultSecretMetadata[];
   vaultLoading: boolean;
@@ -808,6 +823,13 @@ export interface AppState {
   installSttTinyasr: (pack?: string) => Promise<SttDownloadResult>;
   setSttInstallStep: (step: string | null) => void;
   transcribeStt: (input: SttTranscribeInput) => Promise<SttTranscribeResult>;
+  refreshUpdates: () => Promise<UpdateState | null>;
+  checkForUpdates: () => Promise<UpdateState | null>;
+  downloadUpdate: () => Promise<UpdateState | null>;
+  cancelUpdate: () => Promise<UpdateState | null>;
+  installUpdate: () => Promise<UpdateState | null>;
+  openUpdateRelease: () => Promise<boolean>;
+  applyUpdatesState: (state: UpdateState | null) => void;
   previewRouter: (input: { prompt: string; hasImages?: boolean }) => Promise<RouterRouteResult | null>;
   recordRouterUsage: (input: RouterRecordUsageInput) => Promise<boolean>;
   resetRouterUsage: () => Promise<boolean>;
@@ -1197,6 +1219,8 @@ export const useApp = create<AppState>((set, get) => ({
   sttDownloading: null,
   sttInstallStep: null,
   sttError: null,
+  updateState: null,
+  updateActionError: null,
   vaultStatus: null,
   vaultSecrets: [],
   vaultLoading: false,
@@ -4807,6 +4831,77 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   setSttInstallStep: (step) => set({ sttInstallStep: step }),
+
+  refreshUpdates: async () => {
+    try {
+      const next = await invokeUpdates("state");
+      set({ updateState: next, updateActionError: null });
+      return next;
+    } catch (error) {
+      set({ updateActionError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  checkForUpdates: async () => {
+    set({ updateActionError: null });
+    try {
+      const next = await invokeUpdates("check");
+      set({ updateState: next, updateActionError: null });
+      return next;
+    } catch (error) {
+      set({ updateActionError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  downloadUpdate: async () => {
+    set({ updateActionError: null });
+    try {
+      const next = await invokeUpdates("download");
+      set({ updateState: next, updateActionError: null });
+      return next;
+    } catch (error) {
+      set({ updateActionError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  cancelUpdate: async () => {
+    try {
+      const next = await invokeUpdates("cancel");
+      set({ updateState: next, updateActionError: null });
+      return next;
+    } catch (error) {
+      set({ updateActionError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  installUpdate: async () => {
+    set({ updateActionError: null });
+    try {
+      const next = await invokeUpdates("install");
+      set({ updateState: next, updateActionError: null });
+      return next;
+    } catch (error) {
+      set({ updateActionError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  openUpdateRelease: async () => {
+    try {
+      const api = window.piDesktop?.updates;
+      if (!api?.openRelease) return false;
+      return Boolean(await api.openRelease());
+    } catch (error) {
+      set({ updateActionError: ipcErrorText(error) });
+      return false;
+    }
+  },
+
+  applyUpdatesState: (state) => set({ updateState: state, updateActionError: null }),
 
   transcribeStt: async (input) => {
     const api = window.piDesktop?.stt;

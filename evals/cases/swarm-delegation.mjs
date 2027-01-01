@@ -247,7 +247,7 @@ try {
         childStreamingReply(res, payload, helpers, "Preliminary result: soft partial", 8000);
         return;
       }
-      if (/Task: CHILD_SHOULD_NOT_RUN/.test(last)) {
+      if (/Task: CHILD_SHOULD_NOT_RUN|Task: PLAN_REJECT_CHILD/.test(last)) {
         forbiddenChildSeen = true;
         childReply(res, payload, helpers, "FORBIDDEN_CHILD_RAN", 60, { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 });
         return;
@@ -286,6 +286,11 @@ try {
     if (/PLAN_DELEGATE/.test(last)) {
       if (!hasToolResult) helpers.sendToolCall(res, payload, "subagent", { task: "PLAN_DELEGATE_CHILD inspect", role: "researcher" });
       else helpers.sendText(res, payload, "PARENT_PLAN_DONE", { delayMs: 15, usage: { prompt_tokens: 180, completion_tokens: 18, total_tokens: 198 } });
+      return;
+    }
+    if (/PLAN_REJECT_CODER/.test(last)) {
+      if (!hasToolResult) helpers.sendToolCall(res, payload, "subagent", { task: "PLAN_REJECT_CHILD edit code", role: "coder", isolation: "worktree" });
+      else helpers.sendText(res, payload, "PARENT_REJECT_DONE", { delayMs: 15, usage: { prompt_tokens: 160, completion_tokens: 16, total_tokens: 176 } });
       return;
     }
     if (/SOFT_TIMEOUT/.test(last)) {
@@ -463,7 +468,7 @@ try {
   ok((await swarmGroups()).length === groupsBeforeSole, "Sole Agent creates no swarm group");
 
   // -------------------------------------------------------------------------
-  // 4) Ask / Plan + Swarm: delegation available, edits still off
+  // 4) Ask / Plan + Swarm: read-only research delegation available, edits off
   // -------------------------------------------------------------------------
   await selectAgent("Swarm");
   await selectMode("Ask");
@@ -475,11 +480,11 @@ try {
   await sleep(150);
   const askReq = parentRequestsFor("CHECK_ASK_SWARM")[0];
   const askAll = JSON.stringify(askReq?.allMessages || []);
-  ok(Boolean(askReq) && askReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="unavailable"/>'), "Ask+Swarm runtime_state combines both");
-  ok(Boolean(askReq) && askAll.includes("CURRENT MODE: ASK MODE") && askAll.includes("CURRENT DELEGATION: UNAVAILABLE"), "Ask+Swarm prompt sections agree");
-  ok(Boolean(askReq) && !askReq.tools.includes("subagent") && !askReq.tools.includes("swarm") && !askReq.tools.includes("swarm_control"), "Ask+Swarm hides delegation and control tools (strictly read-only)");
+  ok(Boolean(askReq) && askReq.systemText.includes('<runtime_state mode="ask" edits="off" plan_tool="off" delegation="swarm"/>'), "Ask+Swarm runtime_state combines mode and delegation=swarm");
+  ok(Boolean(askReq) && askAll.includes("CURRENT MODE: ASK MODE") && askAll.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)") && askAll.includes("role researcher or reviewer"), "Ask+Swarm prompt sections expose read-only delegation contract");
+  ok(Boolean(askReq) && askReq.tools.includes("subagent") && askReq.tools.includes("swarm") && askReq.tools.includes("swarm_control"), "Ask+Swarm exposes subagent/swarm/swarm_control");
   ok(Boolean(askReq) && !askReq.tools.includes("edit") && !askReq.tools.includes("write") && !askReq.tools.includes("bash") && !askReq.tools.includes("plan"), "Ask+Swarm still hides edit/write/bash/plan");
-  ok(Boolean(askReq) && !askReq.systemText.includes("## subagent") && !askReq.systemText.includes("## swarm") && !askReq.systemText.includes("## swarm_control") && !/## edit\b/.test(askReq.systemText), "Ask+Swarm tools_catalog matches active tools");
+  ok(Boolean(askReq) && askReq.systemText.includes("## subagent") && askReq.systemText.includes("## swarm") && askReq.systemText.includes("## swarm_control") && !/## edit\b/.test(askReq.systemText), "Ask+Swarm tools_catalog matches active tools");
 
   await selectMode("Plan");
   const planChildBefore = childRequestsFor("PLAN_DELEGATE_CHILD").length;
@@ -492,13 +497,38 @@ try {
   const planReq = parentRequestsFor("PLAN_DELEGATE")[0];
   const planResult = await toolResultFor("subagent").catch(() => null);
   const planAll = JSON.stringify(planReq?.allMessages || []);
-  ok(Boolean(planReq) && planReq.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="unavailable"/>'), "Plan+Swarm runtime_state combines mode and delegation");
+  ok(Boolean(planReq) && planReq.systemText.includes('<runtime_state mode="plan" edits="off" plan_tool="on" delegation="swarm"/>'), "Plan+Swarm runtime_state combines mode and delegation=swarm");
   ok(Boolean(planReq) && planReq.tools.includes("plan") && !planReq.tools.includes("edit") && !planReq.tools.includes("write") && !planReq.tools.includes("bash"), "Plan+Swarm keeps plan tool and hides edit/write/bash");
-  ok(Boolean(planReq) && !planReq.tools.includes("subagent") && !planReq.tools.includes("swarm") && !planReq.tools.includes("swarm_control"), "Plan+Swarm hides delegation and control tools (strictly read-only)");
-  ok(Boolean(planReq) && planAll.includes("CURRENT MODE: PLAN MODE") && planAll.includes("CURRENT DELEGATION: UNAVAILABLE"), "Plan+Swarm request reminder says unavailable");
-  ok(childRequestsFor("PLAN_DELEGATE_CHILD").length === planChildBefore, "Plan+Swarm never spawns a child Pi process");
-  ok(!planResult || planResult.isError === true || !String(planResult.text || "").includes("PLAN_CHILD_RESULT"), "Plan+Swarm delegation returns no child output");
-  ok(Boolean(planReq) && planReq.systemText.includes("## plan") && !planReq.systemText.includes("## subagent") && !planReq.systemText.includes("## swarm_control") && !/## write\b/.test(planReq.systemText), "Plan+Swarm tools_catalog matches active tools");
+  ok(Boolean(planReq) && planReq.tools.includes("subagent") && planReq.tools.includes("swarm") && planReq.tools.includes("swarm_control"), "Plan+Swarm exposes subagent/swarm/swarm_control");
+  ok(Boolean(planReq) && planAll.includes("CURRENT MODE: PLAN MODE") && planAll.includes("CURRENT DELEGATION: SWARM MODE — ON (read-only research in Ask/Plan)") && planAll.includes("role researcher or reviewer"), "Plan+Swarm request reminder exposes read-only delegation contract");
+  ok(childRequestsFor("PLAN_DELEGATE_CHILD").length > planChildBefore, "Plan+Swarm spawns a real child Pi process for researcher delegation");
+  const planChild = childRequestsFor("PLAN_DELEGATE_CHILD").at(-1);
+  const planChildTools = planChild?.tools || [];
+  ok(Boolean(planChild) && planChildTools.includes("read") && planChildTools.includes("grep") && planChildTools.includes("find") && planChildTools.includes("ls"), "Plan+Swarm child gets read-only inspection tools");
+  ok(Boolean(planChild) && !planChildTools.includes("edit") && !planChildTools.includes("write") && !planChildTools.includes("bash") && !planChildTools.includes("plan") && !planChildTools.includes("todo") && !planChildTools.includes("memory"), "Plan+Swarm child excludes mutating/state tools (edit/write/bash/plan/todo/memory)");
+  ok(Boolean(planChild) && !planChildTools.includes("swarm") && !planChildTools.includes("subagent") && !planChildTools.includes("swarm_control") && !planChildTools.includes("nook_config") && !planChildTools.includes("browser"), "Plan+Swarm child excludes nested delegation, nook_config and browser tools");
+  ok(Boolean(planChild) && /Role: researcher/.test(planChild.systemText) && /READ-ONLY/.test(planChild.systemText) && /Ask\/Plan read-only research mode/.test(planChild.systemText), "Plan+Swarm child system prompt enforces read-only researcher contract");
+  ok(Boolean(planResult) && planResult.isError === false && String(planResult.text || "").includes("PLAN_CHILD_RESULT"), "Plan+Swarm read-only delegation returns child output");
+  ok(Boolean(planReq) && planReq.systemText.includes("## plan") && planReq.systemText.includes("## subagent") && planReq.systemText.includes("## swarm_control") && !/## write\b/.test(planReq.systemText), "Plan+Swarm tools_catalog matches active tools");
+
+  // Plan+Swarm must reject mutating coder/worktree tasks before spawn.
+  const rejectGroupsBefore = (await swarmGroups()).length;
+  const rejectChildBefore = childRequestsFor("PLAN_REJECT_CHILD").length;
+  const beforeReject = mock.requests.length;
+  await submit("PLAN_REJECT_CODER");
+  await waitFor(() => mock.requests.length > beforeReject, 12000);
+  await waitFor(() => parentRequestsFor("PLAN_REJECT_CODER").length >= 2, 20000, 80);
+  await waitReady(app, 20000);
+  await sleep(200);
+  const rejectResult = await toolResultFor("subagent");
+  const rejectReq = parentRequestsFor("PLAN_REJECT_CODER")[1];
+  const rejectAll = JSON.stringify(rejectReq?.allMessages || []);
+  ok(Boolean(rejectResult) && rejectResult.isError === true, "Plan+Swarm rejects coder/worktree subagent tool call as error");
+  ok(Boolean(rejectResult) && /SWARM_READONLY_ROLE_REJECTED/.test(rejectResult.text), "Plan+Swarm rejection returns structured read-only role code");
+  ok(childRequestsFor("PLAN_REJECT_CHILD").length === rejectChildBefore, "Plan+Swarm rejected task never spawns a child Pi process");
+  ok((await swarmGroups()).length === rejectGroupsBefore, "Plan+Swarm rejected task creates no swarm group");
+  const parentRejectDone = await waitFor(() => app.evaluate(`document.body.innerText.includes('PARENT_REJECT_DONE')`), 6000, 80).catch(() => false);
+  ok(Boolean(rejectReq) && rejectAll.includes("SWARM_READONLY_ROLE_REJECTED") && Boolean(parentRejectDone), "parent model receives rejected tool result and finishes turn");
 
   // 5) Plan+Swarm → Build+Swarm preserves edit/write and delegation baseline.
   await selectMode("Build");

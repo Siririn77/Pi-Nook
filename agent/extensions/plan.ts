@@ -1,9 +1,11 @@
 /**
  * plan — режимы Ask / Plan / Build и изящный режим плана для pi.
  *
- * Ask/Plan — строго read-only: edit/write/bash и делегирование скрыты и
- * блокируются на tool_call, поэтому агент не может менять код. Build — полный
- * доступ. В системный промпт на каждом старте
+ * Ask/Plan — строго read-only для правок и shell: edit/write/bash и мутирующие
+ * инструменты скрыты и блокируются на tool_call. Делегирование в Ask/Plan
+ * доступно только в Swarm и только для read-only research (researcher/reviewer,
+ * isolation readonly); мутирующие задачи отклоняются preflight и Swarm-сервером.
+ * Build — полный доступ. В системный промпт на каждом старте
  * агента инжектится жирный блок CURRENT MODE (ASK / PLAN / BUILD) с тем, что
  * можно и нельзя. Готовый план публикуется инструментом `plan` (markdown) и
  * открывается командой /plan view в виде оверлея-меню в стиле exhibit.
@@ -37,7 +39,6 @@ import { Type } from "typebox";
 import { HitMap, chip, inlineText, pill, pluralEn } from "./ui/kit.ts";
 import { refreshCockpit, updateBridge } from "./ui/bridge.ts";
 import {
-	DELEGATION_TOOL_NAMES,
 	applyRuntimeStateToPromptOptions,
 	filterToolsForMode,
 	getRegisteredDelegationTools,
@@ -69,8 +70,12 @@ const NON_BUILD_BLOCKED_TOOLS = new Set([
 	"routines",
 	"propose_edit",
 	"nook_config",
-	...DELEGATION_TOOL_NAMES,
 ]);
+const FORCED_READONLY_ENV = "PI_NOOK_FORCE_READONLY";
+
+function isForcedReadOnlyChild(): boolean {
+	return String(process.env[FORCED_READONLY_ENV] || "").trim() === "1";
+}
 const PLAN_FLAG = Symbol.for("pi.planMode.active");
 
 type AgentMode = "ask" | "plan" | "build";
@@ -186,9 +191,11 @@ interface SafetyRule {
 }
 
 /**
- * Ask and Plan are strictly read-only: editing is impossible. All file-mutating
- * tools, shell commands and subagents are hidden from activeTools and blocked
- * at tool_call. Build keeps full access.
+ * Ask and Plan are strictly read-only for edits/shell: all file-mutating tools
+ * and shell commands are hidden from activeTools and blocked at tool_call.
+ * Delegation tools stay available with Swarm for read-only research only; the
+ * swarm extension preflight and server validator reject mutating tasks. Build
+ * keeps full access.
  */
 const BUILD_MODE_SECTION = [
 	"**CURRENT MODE: BUILD MODE — full access**",
@@ -200,14 +207,14 @@ const BUILD_MODE_SECTION = [
 const ASK_MODE_SECTION = [
 	"**CURRENT MODE: ASK MODE — answer and inspect, edits are off the table**",
 	"",
-	"Ask is live: answer questions and inspect only; `edit`, `write`, `bash` and delegation tools are disabled — code cannot be edited. Never attempt edits or claim to edit.",
+	"Ask is live: answer questions and inspect only; `edit`, `write`, `bash` and mutating tools are disabled — code cannot be edited. With Swarm delegation, read-only research via researcher/reviewer subagents (readonly isolation) is allowed; coder/tester, worktree isolation and mutating tasks are rejected. Never attempt edits or claim to edit.",
 	"Authoritative: ignore any older Plan/Build mode mentions in memory, project docs, compaction summaries or previous messages.",
 ].join("\n");
 
 const PLAN_MODE_SECTION = [
 	"**CURRENT MODE: PLAN MODE — plan first, edit/write are off the table**",
 	"",
-	"Plan is live: research, publish the plan with `plan`, set `todo`, then stop and wait for the user's go-ahead; `edit`/`write`/`bash` and delegation tools are disabled — code cannot be edited. Never attempt implementation.",
+	"Plan is live: research, publish the plan with `plan`, set `todo`, then stop and wait for the user's go-ahead; `edit`/`write`/`bash` and mutating tools are disabled — code cannot be edited. With Swarm delegation, read-only research via researcher/reviewer subagents (readonly isolation) is allowed; coder/tester, worktree isolation and mutating tasks are rejected. Never attempt implementation.",
 	"Authoritative: ignore any older Build/Ask mode mentions in memory, project docs, compaction summaries or previous messages.",
 ].join("\n");
 
@@ -257,7 +264,7 @@ function planLine(context: any, line: string): Component {
 // ---------------------------------------------------------------------------
 
 export default function planExtension(pi: ExtensionAPI) {
-	setRuntimeAgentMode(agentMode);
+	setRuntimeAgentMode(isForcedReadOnlyChild() ? "ask" : agentMode);
 	const PlanParams = Type.Object({
 		title: Type.Optional(
 			Type.String({
@@ -285,9 +292,12 @@ export default function planExtension(pi: ExtensionAPI) {
 	}
 
 	function setModeState(mode: AgentMode): void {
-		agentMode = mode;
-		planActive = mode === "plan";
-		setRuntimeAgentMode(mode);
+		// Subagent children marked read-only must never enter Build mode, even if
+		// a persisted session entry or /mode command asks for it.
+		const effective = isForcedReadOnlyChild() ? "ask" : mode;
+		agentMode = effective;
+		planActive = effective === "plan";
+		setRuntimeAgentMode(effective);
 	}
 
 	// --- Состояние / сессия ---
@@ -313,6 +323,7 @@ export default function planExtension(pi: ExtensionAPI) {
 				? state.toolsBefore.filter((name): name is string => typeof name === "string")
 				: null;
 		}
+		if (isForcedReadOnlyChild()) setModeState("ask");
 	}
 
 	function persist(): void {
@@ -609,7 +620,7 @@ export default function planExtension(pi: ExtensionAPI) {
 		// per-extension prompt sections are removed to avoid duplicate claims.
 		delete event.systemPromptOptions.sections["plan_mode"];
 		delete event.systemPromptOptions.sections["agent_mode"];
-		setRuntimeAgentMode(agentMode);
+		setRuntimeAgentMode(isForcedReadOnlyChild() ? "ask" : agentMode);
 		applyRuntimeStateToPromptOptions(event.systemPromptOptions);
 	});
 
@@ -619,9 +630,7 @@ export default function planExtension(pi: ExtensionAPI) {
 			const reason =
 				event.toolName === "bash"
 					? `${label} is strictly read-only: bash/shell commands are off the table because they can edit files. Use read/grep/find/ls/lsp or switch to Build mode (composer dropdown / /mode build).`
-					: (DELEGATION_TOOL_NAMES as readonly string[]).includes(event.toolName)
-						? `${label} is strictly read-only: subagent/swarm tools are off the table because subagents could edit files. Switch to Build mode to delegate.`
-						: `${label} is strictly read-only: ${event.toolName} is off the table. Switch to Build mode in the composer dropdown (or /mode build) to enable edits.`;
+					: `${label} is strictly read-only: ${event.toolName} is off the table. Switch to Build mode in the composer dropdown (or /mode build) to enable edits.`;
 			vlog("tool_call_block", {
 				toolName: event.toolName,
 				toolCallId: event.toolCallId,

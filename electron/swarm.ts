@@ -68,6 +68,10 @@ export interface SwarmRunRequest {
   sessionId?: string;
   sessionPath?: string;
   depth?: number;
+  /** Parent agent mode forwarded by the swarm extension: build | ask | plan. */
+  phase?: string;
+  /** Parent delegation state forwarded by the swarm extension: swarm | sole | unavailable. */
+  delegation?: string;
   tasks: SwarmAgentRequest[];
   concurrency?: number;
   maxDepth?: number;
@@ -137,6 +141,8 @@ export interface SwarmAgentState {
   profileId?: string;
   profileName?: string;
   agentDir?: string;
+  phase?: string;
+  readOnly?: boolean;
   model?: string;
   provider?: string;
   thinking?: string;
@@ -205,6 +211,8 @@ export interface SwarmGroupState {
   agentDir?: string;
   sessionId?: string;
   sessionPath?: string;
+  phase?: string;
+  readOnly?: boolean;
   createdAt: number;
   updatedAt: number;
   endedAt?: number;
@@ -298,6 +306,21 @@ const MAX_GROUPS = 30;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 const READONLY_TOOLS = ["read", "grep", "find", "ls"];
+const SWARM_READONLY_ALLOWED_ROLES = new Set(["researcher", "reviewer"]);
+const SWARM_READONLY_TOOL_ALLOWLIST = [
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "web_search",
+  "web_fetch",
+  "fetch_content",
+  "source_check",
+  "get_search_content",
+  "ollama_web_search",
+  "ollama_web_fetch",
+] as const;
+const SWARM_READONLY_TOOL_SET = new Set<string>(SWARM_READONLY_TOOL_ALLOWLIST);
 const WRITE_TOOLS = new Set(["edit", "write"]);
 const VALID_TOOLS = new Set([
   "read",
@@ -312,6 +335,20 @@ const VALID_TOOLS = new Set([
   "memory",
 ]);
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const VALID_PHASES = new Set(["ask", "plan", "build"]);
+const VALID_DELEGATION_STATES = new Set(["swarm", "sole", "unavailable"]);
+
+/** Structured validation failure surfaced as HTTP 400 with `code` in JSON. */
+export class SwarmValidationError extends Error {
+  code: string;
+  status: number;
+  constructor(code: string, message: string, status = 400) {
+    super(message);
+    this.name = "SwarmValidationError";
+    this.code = code;
+    this.status = status;
+  }
+}
 
 const sleep = (ms: number): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
@@ -442,35 +479,68 @@ function resolveTools(
   policy: RolePolicy,
   requestedTools: unknown,
   effectiveIsolation: SwarmIsolation,
-): string[] | { error: string } {
+  readOnlyPhase = false,
+): string[] | { error: string; code?: string } {
   let tools: string[];
+  if (readOnlyPhase && requestedTools !== undefined && requestedTools !== null) {
+    if (!Array.isArray(requestedTools) || requestedTools.length === 0) {
+      return {
+        code: "SWARM_READONLY_TOOL_REJECTED",
+        error: `Ask/Plan read-only delegation tools must be a non-empty array of read-only inspection tools (${SWARM_READONLY_TOOL_ALLOWLIST.join(", ")})`,
+      };
+    }
+  }
   if (Array.isArray(requestedTools) && requestedTools.length > 0) {
     const cleaned = requestedTools
       .map((tool) => String(tool ?? "").trim())
       .filter((tool) => tool.length > 0);
-    if (cleaned.length === 0) return { error: "tools must be a non-empty array of tool names" };
-    if (cleaned.length > 16) return { error: "tools must contain at most 16 entries" };
+    if (cleaned.length === 0) {
+      return {
+        code: readOnlyPhase ? "SWARM_READONLY_TOOL_REJECTED" : undefined,
+        error: "tools must be a non-empty array of tool names",
+      };
+    }
+    if (cleaned.length > 16) {
+      return {
+        code: readOnlyPhase ? "SWARM_READONLY_TOOL_REJECTED" : undefined,
+        error: "tools must contain at most 16 entries",
+      };
+    }
     for (const tool of cleaned) {
-      if (!VALID_TOOLS.has(tool)) {
+      if (readOnlyPhase) {
+        if (!SWARM_READONLY_TOOL_SET.has(tool)) {
+          return {
+            code: "SWARM_READONLY_TOOL_REJECTED",
+            error: `Ask/Plan read-only delegation only allows read-only inspection tools (${SWARM_READONLY_TOOL_ALLOWLIST.join(", ")}); tool "${tool}" is rejected`,
+          };
+        }
+      } else if (!VALID_TOOLS.has(tool)) {
         return { error: `Unknown or disallowed tool "${tool}". Allowed: ${[...VALID_TOOLS].join(", ")}.` };
       }
     }
     tools = [...new Set(cleaned)];
   } else {
-    tools = [...policy.tools];
+    tools = readOnlyPhase ? [...SWARM_READONLY_TOOL_ALLOWLIST] : [...policy.tools];
   }
 
-  // Read-only roles and read-only isolation must never expose edit/write tools.
-  const readOnly = policy.isolation === "readonly" || effectiveIsolation === "readonly";
-  if (readOnly) {
-    tools = tools.filter((tool) => !WRITE_TOOLS.has(tool));
-    if (effectiveIsolation === "readonly") {
-      tools = tools.filter((tool) => READONLY_TOOLS.includes(tool));
+  if (readOnlyPhase) {
+    // Defense in depth: Ask/Plan children receive only the read-only research
+    // allowlist, never edit/write/bash or any tool that can mutate state.
+    tools = tools.filter((tool) => SWARM_READONLY_TOOL_SET.has(tool));
+    if (tools.length === 0) tools = [...SWARM_READONLY_TOOL_ALLOWLIST];
+  } else {
+    // Read-only roles and read-only isolation must never expose edit/write tools.
+    const readOnly = policy.isolation === "readonly" || effectiveIsolation === "readonly";
+    if (readOnly) {
+      tools = tools.filter((tool) => !WRITE_TOOLS.has(tool));
+      if (effectiveIsolation === "readonly") {
+        tools = tools.filter((tool) => READONLY_TOOLS.includes(tool));
+      }
     }
   }
   // Never allow recursive delegation from a child (nested spawning is off by default).
-  tools = tools.filter((tool) => tool !== "swarm" && tool !== "subagent");
-  if (tools.length === 0) tools = [...READONLY_TOOLS];
+  tools = tools.filter((tool) => tool !== "swarm" && tool !== "subagent" && tool !== "swarm_control");
+  if (tools.length === 0) tools = readOnlyPhase ? [...SWARM_READONLY_TOOL_ALLOWLIST] : [...READONLY_TOOLS];
   return [...new Set(tools)];
 }
 
@@ -622,7 +692,7 @@ function validateFinalReport(agent: InternalAgent, report: SwarmFinalReport | un
 
 function roleSystemPrompt(agent: InternalAgent): string {
   const policy = ROLE_POLICIES[agent.role] || ROLE_POLICIES.coder;
-  const readonly = policy.isolation === "readonly" || agent.isolation === "readonly";
+  const readonly = policy.isolation === "readonly" || agent.isolation === "readonly" || agent.readOnly === true;
   const timeoutMs = Math.max(1000, Math.floor(num(agent._timeoutMs ?? agent.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS)));
   const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
   const lines = [
@@ -652,6 +722,9 @@ function roleSystemPrompt(agent: InternalAgent): string {
   ];
   if (readonly) {
     lines.push("- This role is READ-ONLY: do not modify files (edit/write are disabled).");
+    if (agent.readOnly || agent.phase === "ask" || agent.phase === "plan") {
+      lines.push("- Ask/Plan read-only research mode: only read-only inspection tools are available (read/grep/find/ls and read-only web research tools if present); edit/write/bash, worktree isolation and nested spawning are blocked. Return findings with evidence; make no changes.");
+    }
   } else if (agent.isolation === "worktree") {
     lines.push("- You are working in an isolated git worktree; changes do not affect the main workspace.");
   }
@@ -812,6 +885,8 @@ function serializeAgent(agent: InternalAgent, includeOutput: boolean, preview = 
     profileId: agent.profileId,
     profileName: agent.profileName,
     agentDir: agent.agentDir,
+    phase: agent.phase,
+    readOnly: agent.readOnly,
     model: agent.model,
     provider: agent.provider,
     thinking: agent.thinking,
@@ -872,6 +947,8 @@ function serializeGroup(group: InternalGroup, includeOutput: boolean, preview = 
     agentDir: group.agentDir,
     sessionId: group.sessionId,
     sessionPath: group.sessionPath,
+    phase: group.phase,
+    readOnly: group.readOnly,
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
     endedAt: group.endedAt,
@@ -1471,6 +1548,28 @@ export class SwarmRuntime {
 
   private buildGroup(request: SwarmRunRequest): InternalGroup {
     if (!request || typeof request !== "object") throw new Error("Invalid swarm request");
+    const phaseRaw = typeof request.phase === "string" ? request.phase.trim().toLowerCase() : "";
+    if (phaseRaw && !VALID_PHASES.has(phaseRaw)) {
+      throw new SwarmValidationError("SWARM_INVALID_PHASE", `Invalid swarm phase "${String(request.phase)}". Use build, ask, or plan.`);
+    }
+    const phase = phaseRaw || "build";
+    const delegationRaw = typeof request.delegation === "string" ? request.delegation.trim().toLowerCase() : "";
+    if (delegationRaw && !VALID_DELEGATION_STATES.has(delegationRaw)) {
+      throw new SwarmValidationError("SWARM_INVALID_DELEGATION", `Invalid swarm delegation "${String(request.delegation)}". Use swarm, sole, or unavailable.`);
+    }
+    const delegation = delegationRaw || undefined;
+    if (delegation === "sole" || delegation === "unavailable") {
+      throw new SwarmValidationError("SWARM_DELEGATION_DISABLED", `Delegation is disabled (${delegation}); enable Swarm to spawn subagents.`);
+    }
+    const readOnlyPhase = phase === "ask" || phase === "plan";
+    const phaseLabel = phase === "plan" ? "Plan mode" : "Ask mode";
+    if (readOnlyPhase && delegation !== "swarm") {
+      throw new SwarmValidationError("SWARM_READONLY_DELEGATION_REQUIRED", `${phaseLabel} read-only delegation requires Swarm; select Swarm in the composer or switch to Build.`);
+    }
+    const depthValue = num(request.depth);
+    if (readOnlyPhase && depthValue > 0) {
+      throw new SwarmValidationError("SWARM_READONLY_NESTED_REJECTED", `${phaseLabel} read-only delegation cannot nested-spawn subagents.`);
+    }
     const activeAgentDir = path.resolve(this.options.getAgentDir());
     const activeProfileId = this.options.getProfileId?.();
     const baseCwd = path.resolve(String(request.cwd || process.cwd()));
@@ -1528,9 +1627,25 @@ export class SwarmRuntime {
 
     for (let index = 0; index < tasks.length; index++) {
       const raw = tasks[index];
-      if (!raw || typeof raw !== "object") throw new Error(`Task #${index + 1} must be an object`);
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        if (readOnlyPhase) {
+          throw new SwarmValidationError(
+            "SWARM_READONLY_TASK_SHAPE_REJECTED",
+            `${phaseLabel} read-only delegation requires task objects with an explicit role researcher or reviewer; string shorthand and non-object tasks are rejected.`,
+          );
+        }
+        throw new Error(`Task #${index + 1} must be an object`);
+      }
       const taskText = typeof raw.task === "string" ? raw.task.trim() : "";
-      if (!taskText) throw new Error(`Task #${index + 1} requires a non-empty task`);
+      if (!taskText) {
+        if (readOnlyPhase) {
+          throw new SwarmValidationError(
+            "SWARM_READONLY_TASK_SHAPE_REJECTED",
+            `${phaseLabel} read-only delegation task #${index + 1} requires a non-empty task string and explicit role researcher or reviewer.`,
+          );
+        }
+        throw new Error(`Task #${index + 1} requires a non-empty task`);
+      }
       if (taskText.length > 60_000) throw new Error(`Task #${index + 1} is too long (max 60000 chars)`);
       let id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `t${index + 1}`;
       if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) {
@@ -1538,16 +1653,47 @@ export class SwarmRuntime {
       }
       if (idSet.has(id)) throw new Error(`Duplicate task id "${id}"`);
       idSet.add(id);
-      const roleResult = normalizeRole(raw.role);
-      if ("error" in roleResult) throw new Error(roleResult.error);
-      const isolationResult = normalizeIsolation(raw.isolation);
-      if (isolationResult && typeof isolationResult === "object" && "error" in isolationResult) {
-        throw new Error(isolationResult.error);
+      let roleForNormalize: unknown = raw.role;
+      if (readOnlyPhase) {
+        const candidateRole = typeof raw.role === "string" ? raw.role.trim().toLowerCase() : "";
+        if (!candidateRole || !SWARM_READONLY_ALLOWED_ROLES.has(candidateRole)) {
+          throw new SwarmValidationError(
+            "SWARM_READONLY_ROLE_REJECTED",
+            `${phaseLabel} read-only delegation only allows role researcher or reviewer (case-insensitive); got ${raw.role === undefined || raw.role === null || String(raw.role).trim() === "" ? "omitted (default coder)" : `"${String(raw.role)}"`}; coder/tester and role aliases are rejected.`,
+          );
+        }
+        roleForNormalize = candidateRole;
       }
-      const requestedIsolation = isolationResult as SwarmIsolation | undefined;
-      const effectiveIsolation = requestedIsolation || roleResult.policy.isolation;
-      const toolsResult = resolveTools(roleResult.role, roleResult.policy, raw.tools, effectiveIsolation);
-      if (!Array.isArray(toolsResult)) throw new Error((toolsResult as { error: string }).error);
+      const roleResult = normalizeRole(roleForNormalize);
+      if ("error" in roleResult) throw new Error(roleResult.error);
+      let requestedIsolation: SwarmIsolation | undefined;
+      let effectiveIsolation: SwarmIsolation;
+      if (readOnlyPhase) {
+        if (raw.isolation !== undefined && raw.isolation !== null && String(raw.isolation).trim() !== "") {
+          const normalizedIsolation = String(raw.isolation).trim().toLowerCase();
+          if (normalizedIsolation !== "readonly") {
+            throw new SwarmValidationError(
+              "SWARM_READONLY_ISOLATION_REJECTED",
+              `${phaseLabel} read-only delegation requires isolation readonly or omitted (got "${String(raw.isolation)}"); shared/worktree isolation and worktree creation are rejected.`,
+            );
+          }
+        }
+        requestedIsolation = "readonly";
+        effectiveIsolation = "readonly";
+      } else {
+        const isolationResult = normalizeIsolation(raw.isolation);
+        if (isolationResult && typeof isolationResult === "object" && "error" in isolationResult) {
+          throw new Error(isolationResult.error);
+        }
+        requestedIsolation = isolationResult as SwarmIsolation | undefined;
+        effectiveIsolation = requestedIsolation || roleResult.policy.isolation;
+      }
+      const toolsResult = resolveTools(roleResult.role, roleResult.policy, raw.tools, effectiveIsolation, readOnlyPhase);
+      if (!Array.isArray(toolsResult)) {
+        const toolsError = toolsResult as { error: string; code?: string };
+        if (toolsError.code) throw new SwarmValidationError(toolsError.code, toolsError.error);
+        throw new Error(toolsError.error);
+      }
       const taskCwd = raw.cwd
         ? path.resolve(baseCwd, String(raw.cwd))
         : baseCwd;
@@ -1646,6 +1792,8 @@ export class SwarmRuntime {
       agentDir: activeAgentDir,
       sessionId: typeof request.sessionId === "string" ? request.sessionId : undefined,
       sessionPath: typeof request.sessionPath === "string" ? request.sessionPath : undefined,
+      phase,
+      readOnly: readOnlyPhase,
       createdAt: now,
       updatedAt: now,
       status: "running",
@@ -1663,6 +1811,8 @@ export class SwarmRuntime {
         displayName: displayNames[index] || stableSwarmName(`${groupId}:${task.id}`),
         task: task.task,
         role: task.role,
+        phase,
+        readOnly: readOnlyPhase,
         profileId: task.profileId || activeProfileId,
         profileName: task.profileName,
         agentDir: task.agentDir || activeAgentDir,
@@ -1914,15 +2064,59 @@ export class SwarmRuntime {
     if (provider) args.push("--provider", provider);
     if (model) args.push("--model", model);
     if (agent.thinking) args.push("--thinking", agent.thinking);
+    const readOnlyResearchChild =
+      agent.readOnly === true || group.phase === "ask" || group.phase === "plan";
+    const noMcpChild =
+      readOnlyResearchChild || agent.isolation === "readonly" || rolePolicy.isolation === "readonly";
     const subagentTools = agent.tools.filter((name) => name !== "plugins" && name !== "routines" && name !== "propose_edit" && name !== "ide" && name !== "nook_config");
-    if (subagentTools.length > 0) args.push("--tools", subagentTools.join(","));
+    const effectiveSubagentTools = readOnlyResearchChild
+      ? subagentTools.filter((name) => SWARM_READONLY_TOOL_SET.has(name))
+      : subagentTools;
+    if (readOnlyResearchChild) args.push("--tools", (effectiveSubagentTools.length > 0 ? effectiveSubagentTools : [...SWARM_READONLY_TOOL_ALLOWLIST]).join(","));
+    else if (effectiveSubagentTools.length > 0) args.push("--tools", effectiveSubagentTools.join(","));
     // Subagents never get the plugins/IDE bridge env or the plugins/propose_edit agent tools.
     args.push("--exclude-tools", "plugins");
     args.push("--exclude-tools", "routines");
     args.push("--exclude-tools", "propose_edit");
     args.push("--exclude-tools", "ide");
     args.push("--exclude-tools", "nook_config");
-    if (agent.isolation === "readonly" || rolePolicy.isolation === "readonly") {
+    if (readOnlyResearchChild) {
+      // Ask/Plan children get an explicit read-only research allowlist and
+      // defense-in-depth exclusions: no edit/write/bash, worktree, delegation or
+      // state-mutating tools can be declared or activated. Browser, IDE, LSP and
+      // MCP tools are intentionally excluded because child processes run without
+      // those bridge tokens/endpoints; only built-in file inspection and
+      // read-only web tools that are actually registered are exposed.
+      for (const excluded of [
+        "edit",
+        "write",
+        "bash",
+        "powershell",
+        "multi_edit",
+        "apply_patch",
+        "notebook_edit",
+        "background_process",
+        "todo",
+        "memory",
+        "plan",
+        "theme",
+        "browser",
+        "browser_*",
+        "swarm",
+        "subagent",
+        "swarm_control",
+        "chat-control",
+        "checkpoints",
+        "lsp",
+        "processes",
+        "context",
+        "mcp-control",
+        "mcp__*",
+      ]) {
+        args.push("--exclude-tools", excluded);
+      }
+    }
+    if (noMcpChild) {
       args.push("--no-mcp");
     }
     const permissionInfo = getPermissionBridge()?.getInfo();
@@ -1940,6 +2134,8 @@ export class SwarmRuntime {
       PI_NOOK_SWARM_TOKEN: "",
       PI_NOOK_SWARM_DEPTH: "",
       PI_NOOK_SWARM_PARENT: agent.id,
+      PI_NOOK_SWARM_PHASE: group.phase || "build",
+      PI_NOOK_FORCE_READONLY: readOnlyResearchChild ? "1" : "",
       PI_NOOK_BROWSER_URL: "",
       PI_NOOK_BROWSER_TOKEN: "",
       PI_NOOK_CHECKPOINT_URL: "",
@@ -3040,8 +3236,10 @@ export class SwarmRuntime {
           await this.run(body, res);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          if (!res.headersSent) sendJson(res, 400, { ok: false, error: message });
-          else if (!res.writableEnded) res.end(`${JSON.stringify({ type: "error", error: message })}\n`);
+          const code = error instanceof SwarmValidationError ? error.code : undefined;
+          const status = error instanceof SwarmValidationError ? error.status : 400;
+          if (!res.headersSent) sendJson(res, status, { ok: false, error: message, ...(code ? { code } : {}) });
+          else if (!res.writableEnded) res.end(`${JSON.stringify({ type: "error", error: message, ...(code ? { code } : {}) })}\n`);
         }
         return;
       }
