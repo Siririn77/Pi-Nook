@@ -1,0 +1,478 @@
+/**
+ * nook-config — self-configuration backend + bridge + agent `nook_config` tool:
+ * provider save with write-only key (never echoed/logged), permission rule
+ * validation (modes, tool rules, bash allow/deny checks, sandbox), whitelisted
+ * Pi/UI settings (themeId rejected, unknown keys rejected), skills CRUD with
+ * path guards and project trust separation, loopback auth/profile guard,
+ * Build-only/Ask-Plan/subagent wiring, permission catalog/fallback.
+ */
+import { build } from "../../node_modules/esbuild/lib/main.js";
+import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const assert = (cond, msg) => {
+  if (!cond) throw new Error("ASSERT: " + msg);
+};
+let checks = 0;
+const ok = (cond, msg) => {
+  assert(cond, msg);
+  checks += 1;
+};
+
+const tmp = mkdtempSync(path.join(os.tmpdir(), "nook-config-unit-"));
+const oldXdg = process.env.XDG_CONFIG_HOME;
+process.env.XDG_CONFIG_HOME = tmp;
+const agentDir = path.join(tmp, "pi-nook", "agent");
+const workspace = path.join(tmp, "workspace");
+const builtinDir = path.join(tmp, "builtin-skills");
+mkdirSync(agentDir, { recursive: true });
+mkdirSync(path.join(workspace, ".git"), { recursive: true });
+const writeSkill = (dir, content) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "SKILL.md"), content, "utf8");
+};
+writeSkill(
+  path.join(builtinDir, "nook-test-always"),
+  "---\nname: nook-test-always\ndescription: Always-on test builtin\nalways-on: true\n---\n# Always\n",
+);
+writeSkill(
+  path.join(builtinDir, "base-test"),
+  "---\nname: base-test\ndescription: Toggleable base test builtin\n---\n# Base\n",
+);
+
+const SECRET = "sk-super-secret-1234567890";
+let bridge;
+const savedEnv = {
+  url: process.env.PI_NOOK_CONFIG_URL,
+  token: process.env.PI_NOOK_CONFIG_TOKEN,
+  profile: process.env.PI_NOOK_PROFILE_ID,
+  workspace: process.env.PI_NOOK_CONFIG_WORKSPACE,
+};
+const resetEnv = () => {
+  for (const [key, value] of [
+    ["PI_NOOK_CONFIG_URL", savedEnv.url],
+    ["PI_NOOK_CONFIG_TOKEN", savedEnv.token],
+    ["PI_NOOK_PROFILE_ID", savedEnv.profile],
+    ["PI_NOOK_CONFIG_WORKSPACE", savedEnv.workspace],
+  ]) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+};
+
+try {
+  await build({ entryPoints: ["electron/nook-config.ts"], bundle: true, format: "esm", outfile: path.join(tmp, "nook-config.mjs"), platform: "node" });
+  await build({ entryPoints: ["electron/nook-config-bridge.ts"], bundle: true, format: "esm", outfile: path.join(tmp, "nook-config-bridge.mjs"), platform: "node" });
+  const configModule = await import(pathToFileURL(path.join(tmp, "nook-config.mjs")).href);
+  const bridgeModule = await import(pathToFileURL(path.join(tmp, "nook-config-bridge.mjs")).href);
+  const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
+  const skillsModule = await jiti.import(new URL("../../electron/skills.ts", import.meta.url).pathname);
+  const trustModule = await jiti.import(new URL("../../electron/project-trust.ts", import.meta.url).pathname);
+  const { NookConfigService, NookConfigError } = configModule;
+  const { SkillsService } = skillsModule;
+  const skillsService = new SkillsService({ agentDir, builtinSkillsDir: builtinDir });
+
+  const events = [];
+  const service = new NookConfigService({
+    getAgentDir: () => agentDir,
+    getActiveProfileId: () => "default",
+    getBuiltinSkillsDir: () => builtinDir,
+    getSkillsService: () => skillsService,
+    onProvidersChanged: () => events.push({ type: "providers" }),
+    onPermissionsChanged: () => events.push({ type: "permissions" }),
+    onPiSettingsChanged: () => events.push({ type: "pi-settings" }),
+    onSkillsChanged: () => events.push({ type: "skills" }),
+    broadcast: (channel, payload) => events.push({ type: "broadcast", channel, payload }),
+  });
+
+  // Write settings.json with an unknown key to verify preservation.
+  writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ customKeep: "verbatim", theme: "nocturne" }, null, 2) + "\n", "utf8");
+
+  bridge = new bridgeModule.NookConfigBridge({
+    service,
+    getActiveProfileId: () => "default",
+    token: "config-test-token",
+  });
+  const info = await bridge.start();
+  ok(bridge.available && /^http:\/\/127\.0\.0\.1:\d+$/.test(info.url) && info.token === "config-test-token", "bridge listens on loopback with bearer token");
+
+  const request = async (route, { method = "POST", body, token = "config-test-token", profile = "default", workspaceHeader = workspace, rawBody } = {}) => {
+    const headers = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (profile !== null) headers["x-pi-nook-profile-id"] = profile;
+    if (workspaceHeader !== null) headers["x-pi-nook-workspace"] = workspaceHeader;
+    if (body !== undefined || rawBody !== undefined) headers["content-type"] = "application/json";
+    const res = await fetch(info.url + route, {
+      method,
+      headers,
+      body: rawBody !== undefined ? rawBody : body === undefined ? undefined : JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => null);
+    return { status: res.status, payload };
+  };
+
+  // 1. Auth, health, profile guard, bad JSON, unknown route.
+  const authMissing = await request("/providers", { method: "GET", token: null });
+  ok(authMissing.status === 401 && authMissing.payload.ok === false, "bridge rejects missing auth");
+  const authWrong = await request("/providers", { method: "GET", token: "wrong" });
+  ok(authWrong.status === 401, "bridge rejects wrong token");
+  const health = await request("/health", { method: "GET" });
+  ok(health.status === 200 && health.payload.service === "pi-nook-config" && health.payload.activeProfileId === "default", "health route works with auth");
+  const stale = await request("/providers/save", { body: { providerId: "x" }, profile: "other" });
+  ok(stale.status === 409 && stale.payload.code === "PROFILE_CHANGED" && /Active profile changed/.test(stale.payload.error), "profile guard rejects stale header");
+  const missingProfile = await request("/providers", { method: "GET", profile: null });
+  ok(missingProfile.status === 409 && /Missing active-profile header/.test(missingProfile.payload.error), "profile guard requires profile header");
+  const badJson = await request("/providers/save", { rawBody: "{ nope" });
+  ok(badJson.status === 400 && badJson.payload.ok === false, "invalid JSON returns 400");
+  const unknownRoute = await request("/nope", { method: "GET" });
+  ok(unknownRoute.status === 404 && /Unknown nook-config bridge route/.test(unknownRoute.payload.error), "unknown bridge route returns 404");
+  const missingWorkspace = await request("/skills", { method: "GET", workspaceHeader: null });
+  ok(missingWorkspace.status === 400 && /Workspace/.test(missingWorkspace.payload.error), "skills route requires a valid workspace header");
+
+  // 2. Providers: list, save custom endpoint with write-only key, masked output, update without key.
+  const providers0 = await request("/providers", { method: "GET" });
+  ok(providers0.status === 200 && Array.isArray(providers0.payload.providers) && providers0.payload.providers.length > 5, "providers list returns catalog");
+  const saved = await request("/providers/save", {
+    body: {
+      providerId: "custom-test-endpoint",
+      name: "Test Endpoint",
+      mode: "api_key",
+      apiKey: SECRET,
+      baseUrl: "https://api.example.test/v1/",
+      api: "openai-completions",
+      models: [{ id: "test-model", name: "Test Model", contextWindow: 64000 }],
+      setDefault: true,
+      defaultModel: "test-model",
+    },
+  });
+  ok(saved.status === 200 && saved.payload.ok === true && saved.payload.providerId === "custom-test-endpoint", "custom provider save succeeds: " + JSON.stringify(saved.payload.error || ""));
+  ok(saved.payload.keyStored === true && saved.payload.provider?.configured === true && saved.payload.provider?.baseUrl === "https://api.example.test/v1", "saved provider is configured and baseUrl normalized");
+  ok(saved.payload.provider?.keyMasked && saved.payload.provider.keyMasked !== SECRET && /••••/.test(saved.payload.provider.keyMasked), "provider key masked in result");
+  ok(!JSON.stringify(saved.payload).includes(SECRET), "secret never appears in provider save response");
+  ok(saved.payload.defaultProvider === "custom-test-endpoint" && saved.payload.defaultModel === "test-model", "setDefault updates settings default provider/model");
+  const authFile = path.join(agentDir, "auth.json");
+  ok(existsSync(authFile) && (statSync(authFile).mode & 0o777) === 0o600, "auth.json stored 0600");
+  ok(readFileSync(authFile, "utf8").includes(SECRET), "main process persisted the key");
+  const listAfter = await request("/providers", { method: "GET" });
+  ok(!JSON.stringify(listAfter.payload).includes(SECRET), "providers list never reveals the secret");
+  ok(listAfter.payload.providers.find((p) => p.id === "custom-test-endpoint")?.keyMasked?.startsWith("••••"), "providers list exposes masked key only");
+  ok(events.some((e) => e.type === "providers"), "provider save notifies main callback");
+
+  events.length = 0;
+  const updated = await request("/providers/save", {
+    body: {
+      providerId: "custom-test-endpoint",
+      baseUrl: "https://api.example.test/v2",
+      models: [{ id: "test-model" }, { id: "test-model-2" }],
+    },
+  });
+  ok(updated.status === 200 && updated.payload.keyStored === true && updated.payload.models.length === 2, "update without apiKey keeps stored key and updates models");
+  ok(!JSON.stringify(updated.payload).includes(SECRET), "update response never reveals stored secret");
+  ok(readFileSync(authFile, "utf8").includes(SECRET), "stored key survives update without apiKey");
+  const badField = await request("/providers/save", { body: { providerId: "custom-x", bogus: 1 } });
+  ok(badField.status === 400 && /Unsupported Provider save field/.test(badField.payload.error), "unknown provider field rejected");
+  const badMode = await request("/providers/save", { body: { providerId: "custom-x", mode: "magic" } });
+  ok(badMode.status === 400 && /mode must be one of/.test(badMode.payload.error), "invalid provider mode rejected");
+  const badCustom = await request("/providers/save", { body: { providerId: "custom-x", mode: "custom", baseUrl: "https://api.example.test/v1", models: [] } });
+  ok(badCustom.status === 400, "custom provider requires models");
+  const envMode = await request("/providers/save", { body: { providerId: "custom-test-endpoint", mode: "env", envVar: "TEST_ENDPOINT_KEY" } });
+  ok(envMode.status === 200 && envMode.payload.keyStored === false, "env mode removes stored key reference: " + JSON.stringify(envMode.payload));
+  ok(!readFileSync(authFile, "utf8").includes(SECRET), "env mode deletes stored key from auth.json");
+
+  // 3. Permissions: inspect, update tool/bash/sandbox, validation, reset.
+  const perm0 = await request("/permissions", { method: "GET" });
+  ok(perm0.status === 200 && perm0.payload.config?.mode === "smart" && Array.isArray(perm0.payload.catalog) && perm0.payload.catalog.some((e) => e.name === "nook_config" && e.risk === "write" && e.defaultDecision === "ask"), "permissions snapshot includes nook_config catalog entry");
+  const perm1 = await request("/permissions/update", {
+    body: {
+      mode: "smart",
+      tools: { bash: "ask", "mcp__*": "deny", todo: "allow" },
+      bash: {
+        activePresetIds: ["dangerous-deny", "safe-readonly"],
+        addCustomRules: [{ match: "^npm\\s+run\\s+test(?:\\s|$)", decision: "allow", note: "tests" }],
+      },
+      sandbox: { mode: "workspace-write", network: "off", failClosed: true, extraWritablePaths: ["/tmp/allowed-dir"] },
+    },
+  });
+  ok(perm1.status === 200 && perm1.payload.changed === true, "permissions update succeeds: " + JSON.stringify(perm1.payload.error || ""));
+  ok(perm1.payload.config.tools.bash === "ask" && perm1.payload.config.tools["mcp__*"] === "deny" && perm1.payload.config.tools.todo === "allow", "tool rules applied");
+  ok(perm1.payload.config.bash.activePresetIds.includes("safe-readonly") && perm1.payload.config.bash.customRules.length === 1, "bash presets and custom rule applied");
+  ok(perm1.payload.config.bash.customRules[0].decision === "allow" && perm1.payload.config.bash.customRules[0].note === "tests", "custom rule stored with decision/note");
+  ok(perm1.payload.config.sandbox.mode === "workspace-write" && perm1.payload.config.sandbox.extraWritablePaths[0] === "/tmp/allowed-dir", "sandbox update applied");
+  ok(existsSync(path.join(agentDir, "permissions.json")) && (statSync(path.join(agentDir, "permissions.json")).mode & 0o777) === 0o600, "permissions.json written 0600");
+  ok(events.some((e) => e.type === "permissions"), "permissions update notifies main callback");
+  const ruleId = perm1.payload.config.bash.customRules[0].id;
+
+  const dangerousRule = await request("/permissions/update", { body: { bash: { addCustomRules: [{ match: "^rm\\s+-rf\\s+/", decision: "allow" }] } } });
+  ok(dangerousRule.status === 400 && /rejected|dangerous/i.test(dangerousRule.payload.error), "dangerous allow rule rejected: " + dangerousRule.payload.error);
+  const broadRule = await request("/permissions/update", { body: { bash: { addCustomRules: [{ match: "^.*$", decision: "allow" }] } } });
+  ok(broadRule.status === 400, "wildcard-only allow rule rejected");
+  const badRegex = await request("/permissions/update", { body: { bash: { addCustomRules: [{ match: "[unclosed", decision: "deny" }] } } });
+  ok(badRegex.status === 400 && /invalid regex/i.test(badRegex.payload.error), "invalid regex rule rejected");
+  const badToolName = await request("/permissions/update", { body: { tools: { "bad tool name": "allow" } } });
+  ok(badToolName.status === 400 && /Invalid tool name/.test(badToolName.payload.error), "invalid tool name rejected");
+  const badDecision = await request("/permissions/update", { body: { tools: { bash: "maybe" } } });
+  ok(badDecision.status === 400 && /must be allow, ask, deny or null/.test(badDecision.payload.error), "invalid tool decision rejected");
+  const badPreset = await request("/permissions/update", { body: { bash: { activePresetIds: ["nope"] } } });
+  ok(badPreset.status === 400 && /Unknown bash preset/.test(badPreset.payload.error), "unknown bash preset rejected");
+  const badSandboxPath = await request("/permissions/update", { body: { sandbox: { extraWritablePaths: ["relative/path"] } } });
+  ok(badSandboxPath.status === 400 && /absolute/.test(badSandboxPath.payload.error), "relative sandbox writable path rejected");
+  const traversalSandboxPath = await request("/permissions/update", { body: { sandbox: { extraWritablePaths: ["/tmp/../etc"] } } });
+  ok(traversalSandboxPath.status === 400 && /parent segments/.test(traversalSandboxPath.payload.error), "sandbox path with .. rejected");
+  const badMode2 = await request("/permissions/update", { body: { mode: "yolo" } });
+  ok(badMode2.status === 400 && /Permission mode must be one of/.test(badMode2.payload.error), "invalid permission mode rejected");
+  const removeRule = await request("/permissions/update", { body: { bash: { removeCustomRuleIds: [ruleId] }, tools: { todo: null } } });
+  ok(removeRule.status === 200 && removeRule.payload.config.bash.customRules.length === 0 && !("todo" in removeRule.payload.config.tools), "custom rule and tool rule removed with null/ids");
+  const missingRule = await request("/permissions/update", { body: { bash: { removeCustomRuleIds: ["missing"] } } });
+  ok(missingRule.status === 404 && /not found/i.test(missingRule.payload.error), "removing unknown bash rule returns 404");
+  const reset = await request("/permissions/update", { body: { reset: true } });
+  ok(reset.status === 200 && reset.payload.config.mode === "smart" && Object.keys(reset.payload.config.tools).length === 0, "reset restores default permissions");
+  const resetMixed = await request("/permissions/update", { body: { reset: true, mode: "never-ask" } });
+  ok(resetMixed.status === 400 && /cannot be combined/.test(resetMixed.payload.error), "reset cannot be mixed with other permission changes");
+
+  // 4. Settings: whitelisted Pi/UI prefs, unknown keys preserved/rejected, themeId rejected.
+  const settings0 = await request("/settings", { method: "GET" });
+  ok(settings0.status === 200 && settings0.payload.profileId === "default" && settings0.payload.pi?.defaultThinkingLevel === "medium" && settings0.payload.ui?.density === "comfortable", "settings get returns pi + ui snapshot");
+  const piSet = await request("/settings/update", { body: { pi: { defaultThinkingLevel: "high", hideThinkingBlock: true, defaultProvider: "custom-test-endpoint", defaultModel: "test-model" } } });
+  ok(piSet.status === 200 && piSet.payload.pi?.defaultThinkingLevel === "high" && piSet.payload.pi?.hideThinkingBlock === true, "whitelisted pi settings update succeeds: " + JSON.stringify(piSet.payload.error || ""));
+  ok(piSet.payload.pi?.defaultProvider === "custom-test-endpoint" && piSet.payload.pi?.defaultModel === "test-model", "configured provider accepted for defaults");
+  const settingsDisk = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8"));
+  ok(settingsDisk.customKeep === "verbatim" && settingsDisk.theme === "nocturne", "unknown settings.json keys preserved");
+  const badPiKey = await request("/settings/update", { body: { pi: { bogus: true } } });
+  ok(badPiKey.status === 400 && /Unsupported settings field/.test(badPiKey.payload.error), "unknown pi settings key rejected");
+  const badProvider = await request("/settings/update", { body: { pi: { defaultProvider: "no-such-provider" } } });
+  ok(badProvider.status === 400 && /Unknown provider/.test(badProvider.payload.error), "unknown provider rejected in settings");
+  const badThinking = await request("/settings/update", { body: { pi: { defaultThinkingLevel: "ultra" } } });
+  ok(badThinking.status === 400, "invalid thinking level rejected");
+  events.length = 0;
+  const uiSet = await request("/settings/update", { body: { ui: { density: "compact", reducedMotion: true, contrast: "high", uiLanguage: "ru", ide: { tabSize: 4 } } } });
+  ok(uiSet.status === 200 && uiSet.payload.ui?.density === "compact" && uiSet.payload.ui?.reducedMotion === true && uiSet.payload.ui?.ide?.tabSize === 4, "whitelisted ui prefs update succeeds: " + JSON.stringify(uiSet.payload.error || ""));
+  ok(uiSet.payload.ui?.uiLanguage === "ru", "uiLanguage updated");
+  ok(events.some((e) => e.type === "broadcast" && e.channel === "i18n:changed" && e.payload?.uiLanguage === "ru"), "uiLanguage update broadcasts i18n:changed");
+  const uiDisk = JSON.parse(readFileSync(path.join(tmp, "pi-nook", "prefs.json"), "utf8"));
+  ok(uiDisk.ui?.density === "compact" && uiDisk.ui?.reducedMotion === true, "ui prefs persisted in prefs.json");
+  const themeIdRejected = await request("/settings/update", { body: { ui: { themeId: "neon-arcade" } } });
+  ok(themeIdRejected.status === 400 && /theme tool/.test(themeIdRejected.payload.error), "ui.themeId rejected with theme tool guidance");
+  const badUiKey = await request("/settings/update", { body: { ui: { unknownPref: 1 } } });
+  ok(badUiKey.status === 400 && /Unsupported UI preference/.test(badUiKey.payload.error), "unknown ui pref rejected");
+  const badDensity = await request("/settings/update", { body: { ui: { density: "ultra" } } });
+  ok(badDensity.status === 400, "invalid ui density rejected");
+  const emptySettings = await request("/settings/update", { body: {} });
+  ok(emptySettings.status === 400 && /requires pi and\/or ui/.test(emptySettings.payload.error), "empty settings update rejected");
+
+  // 5. Skills: builtin source, create/list/toggle/remove with path guards and project trust.
+  const skills0 = await request("/skills", { method: "GET" });
+  ok(skills0.status === 200 && skills0.payload.skills?.some((s) => s.name === "nook-test-always" && s.source === "builtin" && s.alwaysOn === true) && skills0.payload.skills?.some((s) => s.name === "base-test" && s.source === "builtin"), "skills list includes builtin always-on and base skills");
+  ok(skills0.payload.projectTrusted === false, "project starts untrusted");
+  const created = await request("/skills/create", {
+    body: { scope: "user", name: "my-user-skill", description: "A custom user skill", body: "# My skill\n\nDo the thing.\n" },
+  });
+  ok(created.status === 200 && created.payload.ok === true && created.payload.scope === "user" && created.payload.created === true, "user skill create succeeds: " + JSON.stringify(created.payload.error || ""));
+  const userSkillPath = created.payload.path;
+  ok(userSkillPath === path.join(agentDir, "skills", "my-user-skill", "SKILL.md"), "user skill path inside agent skills root: " + userSkillPath);
+  ok(existsSync(userSkillPath) && (statSync(userSkillPath).mode & 0o777) === 0o600, "user SKILL.md written 0600");
+  const skillDisk = readFileSync(userSkillPath, "utf8");
+  ok(skillDisk.startsWith("---\nname: my-user-skill\ndescription: >-\n  A custom user skill\n---\n"), "skill file frontmatter is generated safely: " + JSON.stringify(skillDisk.slice(0, 80)));
+  const skills1 = await request("/skills", { method: "GET" });
+  const createdEntry = skills1.payload.skills.find((s) => s.name === "my-user-skill");
+  ok(createdEntry && createdEntry.status === "ok" && createdEntry.enabled === true && createdEntry.source === "user" && createdEntry.scope === "user", "created skill is valid and listed");
+  ok(events.some((e) => e.type === "skills"), "skill create notifies main callback");
+
+  const dup = await request("/skills/create", { body: { scope: "user", name: "my-user-skill", description: "Dup", body: "Body" } });
+  ok(dup.status === 409 && /already exists/.test(dup.payload.error), "duplicate skill rejected without overwrite");
+  const overwrite = await request("/skills/create", { body: { scope: "user", name: "my-user-skill", description: "Updated", body: "Body v2", overwrite: true } });
+  ok(overwrite.status === 200 && overwrite.payload.overwritten === true && readFileSync(userSkillPath, "utf8").includes("Body v2"), "overwrite updates existing skill");
+  const reserved = await request("/skills/create", { body: { scope: "user", name: "nook-test-always", description: "Shadow", body: "Nope" } });
+  ok(reserved.status === 409 && /reserved/.test(reserved.payload.error), "always-on builtin name is reserved");
+  for (const [badName, label] of [["Bad_Name", "uppercase/underscore"], ["../escape", "traversal"], ["-leading", "leading hyphen"], ["a--b", "double hyphen"]]) {
+    const bad = await request("/skills/create", { body: { scope: "user", name: badName, description: "Bad", body: "Body" } });
+    ok(bad.status === 400, "invalid skill name rejected (" + label + ")");
+  }
+  const noDesc = await request("/skills/create", { body: { scope: "user", name: "no-desc", description: "   ", body: "Body" } });
+  ok(noDesc.status === 400 && /description is required/i.test(noDesc.payload.error), "empty skill description rejected");
+  const noBody = await request("/skills/create", { body: { scope: "user", name: "no-body", description: "Desc", body: "  " } });
+  ok(noBody.status === 400 && /body is required/i.test(noBody.payload.error), "empty skill body rejected");
+
+  const projectUntrusted = await request("/skills/create", { body: { scope: "project", name: "proj-skill", description: "Project skill", body: "# Project skill\n" } });
+  ok(projectUntrusted.status === 403 && /not trusted/i.test(projectUntrusted.payload.error), "project skill creation requires trust");
+  ok(!existsSync(path.join(workspace, ".pi", "skills", "proj-skill")), "untrusted project skill wrote nothing");
+  trustModule.setProjectTrust(agentDir, workspace, true);
+  const projectCreated = await request("/skills/create", { body: { scope: "project", name: "proj-skill", description: "Project skill", body: "# Project skill\n" } });
+  ok(projectCreated.status === 200 && projectCreated.payload.path === path.join(workspace, ".pi", "skills", "proj-skill", "SKILL.md"), "trusted project skill created under .pi/skills");
+  const skills2 = await request("/skills", { method: "GET" });
+  ok(skills2.payload.skills.find((s) => s.name === "proj-skill")?.scope === "project", "project skill listed with project scope");
+  trustModule.setProjectTrust(agentDir, workspace, false);
+  const skillsUntrusted = await request("/skills", { method: "GET" });
+  ok(!skillsUntrusted.payload.skills.some((s) => s.name === "proj-skill"), "project skill hidden again after untrust");
+
+  // Toggle: base builtin and user skill toggleable, always-on rejected.
+  const toggleAlways = await request("/skills/toggle", { body: { path: path.join(builtinDir, "nook-test-always", "SKILL.md"), enabled: false } });
+  ok(toggleAlways.status === 403 && /always on/i.test(toggleAlways.payload.error), "always-on skill toggle rejected: " + JSON.stringify(toggleAlways.payload));
+  const disableBase = await request("/skills/toggle", { body: { path: path.join(builtinDir, "base-test", "SKILL.md"), enabled: false } });
+  ok(disableBase.status === 200 && disableBase.payload.changed === true && disableBase.payload.skill?.enabled === false, "base builtin skill disabled");
+  const disableUser = await request("/skills/toggle", { body: { path: userSkillPath, enabled: false } });
+  ok(disableUser.status === 200 && disableUser.payload.changed === true && disableUser.payload.skill?.enabled === false, "user skill disabled");
+  const enableUser = await request("/skills/toggle", { body: { path: userSkillPath, enabled: true } });
+  ok(enableUser.status === 200 && enableUser.payload.changed === true && enableUser.payload.skill?.enabled === true, "user skill re-enabled");
+  const toggleMissing = await request("/skills/toggle", { body: { path: path.join(agentDir, "skills", "ghost", "SKILL.md"), enabled: false } });
+  ok(toggleMissing.status === 404, "unknown skill toggle returns 404");
+
+  // Remove: confirm gate, managed root guard, always-on guard, symlink escape guard.
+  const removeNoConfirm = await request("/skills/remove", { body: { path: userSkillPath } });
+  ok(removeNoConfirm.status === 409 && /confirm: true/.test(removeNoConfirm.payload.error), "skill remove requires confirm: true");
+  const removeAlways = await request("/skills/remove", { body: { path: path.join(builtinDir, "nook-test-always", "SKILL.md"), confirm: true } });
+  ok(removeAlways.status === 403 && /always on/i.test(removeAlways.payload.error), "always-on skill cannot be removed");
+  const removeBase = await request("/skills/remove", { body: { path: path.join(builtinDir, "base-test", "SKILL.md"), confirm: true } });
+  ok(removeBase.status === 403 && /read-only/.test(removeBase.payload.error), "builtin skill cannot be removed");
+  const outsideSkill = path.join(tmp, "outside-skill");
+  writeSkill(outsideSkill, "---\nname: outside-skill\ndescription: Outside\n---\nOutside\n");
+  mkdirSync(path.join(agentDir, "skills"), { recursive: true });
+  const { symlinkSync } = await import("node:fs");
+  symlinkSync(outsideSkill, path.join(agentDir, "skills", "linked-out"));
+  const removeEscape = await request("/skills/remove", { body: { path: path.join(agentDir, "skills", "linked-out", "SKILL.md"), confirm: true } });
+  ok((removeEscape.status === 403 || removeEscape.status === 404) && removeEscape.payload.ok === false, "symlink escape skill remove rejected: " + JSON.stringify(removeEscape.payload));
+  ok(existsSync(path.join(outsideSkill, "SKILL.md")), "outside skill untouched after rejected removal");
+  rmSync(path.join(agentDir, "skills", "linked-out"), { force: true });
+  const removeUser = await request("/skills/remove", { body: { path: userSkillPath, confirm: true } });
+  ok(removeUser.status === 200 && removeUser.payload.removed === true && !existsSync(path.dirname(userSkillPath)), "user skill removed with confirm: true");
+  const removeProjectUntrusted = await request("/skills/remove", { body: { path: path.join(workspace, ".pi", "skills", "proj-skill", "SKILL.md"), confirm: true } });
+  ok(removeProjectUntrusted.status === 404 || removeProjectUntrusted.status === 403, "untrusted project skill remove blocked");
+  trustModule.setProjectTrust(agentDir, workspace, true);
+  const removeProject = await request("/skills/remove", { body: { path: path.join(workspace, ".pi", "skills", "proj-skill", "SKILL.md"), confirm: true } });
+  ok(removeProject.status === 200 && removeProject.payload.removed === true && !existsSync(path.join(workspace, ".pi", "skills", "proj-skill")), "trusted project skill removed");
+  trustModule.setProjectTrust(agentDir, workspace, false);
+
+  // 6. Agent tool: schema, write-only secret, settings/permissions/skills actions, standalone error.
+  process.env.PI_NOOK_CONFIG_URL = info.url;
+  process.env.PI_NOOK_CONFIG_TOKEN = info.token;
+  process.env.PI_NOOK_PROFILE_ID = "default";
+  process.env.PI_NOOK_CONFIG_WORKSPACE = workspace;
+  const extMod = await jiti.import(new URL("../../agent/extensions/nook-config.ts", import.meta.url).pathname, { default: true });
+  const nookConfigExtension = extMod.default ?? extMod;
+  const tools = {};
+  nookConfigExtension({ registerTool(def) { tools[def.name] = def; } });
+  const tool = tools.nook_config;
+  ok(tool && typeof tool.execute === "function", "nook_config tool registered");
+  const props = tool.parameters?.properties || {};
+  const actionEnum = props.action?.enum || [];
+  ok(["providers.list", "providers.save", "permissions.get", "permissions.update", "settings.get", "settings.update", "skills.list", "skills.create", "skills.toggle", "skills.remove"].every((name) => actionEnum.includes(name)), "nook_config actions match contract: " + actionEnum.join(","));
+  ok(props.providerId && props.apiKey && props.permissionMode && props.tools && props.sandbox && props.pi && props.ui && props.skillName && props.skillBody && props.skillPath && props.confirm, "tool schema exposes domain params");
+  ok(/write-only/i.test(tool.description) && /never logged\/echoed/i.test(tool.description), "tool description documents write-only keys");
+  ok(/Ask\/Plan and subagents/i.test(tool.description), "tool description documents mode/subagent gating");
+  const guidelines = (tool.promptGuidelines || []).join("\n");
+  ok(/providers\.list/.test(guidelines) && /never broaden to never-ask/.test(guidelines) && /theme tool/.test(guidelines) && /confirm: true/.test(guidelines), "guidelines cover provider, permission, theme and remove confirmation rules");
+
+  const exec = async (params) => {
+    const result = await tool.execute("call-1", params);
+    return { text: result?.content?.[0]?.text || "", details: result?.details };
+  };
+  const execError = async (params) => {
+    let error = null;
+    try {
+      await tool.execute("call-err", params);
+    } catch (caught) {
+      error = caught;
+    }
+    return error;
+  };
+
+  // Standalone TUI error.
+  delete process.env.PI_NOOK_CONFIG_URL;
+  delete process.env.PI_NOOK_CONFIG_TOKEN;
+  const standalone = await execError({ action: "settings.get" });
+  ok(standalone instanceof Error && /only available inside Pi Nook desktop/.test(standalone.message), "standalone TUI error mentions desktop-only");
+  process.env.PI_NOOK_CONFIG_URL = info.url;
+  process.env.PI_NOOK_CONFIG_TOKEN = info.token;
+  process.env.PI_NOOK_PROFILE_ID = "default";
+
+  const unknownAction = await execError({ action: "nope" });
+  ok(unknownAction instanceof Error && /Unknown nook_config action/.test(unknownAction.message), "unknown tool action rejected");
+
+  const toolSettings = await exec({ action: "settings.get" });
+  ok(toolSettings.details?.pi && toolSettings.details?.ui && /Settings \(profile: default\)/.test(toolSettings.text), "settings.get returns snapshot and formatted text");
+
+  const toolSave = await exec({
+    action: "providers.save",
+    providerId: "custom-tool-endpoint",
+    name: "Tool Endpoint",
+    mode: "api_key",
+    apiKey: SECRET,
+    baseUrl: "https://tool.example.test/v1",
+    models: [{ id: "tool-model" }],
+    setDefault: true,
+    defaultModel: "tool-model",
+  });
+  ok(toolSave.details?.providerId === "custom-tool-endpoint" && toolSave.details?.keyStored === true, "tool providers.save succeeds");
+  ok(!toolSave.text.includes(SECRET) && !JSON.stringify(toolSave.details).includes(SECRET), "tool result never contains secret");
+  ok(/Key stored: yes \(write-only, never displayed\)/.test(toolSave.text), "tool text reports write-only key state");
+
+  const toolPerm = await exec({ action: "permissions.update", permissionMode: "smart", tools: { browser: "deny" } });
+  ok(toolPerm.details?.config?.tools?.browser === "deny" && /Permissions updated/.test(toolPerm.text), "tool permissions.update works");
+
+  const toolSkillCreate = await exec({ action: "skills.create", skillScope: "user", skillName: "tool-skill", skillDescription: "Created by tool", skillBody: "# Tool skill\n" });
+  ok(toolSkillCreate.details?.created === true && existsSync(toolSkillCreate.details.path), "tool skills.create writes skill via workspace header");
+  const toolSkillList = await exec({ action: "skills.list" });
+  ok(/tool-skill/.test(toolSkillList.text) && /nook-test-always/.test(toolSkillList.text), "tool skills.list shows user and builtin skills");
+  const toolSkillToggle = await exec({ action: "skills.toggle", skillPath: toolSkillCreate.details.path, enabled: false });
+  ok(toolSkillToggle.details?.changed === true && toolSkillToggle.details?.skill?.enabled === false, "tool skills.toggle disables skill");
+  const toolSkillRemoveNoConfirm = await execError({ action: "skills.remove", skillPath: toolSkillCreate.details.path });
+  ok(toolSkillRemoveNoConfirm instanceof Error && /confirm: true/.test(toolSkillRemoveNoConfirm.message), "tool skills.remove requires confirm");
+  const toolSkillRemove = await exec({ action: "skills.remove", skillPath: toolSkillCreate.details.path, confirm: true });
+  ok(toolSkillRemove.details?.removed === true, "tool skills.remove deletes skill");
+
+  // 7. Permission policy + runtime-state/plan/swarm/pi-runtime/context wiring.
+  const policy = await jiti.import(new URL("../../agent/extensions/ui/permission-policy.ts", import.meta.url).pathname);
+  const runtimeState = await jiti.import(new URL("../../agent/extensions/ui/runtime-state.ts", import.meta.url).pathname);
+  const baseConfig = policy.normalizePermissionsConfig({});
+  const smartVerdict = policy.resolveToolDecision("nook_config", baseConfig, { phase: "build" });
+  ok(smartVerdict.decision === "ask" && /requires approval in smart mode/.test(smartVerdict.reason), "smart mode asks for nook_config");
+  const planVerdict = policy.resolveToolDecision("nook_config", { ...baseConfig, mode: "never-ask" }, { phase: "plan" });
+  ok(planVerdict.decision === "deny" && /blocked in plan mode/.test(planVerdict.reason), "Plan mode hard-blocks nook_config");
+  const askVerdict = policy.resolveToolDecision("nook_config", { ...baseConfig, mode: "never-ask" }, { phase: "ask" });
+  ok(askVerdict.decision === "deny" && /blocked in ask mode/.test(askVerdict.reason), "Ask mode hard-blocks nook_config");
+  const readOnlySandbox = policy.resolveToolDecision("nook_config", { ...baseConfig, sandbox: { ...baseConfig.sandbox, mode: "read-only" } }, { phase: "build" });
+  ok(readOnlySandbox.decision === "deny" && /read-only sandbox/.test(readOnlySandbox.reason), "read-only sandbox blocks nook_config");
+  const filterPlan = runtimeState.filterToolsForMode(["read", "edit", "nook_config", "theme"], "plan", "sole");
+  ok(!filterPlan.includes("nook_config") && !filterPlan.includes("theme") && filterPlan.includes("read"), "runtime-state hides nook_config outside build");
+  const filterBuild = runtimeState.filterToolsForMode(["read", "edit", "nook_config"], "build", "sole");
+  ok(filterBuild.includes("nook_config"), "runtime-state keeps nook_config in build");
+
+  const src = (rel) => readFileSync(path.join(new URL("../..", import.meta.url).pathname, rel), "utf8");
+  const runtimeSrc = src("electron/pi-runtime.ts");
+  ok(runtimeSrc.includes('"nook-config.ts"'), "pi-runtime bundles nook-config extension");
+  ok(runtimeSrc.includes("builtinRuntimeSkillPaths") && runtimeSrc.includes("bundledSkillsRoot") && runtimeSrc.includes("pi-skills"), "pi-runtime loads builtin skills via --skill");
+  const mainSrc = src("electron/main.ts");
+  ok(mainSrc.includes("new NookConfigBridge") && mainSrc.includes("PI_NOOK_CONFIG_URL") && mainSrc.includes("PI_NOOK_CONFIG_TOKEN") && mainSrc.includes("PI_NOOK_CONFIG_WORKSPACE"), "main wires nook-config bridge env");
+  ok(mainSrc.includes("getBuiltinSkillsDir") && mainSrc.includes("pi-skills") && mainSrc.includes("builtinSkillsDir: getBuiltinSkillsDir()"), "main resolves builtin skills dir dev/packaged");
+  const swarmSrc = src("electron/swarm.ts");
+  ok(swarmSrc.includes('"nook_config"') && swarmSrc.includes('"--exclude-tools", "nook_config"'), "swarm excludes nook_config from subagents");
+  ok(swarmSrc.includes('PI_NOOK_CONFIG_URL: ""') && swarmSrc.includes('PI_NOOK_CONFIG_TOKEN: ""') && swarmSrc.includes('PI_NOOK_CONFIG_WORKSPACE: ""'), "swarm zeroes nook-config bridge env for subagents");
+  ok(src("agent/extensions/plan.ts").includes('"nook_config"'), "plan extension lists nook_config in non-build blocked tools");
+  ok(src("agent/extensions/permissions.ts").includes('"nook_config"'), "permissions extension lists nook_config in non-build blocked tools");
+  ok(src("agent/extensions/ui/runtime-state.ts").includes('"nook_config"'), "runtime-state lists nook_config hidden outside build");
+  ok(src("electron/context-breakdown.ts").includes('"nook_config"'), "context-breakdown recognizes nook_config tool");
+  const fallbackModel = src("src/components/permissions/model.ts");
+  ok(fallbackModel.includes('name: "nook_config"'), "fallback permissions catalog includes nook_config");
+  const builder = src("electron-builder.yml");
+  ok(builder.includes("from: agent/skills") && builder.includes("to: pi-skills"), "electron-builder packages agent/skills as pi-skills");
+  ok(src("agent/extensions/tools-catalog.ts").includes("getActiveTools") && src("agent/extensions/tools-catalog.ts").includes("getAllTools"), "tools-catalog remains dynamic (picks up registered tool)");
+
+  console.log("NOOK_CONFIG_OK");
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  if (bridge) {
+    try {
+      bridge.stop();
+    } catch {}
+  }
+  resetEnv();
+  if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+  else process.env.XDG_CONFIG_HOME = oldXdg;
+  try {
+    rmSync(tmp, { recursive: true, force: true });
+  } catch {}
+}

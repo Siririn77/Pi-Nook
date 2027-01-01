@@ -163,6 +163,9 @@ try {
   window.piDesktop?.stt?.onChanged?.((payload) => {
     const state = useApp.getState();
     if (payload?.reason === "config") void state.loadSttConfig();
+    if (payload?.reason === "install" && typeof payload?.step === "string") {
+      state.setSttInstallStep(payload.step === "done" ? null : payload.step);
+    }
     void state.loadSttStatus();
   });
 } catch {

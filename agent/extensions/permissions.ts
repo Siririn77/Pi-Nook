@@ -69,6 +69,7 @@ const NON_BUILD_BLOCKED_TOOLS = new Set<string>([
 	"plugins",
 	"routines",
 	"propose_edit",
+	"nook_config",
 	...DELEGATION_TOOL_NAMES,
 ]);
 const DELEGATION_TOOLS = new Set<string>(DELEGATION_TOOL_NAMES);

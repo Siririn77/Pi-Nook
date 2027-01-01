@@ -158,15 +158,31 @@ try {
     sttDir,
     sttTmpDir,
     sttModelsDir,
+    sttBinDir,
     downloadTinyasrModel,
+    installTinyasr,
     tinyasrModelUrl,
+    tinyasrHelperUrl,
     isAllowedModelPack,
     isAllowedModelHost,
+    isAllowedHelperPack,
+    isAllowedBinaryHost,
     STT_PROVIDERS,
     STT_MAX_CONFIG_BYTES,
     STT_MAX_OUTPUT_BYTES,
     STT_MAX_MODEL_BYTES,
+    STT_MAX_HELPER_BYTES,
+    STT_MAX_BINARY_BYTES,
     STT_TRANSCRIBE_TIMEOUT_MS,
+    STT_TINYASR_WASM_COMMIT,
+    STT_TINYASR_WASM_URL,
+    STT_TINYASR_DEFAULT_PACK,
+    STT_TINYASR_HELPER_PACKS,
+    STT_TINYASR_BINARY_ALLOWED_HOSTS,
+    STT_MODEL_ALLOWED_HOSTS,
+    STT_TINYASR_RUNNER_FILENAME,
+    STT_TINYASR_WASM_FILENAME,
+    STT_TINYASR_RUNNER_SOURCE,
   } = stt;
 
   const envFor = (binDir, extra = {}) => ({ PATH: binDir, ...extra });
@@ -923,7 +939,281 @@ try {
   eq(readdirSync(dlModelsDir).sort(), ["en-int4.tzf.gz", "redirect-ok.tzf.gz"], "no partial temp files after failures");
 
   // -------------------------------------------------------------------------
-  // 14. Static wiring: IPC, preload, types, store, Settings UI, CSS, composer, mic permission.
+  // 14. One-click TinyASR install: official pinned WASM runtime + helpers + model.
+  // -------------------------------------------------------------------------
+  ok(STT_TINYASR_WASM_URL === `https://raw.githubusercontent.com/dkaraush/tinyasr/${STT_TINYASR_WASM_COMMIT}/web/tinyasr.wasm`, "official pinned TinyASR WASM URL");
+  ok(STT_TINYASR_WASM_COMMIT === "caecfc07cc1ebc5cc13337642ae7641c56455a6d", "pinned official commit");
+  ok(isAllowedBinaryHost("raw.githubusercontent.com") && isAllowedBinaryHost("objects.githubusercontent.com") && !isAllowedBinaryHost("evil.example"), "binary host allowlist");
+  ok(STT_TINYASR_DEFAULT_PACK === "en-ru-uk.tzf.gz" && isAllowedModelPack(STT_TINYASR_DEFAULT_PACK), "default pack is a real official model pack");
+  eq([...STT_TINYASR_HELPER_PACKS], ["silero_vad.onnx.gz", "tinylid.bin.gz"], "official helper model allowlist");
+  ok(isAllowedHelperPack("silero_vad.onnx.gz") && isAllowedHelperPack("tinylid.bin.gz") && !isAllowedHelperPack("../evil.gz") && !isAllowedHelperPack("en-ru-uk.tzf.gz"), "helper pack allowlist is exact");
+  ok(tinyasrHelperUrl("silero_vad.onnx.gz") === "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz", "official helper URL");
+  ok(isAllowedModelHost("us.aws.cdn.hf.co") && STT_MODEL_ALLOWED_HOSTS.includes("us.aws.cdn.hf.co"), "verified official HF CDN host allowlisted");
+  ok(STT_MAX_BINARY_BYTES === 4 * 1024 * 1024 && STT_MAX_HELPER_BYTES === 8 * 1024 * 1024, "binary/helper size caps");
+  ok(sttBinDir(dlRoot) === path.join(dlRoot, "stt", "bin"), "bin dir helper under <config>/stt/bin");
+  ok(STT_TINYASR_RUNNER_FILENAME === "tinyasr-runner.mjs" && STT_TINYASR_WASM_FILENAME === "tinyasr.wasm", "installed runtime filenames");
+  ok(typeof STT_TINYASR_RUNNER_SOURCE === "string" && STT_TINYASR_RUNNER_SOURCE.length > 2000, "runner source bundled");
+  for (const token of ["tinyasr.wasm", "tinyasr_load", "tinyasr_file_new", "tinyasr_file_next", "silero_vad.onnx.gz", "tinylid.bin.gz", "--input", "--json", "WebAssembly"]) {
+    ok(STT_TINYASR_RUNNER_SOURCE.includes(token), `runner source contains ${token}`);
+  }
+  ok(!/fetch\s*\(|https?:\/\/|XMLHttpRequest|WebSocket|console\.(log|info|warn|error|debug)/.test(STT_TINYASR_RUNNER_SOURCE), "runner source makes no network calls and logs nothing");
+
+  const wasmHeader = Uint8Array.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x02]);
+  const gzVad = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x0a, 0x0b, 0x0c, 0x0d]);
+  const gzLid = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x1a, 0x1b, 0x1c, 0x1d]);
+  const gzModel = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e]);
+  const bytesOf = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+  const makeOk = (url, body) => ({
+    status: 200,
+    url,
+    headers: new Headers({ "content-length": String(body.length) }),
+    arrayBuffer: async () => bytesOf(body),
+  });
+  const makeInstallFetch = (calls, overrides = {}) => async (url, init) => {
+    calls.push({ url, init });
+    if (overrides[url]) return overrides[url](url, init);
+    if (url === STT_TINYASR_WASM_URL) return makeOk(url, wasmHeader);
+    if (url === tinyasrHelperUrl("silero_vad.onnx.gz")) {
+      return { status: 302, url, headers: new Headers({ location: "https://us.aws.cdn.hf.co/xet-bridge-us/vad?" }) };
+    }
+    if (url.startsWith("https://us.aws.cdn.hf.co/xet-bridge-us/vad")) return makeOk(url, gzVad);
+    if (url === tinyasrHelperUrl("tinylid.bin.gz")) return makeOk(url, gzLid);
+    if (url === tinyasrModelUrl(STT_TINYASR_DEFAULT_PACK)) {
+      return { status: 302, url, headers: new Headers({ location: "https://us.aws.cdn.hf.co/xet-bridge-us/model?" }) };
+    }
+    if (url.startsWith("https://us.aws.cdn.hf.co/xet-bridge-us/model")) return makeOk(url, gzModel);
+    return { status: 404, url, headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) };
+  };
+
+  const installRoot = path.join(tmp, "install", "pi-nook");
+  saveSttConfig(installRoot, normalizeSttConfig({ language: "de", whisper: { binPath: whisperBin, modelPath: whisperModel } }));
+  const installCalls = [];
+  const installSteps = [];
+  const installed = await installTinyasr(
+    installRoot,
+    { installBinary: true },
+    { fetch: makeInstallFetch(installCalls), onStep: (step) => installSteps.push(step) },
+  );
+  const installBinDir = sttBinDir(installRoot);
+  const installModelsDir = sttModelsDir(installRoot);
+  const installedRunner = path.join(installBinDir, "tinyasr-runner.mjs");
+  const installedWasm = path.join(installBinDir, "tinyasr.wasm");
+  const installedModel = path.join(installModelsDir, "en-ru-uk.tzf.gz");
+  const installedVad = path.join(installModelsDir, "silero_vad.onnx.gz");
+  const installedLid = path.join(installModelsDir, "tinylid.bin.gz");
+  ok(installed.ok === true, "one-click install succeeds");
+  eq(installed.pack, "en-ru-uk.tzf.gz", "default pack used when pack omitted");
+  eq(installed.filePath, installedModel, "model path reported");
+  eq(installed.modelDir, installModelsDir, "models dir reported");
+  eq(installed.bytes, gzModel.length, "model bytes reported");
+  eq(installed.binaryPath, installedRunner, "installed runner path reported");
+  eq(installed.binDir, installBinDir, "bin dir reported");
+  eq(installed.binaryBytes, wasmHeader.length, "binary bytes reported");
+  eq(installed.helpers, ["silero_vad.onnx.gz", "tinylid.bin.gz"], "installed helpers reported");
+  eq(installed.platform, `${process.platform}-${process.arch}`, "detected platform reported");
+  eq(installSteps, ["binary", "helpers", "model", "configure", "done"], "install steps emitted in order");
+  eq(installCalls.length, 6, "one explicit fetch per artifact/redirect");
+  eq(installCalls[0].url, STT_TINYASR_WASM_URL, "first fetch is the pinned official WASM URL");
+  ok(installCalls.every((call) => call.url.startsWith("https://") && call.init?.redirect === "manual"), "all install requests use HTTPS manual redirects");
+  ok(installCalls.some((call) => call.url.startsWith("https://us.aws.cdn.hf.co/")), "official HF CDN redirect followed");
+  ok(modeOf(installBinDir) === 0o700 && modeOf(installModelsDir) === 0o700 && modeOf(sttDir(installRoot)) === 0o700, "install dirs are 0700");
+  ok(modeOf(installedRunner) === 0o700 && (modeOf(installedRunner) & 0o111) !== 0, "installed runner is executable 0700");
+  ok(modeOf(installedWasm) === 0o600 && modeOf(installedModel) === 0o600 && modeOf(installedVad) === 0o600 && modeOf(installedLid) === 0o600, "installed runtime/model files are 0600");
+  eq(readFileSync(installedRunner, "utf8"), STT_TINYASR_RUNNER_SOURCE, "runner script written verbatim");
+  eq(readFileSync(installedWasm).toString("hex"), Buffer.from(wasmHeader).toString("hex"), "wasm payload written exactly");
+  eq(readdirSync(installBinDir).sort(), ["tinyasr-runner.mjs", "tinyasr.wasm"], "no temp artifacts in bin dir");
+  eq(readdirSync(installModelsDir).sort(), ["en-ru-uk.tzf.gz", "silero_vad.onnx.gz", "tinylid.bin.gz"], "no temp artifacts in models dir");
+  const installedConfig = loadSttConfig(installRoot);
+  ok(installedConfig.provider === "telegram-tinyasr", "install configures provider telegram-tinyasr");
+  eq(installedConfig.tinyasr.binPath, installedRunner, "config binPath points at installed runner");
+  eq(installedConfig.tinyasr.modelDir, installModelsDir, "config modelDir points at local models dir");
+  eq(installedConfig.tinyasr.modelPack, "en-ru-uk.tzf.gz", "config modelPack set");
+  ok(installedConfig.autoSend === false, "autoSend stays off after install");
+  ok(installedConfig.language === "de" && installedConfig.whisper.binPath === whisperBin && installedConfig.whisper.modelPath === whisperModel, "install preserves manual language and whisper paths");
+  ok(modeOf(sttConfigPath(installRoot)) === 0o600, "config stays 0600 after install");
+  const installedStatus = buildSttStatus(installRoot, installedConfig, envFor(emptyBinDir));
+  ok(installedStatus.tinyasr.binFound === true && installedStatus.tinyasr.binSource === "config" && installedStatus.tinyasr.binPath === installedRunner, "installed runner detected by status");
+  ok(installedStatus.tinyasr.modelFound === true && installedStatus.tinyasr.modelPack === "en-ru-uk.tzf.gz" && installedStatus.tinyasr.modelPath === installedModel, "installed model detected by status");
+  ok(installedStatus.tinyasr.available === true && installedStatus.activeChain.includes("telegram-tinyasr"), "status reports TinyASR ready after one-click install");
+  eq(installedStatus.tinyasr.installedModels, ["en-ru-uk.tzf.gz"], "helper models not listed as speech packs");
+
+  // Installed runner is invoked via Node/Electron in Node mode with the same fixed argv.
+  let runnerWav = null;
+  let runnerCall = null;
+  const runnerExec = makeExec((call) => {
+    runnerCall = call;
+    runnerWav = call.args[call.args.indexOf("--input") + 1];
+    return { stdout: JSON.stringify({ text: "installed tinyasr transcript", language: "de" }) };
+  });
+  const runnerService = createSttService({ configRoot: installRoot, env: envFor(emptyBinDir), exec: runnerExec, fetch: noFetch });
+  const runnerResult = await runnerService.transcribe({ wavBase64: wavB64 });
+  ok(runnerResult.ok === true && runnerResult.text === "installed tinyasr transcript", "installed runner transcription succeeds: " + JSON.stringify(runnerResult));
+  eq(runnerExec.calls.length, 1, "installed runner exec called once");
+  eq(runnerCall.file, process.execPath, "installed runner spawned via current Node/Electron binary");
+  eq(runnerCall.args[0], installedRunner, "runner script is first argument");
+  eq(runnerCall.args.slice(1), ["--model", installedModel, "--language", "de", "--input", runnerWav, "--json"], "installed runner keeps fixed TinyASR argv");
+  ok(runnerCall.options.env && runnerCall.options.env.ELECTRON_RUN_AS_NODE === "1", "installed runner uses ELECTRON_RUN_AS_NODE=1");
+  ok(runnerCall.options.timeoutMs === 60_000 && runnerCall.options.maxBuffer === 2 * 1024 * 1024, "installed runner keeps timeout/output caps");
+  ok(runnerWav && !existsSync(runnerWav), "temp WAV cleaned after installed-runner transcription");
+  eq(readdirSync(sttTmpDir(installRoot)), [], "tmp dir empty after installed-runner transcription");
+
+  // Service dispatch through existing downloadModel channel + service.installTinyasr method.
+  const svcInstallRoot = path.join(tmp, "install-svc", "pi-nook");
+  const svcCalls = [];
+  const svcService = createSttService({ configRoot: svcInstallRoot, env: envFor(emptyBinDir), exec: makeExec(() => ({ stdout: "" })), fetch: makeInstallFetch(svcCalls) });
+  const svcInstalled = await svcService.downloadModel({ installBinary: true, pack: "en-ru-uk.tzf.gz" });
+  ok(svcInstalled.ok === true && svcInstalled.binaryPath === path.join(sttBinDir(svcInstallRoot), "tinyasr-runner.mjs"), "downloadModel dispatch installs runtime + model");
+  const svcSteps = [];
+  const svcInstall2 = await svcService.installTinyasr({ pack: "en-ru-uk.tzf.gz" }, { onStep: (step) => svcSteps.push(step) });
+  ok(svcInstall2.ok === true && svcInstall2.binaryPath === svcInstalled.binaryPath, "service.installTinyasr method works");
+  eq(svcSteps, ["binary", "helpers", "model", "configure", "done"], "service.installTinyasr emits steps");
+
+  // Failure cases: reject before writing any partial files.
+  const installFailRoot = path.join(tmp, "install-fail", "pi-nook");
+  const failCalls = [];
+  const failFetch = (overrides) => makeInstallFetch(failCalls, overrides);
+  const expectInstallFail = async (input, fetchImpl, code, label) => {
+    const err = await expectThrow(() => installTinyasr(installFailRoot, input, { fetch: fetchImpl }), code, label);
+    return err;
+  };
+  await expectThrow(() => installTinyasr(installFailRoot, null, { fetch: makeInstallFetch(failCalls) }), "EINVAL", "install non-object input");
+  await expectThrow(() => installTinyasr(installFailRoot, { installBinary: "yes" }, { fetch: makeInstallFetch(failCalls) }), "EINVAL", "install non-boolean installBinary");
+  await expectThrow(() => installTinyasr(installFailRoot, { installBinary: true, extra: 1 }, { fetch: makeInstallFetch(failCalls) }), "EINVAL", "install unknown field");
+  await expectThrow(() => installTinyasr(installFailRoot, { installBinary: true, pack: "../evil.tzf.gz" }, { fetch: makeInstallFetch(failCalls) }), "EINVAL", "install bad pack");
+  ok(!existsSync(installFailRoot), "invalid install inputs create nothing");
+
+  const badCases = [
+    [
+      "wasm network failure",
+      { [STT_TINYASR_WASM_URL]: async () => { throw new Error("network down"); } },
+      "STT_BINARY_DOWNLOAD_FAILED",
+    ],
+    [
+      "wasm HTTP 404",
+      { [STT_TINYASR_WASM_URL]: async (url) => ({ status: 404, url, headers: new Headers() }) },
+      "STT_BINARY_DOWNLOAD_FAILED",
+    ],
+    [
+      "wasm wrong magic",
+      { [STT_TINYASR_WASM_URL]: async (url) => makeOk(url, Buffer.from("PK\u0003\u0004not-wasm")) },
+      "STT_BAD_MAGIC",
+    ],
+    [
+      "wasm content-length over cap",
+      { [STT_TINYASR_WASM_URL]: async (url) => ({ status: 200, url, headers: new Headers({ "content-length": String(STT_MAX_BINARY_BYTES + 1) }), arrayBuffer: async () => bytesOf(wasmHeader) }) },
+      "ETOOLARGE",
+    ],
+    [
+      "wasm body over cap",
+      { [STT_TINYASR_WASM_URL]: async (url) => makeOk(url, new Uint8Array(STT_MAX_BINARY_BYTES + 1)) },
+      "ETOOLARGE",
+    ],
+    [
+      "wasm redirect to evil host",
+      { [STT_TINYASR_WASM_URL]: async (url) => ({ status: 302, url, headers: new Headers({ location: "https://evil.example/tinyasr.wasm" }) }) },
+      "EINVAL",
+    ],
+    [
+      "wasm insecure redirect",
+      { [STT_TINYASR_WASM_URL]: async (url) => ({ status: 302, url, headers: new Headers({ location: "http://raw.githubusercontent.com/tinyasr.wasm" }) }) },
+      "EINVAL",
+    ],
+    [
+      "wasm final url untrusted",
+      { [STT_TINYASR_WASM_URL]: async (url) => ({ status: 200, url: "https://evil.example/tinyasr.wasm", headers: new Headers(), arrayBuffer: async () => bytesOf(wasmHeader) }) },
+      "EINVAL",
+    ],
+    [
+      "wasm redirect loop",
+      { [STT_TINYASR_WASM_URL]: async (url) => ({ status: 302, url, headers: new Headers({ location: STT_TINYASR_WASM_URL }) }) },
+      "STT_BINARY_DOWNLOAD_FAILED",
+    ],
+    [
+      "vad helper wrong magic",
+      {
+        [tinyasrHelperUrl("silero_vad.onnx.gz")]: async (url) => makeOk(url, Buffer.from("not-gzip")),
+      },
+      "STT_BAD_MAGIC",
+    ],
+    [
+      "vad helper over cap",
+      {
+        [tinyasrHelperUrl("silero_vad.onnx.gz")]: async (url) => ({ status: 200, url, headers: new Headers({ "content-length": String(STT_MAX_HELPER_BYTES + 1) }), arrayBuffer: async () => bytesOf(gzVad) }),
+      },
+      "ETOOLARGE",
+    ],
+    [
+      "helper redirect to evil host",
+      {
+        [tinyasrHelperUrl("tinylid.bin.gz")]: async (url) => ({ status: 302, url, headers: new Headers({ location: "https://evil.example/lid.gz" }) }),
+      },
+      "EINVAL",
+    ],
+    [
+      "model HTTP 404 after binary/helpers fetched",
+      { [tinyasrModelUrl(STT_TINYASR_DEFAULT_PACK)]: async (url) => ({ status: 404, url, headers: new Headers() }) },
+      "STT_MODEL_DOWNLOAD_FAILED",
+    ],
+    [
+      "model bad magic after binary/helpers fetched",
+      { [tinyasrModelUrl(STT_TINYASR_DEFAULT_PACK)]: async (url) => makeOk(url, Buffer.from("not-gzip-model")) },
+      "STT_BAD_MAGIC",
+    ],
+    [
+      "model redirect to evil host",
+      { [tinyasrModelUrl(STT_TINYASR_DEFAULT_PACK)]: async (url) => ({ status: 302, url, headers: new Headers({ location: "https://evil.example/model.tzf.gz" }) }) },
+      "EINVAL",
+    ],
+  ];
+  for (const [label, overrides, code] of badCases) {
+    failCalls.length = 0;
+    await expectInstallFail({ installBinary: true }, failFetch(overrides), code, label);
+    ok(!existsSync(installFailRoot), `${label} leaves no partial files/dirs`);
+  }
+  // Redirect to evil host must never be fetched.
+  failCalls.length = 0;
+  await expectInstallFail(
+    { installBinary: true },
+    async (url) => {
+      failCalls.push(url);
+      return { status: 302, url, headers: new Headers({ location: "https://evil.example/steal.wasm" }) };
+    },
+    "EINVAL",
+    "wasm evil redirect never fetched",
+  );
+  eq(failCalls.length, 1, "only the initial official fetch happened before rejecting evil redirect");
+  // Redirect loop capped at initial + 3 redirects.
+  failCalls.length = 0;
+  await expectInstallFail({ installBinary: true }, failFetch({ [STT_TINYASR_WASM_URL]: async (url) => ({ status: 302, url, headers: new Headers({ location: STT_TINYASR_WASM_URL }) }) }), "STT_BINARY_DOWNLOAD_FAILED", "wasm redirect loop capped");
+  eq(failCalls.length, 4, "redirect loop capped at initial + 3 redirects");
+
+  // Failed re-install preserves a working previous install and config.
+  const existingRunner = readFileSync(installedRunner);
+  const existingWasm = readFileSync(installedWasm);
+  const existingModel = readFileSync(installedModel);
+  const existingConfig = readFileSync(sttConfigPath(installRoot));
+  await expectThrow(
+    () => installTinyasr(installRoot, { installBinary: true, pack: "fr-de.tzf.gz" }, { fetch: failFetch({ [tinyasrModelUrl("fr-de.tzf.gz")]: async (url) => ({ status: 404, url, headers: new Headers() }) }) }),
+    "STT_MODEL_DOWNLOAD_FAILED",
+    "failed reinstall rejected",
+  );
+  eq(readFileSync(installedRunner), existingRunner, "existing runner preserved after failed reinstall");
+  eq(readFileSync(installedWasm), existingWasm, "existing wasm preserved after failed reinstall");
+  eq(readFileSync(installedModel), existingModel, "existing model preserved after failed reinstall");
+  eq(readFileSync(sttConfigPath(installRoot)), existingConfig, "existing config preserved after failed reinstall");
+  ok(!existsSync(path.join(installModelsDir, "fr-de.tzf.gz")), "failed reinstall writes no new model");
+  eq(readdirSync(installModelsDir).sort(), ["en-ru-uk.tzf.gz", "silero_vad.onnx.gz", "tinylid.bin.gz"], "no partial files after failed reinstall");
+  eq(readdirSync(installBinDir).sort(), ["tinyasr-runner.mjs", "tinyasr.wasm"], "bin dir clean after failed reinstall");
+
+  // Missing VAD helper makes an installed-runner provider unavailable (MODEL_MISSING).
+  const missingHelperRoot = path.join(tmp, "install-missing-helper", "pi-nook");
+  await installTinyasr(missingHelperRoot, { installBinary: true }, { fetch: makeInstallFetch([]) });
+  rmSync(path.join(sttModelsDir(missingHelperRoot), "silero_vad.onnx.gz"));
+  const missingHelperStatus = buildSttStatus(missingHelperRoot, loadSttConfig(missingHelperRoot), envFor(emptyBinDir));
+  ok(missingHelperStatus.tinyasr.modelFound === false && missingHelperStatus.tinyasr.errorCode === "MODEL_MISSING" && missingHelperStatus.tinyasr.available === false, "installed runtime without VAD helper reports MODEL_MISSING");
+
+  // -------------------------------------------------------------------------
+  // 15. Static wiring: IPC, preload, types, store, Settings UI, CSS, composer, mic permission.
   // -------------------------------------------------------------------------
   const mainSource = readFileSync("electron/main.ts", "utf8");
   for (const channel of ["stt:status", "stt:config:get", "stt:config:set", "stt:transcribe", "stt:models:download", "stt:cancel"]) {
@@ -931,6 +1221,7 @@ try {
   }
   ok(mainSource.includes('from "./stt.ts"') && mainSource.includes("createSttService("), "main wires the local STT service");
   ok(mainSource.includes('broadcastToWindows("stt:changed"'), "main broadcasts stt:changed");
+  ok(mainSource.includes("reason: \"install\"") && mainSource.includes("onStep") && mainSource.includes("installBinary"), "main forwards one-click install steps over stt:changed");
   ok(mainSource.includes("setPermissionRequestHandler") && mainSource.includes("mediaTypes") && /audio/.test(mainSource), "main gates microphone permission to audioCapture");
   ok(!/ipcMain\.handle\("stt:[^"]+",[^)]*fetch/i.test(mainSource), "no network in stt IPC handlers");
 
@@ -942,21 +1233,22 @@ try {
   ok(preload.includes('ipcRenderer.on("stt:changed"'), "preload subscribes to stt:changed");
 
   const types = readFileSync("src/types.ts", "utf8");
-  for (const token of ["SttConfig", "SttStatus", "SttTranscribeResult", "SttTranscribeInput", "SttDownloadResult", "SttAttempt", "SttProviderStatus"]) {
-    ok(types.includes(token), `types declares ${token}`);
-  }
+  ok(types.includes("SttConfig") && types.includes("SttStatus") && types.includes("SttTranscribeResult") && types.includes("SttTranscribeInput") && types.includes("SttDownloadResult") && types.includes("SttAttempt") && types.includes("SttProviderStatus"), "types declares STT types");
+  ok(types.includes("installBinary?: boolean") && types.includes("binaryPath?: string") && types.includes("helpers?: string[]") && types.includes("step?: string"), "types declare one-click install fields/steps");
   ok(/stt\?:\s*\{/.test(types) || /stt:\s*\{/.test(types), "piDesktop type declares stt bridge");
   ok(types.includes("status: () => Promise<SttStatus>") && types.includes("transcribe: (input: SttTranscribeInput)"), "stt bridge signatures declared");
   ok(!/SttConfig[^}]*apiKey|SttConfig[^}]*baseUrl|SttConfig[^}]*remoteUrl/i.test(types), "SttConfig type has no remote/secret fields");
 
   const store = readFileSync("src/state/store.ts", "utf8");
-  for (const token of ["sttStatus:", "sttConfig:", "loadSttStatus:", "loadSttConfig:", "saveSttConfig:", "downloadSttModel:"]) {
+  for (const token of ["sttStatus:", "sttConfig:", "loadSttStatus:", "loadSttConfig:", "saveSttConfig:", "downloadSttModel:", "installSttTinyasr:", "sttInstallStep:", "setSttInstallStep:"]) {
     ok(store.includes(token), `store declares ${token}`);
   }
   ok(store.includes("window.piDesktop.stt") && store.includes("api.transcribe"), "store calls preload stt bridge");
+  ok(store.includes("installBinary: true"), "store one-click action requests binary install through downloadModel");
   ok(store.includes("sttStatus:") && store.includes("sttConfig:") && store.includes("sttError"), "store exposes STT state fields");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
   ok(mainTsx.includes("piDesktop?.stt?.onChanged"), "renderer subscribes to stt:changed");
+  ok(mainTsx.includes("setSttInstallStep"), "renderer tracks live install steps from stt:changed");
   const voiceCssIdx = mainTsx.indexOf('import "./styles/voice.css";');
   const coverageIdx = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(voiceCssIdx > 0 && coverageIdx > voiceCssIdx, "voice.css imported before theme-coverage.css");
@@ -966,9 +1258,14 @@ try {
   ok(settingsModal.includes("<VoiceSettings />") && settingsModal.includes('from "./VoiceSettings"'), "SettingsModal mounts real VoiceSettings");
   ok(!/section=\{sectionDef\("voice"/.test(settingsModal), "SettingsModal no longer renders planned Voice shells");
   const voiceSettings = readFileSync("src/components/VoiceSettings.tsx", "utf8");
-  for (const selector of [".voice-settings", ".voice-hero", ".voice-provider-card", ".voice-status-pill", ".voice-model-card", ".voice-privacy-note"]) {
+  for (const selector of [".voice-settings", ".voice-hero", ".voice-provider-card", ".voice-status-pill", ".voice-model-card", ".voice-privacy-note", ".voice-install-row", ".voice-install-btn", ".voice-install-status"]) {
     ok(voiceSettings.includes(selector.slice(1)), `VoiceSettings uses stable class ${selector}`);
   }
+  ok(voiceSettings.includes('data-voice-action="download"') && voiceSettings.includes('data-voice-install-btn="true"'), "VoiceSettings exposes one prominent install button");
+  ok(voiceSettings.includes('data-voice-action="download-model"'), "VoiceSettings keeps the separate model-only download action");
+  ok(voiceSettings.includes("Download TinyASR") && voiceSettings.includes("Скачать TinyASR"), "one-click button copy present in English and Russian");
+  ok(voiceSettings.includes("data-voice-install-status") && voiceSettings.includes("data-voice-install-hint"), "VoiceSettings renders install step status and local-only hint");
+  ok(voiceSettings.includes("installSttTinyasr") && voiceSettings.includes("sttInstallStep"), "VoiceSettings calls the one-click install action and reads live steps");
   ok(!/<select\b/.test(voiceSettings) && !/<option\b/.test(voiceSettings), "VoiceSettings uses no native select");
   ok(!/api[_ -]?key|openai|baseUrl|endpoint|https:\/\/api\./i.test(voiceSettings), "VoiceSettings has no API key / remote URL fields");
   const enLocale = readFileSync("src/locales/en.ts", "utf8");
@@ -978,7 +1275,7 @@ try {
   ok(voiceSettings.includes("TinyASR") && voiceSettings.includes("whisper.cpp"), "VoiceSettings surfaces TinyASR primary and whisper.cpp local fallback");
   ok(voiceSettings.includes("dkaraush/tinyasr") && voiceSettings.includes("TelegramMessenger/TinyASR"), "VoiceSettings links TinyASR source and model repo");
   const voiceCss = readFileSync("src/styles/voice.css", "utf8");
-  for (const selector of [".voice-settings", ".voice-hero", ".voice-provider-card", ".voice-status-pill", ".voice-model-card", ".voice-privacy-note"]) {
+  for (const selector of [".voice-settings", ".voice-hero", ".voice-provider-card", ".voice-status-pill", ".voice-model-card", ".voice-privacy-note", ".voice-install-row", ".voice-install-btn", ".voice-install-status", ".voice-install-hint"]) {
     ok(voiceCss.includes(selector), `voice.css covers ${selector}`);
   }
   ok(/color-mix\(in srgb, var\(--/.test(voiceCss), "voice.css derives tints with color-mix() over theme vars");

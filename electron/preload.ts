@@ -95,7 +95,7 @@ const api = {
     getConfig: () => ipcRenderer.invoke("stt:config:get"),
     setConfig: (config: Record<string, unknown>) => ipcRenderer.invoke("stt:config:set", config),
     transcribe: (input: Record<string, unknown>) => ipcRenderer.invoke("stt:transcribe", input || {}),
-    downloadModel: (payload: { pack: string }) => ipcRenderer.invoke("stt:models:download", payload || {}),
+    downloadModel: (payload: { pack?: string; installBinary?: boolean }) => ipcRenderer.invoke("stt:models:download", payload || {}),
     cancel: () => ipcRenderer.invoke("stt:cancel"),
     onChanged: (callback: (payload: any) => void) => {
       const listener = (_event: unknown, payload: any) => callback(payload);

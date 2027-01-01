@@ -17,6 +17,8 @@ extraResources:
     to: pi-packages
   - from: agent/extensions
     to: pi-extensions
+  - from: agent/skills
+    to: pi-skills
   - from: node_modules/@lydell
     to: terminal/node_modules/@lydell
 extraMetadata:

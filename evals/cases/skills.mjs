@@ -216,6 +216,124 @@ try {
   const afterClear = service.listSkills(project);
   assert(afterClear.cacheHits === 0, "clearCache forces re-parse");
 
+  // Built-in source/scope: always-on customization skills are always discovered/enabled/trusted.
+  const builtinDir = path.join(tmp, "builtin-skills");
+  writeSkill(
+    path.join(builtinDir, "nook-always-one"),
+    [
+      "---",
+      "name: nook-always-one",
+      "description: Always-on built-in customization skill",
+      "always-on: true",
+      "license: MIT",
+      "---",
+      "# Always one",
+    ].join("\n"),
+  );
+  writeSkill(
+    path.join(builtinDir, "base-one"),
+    "---\nname: base-one\ndescription: Toggleable bundled base skill\nlicense: MIT\n---\n# Base one\n",
+  );
+  writeSkill(
+    path.join(builtinDir, "base-two"),
+    "---\nname: base-two\ndescription: Another bundled base skill\n---\n# Base two\n",
+  );
+  const alwaysFm = parseFrontmatter(readFileSync(path.join(builtinDir, "nook-always-one", "SKILL.md"), "utf8"));
+  assert(alwaysFm.frontmatter["always-on"] === true && alwaysFm.errors.length === 0, "always-on frontmatter parsed as boolean");
+
+  const builtinService = new SkillsService({ agentDir, builtinSkillsDir: builtinDir });
+  const builtinState = builtinService.listSkills(project);
+  const builtinAlways = builtinState.skills.find((skill) => skill.name === "nook-always-one");
+  const builtinBase = builtinState.skills.find((skill) => skill.name === "base-one");
+  const builtinBaseTwo = builtinState.skills.find((skill) => skill.name === "base-two");
+  assert(builtinAlways && builtinAlways.source === "builtin" && builtinAlways.scope === "builtin" && builtinAlways.alwaysOn === true && builtinAlways.enabled === true, "builtin always-on skill discovered with metadata: " + JSON.stringify(builtinAlways));
+  assert(builtinAlways.sourceLabel === "Nook built-in", "builtin source label exposed: " + builtinAlways.sourceLabel);
+  assert(builtinBase && builtinBase.alwaysOn === undefined && builtinBase.enabled === true && builtinBase.source === "builtin", "bundled base skill enabled by default without alwaysOn");
+  assert(builtinBaseTwo && builtinBaseTwo.enabled === true, "second bundled base skill enabled");
+  assert(builtinState.sources.some((source) => source.kind === "builtin" && source.trusted === true && source.count === 3), "builtin source info trusted with count: " + JSON.stringify(builtinState.sources.filter((s) => s.kind === "builtin")));
+  assert(builtinState.projectTrusted === false && !builtinState.skills.some((skill) => skill.name === "proj-helper"), "builtin skills stay available while untrusted project skills remain hidden");
+
+  // Always-on cannot be disabled; base built-ins are toggleable via settings patterns and runtime filtering.
+  const alwaysDisable = builtinService.setEnabled(project, builtinAlways.path, false);
+  assert(alwaysDisable.changed === false && /always on/i.test(alwaysDisable.error || ""), "always-on skill disable rejected: " + JSON.stringify(alwaysDisable));
+  assert(alwaysDisable.state.skills.find((skill) => skill.name === "nook-always-one")?.enabled === true, "always-on stays enabled after rejected disable");
+  const settingsAfterAlways = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8"));
+  assert(!(settingsAfterAlways.skills || []).some((item) => typeof item === "string" && item.includes("nook-always-one")), "rejected always-on disable wrote no exclusion pattern");
+
+  const baseDisable = builtinService.setEnabled(project, builtinBase.path, false);
+  assert(baseDisable.changed === true && !baseDisable.error, "base built-in skill disable succeeds: " + JSON.stringify(baseDisable));
+  assert(baseDisable.state.skills.find((skill) => skill.name === "base-one")?.enabled === false, "disabled base built-in marked disabled");
+  const runtimeAfterDisable = skillsMod.builtinRuntimeSkillPaths({ builtinDir, agentDir });
+  assert(runtimeAfterDisable.map((skillPath) => path.dirname(skillPath)).includes(path.dirname(builtinAlways.path)), "runtime passes always-on built-in via --skill");
+  assert(!runtimeAfterDisable.includes(builtinBase.path) && runtimeAfterDisable.includes(builtinBaseTwo.path), "runtime skips disabled base built-in but keeps enabled sibling: " + JSON.stringify(runtimeAfterDisable));
+  const baseEnable = builtinService.setEnabled(project, builtinBase.path, true);
+  assert(baseEnable.changed === true && baseEnable.state.skills.find((skill) => skill.name === "base-one")?.enabled === true, "base built-in re-enable restores skill");
+  const runtimeAfterEnable = skillsMod.builtinRuntimeSkillPaths({ builtinDir, agentDir });
+  assert(runtimeAfterEnable.includes(builtinBase.path), "runtime passes re-enabled base built-in via --skill");
+
+  // Even a stale manual exclusion cannot disable an always-on built-in in the Nook catalog or runtime.
+  const staleSettings = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8"));
+  staleSettings.skills = [...(staleSettings.skills || []), `-${builtinAlways.path}`];
+  writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify(staleSettings, null, 2) + "\n", "utf8");
+  const afterStale = builtinService.listSkills(project);
+  assert(afterStale.skills.find((skill) => skill.name === "nook-always-one")?.enabled === true, "always-on ignores manual settings exclusion");
+  assert(skillsMod.builtinRuntimeSkillPaths({ builtinDir, agentDir }).includes(builtinAlways.path), "runtime still includes always-on despite manual exclusion");
+
+  // Builtin readSkill + project trust separation: trusting the project adds project skills without affecting builtin trust.
+  const builtinRead = builtinService.readSkill(project, builtinAlways.path);
+  assert(builtinRead.content.includes("# Always one") && builtinRead.bytes > 0, "readSkill reads builtin skill content");
+  trustMod.setProjectTrust(agentDir, project, true);
+  const builtinTrusted = builtinService.listSkills(project);
+  assert(builtinTrusted.projectTrusted === true && builtinTrusted.skills.some((skill) => skill.name === "proj-helper" && skill.scope === "project"), "trusting project adds project skills; builtin stays builtin scope");
+  assert(builtinTrusted.skills.find((skill) => skill.name === "nook-always-one")?.scope === "builtin", "builtin scope unchanged by project trust");
+  trustMod.setProjectTrust(agentDir, project, false);
+
+  // User skill shadowing a builtin name: both listed, builtin gets conflict warning but remains enabled/always-on.
+  writeSkill(path.join(agentDir, "skills", "nook-always-one"), "---\nname: nook-always-one\ndescription: User shadow of builtin name\n---\nShadow\n");
+  const shadowState = builtinService.listSkills(project);
+  const shadowBuiltin = shadowState.skills.find((skill) => skill.name === "nook-always-one" && skill.source === "builtin");
+  const shadowUser = shadowState.skills.find((skill) => skill.name === "nook-always-one" && skill.source === "user");
+  assert(shadowBuiltin && shadowUser && shadowBuiltin.enabled === true, "builtin always-on still enabled when user skill shares name");
+  assert(shadowBuiltin.warnings.some((warning) => /Name conflicts/i.test(warning)), "duplicate builtin/user name produces conflict warning");
+
+  // Real bundled skills catalog (repo agent/skills): valid frontmatter, unique names, required domains, >= 30 skills.
+  const repoRoot = new URL("../..", import.meta.url).pathname;
+  const realBuiltinDir = path.join(repoRoot, "agent", "skills");
+  const realService = new SkillsService({ agentDir: path.join(tmp, "real-agent"), builtinSkillsDir: realBuiltinDir });
+  const realState = realService.listSkills(project);
+  const realBuiltin = realState.skills.filter((skill) => skill.source === "builtin");
+  assert(realBuiltin.length >= 30, "bundled catalog has at least 30 skills (got " + realBuiltin.length + ")");
+  const realAlways = realBuiltin.filter((skill) => skill.alwaysOn === true);
+  const realBase = realBuiltin.filter((skill) => skill.alwaysOn !== true);
+  assert(realAlways.length >= 13, "bundled always-on customization skills >= 13 (got " + realAlways.length + ")");
+  assert(realBase.length >= 15, "bundled base work skills >= 15 (got " + realBase.length + ")");
+  assert(realBuiltin.every((skill) => skill.status === "ok" && skill.errors.length === 0), "all bundled skills parse valid: " + JSON.stringify(realBuiltin.filter((skill) => skill.status !== "ok").map((skill) => [skill.name, skill.errors])));
+  assert(realBuiltin.every((skill) => skill.warnings.length === 0), "all bundled skills have clean names/descriptions: " + JSON.stringify(realBuiltin.filter((skill) => skill.warnings.length > 0).map((skill) => [skill.name, skill.warnings])));
+  assert(new Set(realBuiltin.map((skill) => skill.name)).size === realBuiltin.length, "bundled skill names are unique");
+  const requiredAlways = [
+    "nook-self-config",
+    "nook-themes",
+    "nook-routines",
+    "nook-providers",
+    "nook-permissions",
+    "nook-plugins-skills",
+    "nook-locales",
+    "nook-settings-ui",
+    "nook-backup-vault",
+    "nook-remote-cli",
+    "nook-voice-stt",
+    "nook-ide-workspace",
+    "nook-memory-profile",
+  ];
+  const alwaysNames = new Set(realAlways.map((skill) => skill.name));
+  for (const name of requiredAlways) assert(alwaysNames.has(name), "always-on customization skill present: " + name);
+  for (const name of ["codebase-exploration", "debugging", "testing", "code-review", "git-workflow", "refactoring", "security-review", "ui-ux-polish", "technical-docs", "performance"]) {
+    assert(realBase.some((skill) => skill.name === name), "base work skill present: " + name);
+  }
+  const realPaths = skillsMod.builtinRuntimeSkillPaths({ builtinDir: realBuiltinDir, agentDir: path.join(tmp, "real-agent") });
+  assert(realPaths.length === realBuiltin.length, "runtime helper returns every bundled skill when none disabled (" + realPaths.length + "/" + realBuiltin.length + ")");
+  assert(realBuiltin.every((skill) => skill.description.length > 20), "bundled skill descriptions are meaningful");
+
   console.log("SKILLS_OK");
 } catch (error) {
   console.error(error);

@@ -588,6 +588,7 @@ export interface LlmProviderInfo {
   baseUrl?: string;
   api?: string;
   keyMasked?: string;
+  envVar?: string;
   stored: boolean;
   local: boolean;
   requiresKey: boolean;
@@ -1248,7 +1249,9 @@ export interface SttStatus {
 }
 
 export interface SttDownloadInput {
-  pack: string;
+  pack?: string;
+  /** Ask the main process to install the local TinyASR runtime together with the model pack. */
+  installBinary?: boolean;
 }
 
 export interface SttDownloadSuccess {
@@ -1257,6 +1260,11 @@ export interface SttDownloadSuccess {
   filePath: string;
   modelDir: string;
   bytes: number;
+  binaryPath?: string;
+  binDir?: string;
+  binaryBytes?: number;
+  helpers?: string[];
+  platform?: string;
 }
 
 export interface SttDownloadFailure {
@@ -2531,10 +2539,11 @@ export interface SkillEntry {
   description: string;
   path: string;
   dir: string;
-  source: "user" | "project" | "package" | "agents" | "settings";
+  source: "user" | "project" | "package" | "agents" | "settings" | "builtin";
   sourceLabel: string;
-  scope: "user" | "project" | "package";
+  scope: "user" | "project" | "package" | "builtin";
   enabled: boolean;
+  alwaysOn?: boolean;
   disableModelInvocation: boolean;
   license?: string;
   compatibility?: string;
@@ -2712,7 +2721,7 @@ declare global {
         transcribe: (input: SttTranscribeInput) => Promise<SttTranscribeResult>;
         downloadModel: (input: SttDownloadInput) => Promise<SttDownloadResult>;
         cancel: () => Promise<{ cancelled: boolean }>;
-        onChanged: (callback: (payload: { reason?: string; pack?: string } | undefined) => void) => () => void;
+        onChanged: (callback: (payload: { reason?: string; pack?: string; step?: string } | undefined) => void) => () => void;
       };
       visual: {
         sources: () => Promise<VisualSourceListResult>;

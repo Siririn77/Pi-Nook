@@ -28,6 +28,7 @@ interface MessageItemProps {
   ordinal?: number;
   actionsDisabledReason?: string | null;
   runActive?: boolean;
+  liveTurn?: boolean;
   onEditMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRetryMessage?: (message: UIMessage) => Promise<boolean>;
@@ -188,6 +189,7 @@ function AssistantMessage({
   ordinal = 0,
   actionsDisabledReason = null,
   runActive = false,
+  liveTurn = false,
   onRollbackMessage,
   onRetryMessage,
   onRestoreFiles,
@@ -200,6 +202,7 @@ function AssistantMessage({
   ordinal?: number;
   actionsDisabledReason?: string | null;
   runActive?: boolean;
+  liveTurn?: boolean;
   onRollbackMessage?: (message: UIMessage, ordinalFromEnd: number) => Promise<boolean>;
   onRetryMessage?: (message: UIMessage) => Promise<boolean>;
   onRestoreFiles?: (message: UIMessage) => void | Promise<void>;
@@ -280,6 +283,7 @@ function AssistantMessage({
               message={message}
               toolResults={toolResults}
               toolExec={toolExec}
+              liveTurn={liveTurn}
             />,
           );
           idx = next - 1;
@@ -294,6 +298,7 @@ function AssistantMessage({
           toolResult={toolResults[block.id]}
           execution={toolExec[block.id]}
           onOpenPlan={onOpenPlan}
+          liveTurn={liveTurn}
         />,
       );
     }
@@ -456,6 +461,7 @@ function sameMessageItemProps(prev: MessageItemProps, next: MessageItemProps): b
   if (prev.ordinal !== next.ordinal) return false;
   if (prev.actionsDisabledReason !== next.actionsDisabledReason) return false;
   if (Boolean(prev.runActive) !== Boolean(next.runActive)) return false;
+  if (Boolean(prev.liveTurn) !== Boolean(next.liveTurn)) return false;
   if (prev.onEditMessage !== next.onEditMessage) return false;
   if (prev.onRollbackMessage !== next.onRollbackMessage) return false;
   if (prev.onRetryMessage !== next.onRetryMessage) return false;

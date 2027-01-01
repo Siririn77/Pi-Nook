@@ -1914,13 +1914,14 @@ export class SwarmRuntime {
     if (provider) args.push("--provider", provider);
     if (model) args.push("--model", model);
     if (agent.thinking) args.push("--thinking", agent.thinking);
-    const subagentTools = agent.tools.filter((name) => name !== "plugins" && name !== "routines" && name !== "propose_edit" && name !== "ide");
+    const subagentTools = agent.tools.filter((name) => name !== "plugins" && name !== "routines" && name !== "propose_edit" && name !== "ide" && name !== "nook_config");
     if (subagentTools.length > 0) args.push("--tools", subagentTools.join(","));
     // Subagents never get the plugins/IDE bridge env or the plugins/propose_edit agent tools.
     args.push("--exclude-tools", "plugins");
     args.push("--exclude-tools", "routines");
     args.push("--exclude-tools", "propose_edit");
     args.push("--exclude-tools", "ide");
+    args.push("--exclude-tools", "nook_config");
     if (agent.isolation === "readonly" || rolePolicy.isolation === "readonly") {
       args.push("--no-mcp");
     }
@@ -1955,6 +1956,9 @@ export class SwarmRuntime {
       PI_NOOK_IDE_URL: "",
       PI_NOOK_IDE_TOKEN: "",
       PI_NOOK_IDE_WORKSPACE: "",
+      PI_NOOK_CONFIG_URL: "",
+      PI_NOOK_CONFIG_TOKEN: "",
+      PI_NOOK_CONFIG_WORKSPACE: "",
       ...permissionEnv,
       PI_NOOK_PERMISSION_GROUP_ID: group.id,
       PI_NOOK_PERMISSION_AGENT_ID: agent.id,

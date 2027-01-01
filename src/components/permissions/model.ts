@@ -37,6 +37,7 @@ export const FALLBACK_CATALOG: ToolCatalogEntry[] = [
   { name: "theme", group: "Appearance", description: "Author, preview and apply Nook themes.", risk: "write", defaultDecision: "ask" },
   { name: "plugins", group: "Extensions", description: "List, create and manage local Pi Nook plugins.", risk: "write", defaultDecision: "ask" },
   { name: "routines", group: "Automation", description: "List, create and manage local Pi Nook scheduled routines.", risk: "write", defaultDecision: "ask" },
+  { name: "nook_config", group: "Configuration", description: "Configure Pi Nook itself: providers, permission rules, settings and skills.", risk: "write", defaultDecision: "ask" },
   { name: "propose_edit", group: "Editor", description: "Propose a reviewable edit in Pi Nook IDE (never writes until accepted).", risk: "write", defaultDecision: "ask" },
   { name: "swarm", group: "Swarm", description: "Delegate work to subagents and control runs.", risk: "write", defaultDecision: "ask" },
   { name: "mcp_call", group: "MCP/Codemode", description: "Invoke a tool exposed by an MCP server.", risk: "unknown", defaultDecision: "ask" },

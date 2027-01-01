@@ -103,6 +103,7 @@ const DEFAULT_TOOL_NAMES = [
   "routines",
   "theme",
   "lsp",
+  "nook_config",
 ];
 
 const SNAPSHOT_LABELS: Record<string, string> = {

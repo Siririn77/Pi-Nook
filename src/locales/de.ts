@@ -1871,7 +1871,7 @@ const strings = {
   "voice.tinyasr.binLabel": "Pfad zur lokalen tinyasr-Binärdatei",
   "voice.tinyasr.binPlaceholder": "/home/you/.local/bin/tinyasr",
   "voice.tinyasr.modelPackLabel": "Modellpaket",
-  "voice.tinyasr.modelPackPlaceholder": "en-int4.tzf.gz",
+  "voice.tinyasr.modelPackPlaceholder": "en-ru-uk.tzf.gz",
   "voice.tinyasr.modelDirLabel": "Modellpaket-Ordner",
   "voice.tinyasr.modelDirPlaceholder": "Standard: <config>/stt/models",
   "voice.tinyasr.modelsDetected": "Installierte Pakete: {packs}",

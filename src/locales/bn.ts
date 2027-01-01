@@ -1871,7 +1871,7 @@ const strings = {
   "voice.tinyasr.binLabel": "স্থানীয় tinyasr বাইনারির পথ",
   "voice.tinyasr.binPlaceholder": "/home/you/.local/bin/tinyasr",
   "voice.tinyasr.modelPackLabel": "মডেল প্যাক",
-  "voice.tinyasr.modelPackPlaceholder": "en-int4.tzf.gz",
+  "voice.tinyasr.modelPackPlaceholder": "en-ru-uk.tzf.gz",
   "voice.tinyasr.modelDirLabel": "মডেল প্যাক ফোল্ডার",
   "voice.tinyasr.modelDirPlaceholder": "ডিফল্ট: <config>/stt/models",
   "voice.tinyasr.modelsDetected": "ইনস্টল করা প্যাক: {packs}",

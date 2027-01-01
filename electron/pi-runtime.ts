@@ -3,6 +3,7 @@ import path from "node:path";
 import { resolvePiBinary, type PathPrefs } from "./pi-binary.ts";
 import { pluginRuntimeArgs, resolvePluginRuntimeLoadout } from "./plugins.ts";
 import { mergeVaultRuntimeEnv } from "./secrets-vault.ts";
+import { builtinRuntimeSkillPaths } from "./skills.ts";
 
 export interface ResolvedPiRuntime {
   kind: "embedded" | "external";
@@ -87,10 +88,25 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       : path.join(options.projectRoot, "vendor", "packages", "pi-ollama-cloud");
 
     const extensions: string[] = [];
-    for (const filename of ["prompt.ts", "plan.ts", "todo.ts", "memory.ts", "init.ts", "project-context.ts", "swarm.ts", "chat-control.ts", "browser.ts", "checkpoints.ts", "mcp-control.ts", "lsp.ts", "context.ts", "tools-catalog.ts", "rich-media.ts", "processes.ts", "permissions.ts", "debug-log.ts", "theme.ts", "plugins.ts", "routines.ts", "ide.ts"]) {
+    for (const filename of ["prompt.ts", "plan.ts", "todo.ts", "memory.ts", "init.ts", "project-context.ts", "swarm.ts", "chat-control.ts", "browser.ts", "checkpoints.ts", "mcp-control.ts", "lsp.ts", "context.ts", "tools-catalog.ts", "rich-media.ts", "processes.ts", "permissions.ts", "debug-log.ts", "theme.ts", "plugins.ts", "routines.ts", "ide.ts", "nook-config.ts"]) {
       const bundledFile = path.join(bundledExtensionsRoot, filename);
       if (existsSync(bundledFile) && !hasUserExtension(options.agentDir, options.cwd, filename)) {
         extensions.push(bundledFile);
+      }
+    }
+
+    // Bundled Nook skills live outside agentDir and are loaded explicitly via
+    // `--skill`. Always-on customization skills are always included; toggleable
+    // base work skills respect settings.json `-path` exclusions.
+    const bundledSkillsRoot = options.packaged
+      ? path.join(options.resourcesPath, "pi-skills")
+      : path.join(options.projectRoot, "agent", "skills");
+    let builtinSkillArgs: string[] = [];
+    if (existsSync(bundledSkillsRoot)) {
+      try {
+        builtinSkillArgs = builtinRuntimeSkillPaths({ builtinDir: bundledSkillsRoot, agentDir: options.agentDir }).flatMap((skillPath) => ["--skill", path.dirname(skillPath)]);
+      } catch {
+        builtinSkillArgs = ["--skill", bundledSkillsRoot];
       }
     }
 
@@ -128,7 +144,7 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       entry: embeddedEntry,
       packageDir: embeddedRoot,
       executable: process.execPath,
-      baseArgs: [embeddedEntry, ...extensions.flatMap((ext) => ["--extension", ext]), ...pluginArgs],
+      baseArgs: [embeddedEntry, ...extensions.flatMap((ext) => ["--extension", ext]), ...builtinSkillArgs, ...pluginArgs],
       env: mergeVaultRuntimeEnv(vaultEnv, {
         ELECTRON_RUN_AS_NODE: "1",
         PI_NOOK_EMBEDDED: "1",

@@ -341,6 +341,61 @@ html[dir="rtl"] .voice-chain-arrow {
   border-color: color-mix(in srgb, var(--amber) 32%, transparent);
 }
 
+.voice-install-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.voice-install-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding-inline: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent),
+    0 6px 18px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.voice-install-btn:disabled {
+  opacity: 0.6;
+  box-shadow: none;
+}
+
+.voice-install-target {
+  font-size: 0.64rem;
+  color: var(--dim);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.voice-install-status {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  color: var(--text);
+  font-size: 0.66rem;
+  line-height: 1.4;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.voice-install-hint {
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
 .voice-source-row {
   display: flex;
   align-items: center;

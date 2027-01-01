@@ -1,9 +1,10 @@
 /**
  * voice-settings-ui — v0.5.0 step 26: real Settings → Voice & Speech pane,
- * local-only provider cards (Telegram TinyASR + whisper.cpp), config
- * persistence/permissions, composer mic capture HUD, local transcription into
- * the composer (auto-send OFF by default), track/AudioContext/temp cleanup,
- * 1440x920 + 1024x600 fit and zero console errors.
+ * local-only provider cards (Telegram TinyASR + whisper.cpp), one-click
+ * Download TinyASR install button (runtime + model, with busy/step/result
+ * hooks), config persistence/permissions, composer mic capture HUD, local
+ * transcription into the composer (auto-send OFF by default), track/
+ * AudioContext/temp cleanup, 1440x920 + 1024x600 fit and zero console errors.
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -202,6 +203,11 @@ printf '{"text":"hello from local tinyasr","language":"en"}'
       saveDisabled: Boolean(trigger('[data-voice-action="save"]')?.disabled),
       testDisabled: Boolean(trigger('[data-voice-action="test"]')?.disabled),
       downloadDisabled: Boolean(trigger('[data-voice-action="download"]')?.disabled),
+      installBtnText: trigger('[data-voice-action="download"]')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+      installBtnProminent: Boolean(trigger('[data-voice-action="download"]')?.classList.contains('voice-install-btn')),
+      installHint: pane?.querySelector('[data-voice-install-hint]')?.textContent?.trim() || '',
+      installTarget: pane?.querySelector('[data-voice-install-target]')?.textContent?.trim() || '',
+      modelOnlyBtn: Boolean(trigger('[data-voice-action="download-model"]')),
       hasApiKey: /api[_ ]?key/i.test([...pane?.querySelectorAll(".voice-field-label, .voice-input") || []].map((el) => (el.textContent || "") + " " + (el.getAttribute("placeholder") || "") + " " + (el.id || "")).join(" ")),
       hasOpenAi: /openai/i.test(text),
       hasRemoteUrl: [...(pane?.querySelectorAll("input") || [])].some((el) => /^https?:/i.test(el.value || "") || /^https?:/i.test(el.getAttribute("placeholder") || "")),
@@ -230,6 +236,9 @@ printf '{"text":"hello from local tinyasr","language":"en"}'
   ok(/Auto detect/.test(initial.languageLabel), "Language defaults to Auto detect: " + initial.languageLabel);
   ok(/Auto \(Telegram TinyASR → local whisper\.cpp\)/.test(initial.providerLabel), "Provider defaults to local auto chain: " + initial.providerLabel);
   ok(initial.testDisabled && initial.saveDisabled === false, "Test disabled when unavailable; Save enabled with no path errors");
+  ok(/Download TinyASR/.test(initial.installBtnText) && initial.installBtnProminent && initial.downloadDisabled === false, "One prominent Download TinyASR button is enabled by default: " + initial.installBtnText);
+  ok(initial.modelOnlyBtn && initial.installTarget === "en-ru-uk.tzf.gz", "Default real official pack shown; separate model-only action kept");
+  ok(/One click downloads the official TinyASR runtime and model pack/.test(initial.installHint) && !/https?:\/\//i.test(initial.installHint), "Install hint explains local one-click download without remote URLs");
   ok(!initial.hasApiKey && !initial.hasOpenAi && !initial.hasRemoteUrl, "Voice pane has no API key, OpenAI or remote endpoint fields");
   ok(initial.modal && initial.modal.w <= 1440 && initial.modal.h <= 920 && initial.heroInPane, "Voice modal fits 1440x920 and hero stays inside pane");
   ok(initial.gridColumns === 2 && initial.paneScrollWidth <= initial.paneClientWidth + 2 && initial.docOverflow <= 1, "Two-column provider grid fits with zero horizontal overflow");

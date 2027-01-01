@@ -1871,7 +1871,7 @@ const strings = {
   "voice.tinyasr.binLabel": "مسار ملف tinyasr المحلي",
   "voice.tinyasr.binPlaceholder": "/home/you/.local/bin/tinyasr",
   "voice.tinyasr.modelPackLabel": "حزمة النموذج",
-  "voice.tinyasr.modelPackPlaceholder": "en-int4.tzf.gz",
+  "voice.tinyasr.modelPackPlaceholder": "en-ru-uk.tzf.gz",
   "voice.tinyasr.modelDirLabel": "مجلد حِزم النماذج",
   "voice.tinyasr.modelDirPlaceholder": "الافتراضي: <config>/stt/models",
   "voice.tinyasr.modelsDetected": "الحِزم المثبتة: {packs}",

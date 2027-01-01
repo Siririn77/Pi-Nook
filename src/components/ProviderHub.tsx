@@ -23,10 +23,15 @@ import type {
 type AuthMode = "api_key" | "env" | "custom" | "local";
 
 function sourceLabel(provider: LlmProviderInfo): string {
-  if (provider.source === "stored") return provider.keyMasked ? `key ${provider.keyMasked}` : provider.local ? "local endpoint" : "stored credential";
+  if (provider.source === "stored") return provider.keyMasked ? `key ${provider.keyMasked}` : provider.local ? "local endpoint" : "no API key";
   if (provider.source === "env") return `env ${provider.envConfigured.join(", ")}`;
   if (provider.source === "oauth") return "OAuth";
-  if (provider.source === "config") return "models.json";
+  if (provider.source === "config") {
+    if (provider.envConfigured.length > 0) return `env ${provider.envConfigured.join(", ")}`;
+    if (provider.keyMasked) return `key ${provider.keyMasked}`;
+    if (provider.local) return "local endpoint";
+    return provider.kind === "custom" ? "no API key" : "models.json";
+  }
   return "not configured";
 }
 
@@ -51,6 +56,7 @@ export function ProviderHub() {
 
   const [mode, setMode] = useState<AuthMode>("api_key");
   const [apiKey, setApiKey] = useState("");
+  const [clearApiKey, setClearApiKey] = useState(false);
   const [envVar, setEnvVar] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiProtocol, setApiProtocol] = useState("openai-completions");
@@ -93,11 +99,12 @@ export function ProviderHub() {
 
   const startSetup = (preset?: LlmProviderPresetInfo, existing?: LlmProviderInfo) => {
     setEditing({ preset, existing });
-    const local = Boolean(preset?.local || existing?.local);
-    const nextMode: AuthMode = local ? "local" : existing?.source === "env" ? "env" : preset ? "api_key" : "custom";
+    const existingEnvVar = existing?.envVar || existing?.envConfigured?.find((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
+    const nextMode: AuthMode = existing?.envVar || existing?.source === "env" ? "env" : preset?.local ? "local" : preset ? "api_key" : "custom";
     setMode(nextMode);
     setApiKey("");
-    setEnvVar(existing?.envConfigured?.[0] || preset?.envVars?.[0] || "");
+    setClearApiKey(false);
+    setEnvVar(existingEnvVar || existing?.envConfigured?.[0] || preset?.envVars?.[0] || "");
     setBaseUrl(existing?.baseUrl || preset?.baseUrl || "");
     setApiProtocol(existing?.api || preset?.api || "openai-completions");
     const existingModelIds = (existing?.models || []).map((item) => item.id);
@@ -131,6 +138,7 @@ export function ProviderHub() {
         baseUrl,
         api: apiProtocol,
         apiKey,
+        clearApiKey: clearApiKey || undefined,
         envVar,
         mode,
       });
@@ -167,7 +175,7 @@ export function ProviderHub() {
       setError("Choose or enter a default model (run Test connection to discover models).");
       return;
     }
-    if (mode === "api_key" && !apiKey.trim() && !editing.existing?.stored) {
+    if (mode === "api_key" && !apiKey.trim() && (clearApiKey || !editing.existing?.stored)) {
       setError("Enter an API key.");
       return;
     }
@@ -179,6 +187,7 @@ export function ProviderHub() {
         name: editing.existing?.name || preset?.name || providerId,
         mode,
         apiKey: apiKey.trim() || undefined,
+        clearApiKey: clearApiKey || undefined,
         envVar: envVar.trim() || undefined,
         baseUrl: isCustomOrLocal || baseUrl !== preset?.baseUrl ? baseUrl.trim() : undefined,
         api: isCustomOrLocal || apiProtocol !== preset?.api ? apiProtocol : undefined,
@@ -194,6 +203,8 @@ export function ProviderHub() {
           // The model will be selectable from the model picker even if switching failed.
         }
       }
+      setApiKey("");
+      setClearApiKey(false);
       pushToast(`Provider connected: ${editing.existing?.name || preset?.name || providerId}`, "info");
       setEditing(null);
       setModal(null);
@@ -247,31 +258,94 @@ export function ProviderHub() {
             <span className="provider-label">Connection</span>
             <div className="segmented provider-segmented">
               {!preset && (
-                <button className={mode === "custom" ? "is-active" : ""} onClick={() => setMode("custom")}>Custom endpoint</button>
-              )}
-              {!isCustomOrLocal && (
                 <>
-                  <button className={mode === "api_key" ? "is-active" : ""} onClick={() => setMode("api_key")}>API key</button>
-                  <button className={mode === "env" ? "is-active" : ""} onClick={() => setMode("env")}>Environment variable</button>
+                  <button
+                    type="button"
+                    className={mode === "custom" || mode === "api_key" || mode === "local" ? "is-active" : ""}
+                    onClick={() => setMode("custom")}
+                  >
+                    API key / token
+                  </button>
+                  <button type="button" className={mode === "env" ? "is-active" : ""} onClick={() => setMode("env")}>
+                    Environment variable
+                  </button>
                 </>
               )}
-              {preset?.kind === "local" && <button className={mode === "local" ? "is-active" : ""}>Local server</button>}
+              {preset && !isCustomOrLocal && (
+                <>
+                  <button type="button" className={mode === "api_key" ? "is-active" : ""} onClick={() => setMode("api_key")}>API key</button>
+                  <button type="button" className={mode === "env" ? "is-active" : ""} onClick={() => setMode("env")}>Environment variable</button>
+                </>
+              )}
+              {preset?.kind === "local" && <button type="button" className={mode === "local" ? "is-active" : ""}>Local server</button>}
             </div>
           </div>
 
-          {mode === "api_key" && (
-            <label className="provider-field">
-              <span className="provider-label">API key</span>
+          {mode !== "env" && (mode === "api_key" || isCustomOrLocal) && (
+            <div className="provider-field">
+              <label className="provider-label" htmlFor="provider-api-key-input">
+                {isCustomOrLocal ? "API key / token" : "API key"}
+              </label>
               <input
+                id="provider-api-key-input"
                 className="text-input"
                 type="password"
                 autoComplete="off"
+                spellCheck={false}
                 value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={existing?.keyMasked ? `Stored: ${existing.keyMasked} — leave blank to keep` : "Paste your API key"}
+                onChange={(e) => {
+                  setApiKey(e.target.value);
+                  if (clearApiKey) setClearApiKey(false);
+                }}
+                placeholder={
+                  clearApiKey
+                    ? "Stored key will be cleared on save"
+                    : existing?.keyMasked
+                      ? `Stored: ${existing.keyMasked} — leave blank to keep`
+                      : isCustomOrLocal
+                        ? "Paste your API key or token"
+                        : "Paste your API key"
+                }
               />
-              <span className="provider-help">Stored in the agent auth file with 0600 permissions; never shown in the renderer after saving.</span>
-            </label>
+              <span className="provider-help">
+                {isCustomOrLocal
+                  ? "Stored in the main process auth.json (0600) and never shown again. Leave blank to keep a stored key; optional for local endpoints without authentication."
+                  : "Stored in the agent auth file with 0600 permissions; never shown in the renderer after saving."}
+              </span>
+              {isCustomOrLocal && (clearApiKey || (existing?.keyMasked && !apiKey.trim())) && (
+                <div className="provider-test-row">
+                  {clearApiKey ? (
+                    <>
+                      <span className="provider-help">Stored key will be cleared when you save.</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => {
+                          setClearApiKey(false);
+                          setApiKey("");
+                        }}
+                      >
+                        Undo
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="provider-help">Stored key: {existing?.keyMasked}</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => {
+                          setClearApiKey(true);
+                          setApiKey("");
+                        }}
+                      >
+                        Clear stored key
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {mode === "env" && (

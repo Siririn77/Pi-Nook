@@ -79,6 +79,8 @@ import { RoutinesBridge } from "./routines-bridge.ts";
 import { LocalApiServer } from "./local-api.ts";
 import { IdeBridge } from "./ide-bridge.ts";
 import { IdeService, resolveWorkspaceRoot } from "./ide.ts";
+import { NookConfigService } from "./nook-config.ts";
+import { NookConfigBridge } from "./nook-config-bridge.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { VisualContextService, type ClipboardLike, type ClipboardItemCtor } from "./visual-context.ts";
@@ -184,6 +186,8 @@ let routinesBridge: RoutinesBridge | null = null;
 let localApiServer: LocalApiServer | null = null;
 let ideService: IdeService | null = null;
 let ideBridge: IdeBridge | null = null;
+let nookConfigService: NookConfigService | null = null;
+let nookConfigBridge: NookConfigBridge | null = null;
 let ideWindow: BrowserWindow | null = null;
 let ideWindowWorkspace = "";
 let quickCaptureShortcutStatus: ShortcutRegistrationStatus = {
@@ -461,6 +465,37 @@ function getPiRuntime(prefs = loadPrefs(), agentDir = getAgentDir(), cwd = prefs
   });
 }
 
+/** Bundled Nook skills: repo `agent/skills` in dev, `resources/pi-skills` in packaged builds. */
+function getBuiltinSkillsDir(): string {
+  return app.isPackaged ? path.join(process.resourcesPath, "pi-skills") : path.join(projectRoot, "agent", "skills");
+}
+
+function getNookConfigService(): NookConfigService {
+  if (!nookConfigService) {
+    nookConfigService = new NookConfigService({
+      getAgentDir: () => getAgentDir(),
+      getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
+      getBuiltinSkillsDir: () => getBuiltinSkillsDir(),
+      getSkillsService: () => skillsService,
+      onProvidersChanged: () => {
+        void stopIdlePooledRpcs();
+      },
+      onPiSettingsChanged: () => {
+        void stopIdlePooledRpcs();
+      },
+      onPermissionsChanged: () => {
+        try {
+          getPermissionBridge()?.notifyChanged();
+        } catch {
+          // ignore broadcast failure
+        }
+      },
+      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+    });
+  }
+  return nookConfigService;
+}
+
 function sendToRenderer(channel: string, payload?: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
@@ -631,6 +666,9 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   const ideEnv: Record<string, string> = ideBridge?.available
     ? { PI_NOOK_IDE_URL: ideBridge.bridgeUrl, PI_NOOK_IDE_TOKEN: ideBridge.bridgeToken, PI_NOOK_IDE_WORKSPACE: cwd }
     : {};
+  const nookConfigEnv: Record<string, string> = nookConfigBridge?.available
+    ? { PI_NOOK_CONFIG_URL: nookConfigBridge.bridgeUrl, PI_NOOK_CONFIG_TOKEN: nookConfigBridge.bridgeToken, PI_NOOK_CONFIG_WORKSPACE: cwd }
+    : {};
   const permissionInfo = getPermissionBridge()?.getInfo();
   const permissionsEnv: Record<string, string> = permissionInfo
     ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
@@ -675,6 +713,7 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
       ...pluginsEnv,
       ...routinesEnv,
       ...ideEnv,
+      ...nookConfigEnv,
       ...permissionsEnv,
     },
     cwd,
@@ -1182,7 +1221,7 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
       agentDir: nextAgentDir,
       log: (message) => process.stderr.write(`[mcp] ${message}\n`),
     });
-    skillsService = new SkillsService({ agentDir: nextAgentDir });
+    skillsService = new SkillsService({ agentDir: nextAgentDir, builtinSkillsDir: getBuiltinSkillsDir() });
   } catch (error) {
     mcpService = null;
     skillsService = null;
@@ -1451,13 +1490,24 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle("stt:models:download", async (_event, input: unknown) => {
+    const installBinary = Boolean(input && typeof input === "object" && (input as { installBinary?: unknown }).installBinary === true);
     try {
-      const result = await getSttService().downloadModel(input);
-      broadcastToWindows("stt:changed", { reason: "model", pack: result.pack });
+      const result = await getSttService().downloadModel(input, {
+        onStep: (step) => broadcastToWindows("stt:changed", { reason: "install", step }),
+      });
+      if (installBinary && result.ok === true && result.binaryPath) {
+        broadcastToWindows("stt:changed", { reason: "install", step: "done", pack: result.pack });
+      } else {
+        broadcastToWindows("stt:changed", { reason: "model", pack: result.pack });
+      }
       return result;
     } catch (error) {
       if (error instanceof SttError) return { ok: false, code: error.code, error: error.message };
-      return { ok: false, code: "STT_MODEL_DOWNLOAD_FAILED", error: "Could not download the local TinyASR model pack" };
+      return {
+        ok: false,
+        code: installBinary ? "STT_BINARY_DOWNLOAD_FAILED" : "STT_MODEL_DOWNLOAD_FAILED",
+        error: installBinary ? "Could not install the local TinyASR runtime and model" : "Could not download the local TinyASR model pack",
+      };
     }
   });
   ipcMain.handle("stt:cancel", () => getSttService().cancel());
@@ -3085,6 +3135,16 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start ide bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  try {
+    nookConfigBridge = new NookConfigBridge({
+      service: getNookConfigService(),
+      getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
+      log: (message) => process.stderr.write(`[nook-config] ${message}\n`),
+    });
+    await nookConfigBridge.start();
+  } catch (error) {
+    process.stderr.write(`[pi-nook] failed to start nook-config bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   await rebindProfileServices(agentDir, activeProfileId);
   try {
     const permissionInfo = await startPermissionBridge({
@@ -3181,6 +3241,11 @@ app.on("before-quit", () => {
     ideBridge.stop();
     ideBridge = null;
   }
+  if (nookConfigBridge) {
+    nookConfigBridge.stop();
+    nookConfigBridge = null;
+  }
+  nookConfigService = null;
   if (remoteManager) {
     void remoteManager.stop();
     remoteManager = null;

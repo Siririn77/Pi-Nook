@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { canonicalProjectPath, isCwdTrusted } from "./project-trust.ts";
 
-export type SkillSourceKind = "user" | "project" | "package" | "agents" | "settings";
+export type SkillSourceKind = "user" | "project" | "package" | "agents" | "settings" | "builtin";
 
 export interface SkillEntry {
   id: string;
@@ -13,8 +13,10 @@ export interface SkillEntry {
   dir: string;
   source: SkillSourceKind;
   sourceLabel: string;
-  scope: "user" | "project" | "package";
+  scope: "user" | "project" | "package" | "builtin";
   enabled: boolean;
+  /** Built-in Nook customization skill: always enabled/trusted, cannot be disabled. */
+  alwaysOn?: boolean;
   disableModelInvocation: boolean;
   license?: string;
   compatibility?: string;
@@ -63,6 +65,7 @@ interface ParsedSkillInfo {
   name: string;
   description: string;
   disableModelInvocation: boolean;
+  alwaysOn?: boolean;
   license?: string;
   compatibility?: string;
   body: string;
@@ -74,7 +77,7 @@ interface SkillRoot {
   path: string;
   kind: SkillSourceKind;
   label: string;
-  scope: "user" | "project" | "package";
+  scope: "user" | "project" | "package" | "builtin";
   trusted: boolean;
   exists: boolean;
 }
@@ -248,6 +251,7 @@ function parseSkillContent(raw: string, file: string): ParsedSkillFile {
     name,
     description,
     disableModelInvocation: frontmatter["disable-model-invocation"] === true,
+    ...(frontmatter["always-on"] === true ? { alwaysOn: true } : {}),
     ...(typeof frontmatter.license === "string" ? { license: frontmatter.license } : {}),
     ...(typeof frontmatter.compatibility === "string" ? { compatibility: frontmatter.compatibility } : {}),
     body,
@@ -428,13 +432,110 @@ interface CachedParse {
   parsed: ParsedSkillFile;
 }
 
+const BUILTIN_SKILLS_LABEL = "Nook built-in";
+
+/**
+ * Resolve the built-in skill paths that must be passed to the embedded Pi
+ * runtime via `--skill`. Always-on customization skills are included even when
+ * the user has a negative `-path` pattern in settings.json; toggleable base
+ * work skills respect those exclusions so disabling them in Pi Nook also stops
+ * Pi from advertising them.
+ */
+export function builtinRuntimeSkillPaths(options: { builtinDir?: string; agentDir: string }): string[] {
+  const root = options.builtinDir && String(options.builtinDir).trim() ? path.resolve(options.builtinDir) : "";
+  if (!root || !existsSync(root)) return [];
+  let canonicalRoot = root;
+  try {
+    canonicalRoot = realpathSync(root);
+  } catch {
+    return [];
+  }
+  const patterns = excludedPatterns(options.agentDir);
+  const found: { path: string; alwaysOn: boolean; name: string }[] = [];
+  const considerFile = (file: string, dir: string) => {
+    try {
+      const stats = statSync(file);
+      if (!stats.isFile() || stats.size > SKILL_MAX_BYTES) return;
+      const parsed = parseSkillContent(readFileSync(file, "utf8"), file);
+      if (!parsed.data || parsed.data.errors.length > 0 || !parsed.data.description) return;
+      const alwaysOn = parsed.data.alwaysOn === true;
+      const canonicalFile = canonicalProjectPath(file);
+      const canonicalDir = canonicalProjectPath(dir);
+      if (!alwaysOn && isSkillExcluded(canonicalFile, canonicalDir, patterns, path.resolve(options.agentDir))) return;
+      found.push({ path: file, alwaysOn, name: parsed.data.name });
+    } catch {
+      // unreadable builtin skill is skipped
+    }
+  };
+  const walk = (dir: string, depth: number): void => {
+    if (depth > SCAN_MAX_DEPTH || found.length >= SCAN_MAX_FILES) return;
+    let entries: any[] = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const skillEntry = entries.find((entry) => entry.name === "SKILL.md");
+    if (skillEntry) {
+      let isFile = skillEntry.isFile();
+      if (skillEntry.isSymbolicLink()) {
+        try {
+          isFile = statSync(path.join(dir, "SKILL.md")).isFile();
+        } catch {
+          isFile = false;
+        }
+      }
+      if (isFile) {
+        considerFile(path.join(dir, "SKILL.md"), dir);
+        return;
+      }
+    }
+    for (const entry of entries) {
+      const name = String(entry.name);
+      if (name === "node_modules" || name.startsWith(".")) continue;
+      const full = path.join(dir, name);
+      let isDir = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (entry.isSymbolicLink()) {
+        try {
+          const target = statSync(full);
+          isDir = target.isDirectory();
+          isFile = target.isFile();
+        } catch {
+          continue;
+        }
+        try {
+          if (!isInside(canonicalRoot, realpathSync(full))) continue;
+        } catch {
+          continue;
+        }
+      }
+      if (isDir) {
+        walk(full, depth + 1);
+      } else if (depth === 0 && isFile && name.endsWith(".md") && name !== "SKILL.md") {
+        considerFile(full, dir);
+      }
+    }
+  };
+  walk(canonicalRoot, 0);
+  found.sort((a, b) => {
+    if (a.alwaysOn !== b.alwaysOn) return a.alwaysOn ? -1 : 1;
+    return a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
+  });
+  return found.map((item) => item.path);
+}
+
 export class SkillsService {
   private readonly agentDir: string;
+  private readonly builtinSkillsDir: string | null;
   private readonly cache = new Map<string, CachedParse>();
   private lastByCwd = new Map<string, SkillsState>();
 
-  constructor(options: { agentDir: string }) {
+  constructor(options: { agentDir: string; builtinSkillsDir?: string }) {
     this.agentDir = options.agentDir;
+    this.builtinSkillsDir =
+      options.builtinSkillsDir && String(options.builtinSkillsDir).trim() ? path.resolve(options.builtinSkillsDir) : null;
   }
 
   private rootsFor(cwd: string): { roots: SkillRoot[]; errors: string[]; hasUntrustedProjectSkills: boolean } {
@@ -497,6 +598,18 @@ export class SkillsService {
         kind: "settings",
         label: `settings.json · ${trimmed}`,
         scope: "user",
+        trusted: true,
+        exists: true,
+      });
+    }
+
+    // Bundled Nook skills (always discovered, trusted and independent of project trust).
+    if (this.builtinSkillsDir && existsSync(this.builtinSkillsDir)) {
+      add({
+        path: this.builtinSkillsDir,
+        kind: "builtin",
+        label: BUILTIN_SKILLS_LABEL,
+        scope: "builtin",
         trusted: true,
         exists: true,
       });
@@ -593,7 +706,8 @@ export class SkillsService {
       if (parsed.skipped || !parsed.data) return;
       const dir = path.dirname(logicalPath);
       const data = parsed.data;
-      const enabled = !isSkillExcluded(logicalPath, dir, exclusions, this.agentDir);
+      const alwaysOn = root.kind === "builtin" && data.alwaysOn === true;
+      const enabled = alwaysOn ? true : !isSkillExcluded(logicalPath, dir, exclusions, this.agentDir);
       const status: "ok" | "invalid" = data.errors.length > 0 ? "invalid" : "ok";
       const id = canonicalProjectPath(logicalPath);
       entries.push({
@@ -606,6 +720,7 @@ export class SkillsService {
         sourceLabel: root.label,
         scope: root.scope,
         enabled,
+        ...(alwaysOn ? { alwaysOn: true } : {}),
         disableModelInvocation: data.disableModelInvocation,
         ...(data.license ? { license: data.license } : {}),
         ...(data.compatibility ? { compatibility: data.compatibility } : {}),
@@ -819,6 +934,13 @@ export class SkillsService {
     const wanted = path.isAbsolute(fileInput) ? canonicalProjectPath(fileInput) : canonicalProjectPath(path.resolve(workspace, fileInput));
     const entry = state.skills.find((skill) => skill.id === wanted || canonicalProjectPath(skill.path) === wanted);
     if (!entry) return { state, changed: false, error: "Skill not found in the active scan" };
+    if (entry.alwaysOn) {
+      return {
+        state,
+        changed: false,
+        error: "Built-in customization skills are always on and cannot be disabled; edit the skill file only if you are intentionally customizing Nook",
+      };
+    }
     if (entry.source === "package") {
       return { state, changed: false, error: "Skills bundled in packages are read-only here; edit the package manifest instead" };
     }

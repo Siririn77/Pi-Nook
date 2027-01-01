@@ -7,14 +7,16 @@
  *
  *   <configRoot>/stt/config.json   0600 atomic config (max 256 KB)
  *   <configRoot>/stt/tmp/          0700 temporary WAV / whisper output (deleted)
- *   <configRoot>/stt/models/       0700 downloaded TinyASR model packs (0600)
+ *   <configRoot>/stt/models/       0700 downloaded TinyASR model packs + helpers (0600)
+ *   <configRoot>/stt/bin/          0700 installed local TinyASR runtime (0600/0700)
  *
  * HARD PRIVACY REQUIREMENTS:
  *  - Audio is processed ONLY by local executables (Telegram TinyASR primary,
  *    local whisper.cpp fallback). There is no cloud/remote/OpenAI-compatible
  *    STT provider, no API-key or URL config fields, and transcription NEVER
- *    touches the network (`downloadTinyasrModel` is the only network call and
- *    only runs on an explicit user action to fetch model weights).
+ *    touches the network (`downloadTinyasrModel` / `installTinyasr` are the
+ *    only network calls and only run on an explicit user action to fetch
+ *    model weights and the official local TinyASR runtime).
  *  - Audio, temporary WAVs and transcripts are never logged, audited, stored
  *    or returned in error messages. Temporary files are removed in `finally`.
  *  - `autoSend` defaults to false: transcripts go back to the composer for
@@ -25,9 +27,14 @@
  * TinyASR CLI contract (https://github.com/dkaraush/tinyasr, Apache-2.0):
  *   tinyasr --model <pack.tzf.gz> --language <code|auto> --input <file.wav> --json
  *   stdout: JSON `{ "text": "...", "language": "en", "words": [...] }` or plain text.
- * Models are NOT bundled. The user builds/installs the tinyasr binary locally
- * (or sets `PI_NOOK_TINYASR_BIN` / `tinyasr.binPath`) and downloads official
- * model packs from https://huggingface.co/TelegramMessenger/TinyASR explicitly.
+ * Models and binaries are NOT bundled and nothing is auto-downloaded. The
+ * user can either install the local runtime manually (`PI_NOOK_TINYASR_BIN` /
+ * `tinyasr.binPath`) or explicitly click "Download TinyASR", which downloads
+ * the official cross-platform TinyASR WebAssembly build from dkaraush/tinyasr
+ * (pinned commit) plus official model packs/helpers from
+ * https://huggingface.co/TelegramMessenger/TinyASR into `<config>/stt/` and
+ * writes the local config paths. The installed runtime is executed locally by
+ * Node/Electron with no network access.
  *
  * whisper.cpp CLI contract (local fallback):
  *   whisper-cli -m <ggml-model.bin> -f <file.wav> -nt -oj -of <outBase> [-l <code>]
@@ -60,15 +67,23 @@ import {
   isStrictBase64,
   WAV_MAX_BYTES,
 } from "../src/lib/wav.ts";
+import { STT_TINYASR_RUNNER_SOURCE } from "./tinyasr-runner-source.ts";
+
+export { STT_TINYASR_RUNNER_SOURCE };
 
 export const STT_SCHEMA_VERSION = 1;
 export const STT_CONFIG_FILENAME = "config.json";
 export const STT_TMP_DIRNAME = "tmp";
 export const STT_MODELS_DIRNAME = "models";
+export const STT_BIN_DIRNAME = "bin";
+export const STT_TINYASR_RUNNER_FILENAME = "tinyasr-runner.mjs";
+export const STT_TINYASR_WASM_FILENAME = "tinyasr.wasm";
 export const STT_MAX_CONFIG_BYTES = 256 * 1024;
 export const STT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 export const STT_TRANSCRIBE_TIMEOUT_MS = 60_000;
 export const STT_MAX_MODEL_BYTES = 64 * 1024 * 1024;
+export const STT_MAX_HELPER_BYTES = 8 * 1024 * 1024;
+export const STT_MAX_BINARY_BYTES = 4 * 1024 * 1024;
 export const STT_MAX_MODEL_REDIRECTS = 3;
 export const STT_MAX_PATH_CHARS = 1024;
 
@@ -82,11 +97,30 @@ export const STT_LANGUAGE_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/;
 export const STT_TINYASR_REPO_URL = "https://github.com/dkaraush/tinyasr";
 export const STT_TINYASR_MODEL_REPO_URL = "https://huggingface.co/TelegramMessenger/TinyASR";
 export const STT_TINYASR_MODEL_BASE_URL = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/";
+/**
+ * Pinned official TinyASR WebAssembly build (dkaraush/tinyasr commit
+ * caecfc07cc1ebc5cc13337642ae7641c56455a6d, web/tinyasr.wasm). Upstream does
+ * not publish native per-platform CLI releases; this official artifact is
+ * cross-platform and runs locally under Node/Electron with no network.
+ */
+export const STT_TINYASR_WASM_COMMIT = "caecfc07cc1ebc5cc13337642ae7641c56455a6d";
+export const STT_TINYASR_WASM_URL = `https://raw.githubusercontent.com/dkaraush/tinyasr/${STT_TINYASR_WASM_COMMIT}/web/tinyasr.wasm`;
+/** Default real official model pack (English + Russian + Ukrainian, ~33 MiB). */
+export const STT_TINYASR_DEFAULT_PACK = "en-ru-uk.tzf.gz";
+/** Helper models from the same official repository required by the runtime. */
+export const STT_TINYASR_HELPER_PACKS = ["silero_vad.onnx.gz", "tinylid.bin.gz"] as const;
+/** Hosts allowed for the pinned official TinyASR runtime artifact and redirects (HTTPS only). */
+export const STT_TINYASR_BINARY_ALLOWED_HOSTS = [
+  "raw.githubusercontent.com",
+  "github.com",
+  "objects.githubusercontent.com",
+] as const;
 /** Hosts allowed for model-pack downloads and their redirects (HTTPS only). */
 export const STT_MODEL_ALLOWED_HOSTS = [
   "huggingface.co",
   "cdn-lfs.huggingface.co",
   "cdn-lfs-us-1.hf.co",
+  "us.aws.cdn.hf.co",
   "cas-bridge.xethub.hf.co",
   "objects.githubusercontent.com",
 ] as const;
@@ -102,6 +136,7 @@ export type SttErrorCode =
   | "STT_UNAVAILABLE"
   | "STT_EMPTY_TEXT"
   | "STT_MODEL_DOWNLOAD_FAILED"
+  | "STT_BINARY_DOWNLOAD_FAILED"
   | "STT_BAD_MAGIC"
   | "STT_CANCELLED"
   | "STT_TIMEOUT"
@@ -210,11 +245,24 @@ export interface SttDownloadResult {
   filePath: string;
   modelDir: string;
   bytes: number;
+  /** Present when the one-click TinyASR install also installed the local runtime. */
+  binaryPath?: string;
+  binDir?: string;
+  binaryBytes?: number;
+  helpers?: string[];
+  platform?: string;
+}
+
+export type SttInstallStep = "binary" | "helpers" | "model" | "configure" | "done";
+
+export interface SttInstallOptions {
+  onStep?: (step: SttInstallStep) => void;
 }
 
 export interface SttExecOptions {
   timeoutMs: number;
   maxBuffer: number;
+  env?: Record<string, string | undefined>;
 }
 
 export interface SttExecResult {
@@ -298,6 +346,19 @@ export function sttTmpDir(configRoot: string): string {
 
 export function sttModelsDir(configRoot: string): string {
   return path.join(sttDir(configRoot), STT_MODELS_DIRNAME);
+}
+
+export function sttBinDir(configRoot: string): string {
+  return path.join(sttDir(configRoot), STT_BIN_DIRNAME);
+}
+
+export function isTinyasrRunnerPath(configRoot: string, binPath: unknown): boolean {
+  if (typeof binPath !== "string" || !binPath.trim()) return false;
+  try {
+    return path.resolve(binPath) === path.resolve(sttBinDir(configRoot), STT_TINYASR_RUNNER_FILENAME);
+  } catch {
+    return false;
+  }
 }
 
 export function defaultSttConfig(): SttConfig {
@@ -578,9 +639,27 @@ export function isAllowedModelHost(hostname: unknown): boolean {
   return (STT_MODEL_ALLOWED_HOSTS as readonly string[]).includes(hostname.toLowerCase());
 }
 
+export function isAllowedHelperPack(name: unknown): name is (typeof STT_TINYASR_HELPER_PACKS)[number] {
+  return typeof name === "string" && (STT_TINYASR_HELPER_PACKS as readonly string[]).includes(name);
+}
+
+export function isAllowedBinaryHost(hostname: unknown): boolean {
+  if (typeof hostname !== "string") return false;
+  return (STT_TINYASR_BINARY_ALLOWED_HOSTS as readonly string[]).includes(hostname.toLowerCase());
+}
+
 export function tinyasrModelUrl(pack: string): string {
   if (!isAllowedModelPack(pack)) throw new SttError("Invalid TinyASR model pack name", "EINVAL");
   return `${STT_TINYASR_MODEL_BASE_URL}${pack}`;
+}
+
+export function tinyasrHelperUrl(name: string): string {
+  if (!isAllowedHelperPack(name)) throw new SttError("Invalid TinyASR helper model name", "EINVAL");
+  return `${STT_TINYASR_MODEL_BASE_URL}${name}`;
+}
+
+function isTinyasrRunnerActive(configRoot: string, binSource: SttProviderStatus["binSource"], binPath: string | undefined): boolean {
+  return binSource === "config" && Boolean(binPath) && isTinyasrRunnerPath(configRoot, binPath);
 }
 
 function providerChainFor(config: SttConfig): SttConcreteProvider[] {
@@ -608,6 +687,8 @@ function detectTinyasr(configRoot: string, config: SttConfig, env: Record<string
     }
   }
   const binFound = Boolean(binPath);
+  const runnerActive = isTinyasrRunnerActive(configRoot, binSource, binPath);
+  const runnerWasmFound = !runnerActive || isReadableModelFile(path.join(sttBinDir(configRoot), STT_TINYASR_WASM_FILENAME));
 
   const modelsDir = config.tinyasr.modelDir || sttModelsDir(configRoot);
   let installedModels: string[] = [];
@@ -620,13 +701,15 @@ function detectTinyasr(configRoot: string, config: SttConfig, env: Record<string
   }
   const pack = config.tinyasr.modelPack || installedModels[0];
   const modelPath = pack ? path.join(modelsDir, pack) : undefined;
-  const modelFound = Boolean(modelPath && isReadableModelFile(modelPath));
+  const helperFound = !runnerActive || isReadableModelFile(path.join(modelsDir, STT_TINYASR_HELPER_PACKS[0]));
+  const modelFound = Boolean(modelPath && isReadableModelFile(modelPath)) && helperFound;
+  const runtimeFound = binFound && runnerWasmFound;
 
   const status: SttProviderStatus = {
     id: "telegram-tinyasr",
     label: "Telegram TinyASR",
-    available: binFound && modelFound,
-    binFound,
+    available: runtimeFound && modelFound,
+    binFound: runtimeFound,
     modelFound,
     modelDir: modelsDir,
     installedModels,
@@ -635,12 +718,14 @@ function detectTinyasr(configRoot: string, config: SttConfig, env: Record<string
   if (binSource) status.binSource = binSource;
   if (pack) status.modelPack = pack;
   if (modelPath) status.modelPath = modelPath;
-  if (!binFound) {
+  if (!runtimeFound) {
     status.errorCode = "TINYASR_UNAVAILABLE";
-    status.error = "TinyASR binary not found. Build it locally from github.com/dkaraush/tinyasr or set a local tinyasr binary path.";
+    status.error = runnerActive && !runnerWasmFound
+      ? "TinyASR runtime files are incomplete. Use Download TinyASR to reinstall the local runtime."
+      : "TinyASR binary not found. Use Download TinyASR (official github.com/dkaraush/tinyasr runtime) or set a local tinyasr binary path.";
   } else if (!modelFound) {
     status.errorCode = "MODEL_MISSING";
-    status.error = "No TinyASR model pack found. Download an official pack locally or set the model pack name.";
+    status.error = "No TinyASR model pack found (or required local helper model missing). Use Download TinyASR or set the model pack name.";
   }
   return status;
 }
@@ -729,6 +814,7 @@ function defaultExec(file: string, args: string[], options: SttExecOptions): Stt
         encoding: "utf8",
         windowsHide: true,
         killSignal: "SIGKILL",
+        ...(options.env ? { env: options.env } : {}),
       },
       (error, stdout, stderr) => {
         if (error) {
@@ -991,6 +1077,282 @@ export async function downloadTinyasrModel(
 }
 
 // ---------------------------------------------------------------------------
+// One-click TinyASR install (explicit user action; local runtime + model pack)
+// ---------------------------------------------------------------------------
+
+function validateArtifactUrl(raw: string, allowedHosts: readonly string[], label: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new SttError(`${label} download URL is invalid`, "EINVAL");
+  }
+  if (url.protocol !== "https:") throw new SttError(`${label} downloads must use HTTPS`, "EINVAL");
+  if (!allowedHosts.includes(url.hostname.toLowerCase())) {
+    throw new SttError(`${label} downloads are restricted to official hosts (${allowedHosts.join(", ")})`, "EINVAL");
+  }
+  return url;
+}
+
+/**
+ * Explicit, allowlisted HTTPS download with manual redirect validation, host
+ * checks on every hop and a hard byte cap. Shared by the one-click installer
+ * only; never called from status or transcription.
+ */
+async function fetchOfficialBytes(
+  initialUrl: string,
+  allowedHosts: readonly string[],
+  maxBytes: number,
+  fetchImpl: SttFetch | undefined,
+  code: SttErrorCode,
+  label: string,
+  headers: Record<string, string>,
+): Promise<{ bytes: Uint8Array; url: string }> {
+  if (!fetchImpl) throw new SttError(`${label} download requires a local fetch implementation`, code);
+  let currentUrl = validateArtifactUrl(initialUrl, allowedHosts, label).href;
+  let response: SttFetchResponse | null = null;
+  for (let hop = 0; hop <= STT_MAX_MODEL_REDIRECTS; hop += 1) {
+    let next: SttFetchResponse;
+    try {
+      next = await fetchImpl(currentUrl, { redirect: "manual", headers });
+    } catch {
+      throw new SttError(`Could not download the ${label} (network error)`, code);
+    }
+    if (!next || typeof next.status !== "number") {
+      throw new SttError(`${label} download returned an invalid response`, code);
+    }
+    if ([301, 302, 303, 307, 308].includes(next.status)) {
+      if (hop === STT_MAX_MODEL_REDIRECTS) throw new SttError(`Too many redirects while downloading the ${label}`, code);
+      const location = headerValue(next, "location");
+      if (!location) throw new SttError(`${label} download redirect is missing a location`, code);
+      let resolved: string;
+      try {
+        resolved = new URL(location, currentUrl).href;
+      } catch {
+        throw new SttError(`${label} download redirect is invalid`, code);
+      }
+      currentUrl = validateArtifactUrl(resolved, allowedHosts, label).href;
+      continue;
+    }
+    if (next.status !== 200) throw new SttError(`${label} download failed (HTTP ${next.status})`, code);
+    response = next;
+    break;
+  }
+  if (!response) throw new SttError(`${label} download did not complete`, code);
+
+  const finalUrl = response.url ? validateArtifactUrl(response.url, allowedHosts, label) : new URL(currentUrl);
+  if (!allowedHosts.includes(finalUrl.hostname.toLowerCase())) {
+    throw new SttError(`${label} download landed on an untrusted host`, "EINVAL");
+  }
+  const declared = headerValue(response, "content-length");
+  if (declared !== null && declared !== "") {
+    const size = Number(declared);
+    if (!Number.isFinite(size) || size < 0) throw new SttError(`${label} download has an invalid content length`, code);
+    if (size > maxBytes) throw new SttError(`${label} exceeds ${maxBytes} bytes`, "ETOOLARGE");
+  }
+  if (typeof response.arrayBuffer !== "function") throw new SttError(`${label} download returned no body`, code);
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch {
+    throw new SttError(`Could not read the downloaded ${label}`, code);
+  }
+  if (bytes.length > maxBytes) throw new SttError(`${label} exceeds ${maxBytes} bytes`, "ETOOLARGE");
+  return { bytes, url: finalUrl.href };
+}
+
+function hasWasmMagic(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 8 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x61 &&
+    bytes[2] === 0x73 &&
+    bytes[3] === 0x6d &&
+    bytes[4] === 0x01 &&
+    bytes[5] === 0x00 &&
+    bytes[6] === 0x00 &&
+    bytes[7] === 0x00
+  );
+}
+
+function hasGzipMagic(bytes: Uint8Array): boolean {
+  return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+async function downloadTinyasrBinary(fetchImpl: SttFetch): Promise<Uint8Array> {
+  const { bytes } = await fetchOfficialBytes(
+    STT_TINYASR_WASM_URL,
+    STT_TINYASR_BINARY_ALLOWED_HOSTS,
+    STT_MAX_BINARY_BYTES,
+    fetchImpl,
+    "STT_BINARY_DOWNLOAD_FAILED",
+    "TinyASR binary",
+    { Accept: "application/wasm, application/octet-stream" },
+  );
+  if (!hasWasmMagic(bytes)) {
+    throw new SttError("Downloaded TinyASR runtime is not a WebAssembly binary", "STT_BAD_MAGIC");
+  }
+  return bytes;
+}
+
+async function downloadTinyasrHelper(name: (typeof STT_TINYASR_HELPER_PACKS)[number], fetchImpl: SttFetch): Promise<Uint8Array> {
+  if (!isAllowedHelperPack(name)) throw new SttError("Invalid TinyASR helper model name", "EINVAL");
+  const { bytes } = await fetchOfficialBytes(
+    tinyasrHelperUrl(name),
+    STT_MODEL_ALLOWED_HOSTS,
+    STT_MAX_HELPER_BYTES,
+    fetchImpl,
+    "STT_MODEL_DOWNLOAD_FAILED",
+    "TinyASR helper model",
+    { Accept: "application/gzip, application/octet-stream" },
+  );
+  if (!hasGzipMagic(bytes)) {
+    throw new SttError("Downloaded TinyASR helper model is not a gzip pack", "STT_BAD_MAGIC");
+  }
+  return bytes;
+}
+
+async function downloadTinyasrModelBytes(pack: string, fetchImpl: SttFetch): Promise<Uint8Array> {
+  if (!isAllowedModelPack(pack)) throw new SttError("Invalid TinyASR model pack name", "EINVAL");
+  const { bytes } = await fetchOfficialBytes(
+    tinyasrModelUrl(pack),
+    STT_MODEL_ALLOWED_HOSTS,
+    STT_MAX_MODEL_BYTES,
+    fetchImpl,
+    "STT_MODEL_DOWNLOAD_FAILED",
+    "TinyASR model pack",
+    { Accept: "application/gzip, application/octet-stream" },
+  );
+  if (!hasGzipMagic(bytes)) {
+    throw new SttError("Downloaded model file is not a gzip (.tzf.gz) pack", "STT_BAD_MAGIC");
+  }
+  return bytes;
+}
+
+/**
+ * One explicit user action: download the pinned official TinyASR runtime
+ * (WebAssembly build) and helper models plus the requested official model pack,
+ * validate every payload before writing anything, store them atomically under
+ * `<configRoot>/stt/bin` (0700 dir, 0700 runner, 0600 wasm) and
+ * `<configRoot>/stt/models` (0700 dir, 0600 files), then point the local STT
+ * config at the installed runtime and model. No network happens later during
+ * transcription.
+ */
+export async function installTinyasr(
+  configRoot: string,
+  input: unknown,
+  deps: { fetch?: SttFetch; now?: () => number; onStep?: (step: SttInstallStep) => void } = {},
+): Promise<SttDownloadResult> {
+  if (!isPlainObject(input)) throw new SttError("TinyASR install input must be an object", "EINVAL");
+  assertKnownKeys(input, new Set(["pack", "installBinary"]), "STT TinyASR install");
+  if (input.installBinary !== undefined && typeof input.installBinary !== "boolean") {
+    throw new SttError("STT installBinary must be a boolean", "EINVAL");
+  }
+  const rawPack = input.pack;
+  const pack = rawPack === undefined || rawPack === null || rawPack === "" ? STT_TINYASR_DEFAULT_PACK : rawPack;
+  if (!isAllowedModelPack(pack)) {
+    throw new SttError("Model pack must match ^[a-z0-9][a-z0-9-]{0,31}\\.tzf\\.gz$", "EINVAL");
+  }
+  const fetchImpl: SttFetch | undefined = deps.fetch || (typeof globalThis.fetch === "function" ? (globalThis.fetch as unknown as SttFetch) : undefined);
+  if (!fetchImpl) throw new SttError("TinyASR install requires a local fetch implementation", "STT_BINARY_DOWNLOAD_FAILED");
+  const onStep = typeof deps.onStep === "function" ? deps.onStep : () => {};
+  const root = normalizeRoot(configRoot);
+
+  onStep("binary");
+  const wasmBytes = await downloadTinyasrBinary(fetchImpl);
+  onStep("helpers");
+  const vadBytes = await downloadTinyasrHelper("silero_vad.onnx.gz", fetchImpl);
+  const tinylidBytes = await downloadTinyasrHelper("tinylid.bin.gz", fetchImpl);
+  onStep("model");
+  const modelBytes = await downloadTinyasrModelBytes(pack, fetchImpl);
+  onStep("configure");
+
+  const basePath = sttDir(root);
+  const baseExisted = existsSync(basePath);
+  const binDirPath = path.join(basePath, STT_BIN_DIRNAME);
+  const modelsDirPath = path.join(basePath, STT_MODELS_DIRNAME);
+  const binExisted = existsSync(binDirPath);
+  const modelsExisted = existsSync(modelsDirPath);
+  let binDir = binDirPath;
+  let modelsDir = modelsDirPath;
+  let runnerPath = path.join(binDirPath, STT_TINYASR_RUNNER_FILENAME);
+  let wasmPath = path.join(binDirPath, STT_TINYASR_WASM_FILENAME);
+  let helperPaths = STT_TINYASR_HELPER_PACKS.map((name) => path.join(modelsDirPath, name));
+  let modelPath = path.join(modelsDirPath, pack);
+  const targets = [runnerPath, wasmPath, ...helperPaths, modelPath];
+  const preexisting = new Set(targets.filter((file) => existsSync(file)));
+  const written: string[] = [];
+  try {
+    ensureDir(basePath, 0o700);
+    binDir = ensureDir(binDirPath, 0o700);
+    modelsDir = ensureDir(modelsDirPath, 0o700);
+    runnerPath = path.join(binDir, STT_TINYASR_RUNNER_FILENAME);
+    wasmPath = path.join(binDir, STT_TINYASR_WASM_FILENAME);
+    helperPaths = STT_TINYASR_HELPER_PACKS.map((name) => path.join(modelsDir, name));
+    modelPath = path.join(modelsDir, pack);
+    writeAtomicFile(binDir, STT_TINYASR_RUNNER_FILENAME, Buffer.from(STT_TINYASR_RUNNER_SOURCE, "utf8"), 0o700);
+    written.push(runnerPath);
+    writeAtomicFile(binDir, STT_TINYASR_WASM_FILENAME, wasmBytes, 0o600);
+    written.push(wasmPath);
+    writeAtomicFile(modelsDir, "silero_vad.onnx.gz", vadBytes, 0o600);
+    written.push(helperPaths[0]);
+    writeAtomicFile(modelsDir, "tinylid.bin.gz", tinylidBytes, 0o600);
+    written.push(helperPaths[1]);
+    writeAtomicFile(modelsDir, pack, modelBytes, 0o600);
+    written.push(modelPath);
+
+    const current = loadSttConfig(root);
+    saveSttConfig(root, {
+      ...current,
+      provider: "telegram-tinyasr",
+      tinyasr: {
+        ...current.tinyasr,
+        binPath: runnerPath,
+        modelDir: modelsDir,
+        modelPack: pack,
+      },
+    });
+    onStep("done");
+    return {
+      ok: true,
+      pack,
+      filePath: modelPath,
+      modelDir: modelsDir,
+      bytes: modelBytes.length,
+      binaryPath: runnerPath,
+      binDir,
+      binaryBytes: wasmBytes.length,
+      helpers: [...STT_TINYASR_HELPER_PACKS],
+      platform: `${process.platform}-${process.arch}`,
+    };
+  } catch (error) {
+    for (const file of written) {
+      if (preexisting.has(file)) continue;
+      try {
+        if (existsSync(file)) unlinkSync(file);
+      } catch {
+        // best-effort rollback of files created by this failed install
+      }
+    }
+    try {
+      if (!preexisting.has(runnerPath) && existsSync(binDir) && readdirSync(binDir).length === 0) {
+        rmSync(binDir, { recursive: true, force: true });
+      }
+      if (!modelsExisted && existsSync(modelsDir) && readdirSync(modelsDir).length === 0) {
+        rmSync(modelsDir, { recursive: true, force: true });
+      }
+      if (!binExisted && !baseExisted && existsSync(basePath) && readdirSync(basePath).length === 0) {
+        rmSync(basePath, { recursive: true, force: true });
+      }
+    } catch {
+      // ignore cleanup failure
+    }
+    if (error instanceof SttError) throw error;
+    throw new SttError("Could not install TinyASR locally", "EIO");
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
 
@@ -1121,9 +1483,17 @@ export class SttService {
     language: string,
   ): Promise<{ text: string; language?: string }> {
     const args = ["--model", modelPath, "--language", language, "--input", wavPath, "--json"];
+    // The one-click installer writes a local Node runner next to the official
+    // TinyASR WebAssembly build. Spawn it with the current Node/Electron binary
+    // in Node mode so it works on every OS without a system Node dependency.
+    const runner = isTinyasrRunnerPath(this.root(), binPath);
+    const execFile = runner ? process.execPath : binPath;
+    const execArgs = runner ? [binPath, ...args] : args;
+    const execOptions: SttExecOptions = { timeoutMs: STT_TRANSCRIBE_TIMEOUT_MS, maxBuffer: STT_MAX_OUTPUT_BYTES };
+    if (runner) execOptions.env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
     let handle: SttExecHandle;
     try {
-      handle = this.exec(binPath, args, { timeoutMs: STT_TRANSCRIBE_TIMEOUT_MS, maxBuffer: STT_MAX_OUTPUT_BYTES });
+      handle = this.exec(execFile, execArgs, execOptions);
     } catch (error) {
       throw mapExecFailure(error, "TinyASR", this.cancelled);
     }
@@ -1352,8 +1722,19 @@ export class SttService {
     }
   }
 
-  async downloadModel(input: unknown): Promise<SttDownloadResult> {
+  async downloadModel(input: unknown, options: SttInstallOptions = {}): Promise<SttDownloadResult> {
+    if (isPlainObject(input) && input.installBinary === true) {
+      return installTinyasr(this.root(), input, { fetch: this.fetchImpl, now: this.now, onStep: options.onStep });
+    }
     return downloadTinyasrModel(this.root(), input, { fetch: this.fetchImpl, now: this.now });
+  }
+
+  async installTinyasr(input: unknown, options: SttInstallOptions = {}): Promise<SttDownloadResult> {
+    return installTinyasr(this.root(), input, {
+      fetch: this.fetchImpl,
+      now: this.now,
+      onStep: options.onStep,
+    });
   }
 }
 

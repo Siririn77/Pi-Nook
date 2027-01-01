@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { diffLines } from "diff";
 import {
   IconAlertTriangle,
@@ -38,6 +38,12 @@ import { Markdown } from "./Markdown";
 import { Spinner } from "../Spinner";
 import { useApp } from "../../state/store";
 import { hasTaskNumberPrefix } from "../../lib/todo";
+import {
+  getToolCollapseOverride,
+  nextToolCollapseOverride,
+  resolveToolCollapse,
+  setToolCollapseOverride,
+} from "../../lib/tool-collapse";
 
 function ToolIcon({ name, size = 15 }: { name: string; size?: number }) {
   switch (name) {
@@ -134,6 +140,7 @@ export interface ToolCardProps {
   toolResult?: UIMessage;
   execution?: ToolExecution;
   onOpenPlan?: () => void;
+  liveTurn?: boolean;
 }
 
 function toolStatus(
@@ -188,10 +195,11 @@ export interface TodoGroupCardProps {
   message: UIMessage;
   toolResults: Record<string, UIMessage>;
   toolExec: Record<string, ToolExecution>;
+  liveTurn?: boolean;
 }
 
 /** Renders a batch of consecutive `todo` tool calls from one assistant message as a single tool card. */
-function TodoGroupCardInner({ blocks, message, toolResults, toolExec }: TodoGroupCardProps) {
+function TodoGroupCardInner({ blocks, message, toolResults, toolExec, liveTurn = false }: TodoGroupCardProps) {
   const calls = useMemo(
     () =>
       blocks.map((block, index) => {
@@ -227,17 +235,38 @@ function TodoGroupCardInner({ blocks, message, toolResults, toolExec }: TodoGrou
   const doneCount = todoItems.filter((item: any) => item.status === "done").length;
   const progressPct = todoItems.length > 0 ? Math.round((doneCount / todoItems.length) * 100) : 0;
 
-  const [open, setOpen] = useState(anyError);
-  useEffect(() => {
-    if (anyError) setOpen(true);
-  }, [anyError]);
+  const collapseKey = String(blocks[0]?.id || "");
+  const [override, setOverride] = useState<boolean | null>(() => getToolCollapseOverride(collapseKey));
+  const collapse = resolveToolCollapse({ liveTurn, running: anyRunning, override });
+  const open = collapse.open;
+  const toggleOpen = () => {
+    const next = nextToolCollapseOverride(open);
+    setOverride(next);
+    if (collapseKey) setToolCollapseOverride(collapseKey, next);
+  };
 
   const showBody = open && (todoItems.length > 0 || errors.length > 0 || Boolean(fallbackText));
 
   return (
-    <div className={`tool-card tool-card-group ${open ? "is-open" : ""} status-${status} ${anyError ? "is-error" : ""}`}>
-      <div className="tool-card-head">
-        <button className="tool-card-toggle" onClick={() => setOpen((value) => !value)} type="button" aria-expanded={open}>
+    <div
+      className={`tool-card tool-card-group ${open ? "is-open" : "is-collapsed"} status-${status} ${anyError ? "is-error" : ""}`}
+      data-collapsed={open ? "false" : "true"}
+      data-tool-status={status}
+    >
+      <div
+        className="tool-card-head"
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+          toggleOpen();
+        }}
+      >
+        <button
+          className="tool-card-toggle"
+          onClick={toggleOpen}
+          type="button"
+          aria-expanded={open}
+          title={open ? "Collapse tool details" : "Expand tool details"}
+        >
           <span className="tool-chevron">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
           <span className="tool-icon">
             <ToolIcon name="todo" />
@@ -259,7 +288,7 @@ function TodoGroupCardInner({ blocks, message, toolResults, toolExec }: TodoGrou
           {status === "running" ? (
             <Spinner size={15} className="tool-spinner" />
           ) : anyError ? (
-            <IconCircleX size={16} className="tool-error-icon" />
+            <IconCircleX size={16} className="tool-error-icon" aria-label="Failed" />
           ) : (
             <IconCircleCheck size={16} className="tool-check-icon" />
           )}
@@ -299,6 +328,7 @@ function TodoGroupCardInner({ blocks, message, toolResults, toolExec }: TodoGrou
 }
 
 function sameTodoGroupProps(prev: TodoGroupCardProps, next: TodoGroupCardProps): boolean {
+  if (Boolean(prev.liveTurn) !== Boolean(next.liveTurn)) return false;
   if (Boolean(prev.message?.streaming) !== Boolean(next.message?.streaming)) return false;
   if (prev.blocks.length !== next.blocks.length) return false;
   for (let i = 0; i < prev.blocks.length; i++) {
@@ -321,7 +351,7 @@ function sameTodoGroupProps(prev: TodoGroupCardProps, next: TodoGroupCardProps):
 
 export const TodoGroupCard = React.memo(TodoGroupCardInner, sameTodoGroupProps);
 
-function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: ToolCardProps) {
+function ToolCardInner({ block, message, toolResult, execution, onOpenPlan, liveTurn = false }: ToolCardProps) {
   const id = String(block?.id || "");
   const name = String(block?.name || execution?.name || toolResult?.toolName || "tool");
   const args = execution?.args ?? block?.arguments ?? {};
@@ -343,11 +373,14 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
   const summary = toolSummary(name, args);
   const images = contentImages(resultContent);
   const isError = status === "error" || Boolean(result?.isError);
-  const [open, setOpen] = useState(isError);
-
-  useEffect(() => {
-    if (isError) setOpen(true);
-  }, [isError]);
+  const [override, setOverride] = useState<boolean | null>(() => getToolCollapseOverride(id));
+  const collapse = resolveToolCollapse({ liveTurn, running: status === "running", override });
+  const open = collapse.open;
+  const toggleOpen = () => {
+    const next = nextToolCollapseOverride(open);
+    setOverride(next);
+    if (id) setToolCollapseOverride(id, next);
+  };
 
   const isPlan = name === "plan";
   const isTodo = name === "todo";
@@ -425,7 +458,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
       : isTodo
         ? todoItems.length > 0
         : name === "bash"
-          ? Boolean(bashOutput)
+          ? Boolean(bashOutput) || status === "running"
           : name === "edit"
             ? editParts.length > 0 || Boolean(resultText)
             : name === "write"
@@ -435,9 +468,25 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
                 : Boolean(resultText) || images.length > 0 || Boolean(args && Object.keys(args).length));
 
   return (
-    <div className={`tool-card ${open ? "is-open" : ""} status-${status} ${isError ? "is-error" : ""}`}>
-      <div className="tool-card-head">
-        <button className="tool-card-toggle" onClick={() => setOpen((v) => !v)} type="button" aria-expanded={open}>
+    <div
+      className={`tool-card ${open ? "is-open" : "is-collapsed"} status-${status} ${isError ? "is-error" : ""}`}
+      data-collapsed={open ? "false" : "true"}
+      data-tool-status={status}
+    >
+      <div
+        className="tool-card-head"
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+          toggleOpen();
+        }}
+      >
+        <button
+          className="tool-card-toggle"
+          onClick={toggleOpen}
+          type="button"
+          aria-expanded={open}
+          title={open ? "Collapse tool details" : "Expand tool details"}
+        >
           <span className="tool-chevron">{open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
           <span className="tool-icon">
             <ToolIcon name={name} />
@@ -469,7 +518,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
           {status === "running" ? (
             <Spinner size={15} className="tool-spinner" />
           ) : isError ? (
-            <IconCircleX size={16} className="tool-error-icon" />
+            <IconCircleX size={16} className="tool-error-icon" aria-label="Failed" />
           ) : (
             <IconCircleCheck size={16} className="tool-check-icon" />
           )}
@@ -779,6 +828,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan }: To
 }
 
 function sameToolCardProps(prev: ToolCardProps, next: ToolCardProps): boolean {
+  if (Boolean(prev.liveTurn) !== Boolean(next.liveTurn)) return false;
   if (prev.onOpenPlan !== next.onOpenPlan) return false;
   if (prev.toolResult !== next.toolResult || prev.execution !== next.execution) return false;
   if (prev.block !== next.block) return false;

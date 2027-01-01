@@ -68,6 +68,7 @@ const NON_BUILD_BLOCKED_TOOLS = new Set([
 	"plugins",
 	"routines",
 	"propose_edit",
+	"nook_config",
 	...DELEGATION_TOOL_NAMES,
 ]);
 const PLAN_FLAG = Symbol.for("pi.planMode.active");

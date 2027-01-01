@@ -51,6 +51,7 @@ export interface ProviderInfo {
   baseUrl?: string;
   api?: string;
   keyMasked?: string;
+  envVar?: string;
   stored: boolean;
   local: boolean;
   requiresKey: boolean;
@@ -72,6 +73,8 @@ export interface ProviderTestInput {
   baseUrl?: string;
   api?: string;
   apiKey?: string;
+  token?: string;
+  clearApiKey?: boolean;
   envVar?: string;
   mode?: ProviderAuthMode;
 }
@@ -90,6 +93,8 @@ export interface ProviderSaveInput {
   name?: string;
   mode: ProviderAuthMode;
   apiKey?: string;
+  token?: string;
+  clearApiKey?: boolean;
   envVar?: string;
   baseUrl?: string;
   api?: string;
@@ -444,7 +449,11 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function redactError(text: string, secret?: string): string {
   let output = String(text || "").replace(/\s+/g, " ").trim();
-  if (secret && secret.length >= 4) output = output.split(secret).join("••••");
+  if (secret) {
+    output = output.split(secret).join("••••");
+    const encoded = encodeURIComponent(secret);
+    if (encoded !== secret) output = output.split(encoded).join("••••");
+  }
   return output.slice(0, 300);
 }
 
@@ -605,6 +614,14 @@ function providerModelsFromConfig(entry: any): ProviderModelInfo[] {
     }));
 }
 
+function configEnvVarName(entry: any): string {
+  const raw = entry?.apiKey;
+  if (typeof raw !== "string") return "";
+  const value = raw.trim();
+  if (!value.startsWith("$") || value.startsWith("$$") || value.startsWith("$!")) return "";
+  return value.replace(/^\$\{?/, "").replace(/\}?$/, "");
+}
+
 function configKeyStatus(entry: any, env: Record<string, string | undefined>): "none" | "env" | "literal" | "command" {
   const raw = entry?.apiKey;
   if (typeof raw !== "string" || !raw.trim()) return "none";
@@ -684,11 +701,15 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
     const config = configuredProviders[id];
     const credential = auth[id];
     const storedKey = credential?.type === "api_key" && typeof credential.key === "string" ? credential.key : "";
+    const hasStoredKey = Boolean(storedKey && storedKey !== "local");
     const oauth = credential?.type === "oauth";
-    const envConfigured = config ? (configKeyStatus(config, env) === "env" ? ["config apiKey"] : []) : [];
+    const configKey = configKeyStatus(config, env);
+    const envVar = configEnvVarName(config);
+    const envConfigured = envVar && env[envVar] ? [envVar] : [];
     const models = providerModelsFromConfig(config);
     const configPresent = Boolean(config && typeof config === "object" && (config.baseUrl || models.length > 0));
-    const source: ProviderSource = storedKey ? "stored" : oauth ? "oauth" : configKeyStatus(config, env) !== "none" ? "config" : configPresent ? "config" : "none";
+    const source: ProviderSource = hasStoredKey ? "stored" : oauth ? "oauth" : configKey !== "none" ? "config" : configPresent ? "config" : "none";
+    const rawConfigKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
     byId.set(id, {
       id,
       name: typeof config?.name === "string" && config.name ? config.name : id,
@@ -698,10 +719,11 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
       source,
       envVars: [],
       envConfigured,
+      envVar: envVar || undefined,
       baseUrl: typeof config?.baseUrl === "string" ? config.baseUrl : undefined,
       api: typeof config?.api === "string" ? config.api : "openai-completions",
-      keyMasked: storedKey && storedKey !== "local" ? maskKey(storedKey) : configKeyStatus(config, env) === "literal" && String(config.apiKey) !== "local" ? maskKey(String(config.apiKey)) : undefined,
-      stored: Boolean(storedKey) || oauth,
+      keyMasked: hasStoredKey ? maskKey(storedKey) : configKey === "literal" && rawConfigKey && rawConfigKey !== "local" ? maskKey(rawConfigKey) : undefined,
+      stored: hasStoredKey || oauth,
       local: typeof config?.baseUrl === "string" ? isLocalHost(config.baseUrl) : false,
       requiresKey: false,
       preset: false,
@@ -736,21 +758,29 @@ function resolveTestContext(input: ProviderTestInput, options: ProviderRuntimeOp
   const credential = input.providerId ? auth[input.providerId] : undefined;
   const baseUrl = normalizeBaseUrl(input.baseUrl || (typeof config?.baseUrl === "string" ? config.baseUrl : "") || preset?.baseUrl || "");
   const api = input.api || (typeof config?.api === "string" ? config.api : "") || preset?.api || "openai-completions";
-  let key = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
-  if (!key && credential?.type === "api_key" && typeof credential.key === "string") key = credential.key;
-  if (!key) {
-    const rawConfigKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
-    if (rawConfigKey.startsWith("$")) {
-      const name = rawConfigKey.replace(/^\$\{?/, "").replace(/\}?$/, "");
-      key = env[name] || "";
-    } else if (rawConfigKey && !rawConfigKey.startsWith("!")) key = rawConfigKey;
+  const mode = input.mode;
+  const clearStored = input.clearApiKey === true;
+  const allowStoredKey = mode !== "env" && !clearStored;
+  const enteredKey = typeof input.apiKey === "string" && input.apiKey.trim() ? input.apiKey.trim() : typeof input.token === "string" ? input.token.trim() : "";
+  let key = mode === "env" ? "" : enteredKey;
+  if (!key && allowStoredKey && credential?.type === "api_key" && typeof credential.key === "string" && credential.key !== "local") {
+    key = credential.key;
   }
-  if (!key) {
-    const envNames = [input.envVar, ...(preset?.envVars || [])].filter(Boolean) as string[];
-    for (const name of envNames) {
-      if (env[name]) {
-        key = String(env[name]);
-        break;
+  const rawConfigKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
+  if (!key && allowStoredKey && rawConfigKey && !rawConfigKey.startsWith("$") && !rawConfigKey.startsWith("!") && rawConfigKey !== "local") {
+    key = rawConfigKey;
+  }
+  const allowEnvLookup = mode === "env" || !mode || (mode === "api_key" && Boolean(preset));
+  if (!key && allowEnvLookup) {
+    const explicitEnv = typeof input.envVar === "string" ? input.envVar.trim() : "";
+    if (explicitEnv && env[explicitEnv]) key = String(env[explicitEnv]);
+    if (!key) {
+      const candidates = explicitEnv ? (preset?.envVars || []) : [configEnvVarName(config), ...(preset?.envVars || [])].filter(Boolean);
+      for (const name of candidates) {
+        if (env[name]) {
+          key = String(env[name]);
+          break;
+        }
       }
     }
   }
@@ -782,10 +812,13 @@ function extractModelIds(payload: any): ProviderModelInfo[] {
 
 export async function testProvider(options: ProviderRuntimeOptions, input: ProviderTestInput): Promise<ProviderTestResult> {
   const started = Date.now();
+  let key = "";
   try {
-    const { preset, baseUrl, key, local } = resolveTestContext(input, options);
+    const context = resolveTestContext(input, options);
+    key = context.key;
+    const { preset, baseUrl, api, local } = context;
     if (!baseUrl) return { ok: false, latencyMs: Date.now() - started, models: [], error: "Base URL is required" };
-    const style = preset?.testStyle || (preset?.api === "anthropic-messages" ? "anthropic" : preset?.api === "google-generative-ai" ? "google" : "openai");
+    const style = preset?.testStyle || (api === "anthropic-messages" ? "anthropic" : api === "google-generative-ai" ? "google" : "openai");
     if (!key && !local) {
       return { ok: false, latencyMs: Date.now() - started, models: [], error: "API key is required" };
     }
@@ -841,7 +874,7 @@ export async function testProvider(options: ProviderRuntimeOptions, input: Provi
       ok: false,
       latencyMs: Date.now() - started,
       models: [],
-      error: redactError(message.toLowerCase().includes("abort") ? "Connection timed out" : message),
+      error: redactError(message.toLowerCase().includes("abort") ? "Connection timed out" : message, key),
       hint: "Check the base URL, network and API key.",
     };
   }
@@ -858,10 +891,12 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
   const mode: ProviderAuthMode = input.mode || (preset?.local ? "local" : "api_key");
   const env = options.env || process.env;
   const envVar = String(input.envVar || preset?.envVars?.[0] || "").trim();
-  const apiKey = String(input.apiKey || "").trim();
+  const apiKey = String(input.apiKey || input.token || "").trim();
+  const clearApiKey = input.clearApiKey === true;
   const existingAuth = readJsonObject(authPath(options.agentDir));
-  const existingStoredKey = existingAuth[providerId]?.type === "api_key" && typeof existingAuth[providerId].key === "string" ? existingAuth[providerId].key : "";
-  if (mode === "api_key" && !apiKey && !existingStoredKey) throw new Error("API key is required");
+  const existingRawKey = existingAuth[providerId]?.type === "api_key" && typeof existingAuth[providerId].key === "string" ? existingAuth[providerId].key : "";
+  const existingStoredKey = existingRawKey && existingRawKey !== "local" ? existingRawKey : "";
+  if (mode === "api_key" && !apiKey && (clearApiKey || !existingStoredKey)) throw new Error("API key is required");
   if (mode === "env" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envVar)) throw new Error("Environment variable name is invalid");
   const rawBaseUrl = input.baseUrl || preset?.baseUrl || "";
   const baseUrl = rawBaseUrl ? normalizeBaseUrl(rawBaseUrl) : "";
@@ -878,15 +913,14 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
     const auth = readJsonObject(authFile);
     if (mode === "env") {
       delete auth[providerId];
-    } else if (mode === "local") {
-      auth[providerId] = { type: "api_key", key: apiKey || existingStoredKey || "local" };
-    } else if (mode === "custom") {
-      if (apiKey) auth[providerId] = { type: "api_key", key: apiKey };
-      else if (existingStoredKey) auth[providerId] = { type: "api_key", key: existingStoredKey };
-      else auth[providerId] = { type: "api_key", key: "local" };
-    } else {
+    } else if (mode === "api_key") {
       const nextKey = apiKey || existingStoredKey;
       if (nextKey) auth[providerId] = { type: "api_key", key: nextKey };
+    } else {
+      // Custom endpoints and local servers may be keyless; a blank key keeps a stored one unless explicitly cleared.
+      if (apiKey) auth[providerId] = { type: "api_key", key: apiKey };
+      else if (!clearApiKey && existingStoredKey) auth[providerId] = { type: "api_key", key: existingStoredKey };
+      else auth[providerId] = { type: "api_key", key: "local" };
     }
     writeJsonAtomic(authFile, auth, 0o600);
   });

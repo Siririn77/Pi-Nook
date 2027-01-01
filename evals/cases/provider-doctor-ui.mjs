@@ -2,7 +2,7 @@
  * provider-doctor-ui — Provider setup wizard, model picker CTA, Doctor modal
  * on an isolated profile with mock provider.
  */
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   EVAL_CDP_PORT,
@@ -115,6 +115,13 @@ try {
   await app.evaluate(`document.querySelector('.provider-add-custom')?.click()`);
   await waitFor(() => app.evaluate(`document.querySelector('.modal-title')?.textContent?.trim() === 'Connect Custom endpoint'`), 4000);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.provider-form'))`), 4000);
+  const customToken = "sk-custom-eval-token-123";
+  const tokenField = await app.evaluate(`(() => {
+    const el = document.querySelector('#provider-api-key-input');
+    return el ? { type: el.type, placeholder: el.placeholder || '', label: el.closest('.provider-field')?.querySelector('.provider-label')?.textContent?.trim() || '', help: el.closest('.provider-field')?.querySelector('.provider-help')?.textContent?.trim() || '' } : null;
+  })()`);
+  ok(tokenField && tokenField.type === "password" && /API key \/ token/i.test(tokenField.label), "custom endpoint exposes an API key/token password field: " + JSON.stringify(tokenField));
+  ok(tokenField && /auth\.json \(0600\)/i.test(tokenField.help), "custom endpoint explains main-process write-only storage");
   const customBase = mock.url;
   await app.evaluate(`(() => {
     const inputs = [...document.querySelectorAll('.provider-form input, .provider-form textarea')];
@@ -125,6 +132,8 @@ try {
     };
     const base = inputs.find((el) => el.placeholder && el.placeholder.includes('localhost:11434'));
     if (base) set(base, ${JSON.stringify(customBase)});
+    const token = document.querySelector('#provider-api-key-input');
+    if (token) set(token, ${JSON.stringify(customToken)});
     const models = document.querySelector('.provider-models-text');
     if (models) set(models, 'custom-model');
   })()`);
@@ -142,7 +151,10 @@ try {
   ok(modelsJson.providers[customIds[0]]?.baseUrl === customBase, "custom base URL saved: " + modelsJson.providers[customIds[0]]?.baseUrl);
   ok(modelsJson.providers[customIds[0]]?.models?.[0]?.id === "custom-model", "custom model saved");
   ok(settingsJson.defaultProvider === customIds[0] && settingsJson.defaultModel === "custom-model", "default provider/model set");
-  ok(authJson[customIds[0]]?.key === "local", "keyless custom endpoint gets dummy local credential");
+  ok(authJson[customIds[0]]?.key === customToken, "custom endpoint token persisted in main-process auth.json");
+  ok((statSync(path.join(temp.agentDir, "auth.json")).mode & 0o777) === 0o600, "auth.json keeps 0600 permissions");
+  ok(!JSON.stringify(modelsJson).includes(customToken) && !JSON.stringify(settingsJson).includes(customToken), "custom token is absent from models.json and settings.json");
+  ok(!(await app.evaluate(`document.body.innerText`)).includes(customToken), "custom token is never rendered back after saving");
 
   // 4. Providers list shows connected provider; model picker has Manage providers CTA
   await runAction(">providers & models", "Providers & Models");
@@ -152,6 +164,7 @@ try {
     badges: [...row.querySelectorAll('.badge')].map((b) => b.textContent.trim()),
   }))`);
   ok(connectedRows.some((row) => row.badges.includes("default") && /custom-/.test(row.text || "")), "custom provider marked default: " + JSON.stringify(connectedRows));
+  ok(!JSON.stringify(connectedRows).includes(customToken), "provider list masks the custom token");
   await app.screenshot(artifactPath("provider-hub.png"));
   await app.key("Escape", "Escape", 27);
   await waitFor(() => app.evaluate(`!document.querySelector('.modal-overlay')`), 4000);
@@ -178,7 +191,7 @@ try {
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.doctor-row[data-check="providers"]'))`), 6000);
   const providerCheck = await app.evaluate(`document.querySelector('.doctor-row[data-check="providers"]')?.textContent?.replace(/\\s+/g, ' ').trim()`);
   ok(/custom-/.test(providerCheck || "") && !/not configured/.test(providerCheck || ""), "doctor reports configured custom provider: " + providerCheck);
-  ok(!/Mock Model/.test(JSON.stringify(authJson)) && !JSON.stringify(await app.evaluate(`(() => document.body.innerText)()`)).includes("local\" :"), "no raw secret rendered");
+  ok(!/Mock Model/.test(JSON.stringify(authJson)) && !JSON.stringify(await app.evaluate(`(() => document.body.innerText)()`)).includes(customToken), "no raw secret rendered");
 
   const badConsole = app.consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error");
   ok(badConsole.length === 0, "no console errors: " + JSON.stringify(badConsole.slice(0, 3)));

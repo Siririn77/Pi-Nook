@@ -34,6 +34,12 @@ import { bytesToBase64 } from "../lib/wav";
 import { startMicrophoneCapture, type VoiceCaptureSession } from "../lib/voice-capture";
 import { promptHistoryFromMessages } from "../lib/prompt-history";
 import {
+  clearStoredComposerDraft,
+  composerDraftKey,
+  readStoredComposerDraft,
+  writeStoredComposerDraft,
+} from "../lib/composer-drafts";
+import {
   MAX_ATTACHMENTS,
   MAX_TEXT_TOTAL_CHARS,
   attachmentFromWorkspaceRead,
@@ -55,6 +61,8 @@ import { NookCompanion } from "./NookCompanion";
 import { Spinner } from "./Spinner";
 
 type ComposerAttachment = PromptImageAttachment | PromptAttachment;
+
+const COMPOSER_DRAFT_SAVE_DEBOUNCE_MS = 250;
 
 function sanitizeVoiceError(value: unknown): string {
   return String(value ?? "")
@@ -240,8 +248,11 @@ export function Composer() {
   const loadPermissions = useApp((s) => s.loadPermissions);
   const setPermissionMode = useApp((s) => s.setPermissionMode);
   const transcribeStt = useApp((s) => s.transcribeStt);
+  const appReady = useApp((s) => s.appReady);
+  const sessionNavSeq = useApp((s) => s.sessionNavSeq);
+  const deletedComposerDraftKey = useApp((s) => s.deletedComposerDraftKey);
 
-  const [text, setText] = useState("");
+  const [text, setTextState] = useState("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -260,7 +271,6 @@ export function Composer() {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const imagePickContextRef = useRef<MentionContext | null>(null);
   const suppressMentionRef = useRef(false);
-  const previousSessionRef = useRef<string | null>(activeSessionPath);
   const hadPendingEditRef = useRef(false);
   const patchSeqRef = useRef(0);
   const visualAttachSeqRef = useRef(0);
@@ -272,6 +282,82 @@ export function Composer() {
   const voiceMountedRef = useRef(true);
   const voiceStateRef = useRef<"idle" | "recording" | "transcribing">("idle");
   const voiceCancelTokenRef = useRef(0);
+  const textRef = useRef("");
+  const draftKeyRef = useRef("");
+  const draftReadyRef = useRef(false);
+  const draftSaveTimerRef = useRef<number | null>(null);
+  const lastSessionNavSeqRef = useRef(sessionNavSeq);
+  const previousRpcStatusRef = useRef(rpcStatus);
+  const deletedDraftKeyRef = useRef<string | null>(deletedComposerDraftKey);
+  deletedDraftKeyRef.current = deletedComposerDraftKey;
+
+  const draftKey = useMemo(
+    () => (appReady ? composerDraftKey(activeSessionPath, cwd) : ""),
+    [appReady, activeSessionPath, cwd],
+  );
+
+  const cancelDraftSave = React.useCallback(() => {
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+  }, []);
+
+  const flushDraftNow = React.useCallback(() => {
+    cancelDraftSave();
+    if (!draftReadyRef.current) return;
+    const key = draftKeyRef.current;
+    if (!key || key === deletedDraftKeyRef.current) return;
+    writeStoredComposerDraft(key, textRef.current);
+  }, [cancelDraftSave]);
+
+  const scheduleDraftSave = React.useCallback(
+    (key: string, value: string) => {
+      if (!draftReadyRef.current || !key) return;
+      cancelDraftSave();
+      draftSaveTimerRef.current = window.setTimeout(() => {
+        draftSaveTimerRef.current = null;
+        if (key === deletedDraftKeyRef.current) return;
+        writeStoredComposerDraft(key, value);
+      }, COMPOSER_DRAFT_SAVE_DEBOUNCE_MS);
+    },
+    [cancelDraftSave],
+  );
+
+  const setText = React.useCallback(
+    (next: string | ((prev: string) => string)) => {
+      const prev = textRef.current;
+      const value = typeof next === "function" ? next(prev) : next;
+      textRef.current = value;
+      setTextState(value);
+      const key = draftKeyRef.current;
+      if (draftReadyRef.current && key) scheduleDraftSave(key, value);
+    },
+    [scheduleDraftSave],
+  );
+
+  const resetComposerSessionState = React.useCallback(() => {
+    historyIndexRef.current = -1;
+    historyDraftRef.current = "";
+    sentPromptsRef.current = [];
+    setAttachments([]);
+    setMention(null);
+    setMentionIndex(0);
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    try {
+      voiceSessionRef.current?.cancel();
+    } catch {
+      // ignore cancel failure
+    }
+    voiceSessionRef.current = null;
+    voiceStateRef.current = "idle";
+    setVoiceState("idle");
+    setVoiceElapsedMs(0);
+    setVoiceError(null);
+  }, []);
 
   useEffect(() => {
     if (composerPatch && composerPatch.seq !== patchSeqRef.current) {
@@ -363,31 +449,101 @@ export function Composer() {
   }, [pendingEdit]);
 
   useEffect(() => {
-    if (previousSessionRef.current !== activeSessionPath) {
-      previousSessionRef.current = activeSessionPath;
-      historyIndexRef.current = -1;
-      historyDraftRef.current = "";
-      sentPromptsRef.current = [];
-      setText("");
-      setAttachments([]);
-      setMention(null);
-      setMentionIndex(0);
-      if (voiceTimerRef.current !== null) {
-        window.clearInterval(voiceTimerRef.current);
-        voiceTimerRef.current = null;
+    const navChanged = lastSessionNavSeqRef.current !== sessionNavSeq;
+    lastSessionNavSeqRef.current = sessionNavSeq;
+    if (!appReady) {
+      if (draftKeyRef.current) {
+        flushDraftNow();
+        draftKeyRef.current = "";
+        draftReadyRef.current = false;
+        resetComposerSessionState();
+        setText("");
       }
-      try {
-        voiceSessionRef.current?.cancel();
-      } catch {
-        // ignore cancel failure
-      }
-      voiceSessionRef.current = null;
-      voiceStateRef.current = "idle";
-      setVoiceState("idle");
-      setVoiceElapsedMs(0);
-      setVoiceError(null);
+      return;
     }
-  }, [activeSessionPath]);
+    const nextKey = draftKey;
+    const prevKey = draftKeyRef.current;
+    if (nextKey === prevKey) {
+      draftReadyRef.current = true;
+      if (prevKey && prevKey === deletedComposerDraftKey) cancelDraftSave();
+      else if (navChanged && prevKey) flushDraftNow();
+      return;
+    }
+    const materialized =
+      !navChanged &&
+      prevKey.startsWith("new:") &&
+      nextKey.startsWith("session:") &&
+      prevKey !== deletedComposerDraftKey;
+    if (materialized) {
+      cancelDraftSave();
+      const currentText = textRef.current;
+      if (prevKey) clearStoredComposerDraft(prevKey);
+      if (currentText.trim()) writeStoredComposerDraft(nextKey, currentText);
+      else clearStoredComposerDraft(nextKey);
+      draftKeyRef.current = nextKey;
+      draftReadyRef.current = true;
+      return;
+    }
+    const skipFlush = Boolean(prevKey && prevKey === deletedComposerDraftKey);
+    if (prevKey && !skipFlush) flushDraftNow();
+    else cancelDraftSave();
+    if (prevKey) resetComposerSessionState();
+    draftKeyRef.current = nextKey;
+    draftReadyRef.current = true;
+    if (!nextKey) {
+      setText("");
+      return;
+    }
+    const restored = readStoredComposerDraft(nextKey);
+    if (restored !== textRef.current) setText(restored);
+    else if (restored === "" && textRef.current !== "") setText("");
+  }, [
+    appReady,
+    draftKey,
+    sessionNavSeq,
+    deletedComposerDraftKey,
+    flushDraftNow,
+    cancelDraftSave,
+    setText,
+    resetComposerSessionState,
+  ]);
+
+  // Flush the unsent prompt immediately when the harness/RPC goes away and
+  // restore it if the composer ever comes back empty after reconnecting.
+  useEffect(() => {
+    const previous = previousRpcStatusRef.current;
+    previousRpcStatusRef.current = rpcStatus;
+    if (previous === rpcStatus) return;
+    if (previous === "ready" && rpcStatus !== "ready") {
+      flushDraftNow();
+      return;
+    }
+    if (previous !== "ready" && rpcStatus === "ready") {
+      const key = draftKeyRef.current;
+      if (draftReadyRef.current && key && !textRef.current) {
+        const restored = readStoredComposerDraft(key);
+        if (restored) setText(restored);
+      }
+    }
+  }, [rpcStatus, flushDraftNow, setText]);
+
+  // Persist drafts on unmount, app close/hide and page unload.
+  useEffect(() => {
+    const flush = () => flushDraftNow();
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") flushDraftNow();
+    };
+    window.addEventListener("beforeunload", flush);
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flushDraftNow();
+      cancelDraftSave();
+    };
+  }, [flushDraftNow, cancelDraftSave]);
 
   // Voice recording never outlives the composer: release tracks, close the
   // AudioContext and cancel any in-flight local transcription on unmount.
@@ -861,6 +1017,7 @@ export function Composer() {
     if (composerBusySending || rpcStatus !== "ready" || sendingRef.current) return;
     const trimmed = (textOverride ?? text).trim();
     if (!trimmed && attachments.length === 0) return;
+    const startDraftKey = draftKeyRef.current;
     sendingRef.current = true;
     try {
       const images: { type: "image"; data: string; mimeType: string }[] = [];
@@ -906,16 +1063,24 @@ export function Composer() {
       const budgeted = clampTextBudget(files);
       const ok = await sendPrompt(trimmed, images.length > 0 ? images : undefined, budgeted.length > 0 ? budgeted : undefined);
       if (ok) {
-        if (pendingEdit) clearPendingEdit();
-        if (trimmed && sentPromptsRef.current[sentPromptsRef.current.length - 1] !== trimmed) {
-          sentPromptsRef.current.push(trimmed);
+        if (startDraftKey) {
+          cancelDraftSave();
+          clearStoredComposerDraft(startDraftKey);
         }
-        historyIndexRef.current = -1;
-        historyDraftRef.current = "";
-        setText("");
-        setAttachments([]);
-        setMention(null);
-        setMentionIndex(0);
+        const stillSameChat = draftKeyRef.current === startDraftKey;
+        if (pendingEdit) clearPendingEdit();
+        if (stillSameChat) {
+          if (trimmed && sentPromptsRef.current[sentPromptsRef.current.length - 1] !== trimmed) {
+            sentPromptsRef.current.push(trimmed);
+          }
+          historyIndexRef.current = -1;
+          historyDraftRef.current = "";
+          setText("");
+          setAttachments([]);
+          setMention(null);
+          setMentionIndex(0);
+          cancelDraftSave();
+        }
       }
     } finally {
       sendingRef.current = false;
@@ -930,6 +1095,7 @@ export function Composer() {
     setAttachments([]);
     setMention(null);
     setMentionIndex(0);
+    flushDraftNow();
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 

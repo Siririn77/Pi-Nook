@@ -151,6 +151,12 @@ import {
 } from "../lib/messages";
 import { estimateMessageTokens } from "../lib/context";
 import { formatPromptWithAttachments, parsePromptAttachments } from "../lib/attachments";
+import {
+  clearStoredComposerDraft,
+  migrateStoredComposerDraft,
+  newChatDraftKey,
+  sessionDraftKey,
+} from "../lib/composer-drafts";
 import { mergeSwarmEvents, mergeSwarmGroups } from "../lib/swarm-events";
 import {
   DEFAULT_UI_PREFS,
@@ -547,6 +553,7 @@ export interface AppState {
   sttLoading: boolean;
   sttSaving: boolean;
   sttDownloading: string | null;
+  sttInstallStep: string | null;
   sttError: string | null;
   vaultStatus: VaultStatus | null;
   vaultSecrets: VaultSecretMetadata[];
@@ -632,6 +639,10 @@ export interface AppState {
   recallJump: RecallJump | null;
   queueMode: "steer" | "followUp";
   composerBusySending: boolean;
+  /** Monotonic counter bumped by explicit session navigation (openSession). */
+  sessionNavSeq: number;
+  /** Draft key removed by a successful session deletion; prevents stale flush resurrection. */
+  deletedComposerDraftKey: string | null;
   terminalOpen: boolean;
   terminalHeight: number;
 
@@ -793,7 +804,9 @@ export interface AppState {
   loadSttStatus: () => Promise<SttStatus | null>;
   loadSttConfig: () => Promise<SttConfig | null>;
   saveSttConfig: (config: SttConfig) => Promise<SttConfig | null>;
-  downloadSttModel: (pack: SttDownloadInput["pack"]) => Promise<SttDownloadResult>;
+  downloadSttModel: (pack: string) => Promise<SttDownloadResult>;
+  installSttTinyasr: (pack?: string) => Promise<SttDownloadResult>;
+  setSttInstallStep: (step: string | null) => void;
   transcribeStt: (input: SttTranscribeInput) => Promise<SttTranscribeResult>;
   previewRouter: (input: { prompt: string; hasImages?: boolean }) => Promise<RouterRouteResult | null>;
   recordRouterUsage: (input: RouterRecordUsageInput) => Promise<boolean>;
@@ -1182,6 +1195,7 @@ export const useApp = create<AppState>((set, get) => ({
   sttLoading: false,
   sttSaving: false,
   sttDownloading: null,
+  sttInstallStep: null,
   sttError: null,
   vaultStatus: null,
   vaultSecrets: [],
@@ -1267,6 +1281,8 @@ export const useApp = create<AppState>((set, get) => ({
   recallJump: null,
   queueMode: "steer",
   composerBusySending: false,
+  sessionNavSeq: 0,
+  deletedComposerDraftKey: null,
   terminalOpen: false,
   terminalHeight: loadTerminalHeight(),
 
@@ -1490,6 +1506,7 @@ export const useApp = create<AppState>((set, get) => ({
               sttStatus: sttHydration.status || null,
               sttConfig: sttHydration.config || sttHydration.status?.config || null,
               sttLoading: false,
+              sttInstallStep: null,
               sttError: null,
             }
           : {}),
@@ -1636,6 +1653,8 @@ export const useApp = create<AppState>((set, get) => ({
       pendingEdit: null,
       recallJump: null,
       composerBusySending: false,
+      sessionNavSeq: get().sessionNavSeq + 1,
+      deletedComposerDraftKey: null,
     });
   },
 
@@ -1879,6 +1898,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({
       activeSessionPath: session.path ?? null,
       activeSessionId: session.id ?? null,
+      sessionNavSeq: (get().sessionNavSeq || 0) + 1,
       activeTitle: session.title || session.name || "New chat",
       sessionName: session.name ?? null,
       cwd,
@@ -2126,6 +2146,11 @@ export const useApp = create<AppState>((set, get) => ({
     if (compactionBlocked(get)) return;
     try {
       await window.piDesktop.sessions.delete(sessionPath);
+      const draftKey = sessionDraftKey(sessionPath);
+      if (draftKey) {
+        clearStoredComposerDraft(draftKey);
+        set({ deletedComposerDraftKey: draftKey });
+      }
       if (sessionPath === get().activeSessionPath) {
         await get().newChat(get().cwd);
       }
@@ -4757,6 +4782,32 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
+  installSttTinyasr: async (pack) => {
+    const api = window.piDesktop?.stt;
+    if (!api?.downloadModel) {
+      return { ok: false, code: "STT_UNAVAILABLE", error: "Local speech-to-text backend is unavailable in this build." };
+    }
+    set({ sttDownloading: pack || "tinyasr", sttInstallStep: null, sttError: null });
+    try {
+      const result = await api.downloadModel({ installBinary: true, ...(pack ? { pack } : {}) });
+      const status = await Promise.resolve(api.status?.()).catch(() => null);
+      set({
+        sttDownloading: null,
+        sttInstallStep: null,
+        sttStatus: status || get().sttStatus,
+        sttConfig: status?.config || get().sttConfig,
+        sttError: result && result.ok === false ? result.error || "TinyASR install failed" : null,
+      });
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ sttDownloading: null, sttInstallStep: null, sttError: message });
+      return { ok: false, code: "STT_BINARY_DOWNLOAD_FAILED", error: message };
+    }
+  },
+
+  setSttInstallStep: (step) => set({ sttInstallStep: step }),
+
   transcribeStt: async (input) => {
     const api = window.piDesktop?.stt;
     if (!api?.transcribe) {
@@ -5867,9 +5918,13 @@ async function syncSessionAfterAgent(
 ) {
   try {
     const stateData = await rpcCommand<any>({ type: "get_state" });
-    const path = typeof stateData?.sessionFile === "string" ? stateData.sessionFile : get().activeSessionPath;
+    const previousPath = get().activeSessionPath;
+    const path = typeof stateData?.sessionFile === "string" ? stateData.sessionFile : previousPath;
     const sessionId = typeof stateData?.sessionId === "string" ? stateData.sessionId : get().activeSessionId;
     const name = typeof stateData?.sessionName === "string" ? stateData.sessionName : get().sessionName;
+    if (!previousPath && path && get().activeSessionPath === previousPath) {
+      migrateStoredComposerDraft(newChatDraftKey(get().cwd), sessionDraftKey(path));
+    }
     set({
       activeSessionPath: path ?? null,
       activeSessionId: sessionId ?? null,

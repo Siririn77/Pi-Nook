@@ -38,9 +38,43 @@ const LANGUAGE_OPTIONS: Array<{ value: string; label: string; labelKey?: string 
 ];
 
 const MODEL_PACK_RE = /^[a-z0-9][a-z0-9-]{0,31}\.tzf\.gz$/;
+const DEFAULT_MODEL_PACK = "en-ru-uk.tzf.gz";
 const MAX_PATH_CHARS = 1024;
 const TINYASR_SOURCE_URL = "https://github.com/dkaraush/tinyasr";
 const TINYASR_MODEL_REPO_URL = "https://huggingface.co/TelegramMessenger/TinyASR";
+
+// New one-click install copy. Kept here until the strings are added to the 12
+// built-in locale packs (keys: voice.tinyasr.install*).
+const INSTALL_COPY: Record<"en" | "ru", Record<string, string>> = {
+  en: {
+    install: "Download TinyASR",
+    installing: "Installing TinyASR…",
+    starting: "Preparing local install…",
+    stepBinary: "Downloading the official TinyASR runtime…",
+    stepHelpers: "Downloading TinyASR helper models…",
+    stepModel: "Downloading model pack {pack}…",
+    stepConfigure: "Configuring Pi Nook to use TinyASR locally…",
+    installed: "TinyASR installed locally — {path} (model {pack})",
+    failed: "TinyASR install failed: {error}",
+    hint: "One click downloads the official TinyASR runtime and model pack into Pi Nook's local config. Audio is never uploaded.",
+  },
+  ru: {
+    install: "Скачать TinyASR",
+    installing: "Установка TinyASR…",
+    starting: "Подготовка локальной установки…",
+    stepBinary: "Загрузка официального рантайма TinyASR…",
+    stepHelpers: "Загрузка вспомогательных моделей TinyASR…",
+    stepModel: "Загрузка пакета модели {pack}…",
+    stepConfigure: "Настройка Pi Nook для локального TinyASR…",
+    installed: "TinyASR установлен локально — {path} (модель {pack})",
+    failed: "Не удалось установить TinyASR: {error}",
+    hint: "Одно нажатие скачивает официальный рантайм TinyASR и пакет модели в локальную конфигурацию Pi Nook. Аудио никуда не загружается.",
+  },
+};
+
+function fillCopy(template: string, vars: Record<string, string> = {}): string {
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name: string) => (Object.prototype.hasOwnProperty.call(vars, name) ? vars[name] : match));
+}
 
 function sanitizeError(value: unknown): string {
   return String(value ?? "")
@@ -76,16 +110,19 @@ function StatusPill({
 }
 
 export function VoiceSettings() {
-  const { t } = useI18n();
+  const { t, language: uiLanguage } = useI18n();
+  const installCopy = INSTALL_COPY[uiLanguage === "ru" ? "ru" : "en"];
   const sttStatus = useApp((s) => s.sttStatus);
   const sttConfig = useApp((s) => s.sttConfig);
   const sttLoading = useApp((s) => s.sttLoading);
   const sttSaving = useApp((s) => s.sttSaving);
   const sttDownloading = useApp((s) => s.sttDownloading);
+  const sttInstallStep = useApp((s) => s.sttInstallStep);
   const loadSttStatus = useApp((s) => s.loadSttStatus);
   const loadSttConfig = useApp((s) => s.loadSttConfig);
   const saveSttConfig = useApp((s) => s.saveSttConfig);
   const downloadSttModel = useApp((s) => s.downloadSttModel);
+  const installSttTinyasr = useApp((s) => s.installSttTinyasr);
 
   const [provider, setProvider] = useState<SttProvider>("auto");
   const [fallbackEnabled, setFallbackEnabled] = useState(true);
@@ -100,6 +137,7 @@ export function VoiceSettings() {
   const [saveError, setSaveError] = useState(false);
   const [downloadMessage, setDownloadMessage] = useState("");
   const [downloadError, setDownloadError] = useState(false);
+  const [installBusy, setInstallBusy] = useState(false);
   const [testMessage, setTestMessage] = useState("");
   const [testError, setTestError] = useState(false);
 
@@ -178,6 +216,38 @@ export function VoiceSettings() {
       setSaveError(true);
     }
   };
+
+  const handleInstall = async () => {
+    const pack = tinyPack.trim();
+    if (errors.tinyPack) return;
+    setInstallBusy(true);
+    setDownloadMessage("");
+    setDownloadError(false);
+    setTestMessage("");
+    try {
+      const result = await installSttTinyasr(pack || undefined);
+      if (result.ok === true) {
+        const installedPath = result.binaryPath || result.filePath;
+        setDownloadMessage(fillCopy(installCopy.installed, { path: installedPath, pack: result.pack }));
+        setDownloadError(false);
+      } else {
+        setDownloadMessage(fillCopy(installCopy.failed, { error: sanitizeError(result.error) || "local install failed" }));
+        setDownloadError(true);
+      }
+    } finally {
+      setInstallBusy(false);
+    }
+  };
+
+  const installStepText = (() => {
+    if (!installBusy && !sttInstallStep) return "";
+    const pack = tinyPack.trim() || DEFAULT_MODEL_PACK;
+    if (sttInstallStep === "binary") return fillCopy(installCopy.stepBinary);
+    if (sttInstallStep === "helpers") return fillCopy(installCopy.stepHelpers);
+    if (sttInstallStep === "model") return fillCopy(installCopy.stepModel, { pack });
+    if (sttInstallStep === "configure") return fillCopy(installCopy.stepConfigure);
+    return installBusy ? fillCopy(installCopy.starting) : "";
+  })();
 
   const handleDownload = async () => {
     const pack = tinyPack.trim();
@@ -385,6 +455,31 @@ export function VoiceSettings() {
               <StatusPill attr="tinyasr-state" tone={tinyStatus?.available ? "ok" : "missing"} text={tinyStatus?.available ? readyText : t("voice.status.unavailable")} />
             </div>
 
+            <div className="voice-install-row">
+              <button
+                type="button"
+                className="btn btn-small btn-primary voice-install-btn"
+                data-voice-action="download"
+                data-voice-install-btn="true"
+                disabled={installBusy || Boolean(sttDownloading) || Boolean(errors.tinyPack)}
+                onClick={() => void handleInstall()}
+              >
+                <IconDownload size={14} aria-hidden="true" />
+                {installBusy ? installCopy.installing : installCopy.install}
+              </button>
+              <span className="voice-install-target" data-voice-install-target="true" dir="ltr">
+                {tinyPack.trim() || DEFAULT_MODEL_PACK}
+              </span>
+            </div>
+            {installStepText ? (
+              <div className="voice-install-status is-busy" data-voice-install-status={sttInstallStep || "starting"} role="status">
+                {installStepText}
+              </div>
+            ) : null}
+            <div className="voice-field-hint voice-install-hint" data-voice-install-hint="true">
+              {installCopy.hint}
+            </div>
+
             <div className="voice-source-row">
               <button
                 type="button"
@@ -468,7 +563,7 @@ export function VoiceSettings() {
                   data-voice-field="tinyasr-model-pack"
                   aria-label={t("voice.tinyasr.modelPackLabel")}
                   value={tinyPack}
-                  placeholder={t("voice.tinyasr.modelPackPlaceholder")}
+                  placeholder={DEFAULT_MODEL_PACK}
                   spellCheck={false}
                   autoComplete="off"
                   onChange={(event) => {
@@ -480,8 +575,8 @@ export function VoiceSettings() {
                 <button
                   type="button"
                   className="btn btn-small voice-download-btn"
-                  data-voice-action="download"
-                  disabled={Boolean(sttDownloading) || !tinyPack.trim() || Boolean(errors.tinyPack)}
+                  data-voice-action="download-model"
+                  disabled={Boolean(sttDownloading) || installBusy || !tinyPack.trim() || Boolean(errors.tinyPack)}
                   onClick={() => void handleDownload()}
                 >
                   <IconDownload size={13} aria-hidden="true" />

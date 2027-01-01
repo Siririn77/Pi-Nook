@@ -4,6 +4,7 @@ import { useApp } from "../../state/store";
 import { MessageItem } from "./MessageItem";
 import { EmptyState } from "./EmptyState";
 import { contentToText } from "../../lib/messages";
+import { liveTurnMessageKeys } from "../../lib/tool-collapse";
 import { ChatScrollContext } from "./chat-scroll-context";
 import type { RecallJump, UIMessage } from "../../types";
 
@@ -154,6 +155,7 @@ export function MessageList() {
     () => messages.filter((m) => m.role !== "system" && m.role !== "toolResult"),
     [messages],
   );
+  const liveTurnKeys = useMemo(() => liveTurnMessageKeys(visible, busy), [visible, busy]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
@@ -379,6 +381,7 @@ export function MessageList() {
                   ordinal={ordinals[message.key] ?? 0}
                   actionsDisabledReason={actionsDisabledReason}
                   runActive={busy}
+                  liveTurn={liveTurnKeys.has(message.key)}
                   onEditMessage={editMessage}
                   onRollbackMessage={rollbackMessage}
                   onRetryMessage={retryMessage}

@@ -519,6 +519,7 @@ export const TOOL_RISK_CATALOG: ToolCatalogEntry[] = [
 	catalogEntry("theme", "Appearance", "Author, preview and apply Nook themes", "write", "ask"),
 	catalogEntry("plugins", "Extensions", "List, create and manage local Pi Nook plugins", "write", "ask"),
 	catalogEntry("routines", "Automation", "List, create and manage local Pi Nook scheduled routines", "write", "ask"),
+	catalogEntry("nook_config", "Configuration", "Configure Pi Nook itself: providers, permission rules, settings and skills", "write", "ask"),
 	catalogEntry("propose_edit", "Editor", "Propose a reviewable edit in Pi Nook IDE (never writes until the user accepts)", "write", "ask"),
 	catalogEntry("memory", "Memory & Todo", "Read and curate durable memory", "read", "allow"),
 	catalogEntry("plan", "Core", "Plan mode controls", "read", "allow"),

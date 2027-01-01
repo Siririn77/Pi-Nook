@@ -9,6 +9,7 @@ import {
   IconRefresh,
   IconShieldCheck,
   IconShieldLock,
+  IconSparkles,
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
@@ -17,6 +18,7 @@ import { Spinner } from "./Spinner";
 import type { SkillEntry } from "../types";
 
 function sourceIcon(source: SkillEntry["source"]) {
+  if (source === "builtin") return <IconSparkles size={15} />;
   if (source === "package") return <IconPackage size={15} />;
   if (source === "project") return <IconFolder size={15} />;
   if (source === "agents") return <IconBook2 size={15} />;
@@ -24,6 +26,7 @@ function sourceIcon(source: SkillEntry["source"]) {
 }
 
 function scopeLabel(entry: SkillEntry): string {
+  if (entry.source === "builtin") return "built-in";
   if (entry.source === "package") return "package";
   if (entry.scope === "project") return "project";
   if (entry.source === "agents") return "agents";
@@ -202,7 +205,7 @@ export function SkillsPanel() {
           <div className="skills-list">
             {group.entries.map((skill) => {
               const isPreview = previewPath === skill.path;
-              const canToggle = skill.source !== "package";
+              const canToggle = skill.source !== "package" && !skill.alwaysOn;
               return (
                 <div
                   key={skill.id}
@@ -212,7 +215,8 @@ export function SkillsPanel() {
                     <div className="skill-title">
                       <span className="skill-icon">{sourceIcon(skill.source)}</span>
                       <span className="skill-name">{skill.name}</span>
-                      <span className={`mcp-badge is-${skill.scope}`}>{scopeLabel(skill)}</span>
+                      <span className={`mcp-badge ${skill.scope === "builtin" ? "is-user" : `is-${skill.scope}`}`}>{scopeLabel(skill)}</span>
+                      {skill.alwaysOn && <span className="mcp-badge">always on</span>}
                       {skill.disableModelInvocation && <span className="mcp-badge">explicit only</span>}
                       {!skill.enabled && <span className="mcp-badge">disabled</span>}
                       {skill.status === "invalid" && (
@@ -235,13 +239,15 @@ export function SkillsPanel() {
                         aria-pressed={skill.enabled}
                         disabled={loading || !canToggle || skill.status === "invalid"}
                         title={
-                          !canToggle
-                            ? "Skills bundled in packages are read-only here"
-                            : skill.status === "invalid"
-                              ? "Fix the SKILL.md errors before enabling"
-                              : skill.enabled
-                                ? "Disable skill"
-                                : "Enable skill"
+                          skill.alwaysOn
+                            ? "Built-in customization skills are always on"
+                            : !canToggle
+                              ? "Skills bundled in packages are read-only here"
+                              : skill.status === "invalid"
+                                ? "Fix the SKILL.md errors before enabling"
+                                : skill.enabled
+                                  ? "Disable skill"
+                                  : "Enable skill"
                         }
                         onClick={() => void setSkillEnabled(skill.path, !skill.enabled)}
                       >

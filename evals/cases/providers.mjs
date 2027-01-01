@@ -117,12 +117,15 @@ assert(customInfo && customInfo.kind === "custom" && customInfo.configured && cu
 assert(customInfo.models.some((m) => m.id === "qwen-coder"), "custom model listed");
 
 // Custom test (no key, localhost allowed)
-const localFetch = async (url) => {
+let localTestHeaders = {};
+const localFetch = async (url, init) => {
   assert(String(url) === "http://127.0.0.1:8000/v1/models", "custom test URL");
+  localTestHeaders = init?.headers || {};
   return new Response(JSON.stringify({ data: [{ id: "qwen-coder" }] }), { status: 200 });
 };
 const localTest = await mod.testProvider({ agentDir, env, fetchImpl: localFetch }, { providerId: "custom-vllm" });
 assert(localTest.ok && localTest.models[0].id === "qwen-coder", "custom test ok");
+assert(!localTestHeaders.Authorization, "keyless local custom endpoint sends no dummy bearer");
 
 // Anthropic style header test
 await mod.saveProviderConfig({ agentDir, env }, { providerId: "anthropic", mode: "api_key", apiKey: "sk-ant-secret-key-1234567890" });
@@ -171,6 +174,179 @@ assert(!list.providers.some((p) => p.id === "custom-vllm" && p.configured), "cus
 assert(!list.defaultProvider, "default cleared when removing default provider");
 const models3 = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
 assert(!models3.providers?.["custom-vllm"], "models entry removed");
+
+// Custom endpoint token: write-only auth.json persistence, masking, Bearer/protocol auth, replace & clear
+const CUSTOM_SECRET = "sk-custom-endpoint-secret-1234567890";
+const customToken = await mod.saveProviderConfig(
+  { agentDir, env },
+  {
+    providerId: "custom-cloud",
+    name: "Custom Cloud",
+    mode: "custom",
+    baseUrl: "https://api.custom.example/v1/",
+    api: "openai-completions",
+    apiKey: CUSTOM_SECRET,
+    models: [{ id: "cloud-model" }],
+  },
+);
+assert(customToken.ok && customToken.providerId === "custom-cloud", "custom token endpoint saved");
+const authCustom = JSON.parse(readFileSync(authFile, "utf8"));
+assert(authCustom["custom-cloud"]?.type === "api_key" && authCustom["custom-cloud"]?.key === CUSTOM_SECRET, "custom token stored in auth.json");
+assert((statSync(authFile).mode & 0o777) === 0o600, "auth.json stays 0600 with custom token");
+const modelsCustom = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+assert(modelsCustom.providers["custom-cloud"].baseUrl === "https://api.custom.example/v1", "custom token base URL normalized");
+assert(!JSON.stringify(modelsCustom).includes(CUSTOM_SECRET), "custom token not written to models.json");
+list = mod.listProviders({ agentDir, env });
+const customTokenInfo = list.providers.find((p) => p.id === "custom-cloud");
+assert(customTokenInfo && customTokenInfo.configured && customTokenInfo.source === "stored" && customTokenInfo.stored, "custom token provider listed as stored");
+assert(customTokenInfo.keyMasked === "••••7890", "custom token masked on list: " + customTokenInfo.keyMasked);
+assert(!JSON.stringify(list).includes(CUSTOM_SECRET), "custom token never exposed in public list");
+
+// Test connection with stored custom token
+let customSeenUrl = "";
+let customSeenHeaders = {};
+const customFetch = async (url, init) => {
+  customSeenUrl = String(url);
+  customSeenHeaders = init?.headers || {};
+  return new Response(JSON.stringify({ data: [{ id: "cloud-model" }] }), { status: 200 });
+};
+const customStoredTest = await mod.testProvider({ agentDir, env, fetchImpl: customFetch }, { providerId: "custom-cloud" });
+assert(customStoredTest.ok && customStoredTest.models[0].id === "cloud-model", "custom endpoint test with stored token succeeds");
+assert(customSeenUrl === "https://api.custom.example/v1/models", "custom token test hits /models");
+assert(customSeenHeaders.Authorization === `Bearer ${CUSTOM_SECRET}`, "custom stored token sent as Bearer");
+assert(!JSON.stringify(customStoredTest).includes(CUSTOM_SECRET), "custom test result never contains token");
+
+// Test connection with typed token before saving and overriding a stored token
+const ENTERED_SECRET = "sk-entered-custom-token-abcdef1234";
+let enteredUrl = "";
+let enteredHeaders = {};
+const enteredTest = await mod.testProvider(
+  { agentDir, env, fetchImpl: async (url, init) => { enteredUrl = String(url); enteredHeaders = init?.headers || {}; return new Response(JSON.stringify({ data: [{ id: "cloud-model" }] }), { status: 200 }); } },
+  { baseUrl: "https://api.custom.example/v1", api: "openai-completions", apiKey: ENTERED_SECRET, mode: "custom" },
+);
+assert(enteredTest.ok && enteredUrl === "https://api.custom.example/v1/models", "custom endpoint test with entered token");
+assert(enteredHeaders.Authorization === `Bearer ${ENTERED_SECRET}`, "entered custom token used before saving");
+let overrideHeaders = {};
+const overrideTest = await mod.testProvider(
+  { agentDir, env, fetchImpl: async (_url, init) => { overrideHeaders = init?.headers || {}; return new Response(JSON.stringify({ data: [{ id: "cloud-model" }] }), { status: 200 }); } },
+  { providerId: "custom-cloud", apiKey: ENTERED_SECRET, mode: "custom" },
+);
+assert(overrideTest.ok && overrideHeaders.Authorization === `Bearer ${ENTERED_SECRET}`, "entered token overrides stored token for test connection");
+
+// Custom endpoint failures redact the token
+const customFail = await mod.testProvider(
+  { agentDir, env, fetchImpl: async () => new Response(JSON.stringify({ error: { message: `invalid token ${CUSTOM_SECRET}` } }), { status: 401, statusText: "Unauthorized" }) },
+  { providerId: "custom-cloud" },
+);
+assert(!customFail.ok && customFail.status === 401 && !JSON.stringify(customFail).includes(CUSTOM_SECRET), "custom token failure redacts secret");
+const googleSecret = "AIza-custom-google-secret-1234567890";
+const googleFail = await mod.testProvider(
+  { agentDir, env, fetchImpl: async (url) => { throw new Error(`connect ECONNREFUSED ${url}`); } },
+  { baseUrl: "https://generativelanguage.googleapis.com/v1beta", api: "google-generative-ai", apiKey: googleSecret, mode: "custom" },
+);
+assert(!googleFail.ok && !JSON.stringify(googleFail).includes(googleSecret) && !JSON.stringify(googleFail).includes(encodeURIComponent(googleSecret)), "custom google error redacts query token");
+
+// Custom endpoint protocol auth: Anthropic x-api-key and Google key query
+const CLAUDE_CUSTOM_SECRET = "sk-ant-custom-secret-123456";
+await mod.saveProviderConfig(
+  { agentDir, env },
+  { providerId: "custom-claude", mode: "custom", baseUrl: "https://api.custom.example/anthropic", api: "anthropic-messages", apiKey: CLAUDE_CUSTOM_SECRET, models: [{ id: "claude-custom" }] },
+);
+let customAnthropicHeaders = {};
+let customAnthropicUrl = "";
+const customAnthropicTest = await mod.testProvider(
+  { agentDir, env, fetchImpl: async (url, init) => { customAnthropicUrl = String(url); customAnthropicHeaders = init?.headers || {}; return new Response(JSON.stringify({ data: [{ id: "claude-custom" }] }), { status: 200 }); } },
+  { providerId: "custom-claude" },
+);
+assert(customAnthropicTest.ok, "custom anthropic endpoint test ok");
+assert(customAnthropicUrl === "https://api.custom.example/anthropic/models", "custom anthropic test URL");
+assert(customAnthropicHeaders["x-api-key"] === CLAUDE_CUSTOM_SECRET && customAnthropicHeaders["anthropic-version"] === "2023-06-01", "custom anthropic endpoint uses x-api-key");
+assert(!JSON.stringify(customAnthropicHeaders).includes("Bearer"), "custom anthropic endpoint sends no bearer");
+let googleSeenUrl = "";
+const customGoogleTest = await mod.testProvider(
+  { agentDir, env, fetchImpl: async (url) => { googleSeenUrl = String(url); return new Response(JSON.stringify({ models: [{ name: "models/gemini-custom" }] }), { status: 200 }); } },
+  { baseUrl: "https://generativelanguage.googleapis.com/v1beta", api: "google-generative-ai", apiKey: googleSecret, mode: "custom" },
+);
+assert(customGoogleTest.ok && customGoogleTest.models[0].id === "gemini-custom", "custom google endpoint test ok");
+assert(googleSeenUrl.includes(`?key=${encodeURIComponent(googleSecret)}`), "custom google endpoint uses key query");
+
+// Blank edit keeps token; typing replaces it; clear removes it
+await mod.saveProviderConfig(
+  { agentDir, env },
+  { providerId: "custom-cloud", mode: "custom", baseUrl: "https://api.custom.example/v1", api: "openai-completions", apiKey: "", models: [{ id: "cloud-model" }] },
+);
+assert(JSON.parse(readFileSync(authFile, "utf8"))["custom-cloud"].key === CUSTOM_SECRET, "blank custom edit keeps stored token");
+const REPLACED_SECRET = "sk-replaced-custom-secret-0987654321";
+await mod.saveProviderConfig(
+  { agentDir, env },
+  { providerId: "custom-cloud", mode: "custom", baseUrl: "https://api.custom.example/v1", api: "openai-completions", apiKey: REPLACED_SECRET, models: [{ id: "cloud-model" }] },
+);
+assert(JSON.parse(readFileSync(authFile, "utf8"))["custom-cloud"].key === REPLACED_SECRET, "custom token replaced");
+list = mod.listProviders({ agentDir, env });
+assert(list.providers.find((p) => p.id === "custom-cloud").keyMasked === "••••4321", "replaced token masked");
+await mod.saveProviderConfig(
+  { agentDir, env },
+  { providerId: "custom-cloud", mode: "custom", baseUrl: "https://api.custom.example/v1", api: "openai-completions", clearApiKey: true, models: [{ id: "cloud-model" }] },
+);
+const authCleared = JSON.parse(readFileSync(authFile, "utf8"));
+assert(authCleared["custom-cloud"]?.key !== REPLACED_SECRET && authCleared["custom-cloud"]?.key !== CUSTOM_SECRET, "custom token cleared from auth.json");
+assert(authCleared["custom-cloud"]?.key === "local", "cleared custom endpoint falls back to local sentinel credential");
+list = mod.listProviders({ agentDir, env });
+const clearedInfo = list.providers.find((p) => p.id === "custom-cloud");
+assert(clearedInfo && clearedInfo.configured && !clearedInfo.keyMasked && !clearedInfo.stored, "cleared custom endpoint has no masked/stored key");
+assert(!JSON.stringify(list).includes(REPLACED_SECRET) && !JSON.stringify(list).includes(CUSTOM_SECRET), "cleared list leaks no token");
+let clearedFetchCalled = false;
+const clearedTest = await mod.testProvider(
+  { agentDir, env, fetchImpl: async () => { clearedFetchCalled = true; return new Response("{}", { status: 200 }); } },
+  { providerId: "custom-cloud" },
+);
+assert(!clearedTest.ok && /API key is required/.test(clearedTest.error || ""), "cleared remote custom endpoint test requires API key");
+assert(!clearedFetchCalled, "cleared remote custom endpoint test sends no dummy bearer request");
+const AFTER_CLEAR_SECRET = "sk-after-clear-secret-11223344";
+await mod.saveProviderConfig(
+  { agentDir, env },
+  { providerId: "custom-cloud", mode: "custom", baseUrl: "https://api.custom.example/v1", api: "openai-completions", apiKey: AFTER_CLEAR_SECRET, clearApiKey: true, models: [{ id: "cloud-model" }] },
+);
+assert(JSON.parse(readFileSync(authFile, "utf8"))["custom-cloud"].key === AFTER_CLEAR_SECRET, "new custom token wins over clear flag");
+
+// Custom endpoint env-var auth
+const CUSTOM_ENV_SECRET = "env-custom-endpoint-secret-555555";
+const customEnv = { ...env, CUSTOM_ENDPOINT_API_KEY: CUSTOM_ENV_SECRET };
+await mod.saveProviderConfig(
+  { agentDir, env: customEnv },
+  { providerId: "custom-env", mode: "env", envVar: "CUSTOM_ENDPOINT_API_KEY", baseUrl: "https://api.env.example/v1", api: "openai-completions", models: [{ id: "env-model" }] },
+);
+const authAfterEnv = JSON.parse(readFileSync(authFile, "utf8"));
+assert(!("custom-env" in authAfterEnv), "custom env mode stores no auth.json secret");
+const modelsEnv = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+assert(modelsEnv.providers["custom-env"].apiKey === "$CUSTOM_ENDPOINT_API_KEY", "custom env mode writes env reference to models.json");
+assert(!JSON.stringify(modelsEnv).includes(CUSTOM_ENV_SECRET) && !JSON.stringify(authAfterEnv).includes(CUSTOM_ENV_SECRET), "custom env secret never written to disk");
+list = mod.listProviders({ agentDir, env: customEnv });
+const envCustomInfo = list.providers.find((p) => p.id === "custom-env");
+assert(envCustomInfo && envCustomInfo.configured && envCustomInfo.envVar === "CUSTOM_ENDPOINT_API_KEY" && envCustomInfo.envConfigured.includes("CUSTOM_ENDPOINT_API_KEY"), "custom env provider exposes env var name only");
+assert(!envCustomInfo.keyMasked && !JSON.stringify(list).includes(CUSTOM_ENV_SECRET), "custom env provider exposes no secret");
+let envSeenAuth = "";
+const envCustomTest = await mod.testProvider(
+  { agentDir, env: customEnv, fetchImpl: async (_url, init) => { envSeenAuth = String(init?.headers?.Authorization || ""); return new Response(JSON.stringify({ data: [{ id: "env-model" }] }), { status: 200 }); } },
+  { providerId: "custom-env" },
+);
+assert(envCustomTest.ok && envSeenAuth === `Bearer ${CUSTOM_ENV_SECRET}`, "custom env provider test uses env token");
+let envOnlyAuth = "";
+const envOnlyTest = await mod.testProvider(
+  { agentDir, env: customEnv, fetchImpl: async (_url, init) => { envOnlyAuth = String(init?.headers?.Authorization || ""); return new Response(JSON.stringify({ data: [{ id: "env-model" }] }), { status: 200 }); } },
+  { providerId: "custom-env", mode: "env", envVar: "CUSTOM_ENDPOINT_API_KEY", apiKey: "sk-stale-typed-token-123456" },
+);
+assert(envOnlyTest.ok && envOnlyAuth === `Bearer ${CUSTOM_ENV_SECRET}`, "custom env mode test ignores stale typed token");
+
+// Custom api_key mode requires a token; token alias works
+let customKeyThrew = false;
+try { await mod.saveProviderConfig({ agentDir, env }, { providerId: "custom-key-missing", mode: "api_key", baseUrl: "https://api.missing.example/v1", models: [{ id: "m" }] }); } catch { customKeyThrew = true; }
+assert(customKeyThrew, "custom api_key mode requires a token");
+await mod.saveProviderConfig(
+  { agentDir, env },
+  { providerId: "custom-token-alias", mode: "custom", baseUrl: "https://api.alias.example/v1", api: "openai-completions", token: CUSTOM_SECRET, models: [{ id: "alias-model" }] },
+);
+assert(JSON.parse(readFileSync(authFile, "utf8"))["custom-token-alias"].key === CUSTOM_SECRET, "custom token alias persisted in auth.json");
 
 // Invalid inputs
 let threw = false;

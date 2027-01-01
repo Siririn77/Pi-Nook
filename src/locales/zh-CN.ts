@@ -1871,7 +1871,7 @@ const strings = {
   "voice.tinyasr.binLabel": "本地 tinyasr 可执行文件路径",
   "voice.tinyasr.binPlaceholder": "/home/you/.local/bin/tinyasr",
   "voice.tinyasr.modelPackLabel": "模型包",
-  "voice.tinyasr.modelPackPlaceholder": "en-int4.tzf.gz",
+  "voice.tinyasr.modelPackPlaceholder": "en-ru-uk.tzf.gz",
   "voice.tinyasr.modelDirLabel": "模型包目录",
   "voice.tinyasr.modelDirPlaceholder": "默认：<config>/stt/models",
   "voice.tinyasr.modelsDetected": "已安装的包：{packs}",

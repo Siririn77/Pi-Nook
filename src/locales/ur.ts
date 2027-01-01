@@ -1871,7 +1871,7 @@ const strings = {
   "voice.tinyasr.binLabel": "مقامی tinyasr بائنری کا راستہ",
   "voice.tinyasr.binPlaceholder": "/home/you/.local/bin/tinyasr",
   "voice.tinyasr.modelPackLabel": "ماڈل پیک",
-  "voice.tinyasr.modelPackPlaceholder": "en-int4.tzf.gz",
+  "voice.tinyasr.modelPackPlaceholder": "en-ru-uk.tzf.gz",
   "voice.tinyasr.modelDirLabel": "ماڈل پیک فولڈر",
   "voice.tinyasr.modelDirPlaceholder": "ڈیفالٹ: <config>/stt/models",
   "voice.tinyasr.modelsDetected": "انسٹال شدہ پیک: {packs}",

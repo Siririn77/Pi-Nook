@@ -79,6 +79,26 @@ try {
       return;
     }
     if (!last.includes("STREAM_BLOCK_TEST")) {
+      const lastUserIndex = record.messages.map((m) => m.role).lastIndexOf("user");
+      const hasToolResult = record.messages.slice(lastUserIndex + 1).some((m) => m.role === "tool");
+      if (last.includes("TOOL_COLLAPSE_TEST")) {
+        if (!hasToolResult) {
+          helpers.sendToolCall(res, payload, "bash", {
+            command: "echo COLLAPSE_LIVE_OUTPUT; sleep 1.5; echo COLLAPSE_DONE_OUTPUT",
+          });
+        } else {
+          helpers.sendText(res, payload, "TOOL_TURN_DONE", { delayMs: 10, usage: { prompt_tokens: 60, completion_tokens: 10, total_tokens: 70 } });
+        }
+        return;
+      }
+      if (last.includes("TOOL_ERROR_TEST")) {
+        if (!hasToolResult) {
+          helpers.sendToolCall(res, payload, "read", { path: "missing-collapse-fixture.txt" });
+        } else {
+          helpers.sendText(res, payload, "ERROR_TURN_DONE", { delayMs: 10, usage: { prompt_tokens: 60, completion_tokens: 10, total_tokens: 70 } });
+        }
+        return;
+      }
       helpers.sendText(res, payload, "READY_REPLY", { delayMs: 10, usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } });
       return;
     }
@@ -476,6 +496,117 @@ try {
   })()`);
   ok(thinkExpanded.text.includes("THINK_3_MARKER") && thinkExpanded.text.includes("Reasoning block one") && thinkExpanded.spans === 0, "expanded reasoning keeps the full buffered text with zero word spans");
   await app.screenshot(artifactPath("streaming-ui-thinking-settled.png"));
+
+  // Tools stay expanded while the turn runs, then auto-collapse to compact
+  // rows once the agent settles. Clicking toggles a persistent manual override.
+  const readToolCard = (name, summaryNeedle) => app.evaluate(`(() => {
+    const cards = [...document.querySelectorAll('.tool-card')];
+    const card = cards.find((el) => (el.querySelector('.tool-name')?.textContent || '').trim() === ${JSON.stringify(name)} && (el.querySelector('.tool-summary')?.textContent || '').includes(${JSON.stringify(summaryNeedle)}));
+    if (!card) return null;
+    const toggle = card.querySelector('.tool-card-toggle');
+    const head = card.querySelector('.tool-card-head');
+    const body = card.querySelector('.tool-card-body');
+    const errorIcon = card.querySelector('.tool-error-icon');
+    const checkIcon = card.querySelector('.tool-check-icon');
+    const er = errorIcon?.getBoundingClientRect();
+    return {
+      isOpen: card.classList.contains('is-open'),
+      isCollapsedClass: card.classList.contains('is-collapsed'),
+      dataCollapsed: card.getAttribute('data-collapsed'),
+      ariaExpanded: toggle?.getAttribute('aria-expanded'),
+      toggleTag: toggle?.tagName || '',
+      toggleType: toggle?.getAttribute('type') || '',
+      body: Boolean(body),
+      bodyText: (body?.innerText || '').slice(0, 500),
+      status: card.getAttribute('data-tool-status') || '',
+      statusClass: [...card.classList].find((c) => c.startsWith('status-')) || '',
+      isError: card.classList.contains('is-error'),
+      hasErrorIcon: Boolean(errorIcon && er && er.width > 0 && er.height > 0),
+      errorColor: errorIcon ? getComputedStyle(errorIcon).color : '',
+      hasCheckIcon: Boolean(checkIcon),
+      name: card.querySelector('.tool-name')?.textContent?.trim() || '',
+      summary: card.querySelector('.tool-summary')?.textContent || '',
+      headHeight: head ? Math.round(head.getBoundingClientRect().height * 10) / 10 : null,
+    };
+  })()`);
+  const clickToolToggle = (name, summaryNeedle) => app.evaluate(`(() => {
+    const card = [...document.querySelectorAll('.tool-card')].find((el) => (el.querySelector('.tool-name')?.textContent || '').trim() === ${JSON.stringify(name)} && (el.querySelector('.tool-summary')?.textContent || '').includes(${JSON.stringify(summaryNeedle)}));
+    card?.querySelector('.tool-card-toggle')?.click();
+    return Boolean(card);
+  })()`);
+  const clickToolHead = (name, summaryNeedle) => app.evaluate(`(() => {
+    const card = [...document.querySelectorAll('.tool-card')].find((el) => (el.querySelector('.tool-name')?.textContent || '').trim() === ${JSON.stringify(name)} && (el.querySelector('.tool-summary')?.textContent || '').includes(${JSON.stringify(summaryNeedle)}));
+    card?.querySelector('.tool-card-head')?.click();
+    return Boolean(card);
+  })()`);
+
+  await typeIntoComposer(app, "TOOL_COLLAPSE_TEST please");
+  await app.key("Enter", "Enter", 13, "\r");
+  const liveTool = await waitFor(async () => {
+    const state = await readToolCard("Bash", "COLLAPSE_LIVE_OUTPUT");
+    return state && state.statusClass === "status-running" ? state : null;
+  }, 12000, 60);
+  console.log("LIVE_TOOL_CARD", JSON.stringify(liveTool));
+  ok(liveTool.isOpen && !liveTool.isCollapsedClass && liveTool.dataCollapsed === "false" && liveTool.ariaExpanded === "true", "running-turn tool card stays expanded with aria/data state");
+  ok(liveTool.body, "live tool card renders output body while the agent works");
+  await app.screenshot(artifactPath("streaming-ui-tool-live.png"));
+
+  await waitFor(
+    () => app.evaluate(`(document.querySelector('.message-assistant:last-child')?.innerText || '').includes('TOOL_TURN_DONE')`),
+    15000,
+    60,
+  );
+  await waitReady(app, 15000);
+  await sleep(250);
+  const settledTool = await readToolCard("Bash", "COLLAPSE_LIVE_OUTPUT");
+  console.log("SETTLED_TOOL_CARD", JSON.stringify(settledTool));
+  ok(settledTool && settledTool.statusClass === "status-done", "settled tool keeps done status");
+  ok(settledTool && !settledTool.isOpen && settledTool.isCollapsedClass && settledTool.dataCollapsed === "true" && settledTool.ariaExpanded === "false", "settled turn auto-collapses tool card to a compact row");
+  ok(settledTool && !settledTool.body && settledTool.name === "Bash" && settledTool.summary.includes("COLLAPSE_LIVE_OUTPUT"), "collapsed row keeps icon/name/summary and hides the verbose body");
+  ok(settledTool && settledTool.hasCheckIcon && !settledTool.isError, "successful collapsed tool stays neutral with a check indicator");
+  ok(settledTool && settledTool.toggleTag === "BUTTON" && settledTool.toggleType === "button", "collapsed row toggle is a keyboard-accessible button");
+  ok(settledTool && settledTool.headHeight !== null && settledTool.headHeight <= 32, "collapsed row uses compact header height (" + settledTool?.headHeight + "px)");
+  await app.screenshot(artifactPath("streaming-ui-tool-collapsed.png"));
+
+  await clickToolHead("Bash", "COLLAPSE_LIVE_OUTPUT");
+  await sleep(140);
+  const manualOpen = await readToolCard("Bash", "COLLAPSE_LIVE_OUTPUT");
+  console.log("MANUAL_OPEN_TOOL_CARD", JSON.stringify(manualOpen));
+  ok(manualOpen && manualOpen.isOpen && !manualOpen.isCollapsedClass && manualOpen.dataCollapsed === "false" && manualOpen.ariaExpanded === "true" && manualOpen.body, "clicking the header row expands a settled tool card");
+  ok(manualOpen && manualOpen.bodyText.includes("COLLAPSE_DONE_OUTPUT"), "expanded settled tool card shows its final output");
+  await clickToolToggle("Bash", "COLLAPSE_LIVE_OUTPUT");
+  await sleep(120);
+  const manualClosed = await readToolCard("Bash", "COLLAPSE_LIVE_OUTPUT");
+  ok(manualClosed && !manualClosed.isOpen && manualClosed.isCollapsedClass && manualClosed.dataCollapsed === "true" && !manualClosed.body && manualClosed.summary.includes("COLLAPSE_LIVE_OUTPUT"), "clicking the toggle again collapses the row and keeps its summary");
+  // Leave this card manually expanded to verify the override persists through a new turn.
+  await clickToolToggle("Bash", "COLLAPSE_LIVE_OUTPUT");
+  await sleep(120);
+
+  await typeIntoComposer(app, "TOOL_ERROR_TEST please");
+  await app.key("Enter", "Enter", 13, "\r");
+  await waitFor(
+    () => app.evaluate(`(document.querySelector('.message-assistant:last-child')?.innerText || '').includes('ERROR_TURN_DONE')`),
+    15000,
+    60,
+  );
+  await waitReady(app, 15000);
+  await sleep(250);
+  const settledError = await readToolCard("Read", "missing-collapse-fixture.txt");
+  console.log("SETTLED_ERROR_TOOL_CARD", JSON.stringify(settledError));
+  ok(settledError && settledError.isError && settledError.statusClass === "status-error", "failed tool card keeps error status");
+  ok(settledError && !settledError.isOpen && settledError.isCollapsedClass && settledError.dataCollapsed === "true" && settledError.ariaExpanded === "false", "failed tool card also auto-collapses after settle");
+  ok(settledError && settledError.hasErrorIcon && settledError.errorColor === "rgb(255, 150, 169)", "failed collapsed row keeps the red error indicator (" + settledError?.errorColor + ")");
+  ok(settledError && !settledError.hasCheckIcon && settledError.summary.includes("missing-collapse-fixture.txt"), "failed collapsed row keeps its argument summary instead of a success icon");
+  await clickToolToggle("Read", "missing-collapse-fixture.txt");
+  await sleep(140);
+  const errorOpen = await readToolCard("Read", "missing-collapse-fixture.txt");
+  ok(errorOpen && errorOpen.isOpen && errorOpen.body && errorOpen.bodyText.length > 0, "clicking a failed row expands its error body");
+  await clickToolToggle("Read", "missing-collapse-fixture.txt");
+  await sleep(120);
+  const persistedTool = await readToolCard("Bash", "COLLAPSE_LIVE_OUTPUT");
+  console.log("PERSISTED_TOOL_CARD", JSON.stringify(persistedTool));
+  ok(persistedTool && persistedTool.isOpen && persistedTool.dataCollapsed === "false", "user-expanded tool stays expanded across a new settled turn");
+  await app.screenshot(artifactPath("streaming-ui-tool-error-collapsed.png"));
 
   const errors = app.consoleEvents.filter((entry) => entry.type === "error" || entry.type === "exception" || entry.type === "log-error");
   ok(errors.length === 0, "no renderer errors during streaming: " + JSON.stringify(errors.slice(0, 3)));
