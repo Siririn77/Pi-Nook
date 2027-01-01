@@ -2969,6 +2969,8 @@ export const useApp = create<AppState>((set, get) => ({
         return;
       }
       if (prev && prev.isRepo && prev.root === quick.root) {
+        const nextInsertions = typeof quick.insertions === "number" ? quick.insertions : prev.insertions;
+        const nextDeletions = typeof quick.deletions === "number" ? quick.deletions : prev.deletions;
         const same =
           prev.branch === quick.branch &&
           prev.head === quick.head &&
@@ -2980,7 +2982,9 @@ export const useApp = create<AppState>((set, get) => ({
           prev.unstagedCount === quick.unstagedCount &&
           prev.untrackedCount === quick.untrackedCount &&
           prev.conflictedCount === quick.conflictedCount &&
-          prev.changedCount === quick.changedCount;
+          prev.changedCount === quick.changedCount &&
+          prev.insertions === nextInsertions &&
+          prev.deletions === nextDeletions;
         if (same) return;
         set({
           gitInfo: {
@@ -3000,6 +3004,9 @@ export const useApp = create<AppState>((set, get) => ({
             untrackedCount: quick.untrackedCount,
             conflictedCount: quick.conflictedCount,
             changedCount: quick.changedCount,
+            insertions: nextInsertions,
+            deletions: nextDeletions,
+            stats: { files: quick.changedCount, additions: nextInsertions, deletions: nextDeletions },
             fetchedAt: quick.fetchedAt,
           },
           gitLoading: false,
@@ -3024,9 +3031,13 @@ export const useApp = create<AppState>((set, get) => ({
           untrackedCount: quick.untrackedCount,
           conflictedCount: quick.conflictedCount,
           changedCount: quick.changedCount,
-          insertions: 0,
-          deletions: 0,
-          stats: { files: 0, additions: 0, deletions: 0 },
+          insertions: typeof quick.insertions === "number" ? quick.insertions : 0,
+          deletions: typeof quick.deletions === "number" ? quick.deletions : 0,
+          stats: {
+            files: quick.changedCount,
+            additions: typeof quick.insertions === "number" ? quick.insertions : 0,
+            deletions: typeof quick.deletions === "number" ? quick.deletions : 0,
+          },
           commits: [],
           remotes: [],
           branches: [],

@@ -5404,6 +5404,27 @@
   font-weight: 650;
   line-height: 1;
 }
+.topbar-git-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: var(--accent-tint);
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.topbar-git-stats .topbar-git-add,
+.topbar-git-stats .topbar-git-del {
+  color: inherit;
+}
 .topbar-git.is-dirty {
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   color: var(--text);

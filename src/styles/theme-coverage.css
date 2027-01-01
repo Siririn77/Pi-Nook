@@ -70,7 +70,8 @@
   border: 1px solid var(--hairline-soft);
   background: transparent;
 }
-.topbar-git-count {
+.topbar-git-count,
+.topbar-git-stats {
   border: 0;
   background: var(--soft-tint);
   color: var(--accent-strong);

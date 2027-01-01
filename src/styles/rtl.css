@@ -101,6 +101,7 @@
 }
 
 /* Git panel: layout mirrors via logical properties; +/- stats stay readable LTR. */
+[dir="rtl"] .topbar-git-stats,
 [dir="rtl"] .git-file-stats,
 [dir="rtl"] .git-total-stats {
   direction: ltr;

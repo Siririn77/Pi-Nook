@@ -56,8 +56,12 @@ export function TopBar() {
 
   const gitBranch = gitInfo?.isRepo ? (gitInfo.detached ? "HEAD" : gitInfo.branch) : "Git";
   const gitDirty = Boolean(gitInfo?.isRepo && gitInfo.changedCount > 0);
+  const gitAdditions = Math.max(0, gitInfo?.insertions ?? gitInfo?.stats?.additions ?? 0);
+  const gitDeletions = Math.max(0, gitInfo?.deletions ?? gitInfo?.stats?.deletions ?? 0);
+  const gitHasLineTotals = Boolean(gitDirty && (gitAdditions > 0 || gitDeletions > 0));
+  const gitDiffText = gitHasLineTotals ? ` (+${gitAdditions} -${gitDeletions})` : "";
   const gitTitle = gitInfo?.isRepo
-    ? `Git · ${gitBranch}${gitDirty ? ` · ${gitInfo.changedCount} changed file${gitInfo.changedCount === 1 ? "" : "s"}` : " · working tree clean"} (Ctrl+5)`
+    ? `Git · ${gitBranch}${gitDirty ? ` · ${gitInfo.changedCount} changed file${gitInfo.changedCount === 1 ? "" : "s"}${gitDiffText}` : " · working tree clean"} (Ctrl+5)`
     : "Open git repository (Ctrl+5)";
   const ideWindowAvailable = typeof window !== "undefined" && typeof window.piDesktop?.ide?.openWindow === "function";
   const ideOpenTitle = cwd ? t("ide.open") : `${t("ide.open")} · ${t("ide.noWorkspace")}`;
@@ -141,7 +145,20 @@ export function TopBar() {
         >
           <IconGitBranch size={14} />
           <span className="topbar-git-label">{gitBranch}</span>
-          {gitDirty && <span className="topbar-git-count">{gitInfo?.changedCount}</span>}
+          {gitDirty &&
+            (gitHasLineTotals ? (
+              <span
+                className="topbar-git-stats"
+                role="group"
+                aria-label={`Total diff: ${gitAdditions} additions, ${gitDeletions} deletions`}
+                title={`+${gitAdditions} additions, -${gitDeletions} deletions`}
+              >
+                <span className="topbar-git-add">+{gitAdditions}</span>
+                <span className="topbar-git-del">-{gitDeletions}</span>
+              </span>
+            ) : (
+              <span className="topbar-git-count">{gitInfo?.changedCount}</span>
+            ))}
         </button>
         <button
           className={`icon-btn topbar-browser ${browserOpen ? "is-active" : ""}`}

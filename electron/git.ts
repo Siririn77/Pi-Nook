@@ -96,6 +96,8 @@ export interface GitQuickInfo {
   untrackedCount: number;
   conflictedCount: number;
   changedCount: number;
+  insertions: number;
+  deletions: number;
   fetchedAt: number;
 }
 
@@ -580,15 +582,18 @@ export async function getGitQuick(cwd: string): Promise<GitQuickInfo> {
       untrackedCount: 0,
       conflictedCount: 0,
       changedCount: 0,
+      insertions: 0,
+      deletions: 0,
       fetchedAt: Date.now(),
     };
   }
   const root = resolved.root;
-  const [branchRes, headRes, upstreamRes, statusRes] = await Promise.all([
+  const [branchRes, headRes, upstreamRes, statusRes, combinedStatRes] = await Promise.all([
     runGit(root, ["symbolic-ref", "--short", "-q", "HEAD"]),
     runGit(root, ["rev-parse", "--short", "HEAD"]),
     runGit(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
     runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+    runGit(root, ["diff", "HEAD", "-M", "--numstat", "-z"]),
   ]);
   const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : "";
   let ahead = 0;
@@ -605,6 +610,42 @@ export async function getGitQuick(cwd: string): Promise<GitQuickInfo> {
   const head = headRes.ok ? headRes.stdout.trim() : "";
   const detached = !branch && Boolean(head);
   const files = statusRes.ok ? parseStatusZ(statusRes.stdout) : [];
+  const combinedStats = combinedStatRes.ok ? parseNumstatZ(combinedStatRes.stdout) : new Map();
+  let stagedStats = new Map();
+  let worktreeStats = new Map();
+  if (!combinedStatRes.ok && files.length > 0) {
+    const [stagedRes, worktreeRes] = await Promise.all([
+      runGit(root, ["diff", "--cached", "-M", "--numstat", "-z"]),
+      runGit(root, ["diff", "-M", "--numstat", "-z"]),
+    ]);
+    stagedStats = stagedRes.ok ? parseNumstatZ(stagedRes.stdout) : new Map();
+    worktreeStats = worktreeRes.ok ? parseNumstatZ(worktreeRes.stdout) : new Map();
+  }
+  const untrackedBudget = { files: 0, bytes: MAX_UNTRACKED_TOTAL_BYTES };
+  let insertions = 0;
+  let deletions = 0;
+  for (const file of files) {
+    if (file.untracked) {
+      const stat = readUntrackedStat(root, file.path, untrackedBudget);
+      if (!stat || stat.binary) continue;
+      insertions += stat.additions;
+      deletions += stat.deletions;
+      continue;
+    }
+    const combined = combinedStats.get(file.path);
+    if (combined) {
+      if (combined.binary) continue;
+      insertions += combined.additions;
+      deletions += combined.deletions;
+      continue;
+    }
+    const staged = stagedStats.get(file.path);
+    const worktree = worktreeStats.get(file.path);
+    if (!staged && !worktree) continue;
+    if (staged?.binary || worktree?.binary) continue;
+    insertions += (staged?.additions ?? 0) + (worktree?.additions ?? 0);
+    deletions += (staged?.deletions ?? 0) + (worktree?.deletions ?? 0);
+  }
   return {
     available: true,
     isRepo: true,
@@ -620,6 +661,8 @@ export async function getGitQuick(cwd: string): Promise<GitQuickInfo> {
     untrackedCount: files.filter((file) => file.untracked).length,
     conflictedCount: files.filter((file) => file.conflicted).length,
     changedCount: files.length,
+    insertions,
+    deletions,
     fetchedAt: Date.now(),
   };
 }

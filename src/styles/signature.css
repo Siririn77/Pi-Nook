@@ -1320,7 +1320,7 @@ html[data-reduced-motion="true"] .nook-figure.is-blinking .nook-eye {
 }
 
 .topbar-git {
-  max-width: 190px;
+  max-width: 220px;
 }
 
 .topbar-git .topbar-git-label {
@@ -13717,6 +13717,7 @@ html[data-reduced-motion="true"] .office-scene * {
 }
 
 .topbar-git-count,
+.topbar-git-stats,
 .topbar-swarm-count,
 .topbar-diagnostics-count {
   height: 15px;

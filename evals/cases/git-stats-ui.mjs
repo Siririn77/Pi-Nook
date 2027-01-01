@@ -174,10 +174,13 @@ try {
     statAdd: document.querySelectorAll('.git-stat-add').length,
     statDel: document.querySelectorAll('.git-stat-del').length,
     statBin: document.querySelectorAll('.git-stat-bin').length,
+    topbarStats: Boolean(document.querySelector('.topbar-git-stats')),
+    topbarCount: Boolean(document.querySelector('.topbar-git-count')),
   }))()`);
   ok(clean.pillClass.includes("is-clean") && clean.pillText === "Working tree clean", "clean state shows Working tree clean pill: " + clean.pillText);
   ok(!clean.total && clean.rows === 0 && clean.empty === "Working tree clean", "clean state hides file rows and total badges");
   ok(clean.statAdd === 0 && clean.statDel === 0 && clean.statBin === 0, "clean state renders no +N -N badges or zero totals");
+  ok(!clean.topbarStats && !clean.topbarCount, "clean state hides TopBar git line totals and count badge");
 
   // 2. Create the full stats fixture and refresh the Git panel.
   write(workspace, "staged.txt", "S1\ns2\ns3\ns4\ns5\n"); // +3 -1
@@ -225,6 +228,40 @@ try {
   ok(panel.totalAria === "Total diff: 25 additions, 10 deletions", "summary total has accessible label: " + panel.totalAria);
   ok(panel.addColor === panel.successColor && panel.delColor === panel.errorColor && panel.addColor !== panel.delColor, `totals use success/error theme colors (${panel.addColor} / ${panel.delColor})`);
   ok(panel.rowAddBg !== "rgba(0, 0, 0, 0)" && panel.rowAddBg !== panel.rowDelBg, "per-file +N/-N badges have theme-derived tints: " + panel.rowAddBg + " / " + panel.rowDelBg);
+
+  const topbarGit = await app.evaluate(`(() => {
+    const chip = document.querySelector('.topbar-git');
+    const stats = chip?.querySelector('.topbar-git-stats');
+    const add = stats?.querySelector('.topbar-git-add');
+    const del = stats?.querySelector('.topbar-git-del');
+    const probe = (name) => {
+      const el = document.createElement('span');
+      el.style.color = 'var(' + name + ')';
+      document.body.appendChild(el);
+      const color = getComputedStyle(el).color;
+      el.remove();
+      return color;
+    };
+    return {
+      text: chip?.innerText?.replace(/\\s+/g, ' ').trim() || '',
+      label: chip?.querySelector('.topbar-git-label')?.textContent?.trim() || '',
+      statsText: stats?.innerText?.replace(/\\s+/g, ' ').trim() || '',
+      aria: stats?.getAttribute('aria-label') || '',
+      role: stats?.getAttribute('role') || '',
+      addText: add?.textContent?.trim() || '',
+      delText: del?.textContent?.trim() || '',
+      addColor: add ? getComputedStyle(add).color : '',
+      delColor: del ? getComputedStyle(del).color : '',
+      accentStrong: probe('--accent-strong'),
+      successColor: probe('--success'),
+      errorColor: probe('--error'),
+      hasCountBadge: Boolean(chip?.querySelector('.topbar-git-count')),
+    };
+  })()`);
+  ok(Boolean(topbarGit.label) && topbarGit.label !== "Git" && topbarGit.statsText === "+25 -10" && topbarGit.text.includes("+25 -10"), "TopBar shows branch + line totals main-style: " + topbarGit.text);
+  ok(topbarGit.addText === "+25" && topbarGit.delText === "-10" && topbarGit.role === "group" && topbarGit.aria === "Total diff: 25 additions, 10 deletions", "TopBar line totals expose accessible group/label: " + JSON.stringify(topbarGit));
+  ok(topbarGit.addColor === topbarGit.accentStrong && topbarGit.delColor === topbarGit.accentStrong && topbarGit.addColor !== topbarGit.successColor && topbarGit.addColor !== topbarGit.errorColor, `TopBar +N/-N both use blue accent-strong (${topbarGit.addColor})`);
+  ok(!topbarGit.hasCountBadge, "TopBar replaces the changed-count badge with +N -N when line totals exist");
 
   // Per-file stats: staged, unstaged, combined, rename, binary, untracked.
   ok(statsOf("Staged", "staged.txt") === "+3 -1", "staged.txt row +3 -1: " + statsOf("Staged", "staged.txt"));
@@ -362,10 +399,14 @@ try {
       delColor: del ? getComputedStyle(del).color : '',
       successColor: probe('--success'),
       errorColor: probe('--error'),
+      topbarAddColor: document.querySelector('.topbar-git-stats .topbar-git-add') ? getComputedStyle(document.querySelector('.topbar-git-stats .topbar-git-add')).color : '',
+      topbarDelColor: document.querySelector('.topbar-git-stats .topbar-git-del') ? getComputedStyle(document.querySelector('.topbar-git-stats .topbar-git-del')).color : '',
+      topbarAccentStrong: probe('--accent-strong'),
     };
   })()`);
   ok(forest.stage === forestTheme.bg && forest.cardBg !== nocturne.cardBg && forest.heroBg !== nocturne.heroBg && forest.activeRowBg !== nocturne.activeRowBg, "Git hero/cards/active row recolor under Forest Terminal via theme variables");
   ok(forest.addColor === forest.successColor && forest.delColor === forest.errorColor, "Git +N/-N stats still resolve theme success/error vars under Forest Terminal");
+  ok(forest.topbarAddColor === forest.topbarAccentStrong && forest.topbarDelColor === forest.topbarAccentStrong, "TopBar +N/-N line totals recolor via accent-strong under Forest Terminal");
   await app.evaluate(`window.piDesktop.themes.setActive('nocturne')`);
   await waitFor(() => app.evaluate(`document.querySelector('.app')?.dataset.themeId === 'nocturne'`), 5000);
   await sleep(140);
@@ -377,12 +418,14 @@ try {
     const panel = document.querySelector('.git-panel');
     const total = document.querySelector('.git-total-stats');
     const fileStats = document.querySelector('.git-file-stats');
+    const topbarStats = document.querySelector('.topbar-git-stats');
     const row = document.querySelector('.git-file-row');
     const split = document.querySelector('.git-split');
     const result = {
       panelDir: getComputedStyle(panel).direction,
       totalDir: getComputedStyle(total).direction,
       fileStatsDir: getComputedStyle(fileStats).direction,
+      topbarStatsDir: getComputedStyle(topbarStats).direction,
       rowAlign: getComputedStyle(row).textAlign,
       splitOverflow: split.scrollWidth - split.clientWidth,
       docOverflow: document.documentElement.scrollWidth - window.innerWidth,
@@ -391,7 +434,7 @@ try {
     document.documentElement.lang = 'en';
     return result;
   })()`);
-  ok(rtl.panelDir === "rtl" && rtl.totalDir === "ltr" && rtl.fileStatsDir === "ltr", "Git panel mirrors in RTL while +N/-N stats stay LTR");
+  ok(rtl.panelDir === "rtl" && rtl.totalDir === "ltr" && rtl.fileStatsDir === "ltr" && rtl.topbarStatsDir === "ltr", "Git panel mirrors in RTL while +N/-N stats (and TopBar stats) stay LTR");
   ok((rtl.rowAlign === "start" || rtl.rowAlign === "right") && rtl.splitOverflow <= 1 && rtl.docOverflow <= 0, "Git file rows align with RTL logical properties and do not overflow: " + JSON.stringify(rtl));
 
   const badConsole = app.consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error");

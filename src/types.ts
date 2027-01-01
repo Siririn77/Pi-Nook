@@ -1437,6 +1437,8 @@ export interface GitQuickInfo {
   untrackedCount: number;
   conflictedCount: number;
   changedCount: number;
+  insertions: number;
+  deletions: number;
   fetchedAt: number;
 }
 

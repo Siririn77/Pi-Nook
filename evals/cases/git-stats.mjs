@@ -45,7 +45,7 @@ const sum = (values) => values.reduce((total, value) => total + value, 0);
 const tmp = mkdtempSync(path.join(os.tmpdir(), "git-stats-unit-"));
 try {
   const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
-  const { getGitInfo } = await jiti.import(new URL("../../electron/git.ts", import.meta.url).pathname);
+  const { getGitInfo, getGitQuick } = await jiti.import(new URL("../../electron/git.ts", import.meta.url).pathname);
 
   // 1. Non-repository, missing folder and empty path are safe and zeroed.
   const nonRepo = path.join(tmp, "not-a-repo");
@@ -164,6 +164,13 @@ try {
   // Repository totals: 11 staged adds + 4 unstaged adds + 10 untracked adds = 25; 5 + 5 = 10 deletions.
   ok(info.stats.files === 14 && info.stats.additions === 25 && info.stats.deletions === 10, `repo stats ${JSON.stringify(info.stats)}`);
   ok(info.insertions === 25 && info.deletions === 10, "legacy insertions/deletions mirror stats");
+  const quick = await getGitQuick(repo);
+  ok(quick.isRepo === true && quick.branch === info.branch && quick.changedCount === info.changedCount, `quick git snapshot matches branch/count: ${JSON.stringify({ branch: quick.branch, changedCount: quick.changedCount })}`);
+  ok(quick.insertions === 25 && quick.deletions === 10, `quick git snapshot carries line totals +25 -10: ${JSON.stringify({ insertions: quick.insertions, deletions: quick.deletions })}`);
+  const cleanQuick = await getGitQuick(cleanRepo);
+  ok(cleanQuick.isRepo === true && cleanQuick.insertions === 0 && cleanQuick.deletions === 0, "clean quick snapshot has zero line totals");
+  const nonRepoQuick = await getGitQuick(nonRepo);
+  ok(nonRepoQuick.isRepo === false && nonRepoQuick.insertions === 0 && nonRepoQuick.deletions === 0, "non-repo quick snapshot has zero line totals");
   const perFileAdds = sum(info.files.filter((file) => !file.binary && file.additions != null).map((file) => file.additions));
   const perFileDels = sum(info.files.filter((file) => !file.binary && file.deletions != null).map((file) => file.deletions));
   ok(perFileAdds === info.stats.additions && perFileDels === info.stats.deletions, `per-file stats sum to repository totals (${perFileAdds}/${perFileDels})`);
@@ -196,6 +203,8 @@ try {
   ok(unbornFiles["first.txt"]?.stagedAdditions === 2 && unbornFiles["first.txt"]?.additions === 2, "unborn staged file +2");
   ok(unbornFiles["unborn-untracked.txt"]?.untracked === true && unbornFiles["unborn-untracked.txt"]?.additions === 1, "unborn untracked file +1");
   ok(unbornInfo.stats.files === 2 && unbornInfo.stats.additions === 3 && unbornInfo.stats.deletions === 0, `unborn repo stats ${JSON.stringify(unbornInfo.stats)}`);
+  const unbornQuick = await getGitQuick(unbornRepo);
+  ok(unbornQuick.isRepo === true && unbornQuick.insertions === 3 && unbornQuick.deletions === 0, `unborn quick snapshot falls back to staged + untracked totals: ${JSON.stringify({ insertions: unbornQuick.insertions, deletions: unbornQuick.deletions })}`);
 
   console.log("GIT_STATS_OK " + JSON.stringify({ checks, stats: info.stats, files: info.files.length }));
 } finally {
