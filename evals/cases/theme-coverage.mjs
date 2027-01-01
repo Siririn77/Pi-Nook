@@ -49,6 +49,7 @@ try {
   const remoteCss = readFileSync("src/styles/remote.css", "utf8");
   const focusCss = readFileSync("src/styles/focus.css", "utf8");
   const visualCss = readFileSync("src/styles/visual-capture.css", "utf8");
+  const modelRouterCss = readFileSync("src/styles/model-router.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
 
@@ -62,6 +63,7 @@ try {
   const idxRoutines = mainTsx.indexOf('import "./styles/routines.css";');
   const idxFocus = mainTsx.indexOf('import "./styles/focus.css";');
   const idxVisual = mainTsx.indexOf('import "./styles/visual-capture.css";');
+  const idxModelRouter = mainTsx.indexOf('import "./styles/model-router.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
   ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
@@ -70,6 +72,7 @@ try {
   ok(idxRemote > idxSettingsV3 && idxRemote < idxCoverage, "remote.css is imported after settings-v3.css and before theme-coverage.css");
   ok(idxFocus > idxRoutines && idxFocus < idxCoverage, "focus.css is imported after routines.css and before theme-coverage.css");
   ok(idxVisual > idxFocus && idxVisual < idxCoverage, "visual-capture.css is imported after focus.css and before theme-coverage.css");
+  ok(idxModelRouter > idxVisual && idxModelRouter < idxCoverage, "model-router.css is imported after visual-capture.css and before theme-coverage.css");
 
   // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
   const vars = themeCss.themeToCssVars(spec.NOCTURNE_TOKEN_DEFAULTS);
@@ -225,6 +228,7 @@ try {
     ["remote.css", remoteCss],
     ["focus.css", focusCss],
     ["visual-capture.css", visualCss],
+    ["model-router.css", modelRouterCss],
     ["base.css", baseCss],
   ]) {
     const hits = paletteLiterals(css);
@@ -255,6 +259,13 @@ try {
   ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(visualCss), "visual-capture.css has no native thin scrollbar overrides");
   ok(/border-inline-start/.test(visualCss) && /margin-inline-start/.test(visualCss), "visual-capture.css uses logical properties for RTL");
   ok(/var\(--panel\)/.test(visualCss) && /var\(--accent\)/.test(visualCss) && /var\(--text\)/.test(visualCss), "visual-capture.css derives surfaces from theme tokens");
+  for (const selector of [".model-router-settings", ".router-hero", ".router-rule-card", ".router-rule-editor", ".router-guard-card", ".router-usage-bar", ".router-preview-result", ".router-confirm-dialog"]) {
+    ok(modelRouterCss.includes(selector), `model-router.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(modelRouterCss), "model-router.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(modelRouterCss), "model-router.css has no native thin scrollbar overrides");
+  ok(/padding-inline|margin-inline|inset-inline/.test(modelRouterCss), "model-router.css uses logical properties for RTL");
+  ok(/var\(--panel\)/.test(modelRouterCss) && /var\(--accent\)/.test(modelRouterCss) && /var\(--text\)/.test(modelRouterCss), "model-router.css derives surfaces from theme tokens");
   for (const selector of [".remote-hero", ".remote-adapter-card", ".remote-pairing-code", ".remote-audit-row", ".remote-confirm-dialog"]) {
     ok(remoteCss.includes(selector), `remote.css covers ${selector}`);
   }

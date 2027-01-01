@@ -285,9 +285,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDef[] = [
       {
         id: "routing",
         title: "Model Routing",
-        description: "Task-based model routing rules.",
-        keywords: ["route", "fallback", "task", "rules", "routing"],
-        shell: true,
+        description: "Task-based model routing rules and local usage budgets.",
+        keywords: ["route", "fallback", "task", "rules", "routing", "usage", "budget", "cost"],
       },
     ],
   },

@@ -40,6 +40,7 @@ import { LanguageSettings } from "./LanguageSettings";
 import { PluginsSettings } from "./PluginsSettings";
 import { RemoteAccessSettings } from "./RemoteAccessSettings";
 import { RoutinesSettings } from "./RoutinesSettings";
+import { ModelRouterSettings } from "./ModelRouterSettings";
 import { FocusSettingsSection } from "./FocusCoach";
 import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
@@ -1039,10 +1040,9 @@ export function SettingsModal() {
                 </button>
               </div>
             </RegistrySection>
-            <PlannedSection
-              section={routing}
-              note="Coming in v0.5.0 · Task-based model routing and fallbacks."
-            />
+            <RegistrySection id={routing.id} title={routing.title} description={routing.description}>
+              <ModelRouterSettings />
+            </RegistrySection>
           </>
         );
       }

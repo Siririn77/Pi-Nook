@@ -2,6 +2,14 @@
 import type { SettingsCategoryId, UiPrefs } from "./lib/settings-registry";
 import type { ContextBreakdownResult } from "./lib/context-breakdown";
 import type {
+  RouterAvailableModel,
+  RouterConfig,
+  RouterRouteInput,
+  RouterRouteResult,
+  RouterUsageEntry,
+  RouterUsageSummaryResult,
+} from "./lib/model-router";
+import type {
   ThemeRecord,
   ThemeListResult,
   ThemeSaveInput,
@@ -903,6 +911,40 @@ export interface RoutinesStatus {
   schedulerRunning: boolean;
   maxRoutines: number;
   error: string | null;
+}
+
+export interface RouterPreviewRequest extends RouterRouteInput {
+  availableModels?: RouterAvailableModel[];
+}
+
+export interface RouterRecordUsageInput {
+  provider: string;
+  modelId: string;
+  sessionId?: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  costUsd?: number;
+  estimated?: boolean;
+  durationMs?: number;
+}
+
+export interface RouterRecordUsageResult {
+  ok: boolean;
+  entry?: RouterUsageEntry;
+  count?: number;
+  summary?: RouterUsageSummaryResult;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface RouterResetUsageResult {
+  ok: boolean;
+  cleared: number;
+  summary?: RouterUsageSummaryResult;
+  errorCode?: string;
+  error?: string;
 }
 
 export interface ShortcutRegistrationStatus {
@@ -2319,6 +2361,15 @@ declare global {
       quickCapture: {
         open: () => Promise<{ ok: boolean }>;
         onOpen: (callback: () => void) => () => void;
+      };
+      router?: {
+        getConfig: () => Promise<RouterConfig>;
+        setConfig: (config: RouterConfig) => Promise<RouterConfig>;
+        preview: (input: RouterPreviewRequest) => Promise<RouterRouteResult>;
+        usage: (query?: { sessionId?: string | null }) => Promise<RouterUsageSummaryResult>;
+        recordUsage: (input: RouterRecordUsageInput) => Promise<RouterRecordUsageResult>;
+        resetUsage: () => Promise<RouterResetUsageResult>;
+        onChanged: (callback: (payload: { reason?: string } | undefined) => void) => () => void;
       };
       visual: {
         sources: () => Promise<VisualSourceListResult>;

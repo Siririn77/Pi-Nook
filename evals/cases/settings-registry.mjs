@@ -156,7 +156,6 @@ try {
   };
   const shellSections = {
     "routines/run-history": true,
-    "models/routing": true,
     "secrets/vault": true,
     "secrets/env": true,
     "secrets/backup": true,

@@ -79,6 +79,7 @@ import { IdeService, resolveWorkspaceRoot } from "./ide.ts";
 import { scrapePage } from "./scrape.ts";
 import { RemoteImageService } from "./media.ts";
 import { VisualContextService, type ClipboardLike, type ClipboardItemCtor } from "./visual-context.ts";
+import { getUsageSummary as getRouterUsageSummary, loadRouterConfig, previewRoute, recordUsage as recordRouterUsage, resetUsage as resetRouterUsage, saveRouterConfig } from "./router.ts";
 import { CheckpointBridge, CheckpointService } from "./checkpoints.ts";
 import { StageService } from "./stage.ts";
 import { buildChronicle } from "./chronicle.ts";
@@ -1261,6 +1262,24 @@ function registerIpc(): void {
   ipcMain.handle("focus:clear-history", () => {
     const result = clearFocusHistory(inboxConfigRoot());
     broadcastToWindows("focus:changed", { reason: "clear-history" });
+    return result;
+  });
+
+  // ---- Model Router + Usage/Cost Guard (v0.5.0 step 21) ----
+  ipcMain.handle("router:config:get", () => loadRouterConfig(inboxConfigRoot()));
+  ipcMain.handle("router:config:set", (_event, config: unknown) => {
+    const saved = saveRouterConfig(inboxConfigRoot(), config);
+    broadcastToWindows("router:changed", { reason: "config" });
+    return saved;
+  });
+  ipcMain.handle("router:preview", (_event, input: unknown) => previewRoute(inboxConfigRoot(), input));
+  ipcMain.handle("router:usage", (_event, query: Record<string, unknown> = {}) =>
+    getRouterUsageSummary(inboxConfigRoot(), { sessionId: query?.sessionId as string | null | undefined }),
+  );
+  ipcMain.handle("router:record-usage", (_event, input: unknown) => recordRouterUsage(inboxConfigRoot(), input));
+  ipcMain.handle("router:reset-usage", () => {
+    const result = resetRouterUsage(inboxConfigRoot());
+    broadcastToWindows("router:changed", { reason: "reset" });
     return result;
   });
 

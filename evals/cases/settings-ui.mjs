@@ -692,11 +692,12 @@ try {
       text: pane?.innerText || '',
       buttons: [...pane.querySelectorAll('button')].map((b) => b.textContent.replace(/\\s+/g, ' ').trim()),
       planned: [...(pane?.querySelectorAll('.settings-planned') || [])].map((el) => el.dataset.settingsSection),
+      routingLive: Boolean(pane?.querySelector('[data-settings-section="routing"] .model-router-settings')),
     };
   })()`);
   ok(/Active model/i.test(modelsInfo.text) && modelsInfo.text.includes("mock-model"), "Models shows active model: " + modelsInfo.text.replace(/\s+/g, " ").slice(0, 100));
   ok(modelsInfo.buttons.some((label) => label.includes("Providers")) && modelsInfo.buttons.some((label) => label.includes("Switch model")), "Models keeps Providers and Switch model actions");
-  ok(modelsInfo.planned.some((id) => id === "routing"), "Models includes planned routing shell");
+  ok(modelsInfo.routingLive && modelsInfo.planned.length === 0, "Models renders live Model Router & Usage Guard settings instead of a planned routing shell");
   await app.evaluate(`[...document.querySelectorAll('#settings-panel-models button')].find((b) => b.textContent.includes('Providers'))?.click()`);
   await waitFor(() => app.evaluate(`(document.querySelector('.modal-title')?.textContent || '') === 'Providers & Models'`), 5000);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.modal-back-btn'))`), 4000);

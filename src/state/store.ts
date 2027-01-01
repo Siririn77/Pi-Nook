@@ -89,6 +89,8 @@ import type {
   PromptAttachment,
   RestoreCheckpointResult,
   QueueState,
+  RouterPreviewRequest,
+  RouterRecordUsageInput,
   RpcCommandItem,
   RpcRecord,
   SessionInfo,
@@ -130,6 +132,13 @@ import {
   type UiPrefsPatch,
 } from "../lib/settings-registry";
 import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLanguage } from "../lib/i18n";
+import { translate as translateText } from "../lib/i18n";
+import {
+  formatRouterUsd,
+  type RouterConfig,
+  type RouterRouteResult,
+  type RouterUsageSummaryResult,
+} from "../lib/model-router";
 import type { LocalePack } from "../lib/locale-spec";
 import type { ContextBreakdownResult } from "../lib/context-breakdown";
 
@@ -480,6 +489,11 @@ export interface AppState {
   routines: Routine[];
   routinesHistory: RoutineHistoryEntry[];
   routinesStatus: RoutinesStatus;
+  routerConfig: RouterConfig | null;
+  routerUsageSummary: RouterUsageSummaryResult | null;
+  routerLoading: boolean;
+  routerSaving: boolean;
+  routerError: string | null;
   settings: AppSettings;
   uiPrefs: UiPrefs;
   ideOpen: boolean;
@@ -696,6 +710,12 @@ export interface AppState {
   deleteRoutine: (id: string) => Promise<boolean>;
   setRoutineEnabled: (id: string, enabled: boolean, confirm?: boolean) => Promise<Routine | null>;
   runRoutineNow: (id: string) => Promise<RoutineRunResult | null>;
+  loadRouterConfig: () => Promise<RouterConfig | null>;
+  saveRouterConfig: (config: RouterConfig) => Promise<RouterConfig | null>;
+  loadRouterUsage: (sessionId?: string | null) => Promise<RouterUsageSummaryResult | null>;
+  previewRouter: (input: { prompt: string; hasImages?: boolean }) => Promise<RouterRouteResult | null>;
+  recordRouterUsage: (input: RouterRecordUsageInput) => Promise<boolean>;
+  resetRouterUsage: () => Promise<boolean>;
   setSettingsCategory: (category: SettingsCategory) => void;
   loadPermissions: (silent?: boolean) => Promise<PermissionsSnapshot | null>;
   savePermissions: (config: PermissionsConfig) => Promise<PermissionsSnapshot | null>;
@@ -827,6 +847,198 @@ async function applyModelSwitch(
   }
 }
 
+function buildRouterPreviewRequest(
+  state: AppState,
+  prompt: string,
+  options: { hasImages?: boolean; imagesCount?: number; filesCount?: number } = {},
+): RouterPreviewRequest {
+  const contextRaw = state.stats?.contextUsage?.tokens;
+  const contextTokens =
+    typeof contextRaw === "number" && Number.isFinite(contextRaw) && contextRaw >= 0
+      ? Math.floor(contextRaw)
+      : estimateMessageTokens(state.messages);
+  const imagesCount = Math.max(0, Math.floor(Number(options.imagesCount) || 0));
+  const filesCount = Math.max(0, Math.floor(Number(options.filesCount) || 0));
+  const attachments = imagesCount + filesCount;
+  const availableModels = Array.isArray(state.availableModels)
+    ? state.availableModels.map((item) => ({
+        provider: item.provider,
+        id: item.id,
+        ...(item.name ? { name: item.name } : {}),
+        ...(typeof item.contextWindow === "number" ? { contextWindow: item.contextWindow } : {}),
+        ...(item.reasoning ? { reasoning: true } : {}),
+        ...(item.cost ? { cost: item.cost } : {}),
+        ...(item.pricing ? { pricing: item.pricing } : {}),
+      }))
+    : [];
+  return {
+    prompt: String(prompt || ""),
+    ...(options.hasImages || imagesCount > 0 ? { hasImages: true } : {}),
+    ...(imagesCount > 0 ? { imageCount: imagesCount } : {}),
+    ...(attachments > 0 ? { attachments } : {}),
+    ...(contextTokens > 0 ? { contextTokens } : {}),
+    ...(state.model?.provider ? { provider: state.model.provider } : {}),
+    ...(state.model?.id ? { modelId: state.model.id } : {}),
+    ...(state.thinkingLevel ? { thinking: state.thinkingLevel } : {}),
+    ...(state.activeSessionId ? { sessionId: state.activeSessionId } : {}),
+    ...(availableModels.length > 0 ? { availableModels } : {}),
+  };
+}
+
+async function switchRouterModel(get: () => AppState, target: { provider: string; modelId: string }): Promise<boolean> {
+  const current = get().model;
+  if (current && current.provider === target.provider && current.id === target.modelId) return true;
+  await get().setModel(target.provider, target.modelId);
+  const next = get().model;
+  return Boolean(next && next.provider === target.provider && next.id === target.modelId);
+}
+
+/**
+ * Transparent send-flow integration. When both router and guard are disabled
+ * this returns immediately without any IPC side effects. Guard block returns
+ * false so the prompt is not sent; warn continues with a warning toast (still
+ * respecting Pi permissions); downgrade switches model via the existing store
+ * action before sending.
+ */
+async function applyRouterBeforeSend(
+  get: () => AppState,
+  payload: { text: string; images?: { type: "image"; data: string; mimeType: string }[]; files?: PromptAttachment[] },
+): Promise<boolean> {
+  const state = get();
+  const config = state.routerConfig;
+  if (!config || (!config.enabled && !config.guard?.enabled)) return true;
+  const api = window.piDesktop?.router;
+  if (!api?.preview) return true;
+  let result: RouterRouteResult | null = null;
+  try {
+    const request = buildRouterPreviewRequest(state, payload.text, {
+      hasImages: (payload.images?.length || 0) > 0,
+      imagesCount: payload.images?.length || 0,
+      filesCount: payload.files?.length || 0,
+    });
+    result = await api.preview(request);
+  } catch {
+    // Transparent: a router/preview failure never blocks a prompt.
+    return true;
+  }
+  if (!result || typeof result !== "object") return true;
+
+  if (result.decision === "block") {
+    const guard = result.guard;
+    const periodLabel = guard?.period ? translateText(`router.period.${guard.period}`) : "";
+    const budget =
+      guard && guard.limitUsd !== null && guard.limitUsd !== undefined
+        ? `${periodLabel ? `${periodLabel}: ` : ""}${formatRouterUsd(guard.spentUsd, 4)} / ${formatRouterUsd(guard.limitUsd, 2)}`
+        : "";
+    const reason = budget ? `${result.reason} (${budget})` : result.reason;
+    state.pushToast(translateText("router.blockedToast", { reason }), "warning", {
+      durationMs: 12000,
+      action: {
+        label: translateText("router.openModels"),
+        onClick: () => {
+          useApp.getState().setModal({ kind: "settings", payload: { category: "models", section: "routing" } });
+        },
+      },
+    });
+    void get().loadRouterUsage();
+    return false;
+  }
+
+  if (result.decision === "warn") {
+    state.pushToast(translateText("router.warnToast", { reason: result.reason }), "warning", { durationMs: 7000 });
+  }
+
+  const target = result.target;
+  if (result.decision === "downgrade") {
+    if (!target?.provider || !target.modelId) {
+      state.pushToast(translateText("router.downgradeFailedToast"), "error", { durationMs: 10000 });
+      return false;
+    }
+    const switched = await switchRouterModel(get, target);
+    if (!switched) {
+      state.pushToast(translateText("router.downgradeFailedToast"), "error", { durationMs: 10000 });
+      void get().loadRouterUsage();
+      return false;
+    }
+    state.pushToast(translateText("router.downgradeToast", { model: `${target.provider}/${target.modelId}` }), "info");
+    void get().loadRouterUsage();
+    return true;
+  }
+
+  if (target?.provider && target.modelId) {
+    const switched = await switchRouterModel(get, target);
+    if (switched && result.reasonCode !== "router_disabled" && result.reasonCode !== "no_match") {
+      state.pushToast(
+        translateText("router.routedToast", { model: `${target.provider}/${target.modelId}`, reason: result.reason }),
+        "info",
+      );
+    } else if (!switched && result.reasonCode !== "router_disabled" && result.reasonCode !== "no_match") {
+      state.pushToast(translateText("router.switchFailedToast", { model: `${target.provider}/${target.modelId}` }), "warning");
+    }
+    if (target.thinking && get().thinkingLevel !== target.thinking) {
+      try {
+        await get().setThinkingLevel(target.thinking);
+      } catch {
+        // thinking-level switch failures are surfaced by setThinkingLevel
+      }
+    }
+  }
+  return true;
+}
+
+const recordedRouterUsageKeys = new Set<string>();
+
+function recordRouterUsageFromMessage(raw: any): void {
+  const api = window.piDesktop?.router;
+  if (!api?.recordUsage) return;
+  const usage = raw?.usage;
+  if (!usage || typeof usage !== "object") return;
+  const count = (value: any): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+  const inputTokens = count(usage.input);
+  const outputTokens = count(usage.output);
+  const cacheReadTokens = count(usage.cacheRead);
+  const cacheWriteTokens = count(usage.cacheWrite);
+  const costTotalRaw = usage.cost && typeof usage.cost === "object" ? Number(usage.cost.total) : undefined;
+  const costTotal = typeof costTotalRaw === "number" && Number.isFinite(costTotalRaw) && costTotalRaw > 0 ? costTotalRaw : undefined;
+  if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0 && costTotal === undefined) return;
+  const state = useApp.getState();
+  const provider = String(raw?.provider || state.model?.provider || "").trim();
+  const modelId = String(raw?.model || state.model?.id || "").trim();
+  if (!provider || !modelId) return;
+  const key = [
+    typeof raw?.timestamp === "number" ? raw.timestamp : "",
+    provider,
+    modelId,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    costTotal ?? "",
+  ].join("|");
+  if (recordedRouterUsageKeys.has(key)) return;
+  recordedRouterUsageKeys.add(key);
+  if (recordedRouterUsageKeys.size > 512) {
+    const oldest = recordedRouterUsageKeys.values().next().value;
+    if (typeof oldest === "string") recordedRouterUsageKeys.delete(oldest);
+  }
+  const payload: RouterRecordUsageInput = {
+    provider,
+    modelId,
+    ...(state.activeSessionId ? { sessionId: state.activeSessionId } : {}),
+    inputTokens,
+    outputTokens,
+    ...(cacheReadTokens ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens ? { cacheWriteTokens } : {}),
+    ...(costTotal !== undefined ? { costUsd: costTotal } : {}),
+  };
+  void api
+    .recordUsage(payload)
+    .then((result) => {
+      if (result?.summary && useApp.getState().routerConfig) useApp.setState({ routerUsageSummary: result.summary });
+    })
+    .catch(() => undefined);
+}
+
 let compactionRunSeq = 0;
 let recallJumpSeq = 0;
 let pendingContextReload = false;
@@ -866,6 +1078,11 @@ export const useApp = create<AppState>((set, get) => ({
   routines: [],
   routinesHistory: [],
   routinesStatus: { loaded: false, loading: false, schedulerRunning: false, maxRoutines: 50, error: null },
+  routerConfig: null,
+  routerUsageSummary: null,
+  routerLoading: false,
+  routerSaving: false,
+  routerError: null,
   settings: loadLocalSettings(),
   uiPrefs: normalizeUiPrefs(DEFAULT_UI_PREFS),
   ideOpen: false,
@@ -997,7 +1214,16 @@ export const useApp = create<AppState>((set, get) => ({
             })
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration] = await Promise.all([
+      const routerPromise = window.piDesktop?.router?.getConfig
+        ? Promise.resolve()
+            .then(async () => {
+              const config = await window.piDesktop.router!.getConfig();
+              const usage = await Promise.resolve(window.piDesktop.router!.usage?.()).catch(() => null);
+              return { config, usage };
+            })
+            .catch(() => null)
+        : Promise.resolve(null);
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration, routerHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -1013,6 +1239,7 @@ export const useApp = create<AppState>((set, get) => ({
         inboxPromise,
         focusPromise,
         routinesPromise,
+        routerPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
       const profilePatch: Partial<AppState> = {};
@@ -1098,6 +1325,14 @@ export const useApp = create<AppState>((set, get) => ({
               },
             }
           : {}),
+        ...(routerHydration
+          ? {
+              routerConfig: routerHydration.config || null,
+              routerUsageSummary: routerHydration.usage || null,
+              routerLoading: false,
+              routerError: null,
+            }
+          : {}),
       });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
       if (get().focusActive && !get().focusActive!.paused) startFocusTicker();
@@ -1149,6 +1384,11 @@ export const useApp = create<AppState>((set, get) => ({
       focusLoading: false,
       focusError: null,
       focusOffer: null,
+      routerConfig: null,
+      routerUsageSummary: null,
+      routerLoading: false,
+      routerSaving: false,
+      routerError: null,
       rpcStatus: "idle",
       rpcError: null,
       rpcLog: [],
@@ -1521,6 +1761,9 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().compacting) {
       set((state) => ({ queuedPrompts: [...state.queuedPrompts, { text: trimmed, images, files: fileList }] }));
       return true;
+    }
+    if (!(await applyRouterBeforeSend(get, { text: trimmed, images, files: fileList }))) {
+      return false;
     }
     set({ composerBusySending: true });
     try {
@@ -3884,6 +4127,101 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
+  loadRouterConfig: async () => {
+    const api = window.piDesktop?.router;
+    if (!api?.getConfig) return null;
+    set({ routerLoading: true, routerError: null });
+    try {
+      const config = await api.getConfig();
+      set({ routerConfig: config || null, routerLoading: false, routerError: null });
+      return config || null;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ routerLoading: false, routerError: message });
+      return null;
+    }
+  },
+
+  saveRouterConfig: async (config) => {
+    const api = window.piDesktop?.router;
+    if (!api?.setConfig) {
+      set({ routerError: "Router backend is unavailable in this build." });
+      return null;
+    }
+    set({ routerSaving: true, routerError: null });
+    try {
+      const saved = await api.setConfig(config);
+      set({ routerConfig: saved, routerSaving: false, routerError: null });
+      void get().loadRouterUsage();
+      return saved;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ routerSaving: false, routerError: message });
+      return null;
+    }
+  },
+
+  loadRouterUsage: async (sessionId) => {
+    const api = window.piDesktop?.router;
+    if (!api?.usage) return null;
+    const sid = sessionId === undefined ? get().activeSessionId : sessionId;
+    try {
+      const summary = await api.usage(sid ? { sessionId: sid } : {});
+      set({ routerUsageSummary: summary || null });
+      return summary || null;
+    } catch (error) {
+      set({ routerError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  previewRouter: async (input) => {
+    const api = window.piDesktop?.router;
+    if (!api?.preview) {
+      set({ routerError: "Router backend is unavailable in this build." });
+      return null;
+    }
+    const state = get();
+    const request = buildRouterPreviewRequest(state, input.prompt, { hasImages: Boolean(input.hasImages) });
+    try {
+      const result = await api.preview(request);
+      set({ routerError: null });
+      return result || null;
+    } catch (error) {
+      set({ routerError: ipcErrorText(error) });
+      return null;
+    }
+  },
+
+  recordRouterUsage: async (input) => {
+    const api = window.piDesktop?.router;
+    if (!api?.recordUsage) return false;
+    try {
+      const result = await api.recordUsage(input);
+      if (result?.summary) set({ routerUsageSummary: result.summary });
+      return Boolean(result?.ok);
+    } catch {
+      return false;
+    }
+  },
+
+  resetRouterUsage: async () => {
+    const api = window.piDesktop?.router;
+    if (!api?.resetUsage) {
+      set({ routerError: "Router backend is unavailable in this build." });
+      return false;
+    }
+    try {
+      const result = await api.resetUsage();
+      if (result?.summary) set({ routerUsageSummary: result.summary });
+      set({ routerError: null });
+      return Boolean(result?.ok);
+    } catch (error) {
+      set({ routerError: ipcErrorText(error) });
+      return false;
+    }
+  },
+
   setSettingsCategory: (category) => {
     const canonical = canonicalSettingsCategory(category);
     if (!canonical) return;
@@ -4301,6 +4639,7 @@ export const useApp = create<AppState>((set, get) => ({
           }
           set({ messages });
           void get().refreshStats();
+          recordRouterUsageFromMessage(raw);
           return;
         }
         if (raw.role === "toolResult") {

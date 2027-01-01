@@ -20,6 +20,7 @@ import "./styles/spotlight.css";
 import "./styles/routines.css";
 import "./styles/focus.css";
 import "./styles/visual-capture.css";
+import "./styles/model-router.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
@@ -129,6 +130,15 @@ try {
   });
 } catch {
   // Focus bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.router?.onChanged?.((payload) => {
+    const state = useApp.getState();
+    if (payload?.reason === "config") void state.loadRouterConfig();
+    void state.loadRouterUsage();
+  });
+} catch {
+  // Router bridge is optional in older preloads.
 }
 try {
   window.piDesktop?.spotlight?.onOpen?.(() => {

@@ -77,6 +77,19 @@ const api = {
     pickBrowserElement: (payload?: { tabId?: string | null }) => ipcRenderer.invoke("visual:pick-browser-element", payload || {}),
     cancelPick: () => ipcRenderer.invoke("visual:cancel-pick"),
   },
+  router: {
+    getConfig: () => ipcRenderer.invoke("router:config:get"),
+    setConfig: (config: Record<string, unknown>) => ipcRenderer.invoke("router:config:set", config),
+    preview: (input: Record<string, unknown>) => ipcRenderer.invoke("router:preview", input || {}),
+    usage: (query?: { sessionId?: string | null }) => ipcRenderer.invoke("router:usage", query || {}),
+    recordUsage: (input: Record<string, unknown>) => ipcRenderer.invoke("router:record-usage", input || {}),
+    resetUsage: () => ipcRenderer.invoke("router:reset-usage"),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("router:changed", listener);
+      return () => ipcRenderer.removeListener("router:changed", listener);
+    },
+  },
   context: {
     breakdown: (payload?: Record<string, unknown>) => ipcRenderer.invoke("context:breakdown", payload || {}),
   },
