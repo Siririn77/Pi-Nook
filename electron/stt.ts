@@ -81,6 +81,8 @@ export const STT_TINYASR_WASM_FILENAME = "tinyasr.wasm";
 export const STT_MAX_CONFIG_BYTES = 256 * 1024;
 export const STT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 export const STT_TRANSCRIBE_TIMEOUT_MS = 60_000;
+export const STT_DOWNLOAD_IDLE_TIMEOUT_MS = 30_000;
+export const STT_DOWNLOAD_TOTAL_TIMEOUT_MS = 10 * 60_000;
 export const STT_MAX_MODEL_BYTES = 64 * 1024 * 1024;
 export const STT_MAX_HELPER_BYTES = 8 * 1024 * 1024;
 export const STT_MAX_BINARY_BYTES = 4 * 1024 * 1024;
@@ -282,13 +284,27 @@ export interface SttFetchResponse {
   ok?: boolean;
   url?: string;
   headers?: { get?: (name: string) => string | null } | Record<string, string | undefined>;
+  body?: {
+    getReader?: () => {
+      read: () => Promise<{ done?: boolean; value?: Uint8Array | ArrayBuffer | null }>;
+      cancel?: () => Promise<unknown>;
+      releaseLock?: () => void;
+    };
+  } | null;
   arrayBuffer?: () => Promise<ArrayBuffer>;
 }
 
 export type SttFetch = (
   url: string,
-  init?: { redirect?: "manual" | "follow" | "error"; headers?: Record<string, string> },
+  init?: { redirect?: "manual" | "follow" | "error"; headers?: Record<string, string>; signal?: AbortSignal },
 ) => Promise<SttFetchResponse>;
+
+export interface SttDownloadDeps {
+  fetch?: SttFetch;
+  now?: () => number;
+  timeoutMs?: number;
+  totalTimeoutMs?: number;
+}
 
 export interface SttServiceOptions {
   configRoot: string | (() => string);
@@ -980,31 +996,18 @@ function headerValue(response: SttFetchResponse, name: string): string | null {
   return null;
 }
 
-function validateModelUrl(raw: string): URL {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new SttError("TinyASR model download URL is invalid", "EINVAL");
-  }
-  if (url.protocol !== "https:") throw new SttError("TinyASR model downloads must use HTTPS", "EINVAL");
-  if (!isAllowedModelHost(url.hostname)) {
-    throw new SttError(`TinyASR model downloads are restricted to official hosts (${STT_MODEL_ALLOWED_HOSTS.join(", ")})`, "EINVAL");
-  }
-  return url;
-}
-
 /**
  * Download an official TinyASR model pack from the Hugging Face repo. This is
  * the ONLY network call in the STT module and it runs exclusively on an
  * explicit user action. The URL is allowlisted, redirects are host-validated,
- * the payload is capped at 64 MiB, gzip magic is verified and the file is
- * written atomically at 0600 into `<configRoot>/stt/models`.
+ * the payload is streamed with a hard 64 MiB cap and idle/overall timeouts,
+ * gzip magic is verified and the file is written atomically at 0600 into
+ * `<configRoot>/stt/models`.
  */
 export async function downloadTinyasrModel(
   configRoot: string,
   input: unknown,
-  deps: { fetch?: SttFetch; now?: () => number } = {},
+  deps: SttDownloadDeps = {},
 ): Promise<SttDownloadResult> {
   if (!isPlainObject(input)) throw new SttError("Model download input must be an object", "EINVAL");
   assertKnownKeys(input, new Set(["pack"]), "STT model download");
@@ -1015,58 +1018,16 @@ export async function downloadTinyasrModel(
   const fetchImpl: SttFetch | undefined = deps.fetch || (typeof globalThis.fetch === "function" ? (globalThis.fetch as unknown as SttFetch) : undefined);
   if (!fetchImpl) throw new SttError("Model download requires a local fetch implementation", "STT_MODEL_DOWNLOAD_FAILED");
 
-  let currentUrl = validateModelUrl(tinyasrModelUrl(pack)).href;
-  let response: SttFetchResponse | null = null;
-  for (let hop = 0; hop <= STT_MAX_MODEL_REDIRECTS; hop += 1) {
-    let next: SttFetchResponse;
-    try {
-      next = await fetchImpl(currentUrl, { redirect: "manual", headers: { Accept: "application/gzip, application/octet-stream" } });
-    } catch {
-      throw new SttError("Could not download the TinyASR model pack (network error)", "STT_MODEL_DOWNLOAD_FAILED");
-    }
-    if (!next || typeof next.status !== "number") {
-      throw new SttError("TinyASR model download returned an invalid response", "STT_MODEL_DOWNLOAD_FAILED");
-    }
-    if ([301, 302, 303, 307, 308].includes(next.status)) {
-      if (hop === STT_MAX_MODEL_REDIRECTS) throw new SttError("Too many redirects while downloading the model pack", "STT_MODEL_DOWNLOAD_FAILED");
-      const location = headerValue(next, "location");
-      if (!location) throw new SttError("Model download redirect is missing a location", "STT_MODEL_DOWNLOAD_FAILED");
-      let resolved: string;
-      try {
-        resolved = new URL(location, currentUrl).href;
-      } catch {
-        throw new SttError("Model download redirect is invalid", "STT_MODEL_DOWNLOAD_FAILED");
-      }
-      currentUrl = validateModelUrl(resolved).href;
-      continue;
-    }
-    if (next.status !== 200) {
-      throw new SttError(`TinyASR model download failed (HTTP ${next.status})`, "STT_MODEL_DOWNLOAD_FAILED");
-    }
-    response = next;
-    break;
-  }
-  if (!response) throw new SttError("TinyASR model download did not complete", "STT_MODEL_DOWNLOAD_FAILED");
-
-  const finalUrl = response.url ? validateModelUrl(response.url) : new URL(currentUrl);
-  if (!isAllowedModelHost(finalUrl.hostname)) throw new SttError("Model download landed on an untrusted host", "EINVAL");
-
-  const declared = headerValue(response, "content-length");
-  if (declared !== null && declared !== "") {
-    const size = Number(declared);
-    if (!Number.isFinite(size) || size < 0) throw new SttError("Model download has an invalid content length", "STT_MODEL_DOWNLOAD_FAILED");
-    if (size > STT_MAX_MODEL_BYTES) throw new SttError(`Model pack exceeds ${STT_MAX_MODEL_BYTES} bytes`, "ETOOLARGE");
-  }
-  if (typeof response.arrayBuffer !== "function") {
-    throw new SttError("TinyASR model download returned no body", "STT_MODEL_DOWNLOAD_FAILED");
-  }
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await response.arrayBuffer());
-  } catch {
-    throw new SttError("Could not read the downloaded model pack", "STT_MODEL_DOWNLOAD_FAILED");
-  }
-  if (bytes.length > STT_MAX_MODEL_BYTES) throw new SttError(`Model pack exceeds ${STT_MAX_MODEL_BYTES} bytes`, "ETOOLARGE");
+  const { bytes } = await fetchOfficialBytes(
+    tinyasrModelUrl(pack),
+    STT_MODEL_ALLOWED_HOSTS,
+    STT_MAX_MODEL_BYTES,
+    fetchImpl,
+    "STT_MODEL_DOWNLOAD_FAILED",
+    "TinyASR model pack",
+    { Accept: "application/gzip, application/octet-stream" },
+    { idleTimeoutMs: deps.timeoutMs, totalTimeoutMs: deps.totalTimeoutMs },
+  );
   if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
     throw new SttError("Downloaded model file is not a gzip (.tzf.gz) pack", "STT_BAD_MAGIC");
   }
@@ -1094,10 +1055,154 @@ function validateArtifactUrl(raw: string, allowedHosts: readonly string[], label
   return url;
 }
 
+interface SttDownloadTimeouts {
+  idleTimeoutMs?: number;
+  totalTimeoutMs?: number;
+}
+
+interface SttDownloadGuard {
+  signal: AbortSignal;
+  touch: () => void;
+  timedOut: () => boolean;
+  run: <T>(promise: Promise<T>) => Promise<T>;
+  dispose: () => void;
+}
+
+function createSttDownloadGuard(timeouts: SttDownloadTimeouts): SttDownloadGuard {
+  const idleMs =
+    typeof timeouts.idleTimeoutMs === "number" && Number.isFinite(timeouts.idleTimeoutMs) && timeouts.idleTimeoutMs > 0
+      ? timeouts.idleTimeoutMs
+      : STT_DOWNLOAD_IDLE_TIMEOUT_MS;
+  const totalMs =
+    typeof timeouts.totalTimeoutMs === "number" && Number.isFinite(timeouts.totalTimeoutMs) && timeouts.totalTimeoutMs > 0
+      ? timeouts.totalTimeoutMs
+      : STT_DOWNLOAD_TOTAL_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let totalTimer: ReturnType<typeof setTimeout> | null = null;
+  let rejectAbort: ((error: Error) => void) | null = null;
+  const abortPromise = new Promise<never>((_, reject) => {
+    rejectAbort = reject;
+  });
+  abortPromise.catch(() => {});
+  const trigger = () => {
+    if (timedOut) return;
+    timedOut = true;
+    try {
+      controller.abort();
+    } catch {
+      // ignore
+    }
+    rejectAbort?.(new Error("STT download timed out"));
+  };
+  const touch = () => {
+    if (timedOut) return;
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(trigger, Math.max(1, idleMs));
+    (idleTimer as any)?.unref?.();
+  };
+  totalTimer = setTimeout(trigger, Math.max(1, totalMs));
+  (totalTimer as any)?.unref?.();
+  touch();
+  const dispose = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (totalTimer) clearTimeout(totalTimer);
+    idleTimer = null;
+    totalTimer = null;
+  };
+  return {
+    signal: controller.signal,
+    touch,
+    timedOut: () => timedOut,
+    run: <T>(promise: Promise<T>) => Promise.race([promise, abortPromise]),
+    dispose,
+  };
+}
+
+function responseHasBody(response: SttFetchResponse): boolean {
+  const body = response?.body as any;
+  return Boolean(body && typeof body.getReader === "function") || typeof response?.arrayBuffer === "function";
+}
+
+function concatDownloadChunks(chunks: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.byteLength;
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+async function readSttResponseBytes(
+  response: SttFetchResponse,
+  maxBytes: number,
+  guard: SttDownloadGuard,
+  label: string,
+  code: SttErrorCode,
+): Promise<Uint8Array> {
+  const body = response?.body as any;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        guard.touch();
+        let result: { done?: boolean; value?: Uint8Array | ArrayBuffer | null };
+        try {
+          result = await guard.run(Promise.resolve().then(() => reader.read()));
+        } catch {
+          if (guard.timedOut()) throw new SttError(`Could not download the ${label} (timed out)`, code);
+          throw new SttError(`Could not read the downloaded ${label}`, code);
+        }
+        if (result?.done) break;
+        const raw = result?.value;
+        if (!raw || raw.byteLength === 0) continue;
+        const chunk = raw instanceof Uint8Array ? raw : new Uint8Array(raw as ArrayBuffer);
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          try {
+            void reader.cancel?.();
+          } catch {
+            // ignore cancel failure
+          }
+          throw new SttError(`${label} exceeds ${maxBytes} bytes`, "ETOOLARGE");
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      try {
+        reader.releaseLock?.();
+      } catch {
+        // ignore
+      }
+    }
+    return concatDownloadChunks(chunks);
+  }
+  if (typeof response?.arrayBuffer === "function") {
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await guard.run(Promise.resolve().then(() => (response.arrayBuffer as () => Promise<ArrayBuffer>)()));
+    } catch {
+      if (guard.timedOut()) throw new SttError(`Could not download the ${label} (timed out)`, code);
+      throw new SttError(`Could not read the downloaded ${label}`, code);
+    }
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length > maxBytes) throw new SttError(`${label} exceeds ${maxBytes} bytes`, "ETOOLARGE");
+    return bytes;
+  }
+  throw new SttError(`${label} download returned no body`, code);
+}
+
 /**
  * Explicit, allowlisted HTTPS download with manual redirect validation, host
- * checks on every hop and a hard byte cap. Shared by the one-click installer
- * only; never called from status or transcription.
+ * checks on every hop, streamed hard byte cap and idle/overall timeouts.
+ * Shared by explicit model/runtime installs only; never called from status or
+ * transcription.
  */
 async function fetchOfficialBytes(
   initialUrl: string,
@@ -1107,58 +1212,61 @@ async function fetchOfficialBytes(
   code: SttErrorCode,
   label: string,
   headers: Record<string, string>,
+  timeouts: SttDownloadTimeouts = {},
 ): Promise<{ bytes: Uint8Array; url: string }> {
   if (!fetchImpl) throw new SttError(`${label} download requires a local fetch implementation`, code);
-  let currentUrl = validateArtifactUrl(initialUrl, allowedHosts, label).href;
-  let response: SttFetchResponse | null = null;
-  for (let hop = 0; hop <= STT_MAX_MODEL_REDIRECTS; hop += 1) {
-    let next: SttFetchResponse;
-    try {
-      next = await fetchImpl(currentUrl, { redirect: "manual", headers });
-    } catch {
-      throw new SttError(`Could not download the ${label} (network error)`, code);
-    }
-    if (!next || typeof next.status !== "number") {
-      throw new SttError(`${label} download returned an invalid response`, code);
-    }
-    if ([301, 302, 303, 307, 308].includes(next.status)) {
-      if (hop === STT_MAX_MODEL_REDIRECTS) throw new SttError(`Too many redirects while downloading the ${label}`, code);
-      const location = headerValue(next, "location");
-      if (!location) throw new SttError(`${label} download redirect is missing a location`, code);
-      let resolved: string;
-      try {
-        resolved = new URL(location, currentUrl).href;
-      } catch {
-        throw new SttError(`${label} download redirect is invalid`, code);
-      }
-      currentUrl = validateArtifactUrl(resolved, allowedHosts, label).href;
-      continue;
-    }
-    if (next.status !== 200) throw new SttError(`${label} download failed (HTTP ${next.status})`, code);
-    response = next;
-    break;
-  }
-  if (!response) throw new SttError(`${label} download did not complete`, code);
-
-  const finalUrl = response.url ? validateArtifactUrl(response.url, allowedHosts, label) : new URL(currentUrl);
-  if (!allowedHosts.includes(finalUrl.hostname.toLowerCase())) {
-    throw new SttError(`${label} download landed on an untrusted host`, "EINVAL");
-  }
-  const declared = headerValue(response, "content-length");
-  if (declared !== null && declared !== "") {
-    const size = Number(declared);
-    if (!Number.isFinite(size) || size < 0) throw new SttError(`${label} download has an invalid content length`, code);
-    if (size > maxBytes) throw new SttError(`${label} exceeds ${maxBytes} bytes`, "ETOOLARGE");
-  }
-  if (typeof response.arrayBuffer !== "function") throw new SttError(`${label} download returned no body`, code);
-  let bytes: Uint8Array;
+  const guard = createSttDownloadGuard(timeouts);
   try {
-    bytes = new Uint8Array(await response.arrayBuffer());
-  } catch {
-    throw new SttError(`Could not read the downloaded ${label}`, code);
+    let currentUrl = validateArtifactUrl(initialUrl, allowedHosts, label).href;
+    let response: SttFetchResponse | null = null;
+    for (let hop = 0; hop <= STT_MAX_MODEL_REDIRECTS; hop += 1) {
+      guard.touch();
+      let next: SttFetchResponse;
+      try {
+        next = await guard.run(Promise.resolve().then(() => fetchImpl(currentUrl, { redirect: "manual", headers, signal: guard.signal })));
+      } catch {
+        if (guard.timedOut()) throw new SttError(`Could not download the ${label} (timed out)`, code);
+        throw new SttError(`Could not download the ${label} (network error)`, code);
+      }
+      if (!next || typeof next.status !== "number") {
+        throw new SttError(`${label} download returned an invalid response`, code);
+      }
+      if ([301, 302, 303, 307, 308].includes(next.status)) {
+        if (hop === STT_MAX_MODEL_REDIRECTS) throw new SttError(`Too many redirects while downloading the ${label}`, code);
+        const location = headerValue(next, "location");
+        if (!location) throw new SttError(`${label} download redirect is missing a location`, code);
+        let resolved: string;
+        try {
+          resolved = new URL(location, currentUrl).href;
+        } catch {
+          throw new SttError(`${label} download redirect is invalid`, code);
+        }
+        currentUrl = validateArtifactUrl(resolved, allowedHosts, label).href;
+        continue;
+      }
+      if (next.status !== 200) throw new SttError(`${label} download failed (HTTP ${next.status})`, code);
+      response = next;
+      break;
+    }
+    if (!response) throw new SttError(`${label} download did not complete`, code);
+
+    const finalUrl = response.url ? validateArtifactUrl(response.url, allowedHosts, label) : new URL(currentUrl);
+    if (!allowedHosts.includes(finalUrl.hostname.toLowerCase())) {
+      throw new SttError(`${label} download landed on an untrusted host`, "EINVAL");
+    }
+    const declared = headerValue(response, "content-length");
+    if (declared !== null && declared !== "") {
+      const size = Number(declared);
+      if (!Number.isFinite(size) || size < 0) throw new SttError(`${label} download has an invalid content length`, code);
+      if (size > maxBytes) throw new SttError(`${label} exceeds ${maxBytes} bytes`, "ETOOLARGE");
+    }
+    guard.touch();
+    if (!responseHasBody(response)) throw new SttError(`${label} download returned no body`, code);
+    const bytes = await readSttResponseBytes(response, maxBytes, guard, label, code);
+    return { bytes, url: finalUrl.href };
+  } finally {
+    guard.dispose();
   }
-  if (bytes.length > maxBytes) throw new SttError(`${label} exceeds ${maxBytes} bytes`, "ETOOLARGE");
-  return { bytes, url: finalUrl.href };
 }
 
 function hasWasmMagic(bytes: Uint8Array): boolean {
@@ -1179,7 +1287,7 @@ function hasGzipMagic(bytes: Uint8Array): boolean {
   return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
 }
 
-async function downloadTinyasrBinary(fetchImpl: SttFetch): Promise<Uint8Array> {
+async function downloadTinyasrBinary(fetchImpl: SttFetch, timeouts: SttDownloadTimeouts = {}): Promise<Uint8Array> {
   const { bytes } = await fetchOfficialBytes(
     STT_TINYASR_WASM_URL,
     STT_TINYASR_BINARY_ALLOWED_HOSTS,
@@ -1188,6 +1296,7 @@ async function downloadTinyasrBinary(fetchImpl: SttFetch): Promise<Uint8Array> {
     "STT_BINARY_DOWNLOAD_FAILED",
     "TinyASR binary",
     { Accept: "application/wasm, application/octet-stream" },
+    timeouts,
   );
   if (!hasWasmMagic(bytes)) {
     throw new SttError("Downloaded TinyASR runtime is not a WebAssembly binary", "STT_BAD_MAGIC");
@@ -1195,7 +1304,11 @@ async function downloadTinyasrBinary(fetchImpl: SttFetch): Promise<Uint8Array> {
   return bytes;
 }
 
-async function downloadTinyasrHelper(name: (typeof STT_TINYASR_HELPER_PACKS)[number], fetchImpl: SttFetch): Promise<Uint8Array> {
+async function downloadTinyasrHelper(
+  name: (typeof STT_TINYASR_HELPER_PACKS)[number],
+  fetchImpl: SttFetch,
+  timeouts: SttDownloadTimeouts = {},
+): Promise<Uint8Array> {
   if (!isAllowedHelperPack(name)) throw new SttError("Invalid TinyASR helper model name", "EINVAL");
   const { bytes } = await fetchOfficialBytes(
     tinyasrHelperUrl(name),
@@ -1205,6 +1318,7 @@ async function downloadTinyasrHelper(name: (typeof STT_TINYASR_HELPER_PACKS)[num
     "STT_MODEL_DOWNLOAD_FAILED",
     "TinyASR helper model",
     { Accept: "application/gzip, application/octet-stream" },
+    timeouts,
   );
   if (!hasGzipMagic(bytes)) {
     throw new SttError("Downloaded TinyASR helper model is not a gzip pack", "STT_BAD_MAGIC");
@@ -1212,7 +1326,11 @@ async function downloadTinyasrHelper(name: (typeof STT_TINYASR_HELPER_PACKS)[num
   return bytes;
 }
 
-async function downloadTinyasrModelBytes(pack: string, fetchImpl: SttFetch): Promise<Uint8Array> {
+async function downloadTinyasrModelBytes(
+  pack: string,
+  fetchImpl: SttFetch,
+  timeouts: SttDownloadTimeouts = {},
+): Promise<Uint8Array> {
   if (!isAllowedModelPack(pack)) throw new SttError("Invalid TinyASR model pack name", "EINVAL");
   const { bytes } = await fetchOfficialBytes(
     tinyasrModelUrl(pack),
@@ -1222,6 +1340,7 @@ async function downloadTinyasrModelBytes(pack: string, fetchImpl: SttFetch): Pro
     "STT_MODEL_DOWNLOAD_FAILED",
     "TinyASR model pack",
     { Accept: "application/gzip, application/octet-stream" },
+    timeouts,
   );
   if (!hasGzipMagic(bytes)) {
     throw new SttError("Downloaded model file is not a gzip (.tzf.gz) pack", "STT_BAD_MAGIC");
@@ -1241,7 +1360,7 @@ async function downloadTinyasrModelBytes(pack: string, fetchImpl: SttFetch): Pro
 export async function installTinyasr(
   configRoot: string,
   input: unknown,
-  deps: { fetch?: SttFetch; now?: () => number; onStep?: (step: SttInstallStep) => void } = {},
+  deps: SttDownloadDeps & { onStep?: (step: SttInstallStep) => void } = {},
 ): Promise<SttDownloadResult> {
   if (!isPlainObject(input)) throw new SttError("TinyASR install input must be an object", "EINVAL");
   assertKnownKeys(input, new Set(["pack", "installBinary"]), "STT TinyASR install");
@@ -1259,12 +1378,13 @@ export async function installTinyasr(
   const root = normalizeRoot(configRoot);
 
   onStep("binary");
-  const wasmBytes = await downloadTinyasrBinary(fetchImpl);
+  const timeouts: SttDownloadTimeouts = { idleTimeoutMs: deps.timeoutMs, totalTimeoutMs: deps.totalTimeoutMs };
+  const wasmBytes = await downloadTinyasrBinary(fetchImpl, timeouts);
   onStep("helpers");
-  const vadBytes = await downloadTinyasrHelper("silero_vad.onnx.gz", fetchImpl);
-  const tinylidBytes = await downloadTinyasrHelper("tinylid.bin.gz", fetchImpl);
+  const vadBytes = await downloadTinyasrHelper("silero_vad.onnx.gz", fetchImpl, timeouts);
+  const tinylidBytes = await downloadTinyasrHelper("tinylid.bin.gz", fetchImpl, timeouts);
   onStep("model");
-  const modelBytes = await downloadTinyasrModelBytes(pack, fetchImpl);
+  const modelBytes = await downloadTinyasrModelBytes(pack, fetchImpl, timeouts);
   onStep("configure");
 
   const basePath = sttDir(root);

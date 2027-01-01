@@ -35,6 +35,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeSync,
@@ -211,6 +212,118 @@ function normalizeConfigRoot(value: unknown): string {
   const raw = value.trim();
   if (raw.includes("\0")) throw new BackupError("Backup config root is invalid", "EINVAL");
   return path.resolve(raw);
+}
+
+/** Resolve symlinks in the longest existing prefix so apply writes use a canonical root. */
+function canonicalConfigRoot(configRoot: string): string {
+  const resolved = path.resolve(configRoot);
+  const tail: string[] = [];
+  let current = resolved;
+  for (;;) {
+    try {
+      const real = realpathSync(current);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch (error: any) {
+      if (error?.code !== "ENOENT") throw new BackupError("Backup config root cannot be resolved", "INVALID_BACKUP");
+      const parent = path.dirname(current);
+      if (parent === current) return resolved;
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isInsideConfigRoot(root: string, target: string): boolean {
+  return target === root || target.startsWith(`${root}${path.sep}`);
+}
+
+function assertSafeDirectoryPath(root: string, dir: string): void {
+  const resolved = path.resolve(dir);
+  if (!isInsideConfigRoot(root, resolved)) throw new BackupError("Backup target directory escapes the config root", "INVALID_BACKUP");
+  const parts = path.relative(root, resolved).split(path.sep).filter(Boolean);
+  let current = root;
+  for (const part of parts) {
+    if (part === "." || part === "..") throw new BackupError("Backup target directory is unsafe", "INVALID_BACKUP");
+    current = path.join(current, part);
+    let stat: ReturnType<typeof lstatSync>;
+    try {
+      stat = lstatSync(current);
+    } catch (error: any) {
+      if (error?.code === "ENOENT") return;
+      throw new BackupError("Backup target directory cannot be inspected", "INVALID_BACKUP");
+    }
+    if (stat.isSymbolicLink()) throw new BackupError("Backup target directory must not be a symbolic link", "INVALID_BACKUP");
+    if (!stat.isDirectory()) throw new BackupError("Backup target directory is not a directory", "INVALID_BACKUP");
+  }
+}
+
+function assertSafeTargetPath(root: string, absPath: string): void {
+  const resolved = path.resolve(absPath);
+  if (!isInsideConfigRoot(root, resolved) || resolved === root) {
+    throw new BackupError("Backup target path escapes the config root", "INVALID_BACKUP");
+  }
+  const parts = path.relative(root, resolved).split(path.sep).filter(Boolean);
+  if (parts.length === 0 || parts.some((part) => part === "." || part === "..")) {
+    throw new BackupError("Backup target path is unsafe", "INVALID_BACKUP");
+  }
+  let current = root;
+  for (let i = 0; i < parts.length; i += 1) {
+    current = path.join(current, parts[i]);
+    let stat: ReturnType<typeof lstatSync>;
+    try {
+      stat = lstatSync(current);
+    } catch (error: any) {
+      if (error?.code === "ENOENT") return;
+      throw new BackupError("Backup target path cannot be inspected", "INVALID_BACKUP");
+    }
+    if (stat.isSymbolicLink()) throw new BackupError("Backup target path must not traverse symbolic links", "INVALID_BACKUP");
+    if (i < parts.length - 1) {
+      if (!stat.isDirectory()) throw new BackupError("Backup target parent is not a directory", "INVALID_BACKUP");
+    } else if (!stat.isFile()) {
+      throw new BackupError("Backup target path is unsafe", "INVALID_BACKUP");
+    }
+  }
+}
+
+function ensureSafeDir(root: string, dir: string): void {
+  const resolved = path.resolve(dir);
+  if (!isInsideConfigRoot(root, resolved)) throw new BackupError("Backup target directory escapes the config root", "INVALID_BACKUP");
+  const parts = path.relative(root, resolved).split(path.sep).filter(Boolean);
+  let current = root;
+  try {
+    const rootStat = lstatSync(current);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) throw new BackupError("Backup config root is unsafe", "INVALID_BACKUP");
+  } catch (error: any) {
+    if (error instanceof BackupError) throw error;
+    if (error?.code !== "ENOENT") throw new BackupError("Backup config root cannot be inspected", "INVALID_BACKUP");
+    try {
+      mkdirSync(current, { recursive: true, mode: 0o700 });
+    } catch {
+      throw new BackupError("Failed to create backup config root", "EIO");
+    }
+  }
+  for (const part of parts) {
+    if (part === "." || part === "..") throw new BackupError("Backup target directory is unsafe", "INVALID_BACKUP");
+    current = path.join(current, part);
+    let stat: ReturnType<typeof lstatSync>;
+    try {
+      stat = lstatSync(current);
+    } catch (error: any) {
+      if (error?.code !== "ENOENT") throw new BackupError("Backup target directory cannot be inspected", "INVALID_BACKUP");
+      try {
+        mkdirSync(current, { mode: 0o700 });
+        stat = lstatSync(current);
+      } catch {
+        throw new BackupError("Failed to create backup target directory", "EIO");
+      }
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new BackupError("Backup target directory is unsafe", "INVALID_BACKUP");
+    try {
+      chmodSync(current, 0o700);
+    } catch {
+      // best effort
+    }
+  }
 }
 
 export function validatePassphrase(value: unknown): string {
@@ -866,13 +979,24 @@ function collectPlugins(configRoot: string): { plugins: Array<{ id: string; file
   return { plugins, enabled: enabled.filter((id) => plugins.some((plugin) => plugin.id === id)) };
 }
 
-function writeAtomicFile(absPath: string, content: string, mode: number): void {
+function writeAtomicFile(absPath: string, content: string, mode: number, safeRoot?: string): void {
   const dir = path.dirname(absPath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    chmodSync(dir, 0o700);
-  } catch {
-    // best effort
+  if (safeRoot) {
+    ensureSafeDir(safeRoot, dir);
+    try {
+      const existing = lstatSync(absPath);
+      if (existing.isSymbolicLink() || !existing.isFile()) throw new BackupError("Backup target path is unsafe", "INVALID_BACKUP");
+    } catch (error: any) {
+      if (error instanceof BackupError) throw error;
+      if (error?.code !== "ENOENT") throw new BackupError("Backup target path cannot be inspected", "INVALID_BACKUP");
+    }
+  } else {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      // best effort
+    }
   }
   const tmp = path.join(dir, `.${path.basename(absPath)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   let fd: number | undefined;
@@ -1093,32 +1217,44 @@ function buildApplyOps(configRoot: string, id: BackupSectionId, section: any, no
   };
   const simple = simplePaths[id];
   if (simple) {
-    return [{ absPath: path.join(configRoot, simple), content: jsonText(section.data), mode: 0o600 }];
+    const target = path.join(configRoot, simple);
+    assertSafeTargetPath(configRoot, target);
+    return [{ absPath: target, content: jsonText(section.data), mode: 0o600 }];
   }
   if (id === "locales") {
     const dir = path.join(configRoot, "locales");
-    return (section.files as Array<{ id: string; data: Record<string, any> }>).map((file) => ({
-      absPath: path.join(dir, `${file.id}.json`),
-      content: jsonText(file.data),
-      mode: 0o600,
-    }));
+    assertSafeDirectoryPath(configRoot, dir);
+    return (section.files as Array<{ id: string; data: Record<string, any> }>).map((file) => {
+      const target = path.join(dir, `${file.id}.json`);
+      assertSafeTargetPath(configRoot, target);
+      return {
+        absPath: target,
+        content: jsonText(file.data),
+        mode: 0o600,
+      };
+    });
   }
   if (id === "plugins") {
     const ops: BackupFileOp[] = [];
     const pluginsRoot = path.join(configRoot, "plugins");
+    assertSafeDirectoryPath(configRoot, pluginsRoot);
     for (const plugin of section.plugins as Array<{ id: string; files: Array<{ name: string; content: string }> }>) {
       const pluginDir = path.join(pluginsRoot, plugin.id);
+      assertSafeDirectoryPath(configRoot, pluginDir);
       for (const file of plugin.files) {
         if (!isSafeRelativePath(file.name)) throw new BackupError("Invalid plugin file path in backup", "INVALID_BACKUP");
         const target = path.resolve(pluginDir, ...file.name.split("/"));
         const rootResolved = path.resolve(pluginDir);
         if (!target.startsWith(`${rootResolved}${path.sep}`)) throw new BackupError("Invalid plugin file path in backup", "INVALID_BACKUP");
+        assertSafeTargetPath(configRoot, target);
         ops.push({ absPath: target, content: file.content, mode: 0o600 });
       }
     }
     const enabled = (section.enabled as string[]).filter((pluginId) => (section.plugins as Array<{ id: string }>).some((plugin) => plugin.id === pluginId));
+    const pluginsJson = path.join(configRoot, "plugins.json");
+    assertSafeTargetPath(configRoot, pluginsJson);
     ops.push({
-      absPath: path.join(configRoot, "plugins.json"),
+      absPath: pluginsJson,
       content: jsonText({ version: 1, enabled, updatedAt: nowMs }),
       mode: 0o600,
     });
@@ -1132,14 +1268,15 @@ interface FileTransaction {
   rollback(): void;
 }
 
-function createFileTransaction(ops: BackupFileOp[]): FileTransaction {
+function createFileTransaction(ops: BackupFileOp[], configRoot: string): FileTransaction {
   const backups = new Map<string, { exists: boolean; content?: Buffer; mode?: number }>();
   for (const op of ops) {
+    assertSafeTargetPath(configRoot, op.absPath);
     if (backups.has(op.absPath)) continue;
     try {
       if (existsSync(op.absPath)) {
         const stat = lstatSync(op.absPath);
-        if (stat.isSymbolicLink() || !stat.isFile()) throw new BackupError("Backup target path is unsafe", "EINVAL");
+        if (stat.isSymbolicLink() || !stat.isFile()) throw new BackupError("Backup target path is unsafe", "INVALID_BACKUP");
         backups.set(op.absPath, { exists: true, content: readFileSync(op.absPath), mode: stat.mode & 0o777 });
       } else {
         backups.set(op.absPath, { exists: false });
@@ -1154,7 +1291,8 @@ function createFileTransaction(ops: BackupFileOp[]): FileTransaction {
     apply() {
       try {
         for (const op of ops) {
-          writeAtomicFile(op.absPath, op.content, op.mode);
+          assertSafeTargetPath(configRoot, op.absPath);
+          writeAtomicFile(op.absPath, op.content, op.mode, configRoot);
           applied.push(op.absPath);
         }
       } catch (error) {
@@ -1166,8 +1304,9 @@ function createFileTransaction(ops: BackupFileOp[]): FileTransaction {
       for (const target of applied.reverse()) {
         const previous = backups.get(target);
         try {
+          assertSafeTargetPath(configRoot, target);
           if (previous?.exists && previous.content !== undefined) {
-            writeAtomicFile(target, previous.content.toString("utf8"), previous.mode || 0o600);
+            writeAtomicFile(target, previous.content.toString("utf8"), previous.mode || 0o600, configRoot);
           } else if (previous && !previous.exists && existsSync(target)) {
             unlinkSync(target);
           }
@@ -1190,12 +1329,12 @@ export function applyBackup(
   if (!isPlainObject(options)) throw new BackupError("Backup import options must be an object", "EINVAL");
   const allowed = new Set(["configRoot", "sections", "overwriteSecrets"]);
   for (const key of Object.keys(options)) if (!allowed.has(key)) throw new BackupError(`Unknown backup import option: ${key}`, "EINVAL");
-  const configRoot = normalizeConfigRoot(options.configRoot);
-  const nowMs = Math.floor((deps.now || (() => Date.now()))());
+  const configRoot = canonicalConfigRoot(normalizeConfigRoot(options.configRoot));
   if (options.overwriteSecrets !== undefined && typeof options.overwriteSecrets !== "boolean") {
     throw new BackupError("overwriteSecrets must be a boolean", "EINVAL");
   }
   const overwriteSecrets = options.overwriteSecrets === true;
+  const nowMs = Math.floor((deps.now || (() => Date.now()))());
   const payload = decryptPayload(buffer, passphrase);
   const availableNonSecret = BACKUP_NON_SECRET_SECTION_IDS.filter((id) => Boolean(payload.sections[id]));
   let selected: BackupSectionId[];
@@ -1232,6 +1371,9 @@ export function applyBackup(
       if (!vault || !vault.available()) {
         throw new BackupError("Secrets vault is unavailable; cannot import vault secrets", "VAULT_UNAVAILABLE");
       }
+      if (Array.isArray(section.entries) && section.entries.some((entry: any) => entry && entry.env === true)) {
+        throw new BackupError("Backup vault secrets cannot enable env injection; enable it explicitly after import", "INVALID_BACKUP");
+      }
       vaultEntries = section.entries as VaultBackupSecretEntry[];
       continue;
     }
@@ -1256,7 +1398,7 @@ export function applyBackup(
     ops.push(...itemOps);
     applied.push({ id: item.id, count: sectionCount(item.id, item.section), bytes: sectionBytes(item.section) });
   }
-  const transaction = createFileTransaction(ops);
+  const transaction = createFileTransaction(ops, configRoot);
   if (ops.length > 0) transaction.apply();
   let vaultImported = false;
   if (vaultEntries) {
@@ -1268,7 +1410,7 @@ export function applyBackup(
       transaction.rollback();
       const code = (error as any)?.code;
       if (code === "VAULT_UNAVAILABLE") throw new BackupError("Secrets vault is unavailable; cannot import vault secrets", "VAULT_UNAVAILABLE");
-      if (code === "EFULL" || code === "EINVAL" || code === "ESECRET") {
+      if (code === "EFULL" || code === "ETOOLARGE" || code === "EINVAL" || code === "ESECRET") {
         throw new BackupError("Backup vault secrets were rejected", "INVALID_BACKUP");
       }
       throw error instanceof BackupError ? error : new BackupError("Failed to import vault secrets", "EIO");
@@ -1285,7 +1427,7 @@ export function applyBackup(
       transaction.rollback();
       const code = (error as any)?.code;
       if (code === "VAULT_UNAVAILABLE") throw new BackupError("Access vault is unavailable; cannot import SSH/FTP connections", "VAULT_UNAVAILABLE");
-      if (code === "EFULL" || code === "EINVAL" || code === "ESECRET") {
+      if (code === "EFULL" || code === "ETOOLARGE" || code === "EINVAL" || code === "ESECRET") {
         throw new BackupError("Backup SSH/FTP access profiles were rejected", "INVALID_BACKUP");
       }
       throw error instanceof BackupError ? error : new BackupError("Failed to import SSH/FTP connections", "EIO");

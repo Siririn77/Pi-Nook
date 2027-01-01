@@ -371,7 +371,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan, live
         : "done";
   const partialText = execution?.partialText || "";
   const duration = formatDuration(execution?.durationMs);
-  const summary = toolSummary(name, args);
+  const summary = redactPreviewText(toolSummary(name, args));
   const images = contentImages(resultContent);
   const isError = status === "error" || Boolean(result?.isError);
   const [override, setOverride] = useState<boolean | null>(() => getToolCollapseOverride(id));

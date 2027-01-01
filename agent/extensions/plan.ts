@@ -50,6 +50,7 @@ import {
 	type PlanMenuResult,
 } from "./ui/plan-menu.ts";
 import { vlog } from "./ui/verbose-log.ts";
+import { isMutatingMemoryAction, memoryAction } from "./ui/permission-policy.ts";
 
 // ---------------------------------------------------------------------------
 // Состояние
@@ -70,6 +71,9 @@ const NON_BUILD_BLOCKED_TOOLS = new Set([
 	"routines",
 	"propose_edit",
 	"nook_config",
+	"browser",
+	"browser_open",
+	"browser_navigate",
 ]);
 const FORCED_READONLY_ENV = "PI_NOOK_FORCE_READONLY";
 
@@ -625,6 +629,18 @@ export default function planExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", async (event) => {
+		if (agentMode !== "build" && event.toolName === "memory" && isMutatingMemoryAction((event as any)?.input)) {
+			const label = agentMode === "plan" ? "Plan mode" : "Ask mode";
+			const reason = `${label} is strictly read-only: memory ${memoryAction((event as any)?.input)} is off the table (use list/get/search/read only or switch to Build mode).`;
+			vlog("tool_call_block", {
+				toolName: event.toolName,
+				toolCallId: event.toolCallId,
+				source: "plan_memory_guard",
+				runtime: getRuntimeState(),
+				reason,
+			});
+			return { block: true, reason };
+		}
 		if (agentMode !== "build" && NON_BUILD_BLOCKED_TOOLS.has(event.toolName)) {
 			const label = agentMode === "plan" ? "Plan mode" : "Ask mode";
 			const reason =

@@ -5,7 +5,10 @@
  * page evaluation.
  */
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import http from "node:http";
+import net from "node:net";
+import { isPrivateAddress } from "./scrape.ts";
 import { comparePngBuffers } from "./vision.ts";
 
 export interface BrowserBridgeBrowser {
@@ -44,8 +47,63 @@ export interface BrowserBridgeOptions {
   browser: BrowserBridgeBrowser;
   search: BrowserBridgeSearch;
   token?: string;
+  allowPrivateHosts?: boolean;
   log?: (message: string) => void;
   sleep?: (ms: number) => Promise<void>;
+}
+
+const PRIVATE_HOST_BLOCKED_PREFIX = "Blocked navigation to private or loopback";
+
+/**
+ * Validate a URL requested by the agent-facing browser bridge. Blocks loopback,
+ * private, link-local and metadata endpoints (SSRF protection) unless the user
+ * explicitly opts in for local development via PI_NOOK_BROWSER_ALLOW_PRIVATE=1.
+ */
+export async function validateAgentBrowserUrl(rawUrl: string, opts?: { allowPrivateHosts?: boolean }): Promise<string> {
+  const raw = String(rawUrl ?? "").trim();
+  if (!raw) throw new Error("url is required");
+  if (raw === "about:blank") return raw;
+  let candidate = raw;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+    if (/\s/.test(candidate)) throw new Error("Invalid URL");
+    candidate = `https://${candidate}`;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error("Invalid URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("URLs with credentials are not allowed");
+  }
+  if (opts?.allowPrivateHosts) return parsed.href;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  if (!host) throw new Error("Invalid URL host");
+  if (host === "localhost" || host.endsWith(".localhost")) {
+    throw new Error(`${PRIVATE_HOST_BLOCKED_PREFIX} host: ${host}`);
+  }
+  if (isPrivateAddress(host)) {
+    throw new Error(`${PRIVATE_HOST_BLOCKED_PREFIX} address: ${host}`);
+  }
+  if (!net.isIP(host)) {
+    let records: Array<{ address: string; family: number }>;
+    try {
+      records = await dns.lookup(host, { all: true, verbatim: true });
+    } catch {
+      throw new Error(`Cannot resolve host: ${host}`);
+    }
+    if (!records.length) throw new Error(`Cannot resolve host: ${host}`);
+    for (const record of records) {
+      if (isPrivateAddress(record.address)) {
+        throw new Error(`${PRIVATE_HOST_BLOCKED_PREFIX} address: ${host}`);
+      }
+    }
+  }
+  return parsed.href;
 }
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -83,6 +141,7 @@ export class BrowserBridge {
   private readonly log?: (message: string) => void;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly token: string;
+  private readonly allowPrivateHosts: boolean;
   private server: http.Server | null = null;
   private url = "";
   private started = false;
@@ -93,6 +152,7 @@ export class BrowserBridge {
     this.log = options.log;
     this.sleep = options.sleep || defaultSleep;
     this.token = options.token || crypto.randomBytes(24).toString("hex");
+    this.allowPrivateHosts = options.allowPrivateHosts === true || process.env.PI_NOOK_BROWSER_ALLOW_PRIVATE === "1";
   }
 
   get bridgeUrl(): string {
@@ -171,7 +231,16 @@ export class BrowserBridge {
       }
       if (method === "POST" && pathname === "/tab/new") {
         const body = await this.readBody(req);
-        const tab = await this.browser.createTab({ url: body.url ? String(body.url) : undefined, activate: body.activate !== false });
+        let safeUrl: string | undefined;
+        if (body.url) {
+          try {
+            safeUrl = await validateAgentBrowserUrl(String(body.url), { allowPrivateHosts: this.allowPrivateHosts });
+          } catch (error) {
+            sendJson(res, 400, { ok: false, error: errorMessage(error) });
+            return;
+          }
+        }
+        const tab = await this.browser.createTab({ url: safeUrl, activate: body.activate !== false });
         sendJson(res, 200, { ok: true, tab });
         return;
       }
@@ -194,7 +263,14 @@ export class BrowserBridge {
           sendJson(res, 400, { ok: false, error: "url is required" });
           return;
         }
-        const tab = await this.browser.openUrl(targetUrl, { newTab: Boolean(body.newTab) });
+        let safeUrl: string;
+        try {
+          safeUrl = await validateAgentBrowserUrl(targetUrl, { allowPrivateHosts: this.allowPrivateHosts });
+        } catch (error) {
+          sendJson(res, 400, { ok: false, error: errorMessage(error) });
+          return;
+        }
+        const tab = await this.browser.openUrl(safeUrl, { newTab: Boolean(body.newTab) });
         let snapshot: any = null;
         try {
           snapshot = await this.browser.snapshot(tab?.id);

@@ -40,6 +40,7 @@ import type {
   PermissionsConfig,
   ToolDecision,
 } from "../agent/extensions/ui/permission-policy.ts";
+import { isSensitiveKey, redactSecretText } from "../agent/extensions/ui/secret-redaction.ts";
 
 export interface PermissionCheckInput {
   toolName: string;
@@ -63,6 +64,8 @@ export interface PermissionCheckResult {
 
 export interface PermissionBridgeOptions {
   getAgentDir?: () => string;
+  getProfileId?: () => string;
+  getConfigRoot?: () => string;
   broadcast?: (channel: string, payload: unknown) => void;
   hasRenderer?: () => boolean;
   isHeadless?: () => boolean;
@@ -72,6 +75,7 @@ interface PendingEntry {
   request: PermissionRequest;
   approvalKey: string;
   sessionId?: string;
+  profileId?: string;
   finish: (decision: ToolDecision, reason: string, opts?: { broadcastResolved?: boolean }) => void;
 }
 
@@ -122,20 +126,12 @@ function truncateText(text: string, max = 240): string {
   return `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
-function redactSummary(text: string): string {
-  let value = String(text ?? "");
-  value = value.replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [redacted]");
-  value = value.replace(/\b(?:sk|pk|ghp|gho|ghs|glpat|xox[baprs])-?[A-Za-z0-9_-]{8,}\b/gi, "[redacted]");
-  value = value.replace(
-    /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|credential|private[_-]?key)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)/gi,
-    "$1[redacted]",
-  );
+export function redactSummary(text: string): string {
+  const value = redactSecretText(String(text ?? ""), "[redacted]");
   return truncateText(value, 240);
 }
 
-const SENSITIVE_INPUT_KEY_RE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|credential|private[_-]?key|authorization)$/i;
-
-function sanitizeInputValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+export function sanitizeInputValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
   if (depth > 8) return "[depth-limit]";
   if (Array.isArray(value)) return value.map((item) => sanitizeInputValue(item, depth + 1, seen));
   if (!value || typeof value !== "object") return value;
@@ -143,7 +139,7 @@ function sanitizeInputValue(value: unknown, depth = 0, seen = new WeakSet<object
   seen.add(value);
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (SENSITIVE_INPUT_KEY_RE.test(key)) {
+    if (isSensitiveKey(key)) {
       out[key] = item === undefined || item === null || item === "" ? item : "[redacted]";
     } else {
       out[key] = sanitizeInputValue(item, depth + 1, seen);
@@ -159,7 +155,7 @@ function commandFromInput(input: Record<string, unknown>): string {
   return "";
 }
 
-function summarizeInput(toolName: string, input: Record<string, unknown>): string {
+export function summarizeInput(toolName: string, input: Record<string, unknown>): string {
   if (toolName === "bash" || toolName === "background_process") {
     const command = commandFromInput(input);
     if (command.trim()) return redactSummary(command);
@@ -196,13 +192,16 @@ function approvalKeyFor(
   input: Record<string, unknown>,
   sessionId?: string,
   requester?: PermissionRequester,
+  profileId?: string,
 ): string {
-  const sid = requester?.sessionId || sessionId;
+  const sid = typeof requester?.sessionId === "string" && requester.sessionId.trim() ? requester.sessionId.trim() : sessionId;
+  if (!sid || sid === "global" || sid.startsWith("global:")) return "";
+  const profile = String(profileId || requester?.profileId || "").trim();
   if (toolName === "bash") {
     const command = commandFromInput(input);
-    if (command.trim()) return sessionApprovalKey({ sessionId: sid, toolName, command });
+    if (command.trim()) return sessionApprovalKey({ sessionId: sid, profileId: profile, toolName, command });
   }
-  return sessionApprovalKey({ sessionId: sid, toolName, input });
+  return sessionApprovalKey({ sessionId: sid, profileId: profile, toolName, input });
 }
 
 function mostRestrictive(a: ToolDecision, b: ToolDecision): ToolDecision {
@@ -239,6 +238,7 @@ function applySandboxGate(
   cwd: string,
   command: string,
   existingStatus?: SandboxStatus,
+  configRoot?: string,
 ): SandboxGateResult {
   const status = existingStatus || detectSandboxStatus();
   const mode = config.sandbox.mode;
@@ -265,6 +265,7 @@ function applySandboxGate(
     extraWritablePaths: config.sandbox.extraWritablePaths || [],
     command,
     agentDir,
+    ...(configRoot ? { configRoot } : {}),
   });
   if (result.degraded || !result.argv || result.argv.length === 0) {
     const message = result.reason || "Sandbox argv could not be built";
@@ -319,6 +320,26 @@ export class PermissionBridge {
     }
   }
 
+  private profileId(): string {
+    try {
+      const value = this.options.getProfileId?.();
+      if (typeof value === "string" && value.trim()) return value.trim();
+    } catch {
+      // fall through
+    }
+    return "default";
+  }
+
+  private configRoot(): string | undefined {
+    try {
+      const value = this.options.getConfigRoot?.();
+      if (typeof value === "string" && value.trim()) return value.trim();
+    } catch {
+      // fall through
+    }
+    return undefined;
+  }
+
   private broadcast(channel: string, payload: unknown): void {
     try {
       this.options.broadcast?.(channel, payload);
@@ -340,12 +361,12 @@ export class PermissionBridge {
     return this.pending.size;
   }
 
-  grantSessionApproval(key: string): void {
-    grantStoreSessionApproval(key);
+  grantSessionApproval(key: string, sessionId?: string, profileId?: string): void {
+    grantStoreSessionApproval(key, sessionId, profileId);
   }
 
-  clearSessionApprovals(): void {
-    clearStoreSessionApprovals();
+  clearSessionApprovals(sessionId?: string, profileId?: string): void {
+    clearStoreSessionApprovals(sessionId, profileId);
   }
 
   notifyChanged(snapshot?: PermissionsSnapshot): void {
@@ -377,8 +398,12 @@ export class PermissionBridge {
       return { ok: true };
     }
     if (action === "allow-session") {
-      grantStoreSessionApproval(entry.approvalKey, entry.sessionId || entry.request.requester?.sessionId);
-      entry.finish("allow", "Approved for this session");
+      if (entry.approvalKey && entry.sessionId) {
+        grantStoreSessionApproval(entry.approvalKey, entry.sessionId, entry.profileId);
+        entry.finish("allow", "Approved for this session");
+      } else {
+        entry.finish("allow", "Approved once by user (no session identity)");
+      }
       return { ok: true };
     }
     if (action === "always-allow-tool" || action === "always-allow-command") {
@@ -413,6 +438,10 @@ export class PermissionBridge {
         : typeof (raw as any).sessionId === "string" && (raw as any).sessionId.trim()
           ? (raw as any).sessionId.trim()
           : undefined;
+    const profileId =
+      typeof requester.profileId === "string" && requester.profileId.trim()
+        ? requester.profileId.trim()
+        : this.profileId();
     const cwd = String((raw as any).cwd || requester.cwd || process.cwd());
     const risk = riskForTool(toolName);
 
@@ -429,7 +458,7 @@ export class PermissionBridge {
       rawDelegation === "sole" || rawDelegation === "swarm" || rawDelegation === "unavailable"
         ? rawDelegation
         : undefined;
-    const toolEval = resolveToolDecision(toolName, config, { phase, delegation, cwd });
+    const toolEval = resolveToolDecision(toolName, config, { phase, delegation, cwd, input });
     const explicitToolRule = toolEval.rule?.kind === "tool";
 
     let decision: ToolDecision = toolEval.decision;
@@ -450,16 +479,10 @@ export class PermissionBridge {
             reason = bash.reason;
             matchedRule = { kind: "bash", decision: "deny" };
           } else if (explicitToolRule) {
-            // Explicit allow/deny rule wins over the bash heuristic; deny was handled above.
+            // Explicit allow/ask/deny rule wins over the bash heuristic; deny was handled above.
             decision = toolEval.decision;
             reason = toolEval.reason;
             matchedRule = toolEval.rule;
-          } else if (config.mode === "never-ask" && bash.decision === "ask") {
-            // Never ask must not open a prompt for policy-level ask fallbacks
-            // (hard denies/path guards/sandbox were already evaluated).
-            decision = "allow";
-            reason = `Allowed in never-ask mode (${bash.reason})`;
-            matchedRule = { kind: "mode", pattern: "never-ask", decision: "allow" };
           } else {
             decision = bash.decision;
             reason = bash.reason;
@@ -524,7 +547,7 @@ export class PermissionBridge {
     const shellTool = toolName === "bash" || (toolName === "background_process" && isSubagentStart(toolName, input));
     if (shellTool && config.sandbox.mode !== "off" && decision !== "deny") {
       const command = commandFromInput(input);
-      const gate = applySandboxGate(config, agentDir, cwd, command, sandboxStatus);
+      const gate = applySandboxGate(config, agentDir, cwd, command, sandboxStatus, this.configRoot());
       sandboxStatus = gate.sandbox;
       if (gate.decision === "deny") {
         decision = "deny";
@@ -551,8 +574,8 @@ export class PermissionBridge {
     }
 
     // 3) Decision is "ask": session approvals, headless/no-renderer fast deny, then user prompt.
-    const approvalKey = approvalKeyFor(toolName, input, sessionId, requester);
-    if (hasSessionApproval(approvalKey)) {
+    const approvalKey = approvalKeyFor(toolName, input, sessionId, requester, profileId);
+    if (approvalKey && hasSessionApproval(approvalKey)) {
       return {
         decision: "allow",
         reason: "Approved for this session",
@@ -589,6 +612,7 @@ export class PermissionBridge {
       ...(matchedRule ? { matchedRule } : {}),
       requester: {
         ...requester,
+        ...(profileId ? { profileId } : {}),
         ...(cwd ? { cwd: requester.cwd || cwd } : {}),
         ...(sessionId ? { sessionId: requester.sessionId || sessionId } : {}),
       },
@@ -632,6 +656,7 @@ export class PermissionBridge {
         request,
         approvalKey,
         sessionId,
+        profileId,
         finish,
       };
 

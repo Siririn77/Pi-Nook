@@ -150,7 +150,8 @@ export function renderLiveModeReminder(activeTools?: string[]): string {
 		lines.push(`- Edits and shell are allowed in Build mode (${toolBits.join(", ")}). Use only tools actually active.`);
 	} else {
 		lines.push("- Edit, write, bash, background_process, multi_edit, apply_patch, notebook_edit, nook_config, theme, plugins, routines, propose_edit and all other mutating tools are OFF: do not call them; they are hidden and blocked. Use read-only inspection tools.");
-		lines.push("- Read-only web research is allowed in Ask/Plan: web_search, web_fetch, fetch_content, source_check, get_search_content, ollama_web_search, ollama_web_fetch and read-only browser_search/browser_snapshot/browser_extract/browser_screenshot/browser_console/browser_network; mutating browser actions stay off.");
+		lines.push("- Memory is read-only in Ask/Plan: memory list/get/search/read are allowed; memory add/update/delete/write are blocked.");
+		lines.push("- Read-only web research is allowed in Ask/Plan: web_search, web_fetch, fetch_content, source_check, get_search_content, ollama_web_search, ollama_web_fetch and read-only browser_search/browser_snapshot/browser_extract/browser_screenshot/browser_console/browser_network; browser_open/browser_navigate and other mutating browser actions stay off.");
 		lines.push("- If the user asks you to modify files or run shell commands, refuse and explain that Ask/Plan mode is strictly read-only for edits and shell; suggest switching to Build mode.");
 		lines.push(mode === "plan" ? "- The plan tool is ON in Plan mode." : "- The plan tool is OFF in Ask mode.");
 	}
@@ -219,7 +220,7 @@ export function filterToolsForMode(
 	if (mode !== "build") {
 		// Strict read-only modes for edits/shell: no tool that can create, modify
 		// or delete code. Delegation tools stay only for Swarm read-only research.
-		for (const name of ["edit", "write", "bash", "multi_edit", "apply_patch", "notebook_edit", "background_process", "theme", "plugins", "routines", "propose_edit", "nook_config"]) next.delete(name);
+		for (const name of ["edit", "write", "bash", "multi_edit", "apply_patch", "notebook_edit", "background_process", "theme", "plugins", "routines", "propose_edit", "nook_config", "browser", "browser_open", "browser_navigate"]) next.delete(name);
 	}
 	if (mode === "plan") next.add("plan");
 	if (delegation !== "swarm") {

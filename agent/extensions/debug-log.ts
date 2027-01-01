@@ -5,6 +5,7 @@
  */
 import { clipText, redactValue, safeJson, shortHash, summarizeText, vlog, vlogPayload } from "./ui/verbose-log.ts";
 import { getRuntimeState, renderRuntimeStateBlock } from "./ui/runtime-state.ts";
+import { redactSecretText } from "./ui/secret-redaction.ts";
 
 const MAX_PAYLOAD_MESSAGES = 80;
 
@@ -141,7 +142,7 @@ function messageSummary(message: any): Record<string, unknown> {
 	if (typeof content === "string") {
 		chars = content.length;
 		hash = shortHash(content);
-		preview = content.slice(0, 220);
+		preview = redactSecretText(content, "***").slice(0, 220);
 	} else if (Array.isArray(content)) {
 		kind = "blocks";
 		const pieces: string[] = [];
@@ -160,13 +161,13 @@ function messageSummary(message: any): Record<string, unknown> {
 		const joined = pieces.join("\n");
 		chars = joined.length;
 		hash = shortHash(joined);
-		preview = joined.slice(0, 220);
+		preview = redactSecretText(joined, "***").slice(0, 220);
 	} else if (content && typeof content === "object") {
 		kind = "object";
 		const joined = JSON.stringify(content);
 		chars = joined.length;
 		hash = shortHash(joined);
-		preview = joined.slice(0, 220);
+		preview = redactSecretText(joined, "***").slice(0, 220);
 	}
 	return { role, kind, chars, sha1: hash, preview, toolCallId: message?.tool_call_id ?? message?.toolCallId, name: message?.name };
 }

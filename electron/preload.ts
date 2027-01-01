@@ -611,4 +611,24 @@ const api = {
   openPath: (target: string) => ipcRenderer.invoke("app:open-path", target),
 };
 
-contextBridge.exposeInMainWorld("piDesktop", api);
+function isTrustedAppLocation(): boolean {
+  try {
+    const loc = window.location;
+    if (loc.protocol === "file:") {
+      const pathname = decodeURIComponent(loc.pathname || "");
+      return /\/dist\/index\.html$/i.test(pathname);
+    }
+    if (loc.protocol === "http:" || loc.protocol === "https:") {
+      return loc.hostname === "localhost" || loc.hostname === "127.0.0.1";
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+if (isTrustedAppLocation()) {
+  contextBridge.exposeInMainWorld("piDesktop", api);
+} else {
+  console.warn("[pi-nook] preload refused on untrusted origin");
+}

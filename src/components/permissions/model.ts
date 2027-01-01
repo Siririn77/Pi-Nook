@@ -13,6 +13,7 @@ import type {
   ToolCatalogEntry,
   ToolDecision,
 } from "../../types";
+import { redactSecretText } from "../../../agent/extensions/ui/secret-redaction";
 
 export const TOOL_DECISIONS: ToolDecision[] = ["allow", "ask", "deny"];
 export const PERMISSION_MODES: PermissionMode[] = ["always-ask", "smart", "never-ask"];
@@ -283,21 +284,7 @@ export function suggestBashPattern(command: string): string {
 }
 
 export function redactPreviewText(input: string, maxLength = 1200): string {
-  let text = String(input ?? "");
-  const rewrites: Array<[RegExp, string]> = [
-    [/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b/g, "key-••••"],
-    [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\b/g, "gh-••••"],
-    [/\bxox[baprs]-[A-Za-z0-9-]{8,}\b/g, "xox-••••"],
-    [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g, "jwt-••••"],
-    [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 ••••"],
-    [
-      /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|credential|private[_-]?key)\s*["']?\s*[:=]\s*["']?)([^\s"',;}]+)/gi,
-      "$1••••",
-    ],
-  ];
-  for (const [pattern, replacement] of rewrites) {
-    text = text.replace(pattern, replacement);
-  }
+  let text = redactSecretText(String(input ?? ""), "••••");
   if (text.length > maxLength) {
     text = `${text.slice(0, maxLength).trimEnd()}… (truncated)`;
   }

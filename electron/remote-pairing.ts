@@ -336,11 +336,13 @@ export class RemotePairingService {
     const userId = normalizeRemoteId(remoteUserId);
     const chat = normalizeRemoteId(chatId);
     if (!isRemotePlatform(platform) || !userId || !chat) return null;
-    return (
-      this.listDevicesFn().find(
-        (device) => device.platform === platform && device.remoteUserId === userId && device.chatId === chat,
-      ) || null
+    const matches = this.listDevicesFn().filter(
+      (device) => device.platform === platform && device.remoteUserId === userId && device.chatId === chat,
     );
+    // Prefer the active device after a revoke + re-pair; keep returning a
+    // revoked record only when no active match exists so callers can report
+    // DEVICE_REVOKED.
+    return matches.find((device) => device.revokedAt === undefined) || matches[0] || null;
   }
 
   authenticateDevice(input: AuthenticateDeviceInput): RemoteDeviceRecord {
@@ -349,11 +351,17 @@ export class RemotePairingService {
     const chatId = normalizeRemoteId(input.chatId);
     if (!remoteUserId || !chatId) throw new RemoteError("UNAUTHORIZED", "Invalid remote credentials");
     const devices = this.listDevicesFn();
-    const index = devices.findIndex(
-      (device) => device.platform === input.platform && device.remoteUserId === remoteUserId && device.chatId === chatId,
-    );
-    if (index < 0) throw new RemoteError("PAIRING_REQUIRED", "Sender is not paired");
-    const device = devices[index];
+    const matches = devices
+      .map((device, index) => ({ device, index }))
+      .filter(
+        ({ device }) =>
+          device.platform === input.platform && device.remoteUserId === remoteUserId && device.chatId === chatId,
+      );
+    const active = matches.find((match) => match.device.revokedAt === undefined);
+    const selected = active || matches[0];
+    if (!selected) throw new RemoteError("PAIRING_REQUIRED", "Sender is not paired");
+    const index = selected.index;
+    const device = selected.device;
     if (device.revokedAt !== undefined) throw new RemoteError("DEVICE_REVOKED", "This device has been revoked");
     if (!isValidDeviceToken(input.deviceToken)) throw new RemoteError("UNAUTHORIZED", "A valid device token is required");
     if (!this.vault.available()) {

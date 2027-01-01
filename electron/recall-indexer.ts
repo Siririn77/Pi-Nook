@@ -5,6 +5,7 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import {
+  chmodSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -14,6 +15,7 @@ import {
   statSync,
 } from "node:fs";
 import path from "node:path";
+import { redactSecretText } from "../agent/extensions/ui/secret-redaction.ts";
 
 export const RECALL_SCHEMA_VERSION = 2;
 export const MAX_RECALL_ENTRY_CHARS = 12_000;
@@ -147,12 +149,12 @@ function baseRow(partial: Partial<RecallMessageRow> & { sessionPath: string; ent
     entryId: partial.entryId,
     role: partial.role,
     timestamp: partial.timestamp ?? null,
-    text: partial.text,
+    text: redactSecretText(partial.text, "••••"),
     toolName: partial.toolName ?? null,
     toolCallId: partial.toolCallId ?? null,
     cwd: partial.cwd ?? null,
     kind: partial.kind ?? partial.role,
-    toolArgs: partial.toolArgs ?? null,
+    toolArgs: partial.toolArgs == null ? null : redactSecretText(partial.toolArgs, "••••"),
     checkpointId: partial.checkpointId ?? null,
     customType: partial.customType ?? null,
   };
@@ -177,6 +179,8 @@ function toolCallRows(entry: any, sessionPath: string, cwd: string | null): Reca
     } catch {
       argsText = String(rawArgs ?? "");
     }
+    // Redact secret-bearing tool arguments before they ever reach SQLite/FTS.
+    argsText = redactSecretText(argsText, "••••");
     const callId = typeof block.id === "string" && block.id ? block.id : null;
     const entryId = `${entry.id}:tool:${callId || index}`;
     rows.push(
@@ -410,9 +414,25 @@ export function ensureRecallSchema(db: DatabaseSync): void {
 }
 
 export function openRecallDb(dbPath: string): DatabaseSync {
-  mkdirSync(path.dirname(dbPath), { recursive: true });
+  const dir = path.dirname(dbPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    // best effort
+  }
   const db = new DatabaseSync(dbPath);
-  ensureRecallSchema(db);
+  try {
+    ensureRecallSchema(db);
+  } finally {
+    for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      try {
+        if (existsSync(file)) chmodSync(file, 0o600);
+      } catch {
+        // best effort
+      }
+    }
+  }
   return db;
 }
 
@@ -628,14 +648,14 @@ function indexSessionFile(
       ).run(
         sessionPath,
         sessionId || null,
-        title,
+        redactSecretText(title, "••••"),
         cwd || null,
         createdAt || null,
         toIsoTimestamp(mtimeMs ? new Date(mtimeMs).getTime() : Date.now()) || null,
         mtimeMs,
         size,
         completeEnd,
-        tail,
+        redactSecretText(tail, "••••"),
         timestampNow,
       );
       db.exec("COMMIT");
@@ -916,16 +936,7 @@ export function searchRecall(db: DatabaseSync, options: RecallSearchOptions): Re
 }
 
 export function redactSensitiveText(value: unknown): string {
-  let text = String(value ?? "");
-  if (!text) return text;
-  text = text.replace(/\b(Bearer\s+)[A-Za-z0-9._~+\/=-]{6,}/gi, "$1••••");
-  text = text.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/g, "••••");
-  text = text.replace(/\/\/([^\/\s:@]+):([^\/\s@]+)@/g, "//••••@");
-  text = text.replace(
-    /(["']?(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret(?:[_-]?key)?|password|passwd|token|authorization)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)/gi,
-    "$1••••",
-  );
-  return text;
+  return redactSecretText(String(value ?? ""), "••••");
 }
 
 export function redactRecallResult(result: RecallSearchResult): RecallSearchResult {

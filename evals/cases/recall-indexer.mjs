@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -27,7 +27,7 @@ try {
         content: [
           { type: "thinking", thinking: "secret reasoning" },
           { type: "text", text: "I will inspect the beacon configuration" },
-          { type: "toolCall", id: "call-1", name: "read", arguments: { path: "beacon.config" } },
+          { type: "toolCall", id: "call-1", name: "read", arguments: { path: "beacon.config", vaultSecret: "SENTINEL_VAULT_SECRET_918273", apiKey: "SENTINEL_JSON_API_KEY_918273" } },
         ],
       },
     },
@@ -36,7 +36,7 @@ try {
       id: "t1",
       parentId: "a1",
       timestamp: "2026-01-01T00:00:03.000Z",
-      message: { role: "toolResult", toolCallId: "call-1", toolName: "read", content: [{ type: "text", text: "beacon.enabled = true\nquartz threshold 42" }] },
+      message: { role: "toolResult", toolCallId: "call-1", toolName: "read", content: [{ type: "text", text: "beacon.enabled = true\nquartz threshold 42\nAuthorization: Bearer SENTINEL_BEARER_TOKEN_918273\nghp_SENTINEL_GITHUB_TOKEN_918273" }] },
     },
     {
       type: "message",
@@ -47,7 +47,7 @@ try {
     },
     { type: "compaction", id: "c1", parentId: "a2", timestamp: "2026-01-01T00:00:05.000Z", summary: "Compacted summary about quartz beacon and branch history" },
     { type: "message", id: "u2", parentId: "c1", timestamp: "2026-01-01T00:00:06.000Z", message: { role: "user", content: [{ type: "text", text: "Thanks, remember the amethyst fallback" }] } },
-    { type: "custom", id: "cn1", parentId: "u2", timestamp: "2026-01-01T00:00:06.500Z", customType: "nook-note", data: { note: "Quartz custom marker with token sk-abcdefghijk123456" } },
+    { type: "custom", id: "cn1", parentId: "u2", timestamp: "2026-01-01T00:00:06.500Z", customType: "nook-note", data: { note: "Quartz custom marker with token sk-abcdefghijk123456 passphrase: SENTINEL_PASS_PHRASE_918273" } },
     { type: "session_info", id: "si1", parentId: "cn1", timestamp: "2026-01-01T00:00:07.000Z", name: "Beacon investigation" },
     { type: "branch_summary", id: "bs1", parentId: "si1", timestamp: "2026-01-01T00:00:08.000Z", summary: "Branch summary about the quartz branch" },
     { type: "message", id: "bash1", parentId: "bs1", timestamp: "2026-01-01T00:00:09.000Z", message: { role: "bashExecution", command: "echo quartz-bash", output: "quartz-bash-output", exitCode: 0 } },
@@ -61,6 +61,25 @@ try {
   const progress = [];
   const stats1 = recall.scanRecall(db, { sessionRoot, dbPath, onProgress: (p) => progress.push(p) });
   assert(stats1.sessions === 1 && stats1.messages === 10, "initial scan rows: " + JSON.stringify(stats1));
+  // SEC-V-8: recall.db is 0600, its directory 0700, and secret sentinels are redacted before indexing.
+  assert((statSync(dbPath).mode & 0o777) === 0o600, "recall.db mode is 0600 (" + (statSync(dbPath).mode & 0o777).toString(8) + ")");
+  assert((statSync(agentDir).mode & 0o777) === 0o700, "recall db directory mode is 0700 (" + (statSync(agentDir).mode & 0o777).toString(8) + ")");
+  const rawDbRows = db.prepare("SELECT text, COALESCE(tool_args, '') AS toolArgs FROM messages").all();
+  const rawDbText = rawDbRows.map((row) => `${row.text || ""}\n${row.toolArgs || ""}`).join("\n");
+  for (const sentinel of [
+    "SENTINEL_VAULT_SECRET_918273",
+    "SENTINEL_JSON_API_KEY_918273",
+    "SENTINEL_PASS_PHRASE_918273",
+    "SENTINEL_BEARER_TOKEN_918273",
+    "ghp_SENTINEL_GITHUB_TOKEN_918273",
+  ]) {
+    assert(!rawDbText.includes(sentinel), "secret sentinel absent from recall.db rows: " + sentinel);
+    for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      if (!existsSync(file)) continue;
+      assert(!readFileSync(file).includes(Buffer.from(sentinel, "utf8")), "secret sentinel absent from raw db file " + path.basename(file) + ": " + sentinel);
+    }
+  }
+  assert(rawDbText.includes("••••"), "indexed rows contain redaction placeholders");
   const cols = (db.prepare("PRAGMA table_info(messages)").all() || []).map((row) => String(row?.name || ""));
   for (const col of ["kind", "tool_args", "checkpoint_id", "custom_type"]) {
     assert(cols.includes(col), "schema v2 has messages." + col);

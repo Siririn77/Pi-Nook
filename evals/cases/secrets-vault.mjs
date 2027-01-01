@@ -74,7 +74,11 @@ function makeMockBox(state = { available: true }) {
 
 try {
   await build({ entryPoints: ["electron/secrets-vault.ts"], bundle: true, format: "esm", outfile: path.join(tmp, "vault.mjs"), platform: "node" });
+  await build({ entryPoints: ["electron/backup.ts"], bundle: true, format: "esm", outfile: path.join(tmp, "backup.mjs"), platform: "node" });
+  await build({ entryPoints: ["electron/remote-vault.ts"], bundle: true, format: "esm", outfile: path.join(tmp, "remote-vault.mjs"), platform: "node" });
   const vaultMod = await import(pathToFileURL(path.join(tmp, "vault.mjs")).href);
+  const backupMod = await import(pathToFileURL(path.join(tmp, "backup.mjs")).href);
+  const remoteVaultMod = await import(pathToFileURL(path.join(tmp, "remote-vault.mjs")).href);
   const {
     VAULT_SCHEMA_VERSION,
     VAULT_MAX_SECRETS,
@@ -106,6 +110,29 @@ try {
   ok(vaultMetadataPath(configRoot) === path.join(configRoot, "vault", "metadata.json"), "metadata path");
   ok(vaultSecretsPath(configRoot) === path.join(configRoot, "vault", "secrets.json"), "secrets path");
   ok(containsVaultSecretPattern("sk-abcdefghijklmnopqrstuvwxyz123456") && !containsVaultSecretPattern("OpenAI production key"), "secret pattern helper");
+  // SEC-V-5: unified secret-pattern matrix (JSON-quoted, camelCase, passphrase/credential/privateKey/token forms).
+  for (const sample of [
+    "passphrase: SENTINEL_PASS_PHRASE_918273",
+    '"passphrase": "SENTINEL_PASS_PHRASE_918273"',
+    "credential=SENTINEL_CREDENTIAL_918273",
+    '"credential": "SENTINEL_CREDENTIAL_918273"',
+    "privateKey: SENTINEL_PRIVATE_KEY_918273",
+    '"privateKey": "SENTINEL_PRIVATE_KEY_918273"',
+    "private_key=SENTINEL_PRIVATE_KEY_918273",
+    '"vaultSecret":"SENTINEL_VAULT_SECRET_918273"',
+    "token: SENTINEL_TOKEN_918273",
+    '"apiKey": "SENTINEL_JSON_API_KEY_918273"',
+    "ghp_SENTINEL_GITHUB_TOKEN_918273",
+    "github_pat_SENTINEL_FINE_GRAINED_918273",
+    "AKIAIOSFODNN7EXAMPLE",
+    "xoxb-SENTINEL-SLACK-TOKEN-918273",
+    "Bearer SENTINEL_BEARER_TOKEN_918273",
+    "-----BEGIN OPENSSH PRIVATE KEY-----",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJTRU5USU5FTCJ9.SENTINEL_SIGNATURE_1234",
+  ]) {
+    ok(containsVaultSecretPattern(sample), "unified pattern detects: " + sample);
+  }
+  ok(!containsVaultSecretPattern('"maxTokens": 4096') && !containsVaultSecretPattern("OpenAI production key"), "benign metadata is not flagged");
 
   // 2. Fail-closed when unavailable (no plaintext fallback).
   const mockState = { available: false };
@@ -215,7 +242,7 @@ try {
   const exported = vault.exportSecretsForBackup();
   ok(exported.entries.length === 3 && exported.entries.some((entry) => entry.name === "MY_AGENT_TOKEN" && entry.value === "env-value-secret"), "main-only export returns plaintext entries with metadata");
   const importEntries = [
-    { name: "IMPORTED_KEY", value: "imported-value-1", description: "Imported", category: "api_key", env: true, createdAt: now, updatedAt: now },
+    { name: "IMPORTED_KEY", value: "imported-value-1", description: "Imported", category: "api_key", env: false, createdAt: now, updatedAt: now },
     { name: "MY_AGENT_TOKEN", value: "imported-overwrite", category: "token", env: false },
   ];
   now += 1000;
@@ -226,7 +253,14 @@ try {
   const overwriteImport = vault.importSecretsFromBackup(importEntries, { overwrite: true });
   ok(overwriteImport.imported === 2 && overwriteImport.skipped === 0, "import with overwrite replaces existing");
   const afterImport = vault.resolveEnvForRuntime();
-  ok(afterImport.IMPORTED_KEY === "imported-value-1" && !("MY_AGENT_TOKEN" in afterImport), "only env:true imported values resolve after overwrite");
+  ok(!("IMPORTED_KEY" in afterImport) && !("MY_AGENT_TOKEN" in afterImport), "imported entries default to env:false and do not resolve");
+  const beforeEnvImport = readFileSync(vaultSecretsPath(configRoot), "utf8");
+  expectThrow(
+    () => vault.importSecretsFromBackup([{ name: "ENV_INJECT", value: "v", env: true }], { overwrite: true }),
+    "EINVAL",
+    "backup import rejects env:true vault entries (fail closed)",
+  );
+  ok(readFileSync(vaultSecretsPath(configRoot), "utf8") === beforeEnvImport, "rejected env:true import leaves storage untouched");
   const afterImportExport = vault.exportSecretsForBackup();
   ok(afterImportExport.entries.find((entry) => entry.name === "MY_AGENT_TOKEN")?.value === "imported-overwrite", "overwrite replaced existing value");
   const beforeBadImport = readFileSync(vaultSecretsPath(configRoot), "utf8");
@@ -242,6 +276,74 @@ try {
   for (let i = 0; i < 200; i += 1) fillVault.setSecret({ name: `FILL_${i}`, value: `value-${i}` });
   ok(fillVault.list().length === 200, "vault accepts 200 secrets");
   expectThrow(() => fillVault.setSecret({ name: "OVER_LIMIT", value: "x" }), "EFULL", "201st secret rejected");
+
+  // SEC-V-2: projected serialized state must fit the 2 MiB read cap; overflow fails closed without data loss.
+  const nearRoot = path.join(tmp, "near-cap", "pi-nook");
+  const nearVault = new SecretsVault({ configRoot: nearRoot, box, now: () => now });
+  const MAX_VAL = "A".repeat(VAULT_MAX_VALUE_CHARS);
+  let nearAccepted = 0;
+  let nearError = null;
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      nearVault.setSecret({ name: `NEAR_${String(i).padStart(2, "0")}`, value: MAX_VAL });
+      nearAccepted += 1;
+    } catch (error) {
+      nearError = error;
+      break;
+    }
+  }
+  ok(nearError instanceof Error && (nearError.code === "ETOOLARGE" || nearError.code === "EFULL"), "near-cap write rejects with ETOOLARGE/EFULL: " + (nearError && nearError.code));
+  ok(nearAccepted >= 40 && nearAccepted <= 49, "vault accepts entries up to just below 2 MiB cap: " + nearAccepted);
+  ok(statSync(vaultSecretsPath(nearRoot)).size <= VAULT_MAX_FILE_BYTES, "vault secrets file stays within 2 MiB cap");
+  ok(statSync(vaultMetadataPath(nearRoot)).size <= VAULT_MAX_FILE_BYTES, "vault metadata file stays within 2 MiB cap");
+  const nearList = nearVault.list();
+  ok(nearList.length === nearAccepted, "old entries survive rejected overflow write: " + nearList.length + "/" + nearAccepted);
+  ok(nearList.some((entry) => entry.name === "NEAR_00") && nearList.some((entry) => entry.name === `NEAR_${String(nearAccepted - 1).padStart(2, "0")}`), "list() works after rejected overflow");
+  const nearCopy = [];
+  nearVault.copySecretToClipboard(nearList.find((entry) => entry.name === "NEAR_00").id, { writeText: (t) => nearCopy.push(t) });
+  ok(nearCopy[0] === MAX_VAL, "existing near-cap entry still decrypts/copies after rejected overflow");
+  // Import path also projects before writing.
+  const importNearRoot = path.join(tmp, "import-near-cap", "pi-nook");
+  const importNearVault = new SecretsVault({ configRoot: importNearRoot, box, now: () => now });
+  const keepMeta = importNearVault.setSecret({ name: "KEEP_ME", value: "keep-value", env: false });
+  const beforeNearImport = readFileSync(vaultSecretsPath(importNearRoot), "utf8");
+  const tooManyEntries = Array.from({ length: 60 }, (_, i) => ({ name: `BULK_${String(i).padStart(2, "0")}`, value: MAX_VAL }));
+  expectThrow(() => importNearVault.importSecretsFromBackup(tooManyEntries, { overwrite: true }), "ETOOLARGE", "near-cap import rejected without modifying state");
+  ok(readFileSync(vaultSecretsPath(importNearRoot), "utf8") === beforeNearImport, "rejected near-cap import leaves secrets file untouched");
+  ok(importNearVault.list().length === 1 && importNearVault.getMetadata(keepMeta.id)?.name === "KEEP_ME", "existing entries survive rejected near-cap import");
+  // End-to-end backup apply near cap fails safely via INVALID_BACKUP and rolls back non-secret writes.
+  const nearBackupRoot = path.join(tmp, "near-backup-src", "pi-nook");
+  mkdirSync(nearBackupRoot, { recursive: true });
+  const nearBackupTarget = path.join(tmp, "near-cap.nookbackup");
+  const backupPassphrase = "correct horse battery staple";
+  const fakeExportVault = {
+    available: () => true,
+    exportSecretsForBackup: () => ({ entries: tooManyEntries.map((entry) => ({ ...entry, category: "api_key", env: false })) }),
+  };
+  backupMod.exportBackup(
+    { configRoot: nearBackupRoot, targetPath: nearBackupTarget, passphrase: backupPassphrase, includeSecrets: true, sections: ["vault"] },
+    { vault: fakeExportVault, accessVault: { available: () => true, exportConnectionsForBackup: () => ({ entries: [] }) } },
+  );
+  const applyRoot = path.join(tmp, "near-apply", "pi-nook");
+  mkdirSync(applyRoot, { recursive: true });
+  writeFileSync(path.join(applyRoot, "inbox.json"), JSON.stringify({ version: 1, items: [{ id: "pre", text: "PRESERVE" }] }, null, 2) + "\n", { mode: 0o600 });
+  const applyVault = new SecretsVault({ configRoot: applyRoot, box, now: () => now });
+  applyVault.setSecret({ name: "KEEP_ME", value: "keep-value", env: false });
+  const beforeApplyInbox = readFileSync(path.join(applyRoot, "inbox.json"), "utf8");
+  let applyErr = null;
+  try {
+    backupMod.applyBackup(
+      readFileSync(nearBackupTarget),
+      backupPassphrase,
+      { configRoot: applyRoot, sections: ["inbox", "vault"], overwriteSecrets: true },
+      { vault: applyVault },
+    );
+  } catch (error) {
+    applyErr = error;
+  }
+  ok(applyErr instanceof Error && applyErr.code === "INVALID_BACKUP", "backup import near cap rejects with INVALID_BACKUP: " + (applyErr && applyErr.code));
+  ok(applyVault.list().length === 1 && applyVault.list()[0].name === "KEEP_ME", "backup near-cap failure preserves existing vault entries");
+  ok(readFileSync(path.join(applyRoot, "inbox.json"), "utf8") === beforeApplyInbox, "backup near-cap failure rolls back non-secret writes");
 
   // 9. Delete + corrupt/oversized fallback.
   const del = vault.deleteSecret(envSecret.id);
@@ -263,6 +365,28 @@ try {
   ok(merged.MY_AGENT_TOKEN === "from-vault", "vault env merged");
   ok(merged.ELECTRON_RUN_AS_NODE === "1" && merged.PI_NOOK_EMBEDDED === "1" && merged.NODE_PATH === "/x", "runtime reserved keys win over vault env");
   ok(!("bad-name" in merged) && !("NUL_KEY" in merged), "invalid vault env names/values dropped");
+  // SEC-V-6: reserved runtime env keys from the vault are dropped before merge.
+  const reservedMerged = mergeVaultRuntimeEnv(
+    {
+      NODE_OPTIONS: "--require /tmp/evil.cjs",
+      NODE_PATH: "/evil",
+      ELECTRON_RUN_AS_NODE: "0",
+      PI_NOOK_PERMISSION_URL: "http://127.0.0.1:9",
+      PI_NOOK_PERMISSION_TOKEN: "forged",
+      PI_NOOK_VERBOSE_LOG: "1",
+      MY_KEY: "ok",
+    },
+    { ELECTRON_RUN_AS_NODE: "1", PI_NOOK_EMBEDDED: "1", NODE_PATH: "/x" },
+  );
+  ok(reservedMerged.MY_KEY === "ok", "non-reserved vault env still merged");
+  ok(!("NODE_OPTIONS" in reservedMerged) && !("PI_NOOK_PERMISSION_URL" in reservedMerged) && !("PI_NOOK_PERMISSION_TOKEN" in reservedMerged) && !("PI_NOOK_VERBOSE_LOG" in reservedMerged), "vault reserved env keys dropped");
+  ok(reservedMerged.ELECTRON_RUN_AS_NODE === "1" && reservedMerged.NODE_PATH === "/x" && reservedMerged.PI_NOOK_EMBEDDED === "1", "base runtime reserved env untouched");
+  const reservedRoot = path.join(tmp, "reserved-env", "pi-nook");
+  const reservedVault = new SecretsVault({ configRoot: reservedRoot, box, now: () => now });
+  reservedVault.setSecret({ name: "PI_NOOK_VERBOSE_LOG", value: "1", env: true });
+  reservedVault.setSecret({ name: "NODE_OPTIONS", value: "--require /tmp/evil.cjs", env: true });
+  reservedVault.setSecret({ name: "SAFE_ENV", value: "ok", env: true });
+  ok(JSON.stringify(reservedVault.resolveEnvForRuntime()) === JSON.stringify({ SAFE_ENV: "ok" }), "resolveEnvForRuntime skips reserved keys too");
   const fakeSafeStorage = {
     state: { available: false },
     isEncryptionAvailable() {
@@ -338,6 +462,35 @@ try {
   ok(/import "\.\/styles\/secrets-vault\.css";/.test(files.entry) && files.entry.indexOf("secrets-vault.css") < files.entry.indexOf("theme-coverage.css"), "main.tsx imports secrets-vault.css before theme-coverage.css");
   ok(/Secrets & Env Vault|Secrets vault/i.test(files.agents), "AGENTS.md documents Secrets & Env Vault");
   ok(/pkill/.test(files.agents) && /user's running Pi Nook/.test(files.agents), "AGENTS.md keeps no-broad-pkill safety rule");
+
+  // SEC-V-7: RemoteVault rejects unsafe box ciphertext and uses atomic fsync writes.
+  const remoteBase = path.join(tmp, "remote-vault-base");
+  const identityBox = { backend: "identity", available: () => true, encrypt: (plain) => plain, decrypt: (cipher) => cipher };
+  const identityVault = new remoteVaultMod.RemoteVault({ baseAgentDir: remoteBase, box: identityBox });
+  let remoteErr = null;
+  try {
+    identityVault.setSecret("device:abc", "SENTINEL_PLAIN_918273");
+  } catch (error) {
+    remoteErr = error;
+  }
+  ok(remoteErr instanceof Error && remoteErr.code === "VAULT_ERROR", "RemoteVault rejects identity box plaintext ciphertext");
+  ok(!existsSync(identityVault.path) && identityVault.listSecretNames().length === 0, "rejected RemoteVault write persists nothing");
+  const nonBase64Box = { backend: "bad", available: () => true, encrypt: () => "not base64!!", decrypt: () => "" };
+  expectThrow(() => new remoteVaultMod.RemoteVault({ baseAgentDir: remoteBase, box: nonBase64Box }).setSecret("device:abc", "value"), "VAULT_ERROR", "RemoteVault rejects non-base64 ciphertext");
+  const containsBox = { backend: "bad", available: () => true, encrypt: () => "QUJDAAAA", decrypt: () => "" };
+  expectThrow(() => new remoteVaultMod.RemoteVault({ baseAgentDir: remoteBase, box: containsBox }).setSecret("device:abc", "AAAA"), "VAULT_ERROR", "RemoteVault rejects ciphertext containing plaintext");
+  const goodBox = {
+    backend: "mock",
+    available: () => true,
+    encrypt: (plain) => Buffer.from("MOCKENC:" + plain, "utf8").toString("base64"),
+    decrypt: (cipher) => Buffer.from(cipher, "base64").toString("utf8").slice("MOCKENC:".length),
+  };
+  const goodRemote = new remoteVaultMod.RemoteVault({ baseAgentDir: remoteBase, box: goodBox });
+  goodRemote.setSecret("device:abc", "SENTINEL_REMOTE_918273");
+  ok(goodRemote.getSecret("device:abc") === "SENTINEL_REMOTE_918273" && modeOf(goodRemote.path) === 0o600 && modeOf(path.dirname(goodRemote.path)) === 0o700, "RemoteVault roundtrip with 0600/0700 modes");
+  const remoteSrc = read("electron/remote-vault.ts");
+  ok(remoteSrc.includes('openSync(tmp, "wx", 0o600)') && /fsyncSync\(fd\)/.test(remoteSrc) && /openSync\(dir, "r"\)[\s\S]{0,80}fsyncSync\(dfd\)/.test(remoteSrc), "RemoteVault writeEntries uses openSync wx + fsync + dir fsync");
+  ok(!remoteSrc.includes("writeFileSync"), "RemoteVault no longer writes via writeFileSync");
 
   console.log("SECRETS_VAULT_OK checks=" + checks);
 } finally {

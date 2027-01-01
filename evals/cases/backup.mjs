@@ -324,6 +324,53 @@ try {
   ok(modeOf(path.join(configRoot, "plugins", "p1", "skills", "readme.md")) === 0o600 && modeOf(path.join(configRoot, "locales", "locale-pirate.json")) === 0o600, "restored plugin/locale files are 0600");
   ok(readJson(path.join(configRoot, "plugins.json")).enabled.join(",") === "p1", "plugin enabled list filtered to included plugins");
   ok(readdirSync(path.join(configRoot, "plugins")).includes("p2"), "existing code plugin dir not deleted");
+
+  // SEC-V-3: symlinked plugin/locale/file targets are rejected with INVALID_BACKUP and write nothing outside the config root.
+  const outsideRoot = path.join(tmp, "outside-symlinks");
+  mkdirSync(outsideRoot, { recursive: true });
+  const makeSymlinkRoot = (name) => {
+    const root = path.join(tmp, name, "pi-nook");
+    mkdirSync(root, { recursive: true });
+    return root;
+  };
+  // 1) plugins/<id> symlink.
+  const outsidePlugin = path.join(outsideRoot, "plugin-p1");
+  mkdirSync(outsidePlugin, { recursive: true });
+  const symPluginRoot = makeSymlinkRoot("sym-plugin-dir");
+  mkdirSync(path.join(symPluginRoot, "plugins"), { recursive: true, mode: 0o700 });
+  symlinkSync(outsidePlugin, path.join(symPluginRoot, "plugins", "p1"), "dir");
+  expectThrow(() => applyBackup(readFileSync(freshPath), passphrase, { configRoot: symPluginRoot, sections: ["plugins"] }, { now: () => now1 + 20000, vault }), "INVALID_BACKUP", "symlinked plugins/<id> rejected");
+  ok(readdirSync(outsidePlugin).length === 0 && !existsSync(path.join(outsidePlugin, "plugin.json")), "symlinked plugins/<id> writes nothing outside config root");
+  ok(!existsSync(path.join(symPluginRoot, "plugins.json")), "symlinked plugins/<id> rejects before writing plugins.json");
+  // 2) plugins root symlink.
+  const outsidePlugins = path.join(outsideRoot, "plugins-root");
+  mkdirSync(outsidePlugins, { recursive: true });
+  const symPluginsRoot = makeSymlinkRoot("sym-plugins-root");
+  symlinkSync(outsidePlugins, path.join(symPluginsRoot, "plugins"), "dir");
+  expectThrow(() => applyBackup(readFileSync(freshPath), passphrase, { configRoot: symPluginsRoot, sections: ["plugins"] }, { now: () => now1 + 21000, vault }), "INVALID_BACKUP", "symlinked plugins root rejected");
+  ok(readdirSync(outsidePlugins).length === 0, "symlinked plugins root writes nothing outside config root");
+  // 3) locales symlink.
+  const outsideLocales = path.join(outsideRoot, "locales-dir");
+  mkdirSync(outsideLocales, { recursive: true });
+  const symLocalesRoot = makeSymlinkRoot("sym-locales-root");
+  symlinkSync(outsideLocales, path.join(symLocalesRoot, "locales"), "dir");
+  expectThrow(() => applyBackup(readFileSync(freshPath), passphrase, { configRoot: symLocalesRoot, sections: ["locales"] }, { now: () => now1 + 22000, vault }), "INVALID_BACKUP", "symlinked locales dir rejected");
+  ok(readdirSync(outsideLocales).length === 0 && !existsSync(path.join(outsideLocales, "locale-pirate.json")), "symlinked locales writes nothing outside config root");
+  // 4) nested symlink inside a plugin dir (skills).
+  const outsideSkills = path.join(outsideRoot, "skills-dir");
+  mkdirSync(outsideSkills, { recursive: true });
+  const symNestedRoot = makeSymlinkRoot("sym-nested-skill");
+  mkdirSync(path.join(symNestedRoot, "plugins", "p1"), { recursive: true, mode: 0o700 });
+  symlinkSync(outsideSkills, path.join(symNestedRoot, "plugins", "p1", "skills"), "dir");
+  expectThrow(() => applyBackup(readFileSync(freshPath), passphrase, { configRoot: symNestedRoot, sections: ["plugins"] }, { now: () => now1 + 23000, vault }), "INVALID_BACKUP", "nested symlinked plugin subdirectory rejected");
+  ok(readdirSync(outsideSkills).length === 0 && !existsSync(path.join(outsideSkills, "readme.md")), "nested symlinked plugin subdirectory writes nothing outside config root");
+  // 5) final target file symlink.
+  const outsidePrefs = path.join(outsideRoot, "outside-prefs.json");
+  writeFileSync(outsidePrefs, '{"keep":true}\n', { mode: 0o600 });
+  const symFileRoot = makeSymlinkRoot("sym-final-file");
+  symlinkSync(outsidePrefs, path.join(symFileRoot, "prefs.json"));
+  expectThrow(() => applyBackup(readFileSync(freshPath), passphrase, { configRoot: symFileRoot, sections: ["preferences"] }, { now: () => now1 + 24000, vault }), "INVALID_BACKUP", "symlinked final target file rejected");
+  ok(readFileSync(outsidePrefs, "utf8") === '{"keep":true}\n', "symlinked final target file untouched");
   // Wrong passphrase apply changes nothing.
   const beforeWrong = readFileSync(path.join(configRoot, "inbox.json"), "utf8");
   expectThrow(() => applyBackup(readFileSync(freshPath), "wrong passphrase value", { configRoot }, { vault }), "WRONG_PASSPHRASE_OR_CORRUPT", "apply wrong passphrase fails");
@@ -362,6 +409,23 @@ try {
   const okVault2 = fakeVault(true);
   const applyVaultDefault = applyBackup(readFileSync(withSecrets), passphrase, { configRoot, overwriteSecrets: true }, { now: () => now1 + 15000, vault: okVault2 });
   ok(applyVaultDefault.vaultImported === true && applyVaultDefault.applied.some((item) => item.id === "vault"), "overwriteSecrets true includes vault in default apply");
+  // SEC-V-6: backup import rejects env:true vault entries fail-closed.
+  const envBackupPath = path.join(backupsDir, "env-true.nookbackup");
+  const envVault = fakeVault(true, [{ name: "ENV_SECRET", value: "SENTINEL_ENV_BACKUP_VALUE_4411", category: "env", env: true, createdAt: 1700000000000, updatedAt: 1700000000000 }]);
+  exportBackup({ configRoot, targetPath: envBackupPath, passphrase, includeSecrets: true, sections: ["vault"] }, { now: () => now1 + 16000, vault: envVault });
+  const envApplyRoot = path.join(tmp, "env-apply", "pi-nook");
+  mkdirSync(envApplyRoot, { recursive: true });
+  writeFileSync(path.join(envApplyRoot, "inbox.json"), `${JSON.stringify({ version: 1, items: [{ id: "env-keep", text: "PRESERVE" }] }, null, 2)}\n`, { mode: 0o600 });
+  const beforeEnvApply = readFileSync(path.join(envApplyRoot, "inbox.json"), "utf8");
+  expectThrow(() => applyBackup(readFileSync(envBackupPath), passphrase, { configRoot: envApplyRoot, sections: ["inbox", "vault"], overwriteSecrets: true }, { vault: fakeVault(true) }), "INVALID_BACKUP", "backup import rejects env:true vault entries");
+  ok(readFileSync(path.join(envApplyRoot, "inbox.json"), "utf8") === beforeEnvApply, "rejected env:true backup import writes nothing");
+  // SEC-V-2 mapping: a vault ETOOLARGE during import maps to INVALID_BACKUP and rolls back non-secret writes.
+  const tooLargeVault = fakeVault(true);
+  tooLargeVault.importSecretsFromBackup = () => {
+    throw Object.assign(new Error("vault storage limit"), { code: "ETOOLARGE" });
+  };
+  expectThrow(() => applyBackup(readFileSync(withSecrets), passphrase, { configRoot: envApplyRoot, sections: ["inbox", "vault"], overwriteSecrets: true }, { vault: tooLargeVault }), "INVALID_BACKUP", "vault ETOOLARGE during import maps to INVALID_BACKUP");
+  ok(readFileSync(path.join(envApplyRoot, "inbox.json"), "utf8") === beforeEnvApply, "ETOOLARGE vault import rolls back non-secret writes");
   // Section vault when backup has no secrets -> skipped note.
   const applyVaultMissing = applyBackup(readFileSync(freshPath), passphrase, { configRoot, sections: ["vault"], overwriteSecrets: true }, { vault: fakeVault(true) });
   ok(applyVaultMissing.ok === true && applyVaultMissing.applied.length === 0 && applyVaultMissing.skipped.some((item) => item.section === "vault"), "vault section not in backup reported skipped");

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,7 @@ mkdirSync(agentDir, { recursive: true });
 mkdirSync(path.join(project, ".pi"), { recursive: true });
 const stdioScript = path.join(tmp, "mock-mcp-stdio.cjs");
 const httpLog = path.join(tmp, "mock-mcp-http.log");
+const lockedMarker = path.join(tmp, "locked-spawned.marker");
 writeFileSync(
   stdioScript,
   `#!/usr/bin/env node
@@ -23,6 +24,7 @@ const fs = require("node:fs");
 let buf = "";
 const logFile = process.env.MOCK_MCP_LOG || "";
 function log(line) { if (logFile) fs.appendFileSync(logFile, line + "\\n"); }
+log("spawned");
 function send(msg) { process.stdout.write(JSON.stringify(msg) + "\\n"); }
 function handle(msg) {
   if (!msg || typeof msg !== "object") return;
@@ -133,6 +135,13 @@ try {
         headers: { Authorization: headerSecret },
         exposure: "direct",
       },
+      locked: {
+        command: process.execPath,
+        args: [stdioScript],
+        env: { MOCK_MCP_LOG: lockedMarker },
+        exposure: "direct",
+        enabled: false,
+      },
     },
   };
   writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify(globalConfig, null, 2));
@@ -143,6 +152,7 @@ try {
       {
         mcpServers: {
           proj: { command: process.execPath, args: [stdioScript], exposure: "direct", env: { PROJ_SECRET: "project-secret-456" } },
+          locked: { enabled: true, exposure: "direct", toolExposure: "direct" },
           "bad name": { command: "x" },
           broken: { args: ["only-args"] },
         },
@@ -161,6 +171,13 @@ try {
   const projUntrusted = untrusted.servers.find((s) => s.name === "proj");
   assert(projUntrusted && projUntrusted.status === "needs-trust", "untrusted project server marked needs-trust: " + JSON.stringify(projUntrusted));
   assert(projUntrusted.toolCount === 0 && projUntrusted.tools.length === 0, "untrusted project server is not launched");
+  const lockedUntrusted = untrusted.servers.find((s) => s.name === "locked");
+  assert(
+    lockedUntrusted && lockedUntrusted.enabled === false && lockedUntrusted.status === "disabled" && lockedUntrusted.toolCount === 0,
+    "untrusted project override cannot re-enable a globally disabled server: " + JSON.stringify(lockedUntrusted),
+  );
+  assert(!lockedUntrusted.overriddenByProject, "untrusted override is not applied");
+  assert(!existsSync(lockedMarker), "globally disabled server was not spawned for untrusted project override");
   assert(untrusted.errors.length >= 2, "invalid project entries produce config errors: " + JSON.stringify(untrusted.errors));
   assert(untrusted.errors.some((e) => e.includes("bad name") || e.includes("configuration")), "invalid server name error surfaced");
 
@@ -195,6 +212,12 @@ try {
   const proj = trusted.servers.find((s) => s.name === "proj");
   assert(proj && proj.status === "connected", "trusted project server connects: " + JSON.stringify(proj));
   assert(proj.scope === "project" && proj.tools.includes("mcp__proj__echo"), "project tool names available after trust");
+  const lockedTrusted = trusted.servers.find((s) => s.name === "locked");
+  assert(
+    lockedTrusted && lockedTrusted.enabled === true && lockedTrusted.overriddenByProject === true && lockedTrusted.toolCount === 2,
+    "trusted project override re-enables the global server: " + JSON.stringify(lockedTrusted),
+  );
+  assert(existsSync(lockedMarker), "trusted project override enables the global server");
   assert(trusted.errors.some((e) => e.includes("broken") || e.includes("command")), "broken project server reported");
 
   // Toggle enable/disable writes config atomically and reports disabled status.

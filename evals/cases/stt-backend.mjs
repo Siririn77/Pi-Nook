@@ -837,6 +837,96 @@ try {
     "ETOOLARGE",
     "actual payload over 64 MiB rejected",
   );
+  // Streaming cap: chunked body without content-length must cancel as soon as the cap is exceeded.
+  {
+    const bigChunk = new Uint8Array(8 * 1024 * 1024);
+    bigChunk[0] = 0x1f;
+    bigChunk[1] = 0x8b;
+    let pulls = 0;
+    let cancelled = false;
+    const fetchChunked = async (url) => ({
+      status: 200,
+      url,
+      headers: new Headers(),
+      body: new ReadableStream({
+        pull(controller) {
+          pulls += 1;
+          if (pulls <= 12) controller.enqueue(bigChunk);
+          else controller.close();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+    });
+    await expectThrow(
+      () => downloadTinyasrModel(dlRoot, { pack: "chunked-too-big.tzf.gz" }, { fetch: fetchChunked }),
+      "ETOOLARGE",
+      "chunked stream over cap rejected",
+    );
+    ok(pulls <= 10, "chunked stream cancelled once cap exceeded without full buffering (pulls=" + pulls + ")");
+    ok(cancelled, "chunked over-cap stream reader cancelled");
+    ok(!existsSync(path.join(dlModelsDir, "chunked-too-big.tzf.gz")), "over-cap stream writes nothing");
+  }
+  // Timeouts: never-resolving fetch, stalled body and redirect hop all map to download failed.
+  {
+    const keepAlive = setInterval(() => {}, 1000);
+    try {
+      await expectThrow(
+        () => downloadTinyasrModel(dlRoot, { pack: "timeout.tzf.gz" }, { fetch: () => new Promise(() => {}), timeoutMs: 50 }),
+        "STT_MODEL_DOWNLOAD_FAILED",
+        "never-resolving fetch times out",
+        /timed out/i,
+      );
+      await expectThrow(
+        () =>
+          downloadTinyasrModel(
+            dlRoot,
+            { pack: "stalled-body.tzf.gz" },
+            {
+              fetch: async (url) => ({ status: 200, url, headers: new Headers(), body: new ReadableStream({ start() {} }) }),
+              timeoutMs: 50,
+            },
+          ),
+        "STT_MODEL_DOWNLOAD_FAILED",
+        "stalled download body times out",
+        /timed out/i,
+      );
+      const hopCalls = [];
+      await expectThrow(
+        () =>
+          downloadTinyasrModel(dlRoot, { pack: "redirect-timeout.tzf.gz" }, {
+            timeoutMs: 60,
+            totalTimeoutMs: 5000,
+            fetch: (url) => {
+              hopCalls.push(url);
+              if (hopCalls.length === 1) {
+                return Promise.resolve({
+                  status: 302,
+                  url,
+                  headers: new Headers({ location: "https://cdn-lfs-us-1.hf.co/redirect-timeout.tzf.gz" }),
+                });
+              }
+              return new Promise(() => {});
+            },
+          }),
+        "STT_MODEL_DOWNLOAD_FAILED",
+        "redirect hop timeout mapped",
+        /timed out/i,
+      );
+      eq(hopCalls.length, 2, "timeout covers redirect hops");
+      const timeoutRoot = path.join(tmp, "install-timeout", "pi-nook");
+      await expectThrow(
+        () => installTinyasr(timeoutRoot, { installBinary: true }, { fetch: () => new Promise(() => {}), timeoutMs: 50 }),
+        "STT_BINARY_DOWNLOAD_FAILED",
+        "install never-resolving fetch times out",
+        /timed out/i,
+      );
+      ok(!existsSync(sttBinDir(timeoutRoot)) && !existsSync(sttModelsDir(timeoutRoot)), "install timeout writes nothing");
+    } finally {
+      clearInterval(keepAlive);
+    }
+  }
   await expectThrow(() => downloadTinyasrModel(dlRoot, { pack: "not-found.tzf.gz" }, { fetch: noRedirectFetch({ status: 404, arrayBuffer: async () => gzipBody.buffer }) }), "STT_MODEL_DOWNLOAD_FAILED", "HTTP 404 rejected");
   await expectThrow(
     () =>

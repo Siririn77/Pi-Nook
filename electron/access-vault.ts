@@ -35,6 +35,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { containsSecretPattern } from "../agent/extensions/ui/secret-redaction.ts";
 
 export const ACCESS_VAULT_SCHEMA_VERSION = 1;
 export const ACCESS_MAX_CONNECTIONS = 200;
@@ -232,19 +233,8 @@ export function createAccessVaultSecretBox(safeStorage: SafeStorageLike): Access
   };
 }
 
-const SECRET_PATTERNS: RegExp[] = [
-  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/,
-  /\bsk-[A-Za-z0-9_-]{16,}\b/,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
-  /\bBearer\s+[A-Za-z0-9._-]{20,}\b/i,
-  /\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passphrase)\s*[:=]\s*["']?[A-Za-z0-9._+/=-]{8,}/i,
-];
-
 export function containsAccessSecretPattern(value: string): boolean {
-  return SECRET_PATTERNS.some((pattern) => pattern.test(String(value || "")));
+  return containsSecretPattern(value);
 }
 
 function isPlainObject(value: unknown): value is Record<string, any> {
@@ -675,9 +665,20 @@ export class AccessVault {
       version: ACCESS_VAULT_SCHEMA_VERSION,
       connections: state.metadata.map(cloneMetadata),
     };
+    const secretsText = `${JSON.stringify(cipherFile, null, 2)}\n`;
+    const metadataText = `${JSON.stringify(metaFile, null, 2)}\n`;
+    // Project the exact serialized bytes before touching disk. Exceeding the
+    // read cap would make readBoundedJson treat the vault as empty on the next
+    // read, silently dropping all stored connection credentials.
+    if (Buffer.byteLength(secretsText, "utf8") > ACCESS_MAX_FILE_BYTES) {
+      throw new AccessVaultError(`Access vault storage would exceed the ${ACCESS_MAX_FILE_BYTES} byte file limit`, "ETOOLARGE");
+    }
+    if (Buffer.byteLength(metadataText, "utf8") > ACCESS_MAX_FILE_BYTES) {
+      throw new AccessVaultError(`Access vault metadata would exceed the ${ACCESS_MAX_FILE_BYTES} byte file limit`, "ETOOLARGE");
+    }
     // Secrets first, metadata second: a crash between writes reconciles safely.
-    writeAtomic(this.dir, this.secretsPath, `${JSON.stringify(cipherFile, null, 2)}\n`, 0o600);
-    writeAtomic(this.dir, this.metadataPath, `${JSON.stringify(metaFile, null, 2)}\n`, 0o600);
+    writeAtomic(this.dir, this.secretsPath, secretsText, 0o600);
+    writeAtomic(this.dir, this.metadataPath, metadataText, 0o600);
   }
 
   private encryptValue(plain: string): string {

@@ -356,5 +356,14 @@ threw = false;
 try { await mod.saveProviderConfig({ agentDir, env }, { providerId: "custom-nourl", mode: "local", models: [{ id: "m" }] }); } catch { threw = true; }
 assert(threw, "rejects custom without baseUrl");
 
+// SEC-V-7: auth.json / models.json atomic writer uses wx temp + fsync + dir fsync.
+const providersSrc = readFileSync("electron/providers.ts", "utf8");
+const writeJsonStart = providersSrc.indexOf("function writeJsonAtomic");
+assert(writeJsonStart >= 0, "providers defines writeJsonAtomic");
+const writeJsonBody = providersSrc.slice(writeJsonStart, providersSrc.indexOf("async function withFileLock", writeJsonStart));
+assert(writeJsonBody.includes('openSync(tmp, "wx", mode)'), "writeJsonAtomic opens exclusive temp file");
+assert(/fsyncSync\(fd\)/.test(writeJsonBody) && /openSync\(dir, "r"\)[\s\S]{0,100}fsyncSync\(dfd\)/.test(writeJsonBody), "writeJsonAtomic fsyncs temp file and parent directory");
+assert(writeJsonBody.includes("renameSync(tmp, file)") && !writeJsonBody.includes("writeFileSync"), "writeJsonAtomic renames temp file without direct writeFileSync");
+
 console.log("PROVIDERS_OK");
 process.exit(0);

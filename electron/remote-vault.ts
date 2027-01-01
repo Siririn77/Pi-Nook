@@ -9,7 +9,20 @@
  *
  * Pure Node (no Electron imports) so it can be bundled and tested with esbuild.
  */
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import {
   RemoteError,
@@ -143,9 +156,14 @@ export class RemoteVault implements RemoteSecretVaultLike {
   private writeEntries(entries: Record<string, VaultEntry>): void {
     const payload: VaultFile = { version: VAULT_SCHEMA_VERSION, entries };
     const dir = ensureRemoteDir(this.baseAgentDir);
-    const tmp = path.join(dir, `.secrets.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    const tmp = path.join(dir, `.secrets.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+    let fd: number | undefined;
     try {
-      writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      fd = openSync(tmp, "wx", 0o600);
+      writeSync(fd, `${JSON.stringify(payload, null, 2)}\n`, null, "utf8");
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = undefined;
       try {
         chmodSync(tmp, 0o600);
       } catch {
@@ -157,7 +175,21 @@ export class RemoteVault implements RemoteSecretVaultLike {
       } catch {
         // best effort
       }
+      try {
+        const dfd = openSync(dir, "r");
+        fsyncSync(dfd);
+        closeSync(dfd);
+      } catch {
+        // dir fsync best effort
+      }
     } catch (error) {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
       try {
         if (existsSync(tmp)) unlinkSync(tmp);
       } catch {
@@ -193,6 +225,12 @@ export class RemoteVault implements RemoteSecretVaultLike {
     }
     if (typeof ciphertext !== "string" || !ciphertext || ciphertext.length > VAULT_MAX_CIPHER_CHARS) {
       throw new RemoteError("VAULT_ERROR", "Secret box returned invalid ciphertext");
+    }
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(ciphertext) || Buffer.from(ciphertext, "base64").length === 0) {
+      throw new RemoteError("VAULT_ERROR", "Secret box returned invalid base64 ciphertext");
+    }
+    if (ciphertext === plain || (plain.length >= 4 && ciphertext.includes(plain))) {
+      throw new RemoteError("VAULT_ERROR", "Secret box returned unsafe ciphertext");
     }
     const entries = this.readEntries();
     entries[name] = { ciphertext, updatedAt: this.now() };

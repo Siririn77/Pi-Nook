@@ -56,6 +56,101 @@ try {
   assert(lines.some((line) => line.event === "unit_ext_event" && line.source === "pi-extension"), "extension event written");
   assert(!raw.includes(secret), "no secret leaks to verbose JSONL");
   assert(!raw.includes("ghp_vaultSecretValue1234567890"), "no vault secret leaks to verbose JSONL");
+  // SEC-V-1 table-driven sentinel matrix across every redactor.
+  const shared = await jiti.import(new URL("../../agent/extensions/ui/secret-redaction.ts", import.meta.url).pathname);
+  const agentPerm = await jiti.import(new URL("../../agent/extensions/permissions.ts", import.meta.url).pathname);
+  const bridge = await jiti.import(new URL("../../electron/permissions-bridge.ts", import.meta.url).pathname);
+  const permModel = await jiti.import(new URL("../../src/components/permissions/model.ts", import.meta.url).pathname);
+  const messages = await jiti.import(new URL("../../src/lib/messages.ts", import.meta.url).pathname);
+  const recall = await jiti.import(new URL("../../electron/recall-indexer.ts", import.meta.url).pathname);
+  const SENTINELS = {
+    passphrase: "SENTINEL_PASS_PHRASE_918273",
+    privateKey: "SENTINEL_PRIVATE_KEY_918273",
+    credential: "SENTINEL_CREDENTIAL_918273",
+    ghp: "ghp_SENTINEL_GITHUB_TOKEN_918273",
+    githubPat: "github_pat_SENTINEL_FINE_GRAINED_918273",
+    akia: "AKIAIOSFODNN7EXAMPLE",
+    xox: "xoxb-SENTINEL-SLACK-TOKEN-918273",
+    jwt: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJTRU5USU5FTCJ9.SENTINEL_SIGNATURE_1234",
+    bearer: "SENTINEL_BEARER_TOKEN_918273",
+    pem: "SENTINEL_PEM_MATERIAL_918273",
+    urlPass: "SENTINEL_URL_PASS_918273",
+    apiKey: "SENTINEL_JSON_API_KEY_918273",
+    vaultSecret: "SENTINEL_VAULT_SECRET_918273",
+  };
+  const S = SENTINELS;
+  const PAYLOADS = [
+    `passphrase: ${S.passphrase}`,
+    JSON.stringify({ passphrase: S.passphrase }),
+    JSON.stringify({ privateKey: S.privateKey }),
+    JSON.stringify({ privateKeyJson: JSON.stringify({ privateKey: S.privateKey }) }),
+    `private_key=${S.privateKey}`,
+    `privateKey: ${S.privateKey}`,
+    `credential=${S.credential}`,
+    JSON.stringify({ credential: S.credential }),
+    `credential: ${S.credential}`,
+    `token ${S.ghp}`,
+    `token=${S.githubPat}`,
+    `key ${S.akia}`,
+    `slack ${S.xox}`,
+    `Authorization: Bearer ${S.bearer}`,
+    `jwt ${S.jwt}`,
+    `-----BEGIN OPENSSH PRIVATE KEY-----\n${S.pem}\n-----END OPENSSH PRIVATE KEY-----`,
+    `https://user:${S.urlPass}@example.com`,
+    JSON.stringify({ apiKey: S.apiKey }),
+    JSON.stringify({ vaultSecret: S.vaultSecret }),
+    `"vaultSecret": "${S.vaultSecret}"`,
+  ];
+  const assertNoSentinels = (value, label) => {
+    const text = String(value ?? "");
+    for (const [name, sentinel] of Object.entries(SENTINELS)) {
+      assert(!text.includes(sentinel), `${label} leaks ${name}: ${text.slice(0, 160)}`);
+    }
+  };
+  for (const payload of PAYLOADS) {
+    for (const mask of ["[redacted]", "***", "••••"]) {
+      assertNoSentinels(shared.redactSecretText(payload, mask), `shared.redactSecretText(${mask})`);
+    }
+    assertNoSentinels(JSON.stringify(mainLog.redactValue({ note: payload })), "main redactValue string");
+    assertNoSentinels(JSON.stringify(extLog.redactValue({ note: payload })), "extension redactValue string");
+    assertNoSentinels(mainLog.summarizeText(payload).preview, "main summarizeText preview");
+    assertNoSentinels(extLog.summarizeText(payload).preview, "extension summarizeText preview");
+    assertNoSentinels(mainLog.clipText(payload, 1200), "main clipText");
+    assertNoSentinels(extLog.clipText(payload, 1200), "extension clipText");
+    assertNoSentinels(agentPerm.redactText(payload), "permissions extension redactText");
+    assertNoSentinels(JSON.stringify(agentPerm.summarizeInput("bash", { command: payload })), "permissions extension summarizeInput bash");
+    assertNoSentinels(JSON.stringify(agentPerm.summarizeInput("mystery", { payload })), "permissions extension summarizeInput default");
+    assertNoSentinels(bridge.redactSummary(payload), "permissions bridge redactSummary");
+    assertNoSentinels(JSON.stringify(bridge.summarizeInput("bash", { command: payload })), "permissions bridge summarizeInput bash");
+    assertNoSentinels(JSON.stringify(bridge.summarizeInput("mystery", { payload })), "permissions bridge summarizeInput default");
+    assertNoSentinels(permModel.redactPreviewText(payload), "model redactPreviewText");
+    assertNoSentinels(messages.toolSummary("bash", { command: payload }), "toolSummary bash");
+    assertNoSentinels(messages.toolSummary("mystery", { note: payload }), "toolSummary default");
+    assertNoSentinels(recall.redactSensitiveText(payload), "recall redactSensitiveText");
+  }
+  const KEYED = {
+    passphrase: S.passphrase,
+    privateKey: S.privateKey,
+    private_key: S.privateKey,
+    credential: S.credential,
+    apiKey: S.apiKey,
+    vaultSecret: S.vaultSecret,
+    token: S.apiKey,
+  };
+  assertNoSentinels(JSON.stringify(mainLog.redactValue(KEYED)), "main redactValue keyed");
+  assertNoSentinels(JSON.stringify(extLog.redactValue(KEYED)), "extension redactValue keyed");
+  assertNoSentinels(JSON.stringify(agentPerm.sanitizeInputValue(KEYED)), "permissions extension sanitizeInputValue keyed");
+  assertNoSentinels(JSON.stringify(bridge.sanitizeInputValue(KEYED)), "permissions bridge sanitizeInputValue keyed");
+  assertNoSentinels(JSON.stringify(agentPerm.sanitizeInputValue({ nested: { passphrase: S.passphrase } })), "permissions extension sanitize nested");
+  assertNoSentinels(JSON.stringify(bridge.sanitizeInputValue({ nested: { credential: S.credential } })), "permissions bridge sanitize nested");
+  const redactedModel = mainLog.redactValue(KEYED);
+  for (const key of Object.keys(KEYED)) assert(redactedModel[key] === "[redacted]", "keyed redaction for " + key);
+  assert(String(mainLog.redactValue({ note: "key is sk-abcdefghijklmnop" }).note).includes("sk-***"), "verbose sk-*** style preserved");
+  assert(bridge.redactSummary("password: hunter2").includes("[redacted]"), "bridge redaction style preserved");
+  assert(permModel.redactPreviewText("password: hunter2").includes("••••"), "model redaction style preserved");
+  assert(recall.redactSensitiveText("token=abcdef123456").includes("••••"), "recall redaction style preserved");
+  assert(messages.toolSummary("mystery", { note: "hello world" }) === "hello world", "benign tool summary unchanged");
+  assert(messages.toolSummary("mystery", { maxTokens: "4096" }) === "4096", "benign non-secret metadata preserved");
   console.log("VERBOSE_LOG_OK");
 } finally {
   rmSync(temp, { recursive: true, force: true });

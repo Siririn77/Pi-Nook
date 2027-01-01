@@ -155,6 +155,28 @@ try {
   ok(ACCESS_DEFAULT_PORTS.ssh === 22 && ACCESS_DEFAULT_PORTS.sftp === 22 && ACCESS_DEFAULT_PORTS.ftp === 21 && ACCESS_DEFAULT_PORTS.ftps === 21, "default ports");
   ok(ACCESS_ID_RE.test("conn-abcdef0123456789") && !ACCESS_ID_RE.test("conn-XYZ") && !ACCESS_ID_RE.test("sec_abcdef0123456789") && !ACCESS_ID_RE.test("conn-short"), "connection id regex");
   ok(containsAccessSecretPattern(SECRET_KEY) && containsAccessSecretPattern("sk-abcdefghijklmnopqrstuvwxyz123456") && !containsAccessSecretPattern("Production web server"), "secret pattern helper");
+  // SEC-V-5: unified secret-pattern matrix for metadata rejection.
+  for (const sample of [
+    "passphrase: SENTINEL_PASS_PHRASE_918273",
+    '"passphrase": "SENTINEL_PASS_PHRASE_918273"',
+    "credential=SENTINEL_CREDENTIAL_918273",
+    '"credential": "SENTINEL_CREDENTIAL_918273"',
+    "privateKey: SENTINEL_PRIVATE_KEY_918273",
+    '"privateKey": "SENTINEL_PRIVATE_KEY_918273"',
+    "private_key=SENTINEL_PRIVATE_KEY_918273",
+    '"vaultSecret":"SENTINEL_VAULT_SECRET_918273"',
+    "token: SENTINEL_TOKEN_918273",
+    '"apiKey": "SENTINEL_JSON_API_KEY_918273"',
+    "ghp_SENTINEL_GITHUB_TOKEN_918273",
+    "github_pat_SENTINEL_FINE_GRAINED_918273",
+    "AKIAIOSFODNN7EXAMPLE",
+    "xoxb-SENTINEL-SLACK-TOKEN-918273",
+    "Bearer SENTINEL_BEARER_TOKEN_918273",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJTRU5USU5FTCJ9.SENTINEL_SIGNATURE_1234",
+  ]) {
+    ok(containsAccessSecretPattern(sample), "unified access pattern detects: " + sample);
+  }
+  ok(!containsAccessSecretPattern('"maxTokens": 4096') && !containsAccessSecretPattern("Production web server"), "benign access metadata is not flagged");
   expectThrow(() => accessVaultDir(""), "EINVAL", "empty config root rejected");
   expectThrow(() => accessVaultDir("/tmp/bad\0root"), "EINVAL", "NUL config root rejected");
   ok(accessVaultDir(configRoot) === path.join(configRoot, "access-vault"), "access vault dir is <configRoot>/access-vault");
@@ -385,6 +407,53 @@ try {
   ok(fillVault.list().length === 200, "vault accepts 200 connections");
   expectThrow(() => fillVault.saveConnection({ protocol: "ssh", label: "Over", host: "over.example.com", username: "ops", authMethod: "agent" }), "EFULL", "201st connection rejected");
   expectThrow(() => fillVault.importConnectionsFromBackup(new Array(201).fill({ protocol: "ssh", label: "X", host: "x.example.com", username: "u", authMethod: "agent" }), { overwrite: true }), "EFULL", "oversized backup connection list rejected");
+
+  // SEC-V-2: access vault write cap projection (save + import) fails closed without losing existing connections.
+  const nearRoot = path.join(tmp, "near-cap", "pi-nook");
+  const nearVault = new AccessVault({ configRoot: nearRoot, box, now: () => now });
+  const MAX_KEY = "K".repeat(ACCESS_MAX_PRIVATE_KEY_CHARS);
+  let nearAccepted = 0;
+  let nearError = null;
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      nearVault.saveConnection({
+        protocol: "ssh",
+        label: `Near ${i}`,
+        host: `near${i}.example.com`,
+        username: "ops",
+        authMethod: "privateKey",
+        privateKey: MAX_KEY,
+      });
+      nearAccepted += 1;
+    } catch (error) {
+      nearError = error;
+      break;
+    }
+  }
+  ok(nearError instanceof Error && (nearError.code === "ETOOLARGE" || nearError.code === "EFULL"), "access near-cap save rejects with ETOOLARGE/EFULL: " + (nearError && nearError.code));
+  ok(nearAccepted >= 40 && nearAccepted <= 49, "access vault accepts connections up to just below 2 MiB cap: " + nearAccepted);
+  ok(statSync(accessVaultSecretsPath(nearRoot)).size <= ACCESS_MAX_FILE_BYTES, "access secrets file stays within 2 MiB cap");
+  ok(statSync(accessVaultMetadataPath(nearRoot)).size <= ACCESS_MAX_FILE_BYTES, "access metadata file stays within 2 MiB cap");
+  const nearList = nearVault.list();
+  ok(nearList.length === nearAccepted && nearList.every((connection) => connection.hasPrivateKey === true), "access connections survive rejected overflow write with secret flags intact");
+  const nearCopy = [];
+  nearVault.copySecretToClipboard(nearList[0].id, "privateKey", { writeText: (t) => nearCopy.push(t) });
+  ok(nearCopy[0] === MAX_KEY, "existing near-cap connection key still decrypts/copies after rejected overflow");
+  const importNearRoot = path.join(tmp, "import-near-cap", "pi-nook");
+  const importNearVault = new AccessVault({ configRoot: importNearRoot, box, now: () => now });
+  const keepConn = importNearVault.saveConnection({ protocol: "ssh", label: "Keep", host: "keep.example.com", username: "ops", authMethod: "password", password: SECRET_PW });
+  const beforeNearImport = readFileSync(accessVaultSecretsPath(importNearRoot), "utf8");
+  const tooManyConnections = Array.from({ length: 60 }, (_, i) => ({
+    protocol: "ssh",
+    label: `Bulk ${i}`,
+    host: `bulk${i}.example.com`,
+    username: "ops",
+    authMethod: "privateKey",
+    privateKey: MAX_KEY,
+  }));
+  expectThrow(() => importNearVault.importConnectionsFromBackup(tooManyConnections, { overwrite: true }), "ETOOLARGE", "access near-cap import rejected without modifying state");
+  ok(readFileSync(accessVaultSecretsPath(importNearRoot), "utf8") === beforeNearImport, "rejected near-cap access import leaves secrets file untouched");
+  ok(importNearVault.list().length === 1 && importNearVault.list()[0].id === keepConn.id, "existing access connections survive rejected near-cap import");
 
   // 10. Backup export/import integration with includeSecrets + overwrite + fail closed.
   const srcRoot = path.join(tmp, "backup-src", "pi-nook");

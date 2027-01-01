@@ -473,6 +473,90 @@ try {
     eq(readFileSync(appImagePath).toString(), "old", "AppImage untouched after checksum failure");
   }
 
+  // 8b. Service: staged artifact is re-hashed before install; tampering fails closed.
+  {
+    const dir = path.join(tmp, "linux-rehash");
+    mkdirSync(dir, { recursive: true });
+    const appImagePath = path.join(dir, "Pi-Nook.AppImage");
+    writeFileSync(appImagePath, "old-appimage");
+    const configDir = path.join(dir, "config");
+    const bytes = Buffer.from("verified-appimage-binary-".repeat(50));
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }]);
+    const app = makeApp();
+    const shell = makeShell();
+    const svc = new UpdaterService({
+      fetchImpl: makeFetch(fixture.routes),
+      platform: "linux",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      env: { APPIMAGE: appImagePath },
+      configDir,
+      app,
+      shell,
+      pid: 5571,
+    });
+    await svc.check();
+    const ready = await svc.download();
+    eq(ready.status, "ready", "rehash fixture reaches ready");
+    const stagedPath = path.join(configDir, "updates", "Pi-Nook-0.6.0-x64.AppImage");
+    ok(existsSync(stagedPath), "staged artifact exists before tamper");
+    writeFileSync(stagedPath, Buffer.from("tampered-staged-bytes"));
+    const tampered = await svc.install();
+    eq(tampered.status, "error", "tampered staged artifact install error");
+    eq(tampered.errorCode, "E_CHECKSUM_MISMATCH", "tampered staged artifact code");
+    ok(/pre-install/i.test(tampered.errorMessage || ""), "tamper message mentions pre-install verification");
+    ok(!existsSync(stagedPath), "tampered staged artifact deleted");
+    const leftovers = existsSync(path.join(configDir, "updates")) ? readdirSync(path.join(configDir, "updates")) : [];
+    ok(leftovers.length === 0, "no staging leftovers after tampered install: " + JSON.stringify(leftovers));
+    eq(readFileSync(appImagePath).toString(), "old-appimage", "tampered install leaves target AppImage untouched");
+    ok(!existsSync(`${appImagePath}.update-5571`) && !existsSync(`${appImagePath}.backup-5571`), "tampered install creates no sibling files");
+    eq(app.relaunchCalls + app.exitCalls.length + app.quitCalls, 0, "tampered install never relaunches/quits/exits");
+    // Missing staged artifact after ready also fails closed.
+    const retryReady = await svc.download();
+    eq(retryReady.status, "ready", "retry download reaches ready");
+    ok(existsSync(stagedPath), "retry download stages fresh artifact");
+    rmSync(stagedPath, { force: true });
+    const missing = await svc.install();
+    eq(missing.status, "error", "missing staged artifact install error");
+    eq(missing.errorCode, "E_CHECKSUM_MISMATCH", "missing staged artifact code");
+    eq(readFileSync(appImagePath).toString(), "old-appimage", "missing staged artifact leaves AppImage untouched");
+    eq(app.relaunchCalls + app.exitCalls.length + app.quitCalls, 0, "missing staged artifact never relaunches/quits/exits");
+  }
+  {
+    const dir = path.join(tmp, "win-rehash");
+    mkdirSync(dir, { recursive: true });
+    const configDir = path.join(dir, "config");
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.exe", bytes: Buffer.from("nsis-installer-bytes") }]);
+    const app = makeApp();
+    const shell = makeShell();
+    const spawn = makeSpawnStub();
+    const svc = new UpdaterService({
+      fetchImpl: makeFetch(fixture.routes),
+      platform: "win32",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      env: {},
+      configDir,
+      app,
+      shell,
+      spawnImpl: spawn.spawnImpl,
+      pid: 5572,
+    });
+    await svc.check();
+    const ready = await svc.download();
+    eq(ready.status, "ready", "windows rehash fixture reaches ready");
+    const stagedPath = path.join(configDir, "updates", "Pi-Nook-0.6.0-x64.exe");
+    writeFileSync(stagedPath, Buffer.from("tampered-installer"));
+    const result = await svc.install();
+    eq(result.status, "error", "tampered Windows installer error");
+    eq(result.errorCode, "E_CHECKSUM_MISMATCH", "tampered Windows installer code");
+    eq(spawn.calls.length, 0, "tampered Windows installer never spawned");
+    eq(app.quitCalls, 0, "tampered Windows install never quits");
+    ok(!existsSync(stagedPath), "tampered Windows installer deleted");
+  }
+
   // 9. Service: missing SHA256SUMS.txt fails closed.
   {
     const dir = path.join(tmp, "linux-nosums");
@@ -558,6 +642,112 @@ try {
     const leftovers = existsSync(updatesDir) ? readdirSync(updatesDir) : [];
     ok(leftovers.length === 0, "cancel removes staging temp files: " + JSON.stringify(leftovers));
     eq(readFileSync(appImagePath).toString(), "old", "cancel never replaces AppImage");
+  }
+
+  // 10b. Service: stalled download body times out with E_TIMEOUT and cleans .part.
+  {
+    const dir = path.join(tmp, "linux-stall");
+    mkdirSync(dir, { recursive: true });
+    const appImagePath = path.join(dir, "Pi-Nook.AppImage");
+    writeFileSync(appImagePath, "old-appimage");
+    const bytes = Buffer.from("stalled-body");
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }]);
+    fixture.routes.delete(fixture.assetUrl("Pi-Nook-0.6.0-x64.AppImage"));
+    fixture.routes.set(fixture.assetUrl("Pi-Nook-0.6.0-x64.AppImage"), () =>
+      new Response(new ReadableStream({ start() {} }), { status: 200 }),
+    );
+    const app = makeApp();
+    const shell = makeShell();
+    const svc = new UpdaterService({
+      fetchImpl: makeFetch(fixture.routes),
+      platform: "linux",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      env: { APPIMAGE: appImagePath },
+      configDir: path.join(dir, "config"),
+      app,
+      shell,
+      pid: 5573,
+      bodyIdleTimeoutMs: 60,
+      bodyTotalTimeoutMs: 5000,
+    });
+    await svc.check();
+    const keepAlive = setInterval(() => {}, 1000);
+    try {
+      const started = Date.now();
+      const result = await svc.download();
+      ok(Date.now() - started < 3000, "stalled body timeout returns promptly");
+      eq(result.status, "error", "stalled body timeout error state");
+      eq(result.errorCode, "E_TIMEOUT", "stalled body maps to E_TIMEOUT");
+      ok(spec.isRetryableDownloadError(result.errorCode), "stalled body timeout is retryable");
+      const updatesDir = path.join(dir, "config", "updates");
+      const leftovers = existsSync(updatesDir) ? readdirSync(updatesDir) : [];
+      ok(leftovers.length === 0, "stalled body timeout cleans .part: " + JSON.stringify(leftovers));
+      eq(readFileSync(appImagePath).toString(), "old-appimage", "stalled body timeout never touches target");
+      eq(app.relaunchCalls + app.exitCalls.length + app.quitCalls, 0, "stalled body timeout never restarts");
+    } finally {
+      clearInterval(keepAlive);
+    }
+  }
+
+  // 10c. Service: overall body deadline stops a continuously trickling response.
+  {
+    const dir = path.join(tmp, "linux-trickle");
+    mkdirSync(dir, { recursive: true });
+    const appImagePath = path.join(dir, "Pi-Nook.AppImage");
+    writeFileSync(appImagePath, "old-appimage");
+    const bytes = Buffer.from("trickle-body");
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }]);
+    let trickleTimer = null;
+    fixture.routes.delete(fixture.assetUrl("Pi-Nook-0.6.0-x64.AppImage"));
+    fixture.routes.set(fixture.assetUrl("Pi-Nook-0.6.0-x64.AppImage"), () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array([7]));
+            trickleTimer = setInterval(() => {
+              try {
+                controller.enqueue(new Uint8Array([7]));
+              } catch {
+                // stream closed
+              }
+            }, 10);
+          },
+          cancel() {
+            if (trickleTimer) clearInterval(trickleTimer);
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    try {
+      const app = makeApp();
+      const svc = new UpdaterService({
+        fetchImpl: makeFetch(fixture.routes),
+        platform: "linux",
+        arch: "x64",
+        currentVersion: "0.5.0",
+        isPackaged: true,
+        env: { APPIMAGE: appImagePath },
+        configDir: path.join(dir, "config"),
+        app,
+        shell: makeShell(),
+        pid: 5574,
+        bodyIdleTimeoutMs: 500,
+        bodyTotalTimeoutMs: 90,
+      });
+      await svc.check();
+      const result = await svc.download();
+      eq(result.status, "error", "overall body deadline error state");
+      eq(result.errorCode, "E_TIMEOUT", "overall body deadline maps to E_TIMEOUT");
+      const updatesDir = path.join(dir, "config", "updates");
+      const leftovers = existsSync(updatesDir) ? readdirSync(updatesDir) : [];
+      ok(leftovers.length === 0, "overall body deadline cleans .part: " + JSON.stringify(leftovers));
+      eq(readFileSync(appImagePath).toString(), "old-appimage", "overall body deadline never touches target");
+    } finally {
+      if (trickleTimer) clearInterval(trickleTimer);
+    }
   }
 
   // 11. Service: Linux non-AppImage (deb) manual fallback + release-page open.
@@ -785,6 +975,28 @@ try {
     eq(result.errorCode, "E_DEV_BUILD", "dev install error code");
     eq(app.relaunchCalls + app.exitCalls.length + app.quitCalls, 0, "dev build never relaunches/exits");
     eq(readFileSync(appImagePath).toString(), "old", "dev build never touches AppImage");
+  }
+
+  // 17. Static: launch auto-check is metadata-only and headless/mock gated; docs match.
+  {
+    const mainSrc = readFileSync("electron/main.ts", "utf8");
+    const start = mainSrc.indexOf("function scheduleUpdaterAutoCheck");
+    ok(start >= 0, "main defines scheduleUpdaterAutoCheck");
+    const block = mainSrc.slice(start, start + 1400);
+    ok(block.includes("PI_NOOK_UPDATER_AUTOCHECK"), "launch auto-check honors PI_NOOK_UPDATER_AUTOCHECK");
+    ok(block.includes('PI_NOOK_UPDATER_AUTOCHECK !== "0"'), "launch auto-check defaults on and opts out with =0");
+    ok(block.includes("!HEADLESS_EVAL || Boolean(mockBase)"), "launch auto-check is skipped in headless evals unless loopback mock configured");
+    ok(block.includes("headlessUpdaterMockBaseUrl()"), "launch auto-check uses eval-only loopback mock helper");
+    ok(
+      block.includes(".check()") && !block.includes(".download()") && !block.includes(".install()"),
+      "launch auto-check calls only check(), never download()/install()",
+    );
+    ok(mainSrc.includes("scheduleUpdaterAutoCheck();"), "main invokes launch auto-check at startup");
+    const docsSrc = readFileSync("docs/security.md", "utf8");
+    ok(
+      docsSrc.includes("metadata-only launch check") && docsSrc.includes("PI_NOOK_UPDATER_AUTOCHECK=0"),
+      "security docs describe metadata-only launch check + opt-out env",
+    );
   }
 
   // 16. Pure helper: mac app bundle path resolution.

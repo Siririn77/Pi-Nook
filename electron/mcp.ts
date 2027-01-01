@@ -135,6 +135,10 @@ function readConfigFile(file: string, scope: McpScope, state: LoadedMcpConfig, o
         state.errors.push(`${file}: server "${name}" needs "command" or "url", or a global server to override`);
       } else if (extra.length > 0) {
         state.errors.push(`${file}: server "${name}": an override can only set ${allowed.join(", ")}`);
+      } else if (options.ignoreTrust) {
+        // An untrusted project may not change enabled/exposure/toolExposure of a
+        // global server (it could re-enable a user-disabled server and trigger a probe/spawn).
+        continue;
       } else {
         const baseRaw = { ...existing.config, ...raw };
         const validated = validateMcpServerConfig(name, baseRaw);

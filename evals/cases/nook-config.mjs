@@ -654,7 +654,17 @@ try {
   const previewSecret = "ghp_previewVaultSecret1234567890";
   const redactedPreview = permModel.redactPreviewText(JSON.stringify({ action: "vault.set", vaultName: "TOKEN", vaultSecret: previewSecret }));
   ok(!redactedPreview.includes(previewSecret) && /••••/.test(redactedPreview), "permission preview redacts JSON vaultSecret values: " + redactedPreview);
-  ok(src("src/components/chat/ToolCard.tsx").includes("redactPreviewText(JSON.stringify(args") && src("src/lib/messages.ts").includes('case "nook_config"'), "generic tool cards redact sensitive args and nook_config summaries use action only");
+  const redactedPassphrasePreview = permModel.redactPreviewText('passphrase: SENTINEL_PASS_PHRASE_918273 "apiKey": "SENTINEL_JSON_API_KEY_918273"');
+  ok(!redactedPassphrasePreview.includes("SENTINEL_PASS_PHRASE_918273") && !redactedPassphrasePreview.includes("SENTINEL_JSON_API_KEY_918273") && /••••/.test(redactedPassphrasePreview), "permission preview redacts passphrase and JSON apiKey");
+  const messagesMod = await jiti.import(new URL("../../src/lib/messages.ts", import.meta.url).pathname);
+  const bashSummary = messagesMod.toolSummary("bash", { command: 'curl -H "Authorization: Bearer SENTINEL_BEARER_TOKEN_918273" -d password=SENTINEL_PASSWORD_918273' });
+  ok(!bashSummary.includes("SENTINEL_BEARER_TOKEN_918273") && !bashSummary.includes("SENTINEL_PASSWORD_918273") && /••••/.test(bashSummary), "toolSummary redacts bash Bearer/password args: " + bashSummary);
+  const defaultSummary = messagesMod.toolSummary("mystery_tool", { note: "passphrase: SENTINEL_PASS_PHRASE_918273" });
+  ok(!defaultSummary.includes("SENTINEL_PASS_PHRASE_918273") && /••••/.test(defaultSummary), "toolSummary redacts default first-string args: " + defaultSummary);
+  const vaultSummary = messagesMod.toolSummary("mystery_tool", { vaultSecret: "SENTINEL_VAULT_SECRET_918273" });
+  ok(!vaultSummary.includes("SENTINEL_VAULT_SECRET_918273") && /••••/.test(vaultSummary), "toolSummary redacts first-arg vaultSecret: " + vaultSummary);
+  ok(src("src/components/chat/ToolCard.tsx").includes("redactPreviewText(toolSummary(name, args))")
+    && src("src/components/chat/ToolCard.tsx").includes("redactPreviewText(JSON.stringify(args") && src("src/lib/messages.ts").includes('case "nook_config"'), "generic tool cards redact sensitive args and nook_config summaries use action only");
   const builder = src("electron-builder.yml");
   ok(builder.includes("from: agent/skills") && builder.includes("to: pi-skills"), "electron-builder packages agent/skills as pi-skills");
   ok(src("agent/extensions/tools-catalog.ts").includes("getActiveTools") && src("agent/extensions/tools-catalog.ts").includes("getAllTools"), "tools-catalog remains dynamic (picks up registered tool)");

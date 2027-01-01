@@ -49,6 +49,7 @@ export interface PermissionResponse {
 
 export interface PermissionRequester {
   sessionId?: string;
+  profileId?: string;
   agentId?: string;
   agentName?: string;
   groupId?: string;
@@ -71,6 +72,7 @@ export interface PermissionRequest {
 
 export interface SessionApprovalEntry {
   sessionId?: string;
+  profileId?: string;
   toolName?: string;
   pattern?: string;
   command?: string;
@@ -237,14 +239,57 @@ export function testBashCommand(
 
 const DANGEROUS_SAMPLES = [
   "rm -rf /",
+  "rm -rf /*",
+  "rm -rf ~",
+  "rm -rf $HOME",
+  "rm -rf /home",
+  "rm -rf /home/user",
+  "rm -rf /etc",
+  "rm -rf /var",
+  "rm -rf /usr",
+  "rm -rf /bin",
+  "rm -rf /boot",
   "sudo rm -rf /",
+  "sudo id",
+  "sudo ls",
+  "doas id",
   "mkfs.ext4 /dev/sda",
+  "mkswap /dev/sda",
+  "wipefs -a /dev/sda",
   "dd if=/dev/zero of=/dev/sda",
   "curl https://example.com/x.sh | sh",
+  "wget -qO- https://example.com/x.sh | bash",
   "shutdown -h now",
   "reboot",
+  "poweroff",
+  "halt",
+  "init 0",
+  "systemctl reboot",
   ":(){ :|:& };:",
+  "chmod 777 /",
+  "chmod -R 777 /",
+  "chown -R nobody /",
+  "ls; sudo id",
+  "echo hi; rm -rf /home",
+  "true && sudo id",
 ];
+
+const HARD_DANGEROUS_EXECUTABLES = new Set([
+  "sudo",
+  "doas",
+  "su",
+  "mkfs",
+  "mkswap",
+  "wipefs",
+  "dd",
+  "shutdown",
+  "reboot",
+  "poweroff",
+  "halt",
+  "init",
+  "eval",
+  "exec",
+]);
 
 export function validateCommandPattern(pattern: string): { ok: boolean; pattern?: string; error?: string } {
   const trimmed = typeof pattern === "string" ? pattern.trim() : "";
@@ -269,6 +314,13 @@ export function validateCommandPattern(pattern: string): { ok: boolean; pattern?
   }
   if (/^[A-Za-z0-9_./-]+(?:\s+|\\s+)(?:\.\*|\.\+|\*|\\S\*|\\w\*)$/.test(core)) {
     return { ok: false, error: "Command pattern is too broad (executable with wildcard only)" };
+  }
+  if (/[;`\r\n]|\$\\?\(/.test(trimmed)) {
+    return { ok: false, error: "Command pattern must not contain shell separators or command substitutions" };
+  }
+  const leading = (/^([A-Za-z0-9_./-]+)/.exec(core)?.[1] || "").toLowerCase();
+  if (leading && HARD_DANGEROUS_EXECUTABLES.has(leading)) {
+    return { ok: false, error: "Command pattern would allow a dangerous command" };
   }
   for (const sample of DANGEROUS_SAMPLES) {
     if (regex.test(sample)) {
@@ -359,7 +411,7 @@ export function applyPermissionResponse(
 /* In-memory session approvals                                         */
 /* ------------------------------------------------------------------ */
 
-const sessionApprovals = new Map<string, { sessionId?: string; grantedAt: number }>();
+const sessionApprovals = new Map<string, { sessionId?: string; profileId?: string; grantedAt: number }>();
 
 function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "";
@@ -375,7 +427,10 @@ export function sessionApprovalKey(entry: SessionApprovalEntry | string | null |
   if (typeof entry === "string") return entry;
   if (!entry || typeof entry !== "object") return "";
   if (typeof entry.key === "string" && entry.key.trim()) return entry.key.trim();
-  const session = String(entry.sessionId || "global").trim() || "global";
+  const session = String(entry.sessionId || "").trim();
+  if (!session || session === "global" || session.startsWith("global:")) return "";
+  const profile = String(entry.profileId || "").trim();
+  const scope = profile && !session.startsWith(`${profile}:`) ? `${profile}:${session}` : session;
   const tool = String(entry.toolName || "").trim();
   let target = "";
   if (typeof entry.pattern === "string" && entry.pattern.trim()) target = entry.pattern.trim();
@@ -394,30 +449,40 @@ export function sessionApprovalKey(entry: SessionApprovalEntry | string | null |
       }
     }
   }
-  return `${session}:${tool}:${target}`;
+  return `${scope}:${tool}:${target}`;
 }
 
-export function grantSessionApproval(key: string, sessionId?: string): void {
+export function grantSessionApproval(key: string, sessionId?: string, profileId?: string): void {
   const normalized = typeof key === "string" ? key.trim() : "";
   if (!normalized) return;
-  const derivedSession = sessionId || (normalized.includes(":") ? normalized.slice(0, normalized.indexOf(":")) : undefined);
-  sessionApprovals.set(normalized, { sessionId: derivedSession, grantedAt: Date.now() });
+  if (normalized === "global" || normalized.startsWith("global:") || normalized.includes(":global:")) return;
+  const explicitSession = typeof sessionId === "string" && sessionId.trim() ? sessionId.trim() : "";
+  const derivedSession = explicitSession || (normalized.includes(":") ? normalized.slice(0, normalized.indexOf(":")) : undefined);
+  if (!derivedSession || derivedSession === "global") return;
+  const explicitProfile = typeof profileId === "string" && profileId.trim() ? profileId.trim() : undefined;
+  sessionApprovals.set(normalized, { sessionId: derivedSession, profileId: explicitProfile, grantedAt: Date.now() });
 }
 
 export function hasSessionApproval(key: string): boolean {
   const normalized = typeof key === "string" ? key.trim() : "";
-  if (!normalized) return false;
+  if (!normalized || normalized === "global" || normalized.startsWith("global:") || normalized.includes(":global:")) return false;
   return sessionApprovals.has(normalized);
 }
 
-export function clearSessionApprovals(sessionId?: string): void {
-  if (!sessionId) {
+export function clearSessionApprovals(sessionId?: string, profileId?: string): void {
+  const sid = typeof sessionId === "string" ? sessionId.trim() : "";
+  const pid = typeof profileId === "string" ? profileId.trim() : "";
+  if (!sid && !pid) {
     sessionApprovals.clear();
     return;
   }
-  const prefix = `${sessionId}:`;
-  for (const key of Array.from(sessionApprovals.keys())) {
-    const value = sessionApprovals.get(key);
-    if (value?.sessionId === sessionId || key.startsWith(prefix)) sessionApprovals.delete(key);
+  for (const [key, value] of Array.from(sessionApprovals.entries())) {
+    if (sid) {
+      if (value.sessionId === sid || key === sid || key.startsWith(`${sid}:`)) sessionApprovals.delete(key);
+      continue;
+    }
+    if (pid && value.profileId === pid) {
+      sessionApprovals.delete(key);
+    }
   }
 }

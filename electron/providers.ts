@@ -3,7 +3,20 @@
  * model discovery. Secrets never leave the main process; renderer only gets
  * masked key status and provider/model metadata.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import path from "node:path";
 
 export type ProviderKind = "builtin" | "gateway" | "local" | "custom";
@@ -475,15 +488,49 @@ function readJsonObject(file: string): Record<string, any> {
 }
 
 function writeJsonAtomic(file: string, data: unknown, mode = 0o600): void {
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const dir = path.dirname(file);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: "utf8", mode });
+  let fd: number | undefined;
   try {
-    chmodSync(tmp, mode);
-  } catch {
-    // best effort
+    fd = openSync(tmp, "wx", mode);
+    writeSync(fd, `${JSON.stringify(data, null, 2)}\n`, null, "utf8");
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    try {
+      chmodSync(tmp, mode);
+    } catch {
+      // best effort
+    }
+    renameSync(tmp, file);
+    try {
+      chmodSync(file, mode);
+    } catch {
+      // best effort
+    }
+    try {
+      const dfd = openSync(dir, "r");
+      fsyncSync(dfd);
+      closeSync(dfd);
+    } catch {
+      // dir fsync best effort
+    }
+  } catch (error) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+    try {
+      if (existsSync(tmp)) unlinkSync(tmp);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw error;
   }
-  renameSync(tmp, file);
 }
 
 async function withFileLock<T>(file: string, fn: () => Promise<T> | T): Promise<T> {

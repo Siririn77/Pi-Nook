@@ -1,4 +1,5 @@
 import type { UIMessage } from "../types";
+import { isSensitiveKey, redactSecretText } from "../../agent/extensions/ui/secret-redaction";
 
 let keyCounter = 1;
 export function nextKey(prefix = "m"): string {
@@ -83,7 +84,7 @@ export function queueToTexts(value: unknown): string[] {
     .filter((s) => s.trim().length > 0);
 }
 
-export function toolSummary(name: string, args: any): string {
+function rawToolSummary(name: string, args: any): string {
   if (!args || typeof args !== "object") return "";
   const pick = (...keys: string[]) => {
     for (const key of keys) if (typeof args[key] === "string" && args[key].trim()) return args[key] as string;
@@ -129,8 +130,20 @@ export function toolSummary(name: string, args: any): string {
       return `${count} task${count === 1 ? "" : "s"}${title ? ` · ${title}` : ""}`;
     }
     default: {
-      const first = Object.values(args).find((v) => typeof v === "string" && v.trim());
-      return typeof first === "string" ? first : "";
+      let sensitiveOnly = false;
+      for (const [key, value] of Object.entries(args)) {
+        if (typeof value !== "string" || !value.trim()) continue;
+        if (isSensitiveKey(key)) {
+          sensitiveOnly = true;
+          continue;
+        }
+        return value;
+      }
+      return sensitiveOnly ? "••••" : "";
     }
   }
+}
+
+export function toolSummary(name: string, args: any): string {
+  return redactSecretText(rawToolSummary(name, args), "••••");
 }

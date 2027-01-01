@@ -32,6 +32,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { containsSecretPattern } from "../agent/extensions/ui/secret-redaction.ts";
 
 export const VAULT_SCHEMA_VERSION = 1;
 export const VAULT_MAX_SECRETS = 200;
@@ -204,19 +205,13 @@ export function createVaultSecretBox(safeStorage: SafeStorageLike): VaultSecretB
   };
 }
 
-const SECRET_PATTERNS: RegExp[] = [
-  /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/,
-  /\bsk-[A-Za-z0-9_-]{16,}\b/,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
-  /\bBearer\s+[A-Za-z0-9._-]{20,}\b/i,
-  /\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password)\s*[:=]\s*["']?[A-Za-z0-9._+/=-]{12,}/i,
-];
-
 export function containsVaultSecretPattern(value: string): boolean {
-  return SECRET_PATTERNS.some((pattern) => pattern.test(String(value || "")));
+  return containsSecretPattern(value);
+}
+
+export function isReservedRuntimeEnvKey(name: unknown): boolean {
+  const key = String(name ?? "");
+  return /^(?:PI_NOOK_|ELECTRON_RUN_AS_NODE$|NODE_OPTIONS$|NODE_PATH$)/i.test(key);
 }
 
 function isPlainObject(value: unknown): value is Record<string, any> {
@@ -498,9 +493,20 @@ export class SecretsVault {
   private writeState(state: VaultState): void {
     const cipherFile: StoredSecretsFile = { version: VAULT_SCHEMA_VERSION, entries: state.ciphertexts };
     const metaFile: StoredMetadataFile = { version: VAULT_SCHEMA_VERSION, entries: state.metadata.map(cloneMetadata) };
+    const secretsText = `${JSON.stringify(cipherFile, null, 2)}\n`;
+    const metadataText = `${JSON.stringify(metaFile, null, 2)}\n`;
+    // Project the exact serialized bytes before touching disk. Exceeding the
+    // read cap would make readBoundedJson treat the vault as empty on the next
+    // read, silently dropping every stored secret/ciphertext.
+    if (Buffer.byteLength(secretsText, "utf8") > VAULT_MAX_FILE_BYTES) {
+      throw new VaultError(`Secrets vault storage would exceed the ${VAULT_MAX_FILE_BYTES} byte file limit`, "ETOOLARGE");
+    }
+    if (Buffer.byteLength(metadataText, "utf8") > VAULT_MAX_FILE_BYTES) {
+      throw new VaultError(`Secrets vault metadata would exceed the ${VAULT_MAX_FILE_BYTES} byte file limit`, "ETOOLARGE");
+    }
     // Secrets first, metadata second: a crash between writes reconciles safely.
-    writeAtomic(this.dir, this.secretsPath, `${JSON.stringify(cipherFile, null, 2)}\n`, 0o600);
-    writeAtomic(this.dir, this.metadataPath, `${JSON.stringify(metaFile, null, 2)}\n`, 0o600);
+    writeAtomic(this.dir, this.secretsPath, secretsText, 0o600);
+    writeAtomic(this.dir, this.metadataPath, metadataText, 0o600);
   }
 
   private encryptValue(plain: string): string {
@@ -661,6 +667,7 @@ export class SecretsVault {
     for (const entry of state.metadata) {
       if (!entry.env) continue;
       if (!VAULT_NAME_RE.test(entry.name)) continue;
+      if (isReservedRuntimeEnvKey(entry.name)) continue;
       const cipherEntry = state.ciphertexts[entry.id];
       if (!cipherEntry) continue;
       try {
@@ -747,6 +754,9 @@ export class SecretsVault {
       const description = normalizeDescription(raw.description);
       const category = normalizeCategory(raw.category, "other");
       const env = normalizeEnv(raw.env, false);
+      if (env) {
+        throw new VaultError("Backup vault secrets cannot enable env injection; enable it explicitly in Settings after import", "EINVAL");
+      }
       const createdAt = raw.createdAt !== undefined ? normalizeTimestamp(raw.createdAt, 0) : undefined;
       const updatedAt = raw.updatedAt !== undefined ? normalizeTimestamp(raw.updatedAt, 0) : undefined;
       normalized.push({ name, value, description, category, env, createdAt, updatedAt });
@@ -829,6 +839,7 @@ export function mergeVaultRuntimeEnv(
   if (vaultEnv && typeof vaultEnv === "object") {
     for (const [name, value] of Object.entries(vaultEnv)) {
       if (!VAULT_NAME_RE.test(name)) continue;
+      if (isReservedRuntimeEnvKey(name)) continue;
       if (typeof value !== "string" || value.includes("\0")) continue;
       out[name] = value;
     }

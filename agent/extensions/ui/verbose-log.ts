@@ -7,17 +7,11 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdir
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { isSensitiveKey, redactSecretText } from "./secret-redaction.ts";
 
 const MAX_LOG_BYTES = 8 * 1024 * 1024;
 const MAX_LOG_FILES = 3;
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
-const SENSITIVE_KEY_RE = /^(?:.*(?:authorization|password|passwd|secret|credential|api[_-]?key|private[_-]?key)|.*token)$/i;
-const SECRET_PATTERNS: Array<[RegExp, string]> = [
-	[/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-***"],
-	[/\b(Bearer\s+)[A-Za-z0-9._~+/-]{8,}/gi, "$1***"],
-	[/((?:api[_-]?key|authorization|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|client[_-]?secret|credential)"?\s*[:=]\s*"?)([^"\s,;}]+)/gi, "$1***"],
-	[/\b(x-api-key\s*[:=]\s*)\S+/gi, "$1***"],
-];
 
 function truthyFlag(value: unknown): boolean {
 	const text = String(value ?? "").trim().toLowerCase();
@@ -63,9 +57,7 @@ export function redactValue(value: unknown, depth = 0, seen = new WeakSet<object
 	if (value == null) return value;
 	if (depth > 6) return "[depth-limit]";
 	if (typeof value === "string") {
-		let text = value;
-		for (const [pattern, replacement] of SECRET_PATTERNS) text = text.replace(pattern, replacement);
-		return text;
+		return redactSecretText(value, "***");
 	}
 	if (typeof value === "number" || typeof value === "boolean") return value;
 	if (typeof value === "bigint") return String(value);
@@ -83,12 +75,12 @@ export function redactValue(value: unknown, depth = 0, seen = new WeakSet<object
 			break;
 		}
 		count += 1;
-		if (SENSITIVE_KEY_RE.test(key)) {
+		if (isSensitiveKey(key)) {
 			out[key] = item == null || item === "" ? item : "[redacted]";
 		} else if (/^headers$/i.test(key) && item && typeof item === "object" && !Array.isArray(item)) {
 			const headers: Record<string, unknown> = {};
 			for (const [hk, hv] of Object.entries(item as Record<string, unknown>)) {
-				headers[hk] = SENSITIVE_KEY_RE.test(hk) ? "[redacted]" : redactValue(hv, depth + 1, seen);
+				headers[hk] = isSensitiveKey(hk) ? "[redacted]" : redactValue(hv, depth + 1, seen);
 			}
 			out[key] = headers;
 		} else {
@@ -118,13 +110,14 @@ export function shortHash(value: unknown): string {
 
 export function summarizeText(value: unknown, previewChars = 160): { chars: number; sha1: string; preview: string } {
 	const text = typeof value === "string" ? value : safeJson(value);
-	return { chars: text.length, sha1: shortHash(text), preview: text.slice(0, previewChars) };
+	return { chars: text.length, sha1: shortHash(text), preview: redactSecretText(text, "***").slice(0, previewChars) };
 }
 
 export function clipText(value: unknown, maxChars = 1200): string {
-	const text = typeof value === "string" ? value : safeJson(value);
+	const raw = typeof value === "string" ? value : safeJson(value);
+	const text = redactSecretText(raw, "***");
 	if (text.length <= maxChars) return text;
-	return `${text.slice(0, maxChars)}… [${text.length} chars, sha1:${shortHash(text)}]`;
+	return `${text.slice(0, maxChars)}… [${text.length} chars, sha1:${shortHash(raw)}]`;
 }
 
 let lastPruneDay = "";

@@ -19,7 +19,7 @@ import type { WebContents } from "electron";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { PiRpc } from "./pi-rpc.ts";
 import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
@@ -116,6 +116,7 @@ import { listProviders, providerCatalog, refreshProviderModels, removeProvider, 
 import { redactDoctorReport, runDoctor } from "./doctor.ts";
 import { clipText, isVerboseLogEnabled, shortHash, summarizeText, vlog } from "./verbose-log.ts";
 import {
+  clearSessionApprovals,
   getPermissionsSnapshot,
   resetPermissionsConfig,
   savePermissionsConfig,
@@ -168,7 +169,7 @@ let rpc: PiRpc | null = null;
 let activeRpcKey: string | null = null;
 const rpcPool = new Map<
   string,
-  { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean; profileId?: string; agentDir?: string; sessionPath?: string | null; cwd?: string }
+  { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean; profileId?: string; agentDir?: string; sessionPath?: string | null; cwd?: string; permissionSessionId?: string }
 >();
 const MAX_RPC_PROCESSES = 6;
 let lastWorkingSig = "";
@@ -522,6 +523,19 @@ function rpcKeyFor(profileId: string, sessionPath: string | null, cwd: string): 
     : `profile:${profileId}:new:${path.resolve(cwd)}`;
 }
 
+function permissionSessionIdFor(profileId: string, sessionPath: string | null, cwd: string): string {
+  const part = sessionPath
+    ? path.basename(sessionPath).replace(/\.jsonl$/i, "")
+    : `new-${shortHash(path.resolve(cwd || "."))}`;
+  return `${profileId}:${part}`;
+}
+
+function clearApprovalsForPoolEntry(entry: { permissionSessionId?: string; profileId?: string } | null | undefined): void {
+  if (!entry) return;
+  if (entry.permissionSessionId) clearSessionApprovals(entry.permissionSessionId);
+  else if (entry.profileId) clearSessionApprovals(undefined, entry.profileId);
+}
+
 function parseRpcKey(key: string): { profileId: string; kind: "session" | "new"; target: string } | null {
   const match = /^profile:([^:]+):(session|new):(.+)$/.exec(key);
   if (!match) return null;
@@ -557,6 +571,7 @@ async function stopIdlePooledRpcs(): Promise<void> {
   for (const [key, entry] of Array.from(rpcPool.entries())) {
     if (entry.rpc === rpc || entry.busy || entry.compacting) continue;
     rpcPool.delete(key);
+    clearApprovalsForPoolEntry(entry);
     try {
       await entry.rpc.stop();
     } catch {
@@ -576,6 +591,7 @@ function evictIdleRpc(protectedRpc?: PiRpc): void {
     if (rpcPool.size <= MAX_RPC_PROCESSES) break;
     rpcPool.delete(key);
     evicted = true;
+    clearApprovalsForPoolEntry(entry);
     void entry.rpc.stop();
   }
   if (evicted) notifyWorkingChanged();
@@ -615,7 +631,8 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   }
   if (existing) rpcPool.delete(key);
   const instance = new PiRpc();
-  const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false, profileId: activeProfileId, agentDir, sessionPath, cwd };
+  const permissionSessionId = permissionSessionIdFor(activeProfileId, sessionPath, cwd);
+  const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false, profileId: activeProfileId, agentDir, sessionPath, cwd, permissionSessionId };
   if (options.activate) {
     rpc = instance;
     activeRpcKey = key;
@@ -634,6 +651,7 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   });
   instance.on("exit", (info: any) => {
     if (rpcPool.get(key)?.rpc === instance) rpcPool.delete(key);
+    clearApprovalsForPoolEntry(poolEntry);
     notifyWorkingChanged();
     vlog("rpc_exit", {
       key,
@@ -722,6 +740,8 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
       ...routinesEnv,
       ...ideEnv,
       ...nookConfigEnv,
+      PI_NOOK_PERMISSION_SESSION_ID: permissionSessionId,
+      PI_NOOK_PERMISSION_CWD: cwd,
       ...permissionsEnv,
     },
     cwd,
@@ -740,6 +760,52 @@ function getIdeService(): IdeService {
     });
   }
   return ideService;
+}
+
+function isAllowedAppUrl(rawUrl: string): boolean {
+  const url = String(rawUrl || "");
+  if (!url) return false;
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  try {
+    if (devUrl) {
+      const dev = new URL(devUrl);
+      const candidate = new URL(url);
+      return candidate.origin === dev.origin;
+    }
+    const entry = pathToFileURL(path.join(projectRoot, "dist", "index.html")).href;
+    return url === entry || url.startsWith(`${entry}?`) || url.startsWith(`${entry}#`);
+  } catch {
+    return false;
+  }
+}
+
+function attachAppNavigationGuards(win: BrowserWindow): void {
+  const guard = (event: { preventDefault: () => void }, url: string) => {
+    if (isAllowedAppUrl(url)) return;
+    event.preventDefault();
+    if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
+  };
+  win.webContents.on("will-navigate", guard);
+  win.webContents.on("will-redirect", guard);
+}
+
+function installIpcSenderGuard(): void {
+  const originalHandle = ipcMain.handle.bind(ipcMain);
+  const guarded = ((channel: string, listener: (event: any, ...args: any[]) => any) => {
+    return originalHandle(channel, (event: any, ...args: any[]) => {
+      let senderUrl = "";
+      try {
+        senderUrl = event?.senderFrame?.url || event?.sender?.getURL?.() || "";
+      } catch {
+        senderUrl = "";
+      }
+      if (!isAllowedAppUrl(senderUrl)) {
+        throw new Error("IPC rejected: untrusted sender origin");
+      }
+      return listener(event, ...args);
+    });
+  }) as typeof ipcMain.handle;
+  (ipcMain as any).handle = guarded;
 }
 
 function openIdeWindow(rawWorkspaceRoot: unknown, initialFile?: unknown): { opened: boolean; reused: boolean; workspaceRoot: string } {
@@ -803,13 +869,7 @@ function openIdeWindow(rawWorkspaceRoot: unknown, initialFile?: unknown): { open
     if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
-  win.webContents.on("will-navigate", (event, url) => {
-    const allowedDev = process.env.VITE_DEV_SERVER_URL && url.startsWith(process.env.VITE_DEV_SERVER_URL);
-    if (!url.startsWith("file://") && !allowedDev) {
-      event.preventDefault();
-      if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
-    }
-  });
+  attachAppNavigationGuards(win);
   win.on("closed", () => {
     if (ideWindow === win) {
       ideWindow = null;
@@ -954,11 +1014,11 @@ function installAppMediaPermission(win: BrowserWindow): void {
           return "";
         }
       })();
-      return Boolean(webContents && (webContents === win.webContents || url.startsWith("file://") || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(url)));
+      return Boolean(webContents && webContents === win.webContents && isAllowedAppUrl(url));
     };
     ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
       if (permission !== "media") {
-        callback(true);
+        callback(false);
         return;
       }
       try {
@@ -971,7 +1031,7 @@ function installAppMediaPermission(win: BrowserWindow): void {
       }
     });
     ses.setPermissionCheckHandler((webContents, permission, _origin, details) => {
-      if (permission !== "media") return true;
+      if (permission !== "media") return false;
       const mediaType = (details as { mediaType?: unknown } | undefined)?.mediaType;
       return isAppContents(webContents) && (mediaType === "audio" || !mediaType);
     });
@@ -1259,13 +1319,7 @@ function createWindow(): void {
     if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    const allowedDev = process.env.VITE_DEV_SERVER_URL && url.startsWith(process.env.VITE_DEV_SERVER_URL);
-    if (!url.startsWith("file://") && !allowedDev) {
-      event.preventDefault();
-      if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url);
-    }
-  });
+  attachAppNavigationGuards(mainWindow);
 
   mainWindow.on("close", () => {
     if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
@@ -1379,6 +1433,7 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
     browserBridge = new BrowserBridge({
       browser: browserManager,
       search: searchService,
+      allowPrivateHosts: process.env.PI_NOOK_BROWSER_ALLOW_PRIVATE === "1",
       log: (message) => process.stderr.write(`[browser] ${message}\n`),
     });
     await browserBridge.start();
@@ -1873,9 +1928,11 @@ function registerIpc(): void {
     // Stop the active RPC process cleanly; background entries of other profiles stay pooled.
     const oldRpc = rpc;
     const oldKey = activeRpcKey;
+    const oldEntry = oldKey ? rpcPool.get(oldKey) : undefined;
     rpc = null;
     activeRpcKey = null;
     if (oldKey) rpcPool.delete(oldKey);
+    clearApprovalsForPoolEntry(oldEntry);
     notifyWorkingChanged();
     if (oldRpc) {
       try {
@@ -1888,6 +1945,7 @@ function registerIpc(): void {
       await rebindProfileServices(newAgentDir, newActiveId);
       const listing = listProfiles(base);
       const payload = { activeId: listing.activeId, profiles: listing.profiles };
+      clearSessionApprovals(undefined, previousActiveId);
       vlog("profile_set_active", { activeId: newActiveId, previousActiveId, agentDir: newAgentDir });
       broadcastToWindows("profiles:changed", payload);
       sendToRenderer("sessions:changed");
@@ -1921,6 +1979,7 @@ function registerIpc(): void {
       const parsed = parseRpcKey(key);
       if (!parsed || parsed.profileId !== targetId) continue;
       rpcPool.delete(key);
+      clearApprovalsForPoolEntry(entry);
       if (rpc === entry.rpc) {
         rpc = null;
         activeRpcKey = null;
@@ -1930,6 +1989,7 @@ function registerIpc(): void {
       } catch {}
     }
     notifyWorkingChanged();
+    clearSessionApprovals(undefined, targetId);
     try {
       if (targetDir) closeMemoryStore(targetDir);
     } catch {}
@@ -2016,9 +2076,11 @@ function registerIpc(): void {
   ipcMain.handle("rpc:stop", async () => {
     const old = rpc;
     const key = activeRpcKey;
+    const keyEntry = key ? rpcPool.get(key) : undefined;
     rpc = null;
     activeRpcKey = null;
     if (key) rpcPool.delete(key);
+    clearApprovalsForPoolEntry(keyEntry);
     notifyWorkingChanged();
     if (old) await old.stop();
     return true;
@@ -2196,6 +2258,7 @@ function registerIpc(): void {
       const parsed = parseRpcKey(key);
       if (!parsed || parsed.kind !== "session" || parsed.target !== resolved) continue;
       rpcPool.delete(key);
+      clearApprovalsForPoolEntry(entry);
       if (rpc === entry.rpc) {
         rpc = null;
         activeRpcKey = null;
@@ -3259,6 +3322,8 @@ app.whenReady().then(async () => {
   try {
     const permissionInfo = await startPermissionBridge({
       getAgentDir: () => getAgentDir(),
+      getProfileId: () => getActiveProfileId(getBaseAgentDir()),
+      getConfigRoot: () => path.dirname(getBaseAgentDir()),
       broadcast: (channel, payload) => broadcastToWindows(channel, payload),
       hasRenderer: () => BrowserWindow.getAllWindows().length > 0,
       isHeadless: () => HEADLESS_EVAL,
@@ -3291,6 +3356,7 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start local API: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  installIpcSenderGuard();
   registerIpc();
   void getUpdaterService().cleanupStaging({ force: true }).catch(() => {});
   createWindow();

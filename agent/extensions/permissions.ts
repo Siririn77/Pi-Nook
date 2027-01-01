@@ -19,12 +19,16 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createBashTool } from "@earendil-works/pi-coding-agent";
 import {
 	checkPathAccess,
 	DEFAULT_PERMISSIONS,
+	derivePiNookConfigRoot,
+	deriveProfileIdFromAgentDir,
 	evaluateBashCommand,
 	normalizePermissionsConfig,
 	resolveToolDecision,
+	scrubAgentChildEnv,
 	type PermissionRuleRef,
 	type PermissionsConfig,
 	type ToolDecision,
@@ -32,9 +36,11 @@ import {
 import { DELEGATION_TOOL_NAMES, getRuntimeState } from "./ui/runtime-state.ts";
 import { verboseAgentDir, vlog } from "./ui/verbose-log.ts";
 import { buildSandboxArgvCompat, detectSandboxCompat } from "./processes.ts";
+import { isSensitiveKey, redactSecretText } from "./ui/secret-redaction.ts";
 
 type PermissionRequester = {
 	sessionId?: string;
+	profileId?: string;
 	agentId?: string;
 	agentName?: string;
 	groupId?: string;
@@ -58,6 +64,27 @@ interface LocalEvaluation {
 	sandboxArgv?: string[];
 }
 
+function registerScrubbedBashTool(pi: ExtensionAPI): void {
+	// Built-in bash execution inherits the Pi process env; scrub bridge tokens
+	// and profile secrets from agent-spawned shell children while preserving the
+	// standard bash tool contract (sandbox wrapping mutates event.input.command).
+	if (typeof (pi as any)?.registerTool !== "function") return;
+	try {
+		const base = createBashTool(process.cwd(), {
+			spawnHook: (ctx) => ({
+				...ctx,
+				env: scrubAgentChildEnv(ctx.env || process.env),
+			}),
+		});
+		pi.registerTool({
+			...base,
+			execute: (id, params, signal, onUpdate) => base.execute(id, params, signal, onUpdate),
+		} as any);
+	} catch {
+		// Keep Pi's built-in bash tool if the programmatic constructor is unavailable.
+	}
+}
+
 const NON_BUILD_BLOCKED_TOOLS = new Set<string>([
 	"edit",
 	"write",
@@ -70,6 +97,9 @@ const NON_BUILD_BLOCKED_TOOLS = new Set<string>([
 	"routines",
 	"propose_edit",
 	"nook_config",
+	"browser",
+	"browser_open",
+	"browser_navigate",
 ]);
 const DELEGATION_TOOLS = new Set<string>(DELEGATION_TOOL_NAMES);
 const FILE_WRITE_TOOLS = new Set(["write", "edit", "apply_patch", "multi_edit", "notebook_edit"]);
@@ -107,25 +137,18 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-function redactText(text: unknown, extraSecrets: string[] = [], max = 240): string {
+export function redactText(text: unknown, extraSecrets: string[] = [], max = 240): string {
 	let value = String(text ?? "");
 	for (const secret of extraSecrets) {
 		if (secret && secret.length >= 4) value = value.split(secret).join("[redacted]");
 	}
-	value = value.replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [redacted]");
-	value = value.replace(/\b(?:sk|pk|ghp|gho|ghs|glpat|xox[baprs])-?[A-Za-z0-9_-]{8,}\b/gi, "[redacted]");
-	value = value.replace(
-		/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|credential|private[_-]?key)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)/gi,
-		"$1[redacted]",
-	);
+	value = redactSecretText(value, "[redacted]");
 	value = value.replace(/\s+/g, " ").trim();
 	if (value.length <= max) return value;
 	return `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
-const SENSITIVE_INPUT_KEY_RE = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|credential|private[_-]?key|authorization)$/i;
-
-function sanitizeInputValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+export function sanitizeInputValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
 	if (depth > 8) return "[depth-limit]";
 	if (Array.isArray(value)) return value.map((item) => sanitizeInputValue(item, depth + 1, seen));
 	if (!value || typeof value !== "object") return value;
@@ -133,7 +156,7 @@ function sanitizeInputValue(value: unknown, depth = 0, seen = new WeakSet<object
 	seen.add(value);
 	const out: Record<string, unknown> = {};
 	for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-		if (SENSITIVE_INPUT_KEY_RE.test(key)) {
+		if (isSensitiveKey(key)) {
 			out[key] = item === undefined || item === null || item === "" ? item : "[redacted]";
 		} else {
 			out[key] = sanitizeInputValue(item, depth + 1, seen);
@@ -164,6 +187,8 @@ function requesterFromEnv(cwd: string): PermissionRequester {
 	const requester: PermissionRequester = { cwd: env.PI_NOOK_PERMISSION_CWD?.trim() || cwd };
 	const sessionId = env.PI_NOOK_PERMISSION_SESSION_ID?.trim();
 	if (sessionId) requester.sessionId = sessionId;
+	const profileId = env.PI_NOOK_PROFILE_ID?.trim() || deriveProfileIdFromAgentDir(env.PI_CODING_AGENT_DIR || env.PI_NOOK_AGENT_DIR);
+	if (profileId) requester.profileId = profileId;
 	const agentId = env.PI_NOOK_PERMISSION_AGENT_ID?.trim();
 	if (agentId) requester.agentId = agentId;
 	const agentName = env.PI_NOOK_PERMISSION_AGENT_NAME?.trim();
@@ -195,7 +220,7 @@ function isBackgroundStart(input: Record<string, unknown>): boolean {
 	return !action || action === "start";
 }
 
-function summarizeInput(toolName: string, input: Record<string, unknown>): string {
+export function summarizeInput(toolName: string, input: Record<string, unknown>): string {
 	if (toolName === "bash" || toolName === "background_process") {
 		const command = commandFromInput(input);
 		if (command.trim()) return redactText(command);
@@ -288,16 +313,19 @@ function persistLocalConfig(config: PermissionsConfig, agentDir: string, file: s
 	}
 }
 
-function sessionApprovalKey(toolName: string, input: Record<string, unknown>, sessionId: string): string {
-	const prefix = sessionId ? `${sessionId}:` : "";
+function sessionApprovalKey(toolName: string, input: Record<string, unknown>, sessionId: string, profileId?: string): string {
+	const session = String(sessionId || "").trim();
+	if (!session || session === "global" || session.startsWith("global:")) return "";
+	const profile = String(profileId || "").trim();
+	const scope = profile && !session.startsWith(`${profile}:`) ? `${profile}:${session}` : session;
 	if (toolName === "bash" || toolName === "background_process") {
 		const command = commandFromInput(input);
-		if (command.trim()) return `${prefix}${toolName}:cmd:${command.trim()}`;
+		if (command.trim()) return `${scope}:${toolName}:cmd:${command.trim()}`;
 	}
 	try {
-		return `${prefix}${toolName}:input:${JSON.stringify(input ?? {})}`;
+		return `${scope}:${toolName}:input:${JSON.stringify(input ?? {})}`;
 	} catch {
-		return `${prefix}${toolName}`;
+		return `${scope}:${toolName}`;
 	}
 }
 
@@ -372,6 +400,7 @@ async function applyLocalSandboxGate(
 		extraWritablePaths: config.sandbox.extraWritablePaths || [],
 		command,
 		agentDir,
+		configRoot: derivePiNookConfigRoot(agentDir),
 	});
 	if (!result || result.degraded || !Array.isArray(result.argv) || result.argv.length === 0) {
 		const message = result?.reason || "Sandbox argv could not be built";
@@ -399,6 +428,7 @@ async function evaluateLocal(
 		phase: runtime.mode,
 		delegation: runtime.delegation,
 		cwd,
+		input,
 	});
 	const explicitToolRule = toolEval.rule?.kind === "tool";
 	let decision: ToolDecision = toolEval.decision;
@@ -426,12 +456,6 @@ async function evaluateLocal(
 					decision = toolEval.decision;
 					reason = toolEval.reason;
 					matchedRule = toolEval.rule;
-				} else if (config.mode === "never-ask" && bash.decision === "ask") {
-					// Never ask is a no-prompt mode: policy-level parse/ask fallbacks
-					// must not open an approval dialog (hard deny/path guards already ran).
-					decision = "allow";
-					reason = `Allowed in never-ask mode (${bash.reason})`;
-					matchedRule = { kind: "mode", pattern: "never-ask", decision: "allow" };
 				} else {
 					decision = bash.decision;
 					reason = bash.reason;
@@ -509,9 +533,17 @@ async function resolveLocalAsk(
 	input: Record<string, unknown>,
 	evaluation: LocalEvaluation,
 ): Promise<{ decision: ToolDecision; reason: string; sandboxArgv?: string[] }> {
-	const sessionId = process.env.PI_NOOK_PERMISSION_SESSION_ID?.trim() || "";
-	const key = sessionApprovalKey(toolName, input, sessionId);
-	if (sessionApprovals.has(key)) {
+	const env = process.env;
+	const sessionId = env.PI_NOOK_PERMISSION_SESSION_ID?.trim() || (() => {
+		try {
+			return String((ctx as any)?.sessionManager?.getSessionId?.() || "").trim();
+		} catch {
+			return "";
+		}
+	})();
+	const profileId = env.PI_NOOK_PROFILE_ID?.trim() || deriveProfileIdFromAgentDir(env.PI_CODING_AGENT_DIR || env.PI_NOOK_AGENT_DIR);
+	const key = sessionApprovalKey(toolName, input, sessionId, profileId);
+	if (key && sessionApprovals.has(key)) {
 		return { decision: "allow", reason: "Approved for this session", sandboxArgv: evaluation.sandboxArgv };
 	}
 	const ui = (ctx as any)?.ui;
@@ -539,6 +571,9 @@ async function resolveLocalAsk(
 		return { decision: "allow", reason: "Approved once by user", sandboxArgv: evaluation.sandboxArgv };
 	}
 	if (choice === "Allow for session") {
+		if (!key) {
+			return { decision: "allow", reason: "Approved once by user (no session identity)", sandboxArgv: evaluation.sandboxArgv };
+		}
 		sessionApprovals.add(key);
 		return { decision: "allow", reason: "Approved for this session", sandboxArgv: evaluation.sandboxArgv };
 	}
@@ -640,6 +675,7 @@ function buildBridgePayload(
 }
 
 export default function permissionsExtension(pi: ExtensionAPI): void {
+	registerScrubbedBashTool(pi);
 	pi.on("session_start", async () => {
 		sessionApprovals.clear();
 	});

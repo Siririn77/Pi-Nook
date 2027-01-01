@@ -3,9 +3,10 @@
  *
  * No Electron imports: node built-ins only, safe to unit test via jiti.
  */
-import { accessSync, constants, existsSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { derivePiNookConfigRoot } from "../agent/extensions/ui/permission-policy.ts";
 import type { SandboxStatus } from "../agent/extensions/ui/permission-policy.ts";
 
 export type { SandboxStatus } from "../agent/extensions/ui/permission-policy.ts";
@@ -24,6 +25,7 @@ export interface SandboxArgvOptions {
   extraWritablePaths: string[];
   command: string;
   agentDir?: string;
+  configRoot?: string;
   homeDir?: string;
 }
 
@@ -119,6 +121,98 @@ interface SensitiveMasks {
   files: string[];
 }
 
+const WORKSPACE_SKIP_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "build", "vendor", ".next", "out", "target", ".cache"]);
+const WORKSPACE_SENSITIVE_DIRS = new Set([".ssh", ".gnupg", ".aws", ".kube"]);
+const WORKSPACE_SENSITIVE_BASENAMES = new Set([
+  ".netrc",
+  ".git-credentials",
+  ".npmrc",
+  ".pypirc",
+  "id_rsa",
+  "id_dsa",
+  "id_ecdsa",
+  "id_ed25519",
+]);
+const CONFIG_ROOT_CHILDREN = [
+  "agent",
+  "profiles",
+  "vault",
+  "remote",
+  "local-api.json",
+  "prefs.json",
+  "permissions.json",
+  "profiles.json",
+  "auth.json",
+  "models.json",
+  "models-store.json",
+  "settings.json",
+  "themes.json",
+  "web-search.json",
+  "plugins",
+  "routines",
+  "inbox",
+];
+
+function isWorkspaceSecretName(name: string): boolean {
+  const base = name.toLowerCase();
+  if (base === ".env") return true;
+  if (base.startsWith(".env.") && !/^\.env\.(?:example|sample|template|dist)$/.test(base)) return true;
+  if (WORKSPACE_SENSITIVE_BASENAMES.has(base)) return true;
+  if (/\.(?:pem|p12|pfx)$/.test(base)) return true;
+  return false;
+}
+
+function isInsideOrEqual(parent: string, child: string): boolean {
+  const p = path.resolve(parent);
+  const c = path.resolve(child);
+  return c === p || c.startsWith(`${p}${path.sep}`);
+}
+
+function collectWorkspaceSensitivePaths(cwd: string, masks: SensitiveMasks): void {
+  const root = path.resolve(cwd || ".");
+  let visited = 0;
+  const maxEntries = 2000;
+  const maxDepth = 4;
+  const addDir = (candidate: string) => {
+    const normalized = path.normalize(candidate);
+    if (!masks.dirs.includes(normalized)) masks.dirs.push(normalized);
+  };
+  const addFile = (candidate: string) => {
+    const normalized = path.normalize(candidate);
+    if (!masks.files.includes(normalized)) masks.files.push(normalized);
+  };
+  const walk = (dir: string, depth: number) => {
+    if (depth > maxDepth || visited >= maxEntries) return;
+    let entries: Array<{ name: string; isDirectory: () => boolean; isSymbolicLink: () => boolean }>;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (visited >= maxEntries) break;
+      visited += 1;
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (WORKSPACE_SKIP_DIRS.has(entry.name)) continue;
+        if (WORKSPACE_SENSITIVE_DIRS.has(entry.name.toLowerCase())) {
+          addDir(full);
+          continue;
+        }
+        walk(full, depth + 1);
+        continue;
+      }
+      if (isWorkspaceSecretName(entry.name)) addFile(full);
+    }
+  };
+  try {
+    if (lstatSync(root).isDirectory()) walk(root, 0);
+  } catch {
+    // workspace missing in synthetic tests
+  }
+}
+
 function collectSensitivePaths(opts: SandboxArgvOptions, home: string): SensitiveMasks {
   const dirs: string[] = [];
   const files: string[] = [];
@@ -126,6 +220,11 @@ function collectSensitivePaths(opts: SandboxArgvOptions, home: string): Sensitiv
     if (!candidate) return;
     const normalized = path.normalize(candidate);
     if (!dirs.includes(normalized) && existsSync(normalized)) dirs.push(normalized);
+  };
+  const addDirAlways = (candidate: string) => {
+    if (!candidate) return;
+    const normalized = path.normalize(candidate);
+    if (normalized && normalized !== path.parse(normalized).root && !dirs.includes(normalized)) dirs.push(normalized);
   };
   const addFile = (candidate: string) => {
     if (!candidate) return;
@@ -140,6 +239,34 @@ function collectSensitivePaths(opts: SandboxArgvOptions, home: string): Sensitiv
       if (!dirs.includes(agent)) dirs.push(agent);
     }
   }
+
+  // Mask the entire Pi Nook config root (<config>/pi-nook): sibling profiles,
+  // default auth, local API token, vault, remote config and permissions.json.
+  const configRoot = opts.configRoot ? path.resolve(opts.configRoot) : derivePiNookConfigRoot(opts.agentDir);
+  if (configRoot && configRoot !== path.parse(configRoot).root) {
+    const cwd = path.resolve(opts.cwd || ".");
+    if (!isInsideOrEqual(configRoot, cwd)) {
+      addDirAlways(configRoot);
+    } else {
+      for (const child of CONFIG_ROOT_CHILDREN) {
+        const candidate = path.join(configRoot, child);
+        if (isInsideOrEqual(candidate, cwd)) continue;
+        if (existsSync(candidate)) {
+          try {
+            if (lstatSync(candidate).isDirectory()) addDir(candidate);
+            else addFile(candidate);
+          } catch {
+            // ignore unreadable entries
+          }
+        }
+      }
+    }
+  }
+
+  if (cwdSane(opts.cwd)) {
+    collectWorkspaceSensitivePaths(opts.cwd, { dirs, files });
+  }
+
   if (home) {
     addDir(path.join(home, ".ssh"));
     addDir(path.join(home, ".gnupg"));
@@ -153,6 +280,15 @@ function collectSensitivePaths(opts: SandboxArgvOptions, home: string): Sensitiv
     addFile(path.join(home, ".docker", "config.json"));
   }
   return { dirs, files };
+}
+
+function cwdSane(cwd: string | undefined): boolean {
+  return Boolean(cwd && String(cwd).trim());
+}
+
+function sandboxPathEnv(): string {
+  const value = String(process.env.PATH || "").trim();
+  return value || "/usr/local/bin:/usr/bin:/bin";
 }
 
 function buildBwrapArgv(opts: SandboxArgvOptions): SandboxArgvResult {
@@ -173,6 +309,11 @@ function buildBwrapArgv(opts: SandboxArgvOptions): SandboxArgvResult {
   const masks = collectSensitivePaths(opts, home);
   for (const dir of masks.dirs) argv.push("--tmpfs", dir);
   for (const file of masks.files) argv.push("--ro-bind", "/dev/null", file);
+
+  // Clear inherited bridge tokens/URLs from agent-spawned sandboxed commands.
+  argv.push("--clearenv", "--setenv", "PATH", sandboxPathEnv());
+  if (home) argv.push("--setenv", "HOME", home);
+  if (process.env.TERM) argv.push("--setenv", "TERM", String(process.env.TERM));
 
   if (opts.network === "off") argv.push("--unshare-net");
   else argv.push("--share-net");
@@ -239,8 +380,10 @@ function buildSandboxExecArgv(opts: SandboxArgvOptions): SandboxArgvResult {
     PI_NOOK_SANDBOX_NETWORK: opts.network,
   };
   if (home) env.HOME = home;
+  const envArgv = ["/usr/bin/env", "-i", `PATH=${sandboxPathEnv()}`];
+  if (home) envArgv.push(`HOME=${home}`);
   return {
-    argv: ["sandbox-exec", "-p", profile, "/bin/bash", "-lc", opts.command],
+    argv: ["sandbox-exec", "-p", profile, ...envArgv, "/bin/bash", "-lc", opts.command],
     env,
     degraded: false,
     reason: `sandbox-exec sandbox (${opts.mode}, network ${opts.network})`,

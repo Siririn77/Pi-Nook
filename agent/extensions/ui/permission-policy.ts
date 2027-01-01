@@ -1,9 +1,13 @@
 /**
- * Pure permissions policy core for Pi Nook.
+ * Permissions policy core for Pi Nook.
  *
- * No Electron / Node imports: usable from bundled Pi extensions and from the
+ * Only Node built-ins (node:fs/node:os/node:path) for realpath-aware path
+ * guards; no Electron imports. Usable from bundled Pi extensions and from the
  * Electron main process (esbuild / jiti). All state is passed in explicitly.
  */
+import { lstatSync, realpathSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 export type ToolDecision = "allow" | "ask" | "deny";
 export type PermissionMode = "always-ask" | "smart" | "never-ask";
@@ -105,6 +109,105 @@ function isSandboxNetwork(value: unknown): value is SandboxNetwork {
 	return typeof value === "string" && (VALID_SANDBOX_NETWORKS as string[]).includes(value);
 }
 
+/** Agent browser tools that initiate navigation (blocked in Ask/Plan; guarded in bridge). */
+export const BROWSER_NAVIGATION_TOOLS = new Set(["browser", "browser_open", "browser_navigate"]);
+
+const MUTATING_MEMORY_ACTIONS = new Set(["add", "update", "delete", "write"]);
+const READ_ONLY_MEMORY_ACTIONS = new Set(["list", "get", "search", "read"]);
+
+export function memoryAction(input: unknown): string {
+	if (!isPlainObject(input)) return "";
+	return String(input.action ?? "").trim().toLowerCase();
+}
+
+/** True only for memory actions that mutate the DB or protected persona docs. */
+export function isMutatingMemoryAction(input: unknown): boolean {
+	const action = memoryAction(input);
+	if (!action) return false;
+	if (READ_ONLY_MEMORY_ACTIONS.has(action)) return false;
+	return MUTATING_MEMORY_ACTIONS.has(action);
+}
+
+const SAFE_SANDBOX_ENV_KEYS = [
+	"PATH",
+	"Path",
+	"PATHEXT",
+	"SystemRoot",
+	"ComSpec",
+	"LANG",
+	"LC_ALL",
+	"LC_CTYPE",
+	"LC_MESSAGES",
+	"TZ",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"TERM",
+	"COLORTERM",
+	"NO_COLOR",
+];
+
+/**
+ * Scrub Pi Nook bridge URLs/tokens and profile/session identity from
+ * agent-spawned process environments. Preserves sandbox markers only.
+ */
+export function scrubAgentChildEnv(source: Record<string, string | undefined>): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(source || {})) {
+		if (typeof value !== "string") continue;
+		if (key.startsWith("PI_NOOK_")) continue;
+		out[key] = value;
+	}
+	return out;
+}
+
+/**
+ * Sandboxed agent children get a fresh allowlisted environment (never the Pi
+ * extension bridge env), plus the explicit sandbox env flags/HOME.
+ */
+export function buildSandboxChildEnv(
+	source: Record<string, string | undefined>,
+	sandboxEnv?: Record<string, string>,
+): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const key of SAFE_SANDBOX_ENV_KEYS) {
+		const value = source?.[key];
+		if (typeof value === "string" && value) out[key] = value;
+	}
+	for (const [key, value] of Object.entries(sandboxEnv || {})) {
+		if (typeof value !== "string") continue;
+		if (key.startsWith("PI_NOOK_") && !key.startsWith("PI_NOOK_SANDBOX")) continue;
+		out[key] = value;
+	}
+	return out;
+}
+
+/**
+ * Derive the Pi Nook config root (<config>/pi-nook) from an agent dir when it
+ * follows the standard layout: <root>/pi-nook/agent or
+ * <root>/pi-nook/profiles/<id>.
+ */
+export function derivePiNookConfigRoot(agentDir?: string): string | undefined {
+	const normalized = normalizePathString(agentDir || "");
+	if (!normalized || normalized === "." || normalized === "/") return undefined;
+	const parts = normalized.split("/").filter(Boolean);
+	if (parts.length >= 2 && parts[parts.length - 1] === "agent" && parts[parts.length - 2] === "pi-nook") {
+		return normalized.slice(0, normalized.length - "/agent".length);
+	}
+	if (parts.length >= 4 && parts[parts.length - 1] === "profiles") return undefined;
+	if (parts.length >= 3 && parts[parts.length - 2] === "profiles" && parts[parts.length - 3] === "pi-nook") {
+		return normalized.slice(0, normalized.length - `/${parts[parts.length - 2]}/${parts[parts.length - 1]}`.length);
+	}
+	return undefined;
+}
+
+export function deriveProfileIdFromAgentDir(agentDir?: string): string {
+	const normalized = normalizePathString(agentDir || "");
+	const parts = normalized.split("/").filter(Boolean);
+	if (parts.length >= 2 && parts[parts.length - 2] === "profiles") return parts[parts.length - 1] || "default";
+	return "default";
+}
+
 function cloneRule(rule: BashPresetRule): BashPresetRule {
 	const out: BashPresetRule = { id: rule.id, match: rule.match, decision: rule.decision };
 	if (rule.note) out.note = rule.note;
@@ -203,7 +306,7 @@ const BUILTIN_PRESETS: BashPreset[] = [
 			},
 			{
 				id: "dangerous-deny:curl-pipe-sh",
-				match: "(?:^|(?:&&|\\|\\||;|\\n)\\s*)(?:curl|wget)\\b[^|]*\\|\\s*(?:sh|bash|zsh|dash|ksh|fish)(?:\\s|$)",
+				match: "(?:^|[\\s;&|(\"'`]|\\$\\()\\s*(?:curl|wget)\\b[^|]*\\|\\s*(?:sh|bash|zsh|dash|ksh|fish)(?=\\s|$|[)\";|&])",
 				decision: "deny",
 				note: "Remote script piped into a shell",
 			},
@@ -477,18 +580,30 @@ function matchToolRules(
 ): { decision: ToolDecision; pattern: string } | null {
 	if (!tools || !toolName) return null;
 	const exact = tools[toolName];
-	if (exact && isDecision(exact)) return { decision: exact, pattern: toolName };
-	let allow: { decision: ToolDecision; pattern: string } | null = null;
-	let deny: { decision: ToolDecision; pattern: string } | null = null;
+	const exactDecision = exact && isDecision(exact) ? exact : null;
+	const globHits: Array<{ decision: ToolDecision; pattern: string }> = [];
 	for (const pattern of Object.keys(tools)) {
-		if (!isGlob(pattern)) continue;
+		if (pattern === toolName || !isGlob(pattern)) continue;
 		const re = globToRegExp(pattern);
 		if (!re || !re.test(toolName)) continue;
 		const decision = tools[pattern];
-		if (decision === "deny" && !deny) deny = { decision, pattern };
-		else if (decision === "allow" && !allow) allow = { decision, pattern };
+		if (isDecision(decision)) globHits.push({ decision, pattern });
 	}
-	return deny || allow;
+	const globDeny = globHits.find((hit) => hit.decision === "deny");
+	const globAsk = globHits.find((hit) => hit.decision === "ask");
+	const globAllow = globHits.find((hit) => hit.decision === "allow");
+	// Explicit exact rules win, except that an explicit "ask" never downgrades a
+	// matching glob deny (deny-wins). Glob rules themselves resolve deny > ask > allow.
+	if (exactDecision === "deny") return { decision: "deny", pattern: toolName };
+	if (exactDecision === "allow") return { decision: "allow", pattern: toolName };
+	if (exactDecision === "ask") {
+		if (globDeny) return globDeny;
+		return { decision: "ask", pattern: toolName };
+	}
+	if (globDeny) return globDeny;
+	if (globAsk) return globAsk;
+	if (globAllow) return globAllow;
+	return null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -584,7 +699,7 @@ export function buildToolCatalog(extraNames?: string[]): ToolCatalogEntry[] {
 }
 
 /* ------------------------------------------------------------------ */
-/* Path guards (pure string normalization, no Node path module)        */
+/* Path guards (lexical normalization + realpath/symlink resolution)   */
 /* ------------------------------------------------------------------ */
 
 export function normalizePathString(input: string): string {
@@ -639,6 +754,62 @@ function pathWithin(child: string, root: string): boolean {
 	return c.startsWith(prefix);
 }
 
+function expandTildeForFs(value: string): string {
+	if (value === "~" || value.startsWith("~/")) {
+		let home = "";
+		try {
+			home = os.homedir();
+		} catch {
+			home = "";
+		}
+		if (home) return value === "~" ? home : path.join(home, value.slice(2));
+	}
+	return value;
+}
+
+function toFsPath(input: string, base?: string): string {
+	const raw = String(input ?? "").trim();
+	if (!raw) return "";
+	const expanded = expandTildeForFs(raw);
+	if (path.isAbsolute(expanded) || /^[A-Za-z]:[\\/]/.test(expanded)) return path.normalize(expanded);
+	return path.resolve(base || process.cwd(), expanded);
+}
+
+/**
+ * Resolve the realpath of an existing target or its nearest existing parent,
+ * appending any non-existent tail. Returns null on symlink loops, broken
+ * symlink targets or unreadable paths (callers fail closed).
+ */
+function resolveRealPathLoose(input: string, base?: string): string | null {
+	const abs = toFsPath(input, base);
+	if (!abs) return null;
+	let current = abs;
+	const tail: string[] = [];
+	for (let guard = 0; guard < 128; guard += 1) {
+		try {
+			lstatSync(current);
+		} catch (error: any) {
+			const code = error?.code;
+			if (code === "ENOENT" || code === "ENOTDIR") {
+				const parent = path.dirname(current);
+				if (parent === current) return normalizePathString(abs);
+				tail.push(path.basename(current));
+				current = parent;
+				continue;
+			}
+			return null;
+		}
+		try {
+			const real = realpathSync(current);
+			const joined = tail.length ? path.join(real, ...tail.reverse()) : real;
+			return normalizePathString(joined);
+		} catch {
+			return null;
+		}
+	}
+	return null;
+}
+
 const SENSITIVE_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".kube", ".1password", ".secrets"]);
 const SENSITIVE_BASENAMES = new Set([
 	".netrc",
@@ -660,8 +831,7 @@ const SENSITIVE_ABS_PATHS = new Set([
 	"/proc/self/environ",
 ]);
 
-export function isSensitivePath(targetPath: string, agentDir?: string): boolean {
-	const raw = normalizePathString(targetPath);
+function isSensitivePathLexical(raw: string, agentDir?: string): boolean {
 	if (!raw || raw === "." || raw === "/") return false;
 	const norm = raw.toLowerCase();
 
@@ -682,7 +852,9 @@ export function isSensitivePath(targetPath: string, agentDir?: string): boolean 
 
 	const base = segments[segments.length - 1] || "";
 	if (SENSITIVE_BASENAMES.has(base)) return true;
-	if (base === ".env" || (base.startsWith(".env.") && !/^\.env\.(?:example|sample|template|dist)$/.test(base))) return true;
+	if (base === ".env" || base.startsWith(".env.") || base.startsWith(".env*") || base === "*.env") {
+		if (!/^\.env\.(?:example|sample|template|dist)$/.test(base)) return true;
+	}
 	if (/\.(?:pem|p12|pfx)$/.test(base)) return true;
 
 	if (SENSITIVE_ABS_PATHS.has(norm)) return true;
@@ -696,6 +868,18 @@ export function isSensitivePath(targetPath: string, agentDir?: string): boolean 
 	return false;
 }
 
+export function isSensitivePath(targetPath: string, agentDir?: string): boolean {
+	const raw = normalizePathString(targetPath);
+	if (!raw || raw === "." || raw === "/") return false;
+	if (isSensitivePathLexical(raw, agentDir)) return true;
+	const value = String(targetPath ?? "").trim();
+	const pathLike = value === "~" || value.startsWith("~/") || value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
+	if (!pathLike) return false;
+	const real = resolveRealPathLoose(value);
+	if (real === null) return true;
+	return isSensitivePathLexical(normalizePathString(real), agentDir);
+}
+
 export interface PathAccessResult {
 	decision: ToolDecision;
 	reason: string;
@@ -707,26 +891,54 @@ export function checkPathAccess(
 	opts: { cwd: string; write: boolean; agentDir?: string },
 ): PathAccessResult {
 	const cfg = config || DEFAULT_PERMISSIONS;
-	const resolved = resolveAgainstCwd(targetPath, opts?.cwd || ".");
+	const cwd = opts?.cwd || ".";
+	const agentDir = opts?.agentDir;
+	const resolved = resolveAgainstCwd(targetPath, cwd);
 	const direct = normalizePathString(targetPath);
-	if (isSensitivePath(resolved, opts?.agentDir) || isSensitivePath(direct, opts?.agentDir)) {
+	if (isSensitivePath(resolved, agentDir) || isSensitivePath(direct, agentDir)) {
 		return { decision: "deny", reason: "Sensitive path is protected" };
 	}
+	const fsTarget = toFsPath(targetPath, cwd);
+	const realTarget = fsTarget ? resolveRealPathLoose(targetPath, cwd) : null;
+	if (fsTarget && realTarget === null) {
+		return { decision: "deny", reason: "Path could not be resolved safely (symlink loop, broken link or unreadable target)" };
+	}
+	const realNorm = realTarget ? normalizePathString(realTarget) : resolved;
+	if (isSensitivePathLexical(realNorm, agentDir)) {
+		return { decision: "deny", reason: "Sensitive path is protected" };
+	}
+
+	const rootInputs: string[] = [cwd];
+	for (const extra of cfg.sandbox?.extraWritablePaths || []) {
+		const extraPath = String(extra || "").trim();
+		if (extraPath) rootInputs.push(extraPath);
+	}
+	const lexicalRoots = rootInputs.map((root) => resolveAgainstCwd(root, cwd));
+	const realRoots = rootInputs.map((root) => resolveRealPathLoose(root, cwd) || normalizePathString(toFsPath(root, cwd)));
+	const insideLexical = lexicalRoots.some((root) => pathWithin(resolved, root));
+	const insideReal = realRoots.some((root) => pathWithin(realNorm, root));
+	if (insideLexical && !insideReal) {
+		return { decision: "deny", reason: "Symlink target escapes the workspace" };
+	}
+
 	if (!opts?.write) return { decision: "allow", reason: "Read access allowed" };
+
+	if (fsTarget) {
+		try {
+			const info = lstatSync(fsTarget);
+			if (info.isSymbolicLink()) {
+				return { decision: "deny", reason: "Refusing to write through a symlink" };
+			}
+		} catch {
+			// Target does not exist yet; parent symlink resolution was checked above.
+		}
+	}
 
 	const sandboxMode = cfg.sandbox?.mode || "off";
 	if (sandboxMode === "read-only") {
 		return { decision: "deny", reason: "Writes are blocked in read-only sandbox mode" };
 	}
-
-	const roots = [normalizePathString(opts?.cwd || ".")];
-	for (const extra of cfg.sandbox?.extraWritablePaths || []) {
-		const extraPath = String(extra || "").trim();
-		if (!extraPath) continue;
-		roots.push(resolveAgainstCwd(extraPath, opts?.cwd || "."));
-	}
-	const inside = roots.some((root) => pathWithin(resolved, root));
-	if (inside) return { decision: "allow", reason: "Write inside workspace" };
+	if (insideReal) return { decision: "allow", reason: "Write inside workspace" };
 
 	if (sandboxMode === "workspace-write") {
 		if (cfg.mode === "never-ask") return { decision: "deny", reason: "Write outside workspace is blocked" };
@@ -758,6 +970,10 @@ function extractNestedCommand(command: string, start: number, openChar: string, 
 			if (ch === quote) quote = null;
 			continue;
 		}
+		if (ch === "\\" && i + 1 < command.length) {
+			i += 1;
+			continue;
+		}
 		if (ch === "'" || ch === '"') {
 			quote = ch;
 			continue;
@@ -768,6 +984,110 @@ function extractNestedCommand(command: string, start: number, openChar: string, 
 			if (depth === 0) {
 				return { inner: command.slice(start + 1, i), end: i };
 			}
+		}
+	}
+	return null;
+}
+
+interface ShellWord {
+	raw: string;
+	value: string;
+	start: number;
+	end: number;
+}
+
+function tokenizeShellWords(segment: string): ShellWord[] {
+	const tokens: ShellWord[] = [];
+	let i = 0;
+	while (i < segment.length) {
+		while (i < segment.length && /\s/.test(segment[i])) i += 1;
+		if (i >= segment.length) break;
+		const start = i;
+		let raw = "";
+		let value = "";
+		let quote: string | null = null;
+		while (i < segment.length) {
+			const ch = segment[i];
+			if (quote) {
+				if (ch === quote) {
+					quote = null;
+					raw += ch;
+					i += 1;
+					continue;
+				}
+				if (ch === "\\" && quote === '"' && i + 1 < segment.length) {
+					raw += ch + segment[i + 1];
+					value += segment[i + 1];
+					i += 2;
+					continue;
+				}
+				raw += ch;
+				value += ch;
+				i += 1;
+				continue;
+			}
+			if (/\s/.test(ch)) break;
+			if (ch === "'" || ch === '"') {
+				quote = ch;
+				raw += ch;
+				i += 1;
+				continue;
+			}
+			if (ch === "\\" && i + 1 < segment.length) {
+				raw += ch + segment[i + 1];
+				value += segment[i + 1];
+				i += 2;
+				continue;
+			}
+			raw += ch;
+			value += ch;
+			i += 1;
+		}
+		tokens.push({ raw, value, start, end: i });
+	}
+	return tokens;
+}
+
+/** Extract commands passed to find -exec/-execdir/-ok/-okdir so they can be policed too. */
+function extractFindExecCommands(segment: string): string[] {
+	const tokens = tokenizeShellWords(segment);
+	const out: string[] = [];
+	for (let idx = 0; idx < tokens.length; idx += 1) {
+		const value = tokens[idx].value;
+		if (value !== "-exec" && value !== "-execdir" && value !== "-ok" && value !== "-okdir") continue;
+		const cmdStart = idx + 1 < tokens.length ? tokens[idx + 1].start : segment.length;
+		let terminatorIdx = -1;
+		for (let j = idx + 1; j < tokens.length; j += 1) {
+			if (tokens[j].value === ";" || tokens[j].value === "+") {
+				terminatorIdx = j;
+				break;
+			}
+		}
+		const cmdEnd = terminatorIdx >= 0 ? tokens[terminatorIdx].start : segment.length;
+		const inner = segment.slice(cmdStart, cmdEnd).trim();
+		if (inner) out.push(inner);
+		idx = terminatorIdx >= 0 ? terminatorIdx : tokens.length - 1;
+	}
+	return out;
+}
+
+function findSensitiveArgument(segment: string): string | null {
+	for (const token of tokenizeShellWords(segment)) {
+		const candidates: string[] = [];
+		const value = token.value;
+		if (!value) continue;
+		if (value.includes("`")) continue;
+		if (value.startsWith("-")) {
+			const eq = value.indexOf("=");
+			if (eq > 0) candidates.push(value.slice(eq + 1));
+		} else {
+			candidates.push(value);
+			const eq = value.indexOf("=");
+			if (eq > 0) candidates.push(value.slice(eq + 1));
+		}
+		for (const candidate of candidates) {
+			if (!candidate || candidate.startsWith("$(") || candidate === "." || candidate === "..") continue;
+			if (isSensitivePath(candidate)) return candidate;
 		}
 	}
 	return null;
@@ -790,12 +1110,45 @@ function splitBashSegments(command: string, depth = 0): ParsedBashCommand {
 	for (let i = 0; i < command.length; i += 1) {
 		const ch = command[i];
 		if (quote) {
-			current += ch;
 			if (ch === "\\" && quote === '"' && i + 1 < command.length) {
-				current += command[i + 1];
+				current += ch + command[i + 1];
 				i += 1;
 				continue;
 			}
+			if (quote === '"' && ch === "$" && command[i + 1] === "(") {
+				const found = extractNestedCommand(command, i + 1, "(", ")");
+				if (!found) {
+					error = "Unterminated command substitution";
+					break;
+				}
+				current += command.slice(i, found.end + 1);
+				if (found.inner.trim()) nested.push(found.inner);
+				i = found.end;
+				continue;
+			}
+			if (quote === '"' && ch === "`") {
+				let end = -1;
+				for (let j = i + 1; j < command.length; j += 1) {
+					if (command[j] === "\\" && j + 1 < command.length) {
+						j += 1;
+						continue;
+					}
+					if (command[j] === "`") {
+						end = j;
+						break;
+					}
+				}
+				if (end < 0) {
+					error = "Unterminated backtick command substitution";
+					break;
+				}
+				current += command.slice(i, end + 1);
+				const inner = command.slice(i + 1, end);
+				if (inner.trim()) nested.push(inner);
+				i = end;
+				continue;
+			}
+			current += ch;
 			if (ch === quote) quote = null;
 			continue;
 		}
@@ -908,6 +1261,13 @@ function splitBashSegments(command: string, depth = 0): ParsedBashCommand {
 		const sub = splitBashSegments(inner, depth + 1);
 		if (sub.error) return { segments, error: sub.error };
 		for (const seg of sub.segments) segments.push(seg);
+	}
+	for (const seg of [...segments]) {
+		for (const inner of extractFindExecCommands(seg)) {
+			const sub = splitBashSegments(inner, depth + 1);
+			if (sub.error) return { segments, error: sub.error };
+			for (const innerSeg of sub.segments) segments.push(innerSeg);
+		}
 	}
 	return { segments };
 }
@@ -1035,8 +1395,18 @@ function evaluateSegment(
 			};
 		}
 	}
+	const sensitiveArg = findSensitiveArgument(cleaned);
+	if (sensitiveArg) {
+		return {
+			command: raw,
+			decision: "deny",
+			rule: "arg:sensitive-path",
+			note: `Sensitive path is protected: ${sensitiveArg}`,
+		};
+	}
 
 	let denyRule: { rule: BashPresetRule; presetId?: string } | null = null;
+	let askRule: { rule: BashPresetRule; presetId?: string } | null = null;
 	let allowRule: { rule: BashPresetRule; presetId?: string } | null = null;
 	const active = new Set(config?.bash?.activePresetIds || []);
 	for (const preset of config?.bash?.presets || []) {
@@ -1045,12 +1415,14 @@ function evaluateSegment(
 			if (!ruleMatchesCommand(rule, commandForMatch)) continue;
 			matchedPresetIds.add(preset.id);
 			if (rule.decision === "deny" && !denyRule) denyRule = { rule, presetId: preset.id };
+			else if (rule.decision === "ask" && !askRule) askRule = { rule, presetId: preset.id };
 			else if (rule.decision === "allow" && !allowRule) allowRule = { rule, presetId: preset.id };
 		}
 	}
 	for (const rule of config?.bash?.customRules || []) {
 		if (!ruleMatchesCommand(rule, commandForMatch)) continue;
 		if (rule.decision === "deny" && !denyRule) denyRule = { rule };
+		else if (rule.decision === "ask" && !askRule) askRule = { rule };
 		else if (rule.decision === "allow" && !allowRule) allowRule = { rule };
 	}
 
@@ -1062,15 +1434,10 @@ function evaluateSegment(
 			note: denyRule.rule.note || "Denied by rule",
 		};
 	}
-	if (allowRule) {
-		return {
-			command: raw,
-			decision: "allow",
-			rule: allowRule.rule.id,
-			note: allowRule.rule.note || "Allowed by rule",
-		};
-	}
 
+	// Builtin danger floor is evaluated per segment BEFORE any allow rule so a
+	// custom allow can never whitelist sudo/rm-root/pipe-to-shell, even when
+	// dangerous-deny is deactivated.
 	for (const rule of BUILTIN_DANGER_RULES) {
 		if (ruleMatchesCommand(rule, commandForMatch)) {
 			return {
@@ -1082,11 +1449,36 @@ function evaluateSegment(
 		}
 	}
 
+	if (askRule) {
+		return {
+			command: raw,
+			decision: "ask",
+			rule: askRule.rule.id,
+			note: askRule.rule.note || "Approval required by rule",
+		};
+	}
+	if (allowRule) {
+		return {
+			command: raw,
+			decision: "allow",
+			rule: allowRule.rule.id,
+			note: allowRule.rule.note || "Allowed by rule",
+		};
+	}
+
 	if (config?.mode === "never-ask") {
 		return { command: raw, decision: "allow", rule: "mode:never-ask", note: "Default allow (never-ask mode)" };
 	}
 
 	if (config?.mode === "smart") {
+		if (/^\s*find\b/.test(commandForMatch) && /(?:^|\s)-(?:exec|execdir|ok|okdir|delete)(?:\s|$)/.test(commandForMatch)) {
+			return {
+				command: raw,
+				decision: "ask",
+				rule: "smart:find-exec",
+				note: "find with -exec/-execdir/-ok/-delete requires approval",
+			};
+		}
 		for (const rule of SMART_SAFE_COMMANDS) {
 			const re = compileRegex(rule.match);
 			if (re && re.test(commandForMatch)) {
@@ -1176,7 +1568,7 @@ export function evaluateBashCommand(command: string, config: PermissionsConfig):
 		if (cfg.mode === "never-ask") {
 			return {
 				decision: "allow",
-				reason: `Allowed in never-ask mode (${asked.note || asked.rule || "segment requires approval"})`,
+				reason: `Allowed in never-ask mode (${asked.note || asked.rule || "policy ask fallback"})`,
 				segments,
 				matchedPresetIds: orderedPresetIds,
 			};
@@ -1207,7 +1599,12 @@ function isMutatingToolName(name: string, entry: ToolCatalogEntry): boolean {
 export function resolveToolDecision(
 	toolName: string,
 	config: PermissionsConfig,
-	opts?: { phase?: "ask" | "plan" | "build"; delegation?: "sole" | "swarm" | "unavailable"; cwd?: string },
+	opts?: {
+		phase?: "ask" | "plan" | "build";
+		delegation?: "sole" | "swarm" | "unavailable";
+		cwd?: string;
+		input?: Record<string, unknown>;
+	},
 ): { decision: ToolDecision; rule?: PermissionRuleRef; reason: string } {
 	const cfg = config || DEFAULT_PERMISSIONS;
 	const name = String(toolName || "").trim();
@@ -1226,6 +1623,20 @@ export function resolveToolDecision(
 				decision: "deny",
 				rule: { kind: "mode", decision: "deny", pattern: phase },
 				reason: `Tool "${name}" is blocked in ${phase} mode (read-only)`,
+			};
+		}
+		if (BROWSER_NAVIGATION_TOOLS.has(name)) {
+			return {
+				decision: "deny",
+				rule: { kind: "mode", decision: "deny", pattern: phase },
+				reason: `Tool "${name}" opens or navigates the browser and is blocked in ${phase} mode (read-only research allows read-only browser tools only)`,
+			};
+		}
+		if (name === "memory" && isMutatingMemoryAction(opts?.input)) {
+			return {
+				decision: "deny",
+				rule: { kind: "mode", decision: "deny", pattern: phase },
+				reason: `Memory action "${memoryAction(opts?.input)}" is blocked in ${phase} mode (read-only; list/get/search/read only)`,
 			};
 		}
 	}
@@ -1271,6 +1682,14 @@ export function resolveToolDecision(
 				reason: `Tool "${name}" writes files and is blocked in read-only sandbox mode`,
 			};
 		}
+	}
+
+	if (explicit?.decision === "ask" && cfg.mode !== "never-ask") {
+		return {
+			decision: "ask",
+			rule: { kind: "tool", pattern: explicit.pattern, decision: "ask" },
+			reason: `Tool "${name}" requires approval by rule "${explicit.pattern}"`,
+		};
 	}
 
 	if (explicit?.decision === "allow") {

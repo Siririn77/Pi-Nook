@@ -89,7 +89,7 @@ try {
   writePrefs(temp.xdg, { sessionPath: session.file, workspace: temp.workspace });
 
   app = await launchElectron({
-    env: { ...temp.env, PI_NOOK_EXPOSE_BROWSER_BRIDGE: "1" },
+    env: { ...temp.env, PI_NOOK_EXPOSE_BROWSER_BRIDGE: "1", PI_NOOK_BROWSER_ALLOW_PRIVATE: "1" },
     cdpPort: EVAL_CDP_PORT,
     extraArgs: [`--user-data-dir=${temp.profile}`],
     logBuffer: logs,

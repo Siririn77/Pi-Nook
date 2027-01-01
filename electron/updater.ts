@@ -21,6 +21,8 @@ import {
   CHECKSUM_ASSET_NAME,
   CHECKSUM_MAX_BYTES,
   CHECK_TIMEOUT_MS,
+  DOWNLOAD_BODY_IDLE_TIMEOUT_MS,
+  DOWNLOAD_BODY_TOTAL_TIMEOUT_MS,
   DOWNLOAD_HEADERS_TIMEOUT_MS,
   GITHUB_API_LATEST_URL,
   GITHUB_RELEASES_PAGE_URL,
@@ -105,6 +107,8 @@ export interface UpdaterDeps {
   shell?: UpdaterShellLike;
   appPath?: string;
   configDir?: string | (() => string);
+  bodyIdleTimeoutMs?: number;
+  bodyTotalTimeoutMs?: number;
   pid?: number;
   now?: () => number;
   onState?: (state: UpdateState) => void;
@@ -136,6 +140,8 @@ interface VerifiedAsset {
   asset: ReleaseAsset;
   path: string;
   release: ReleaseInfo;
+  expectedHash: string;
+  expectedSize: number;
 }
 
 interface Capability {
@@ -146,7 +152,11 @@ interface Capability {
 interface RedirectFetchResult {
   response: any;
   finalUrl: string;
+  signal: AbortSignal;
   clearHeaderTimer: () => void;
+  armTimeout: (timeoutMs: number) => void;
+  timeout: () => void;
+  isTimedOut: () => boolean;
   dispose: () => void;
 }
 
@@ -320,6 +330,8 @@ export class UpdaterService {
   private readonly pid: number;
   private readonly now: () => number;
   private readonly configDirOption?: string | (() => string);
+  private readonly bodyIdleTimeoutMs: number;
+  private readonly bodyTotalTimeoutMs: number;
   private state: UpdateState;
   private pending: PendingRelease | null = null;
   private verified: VerifiedAsset | null = null;
@@ -350,6 +362,14 @@ export class UpdaterService {
     this.pid = Number.isFinite(deps.pid) ? Number(deps.pid) : process.pid;
     this.now = deps.now ?? (() => Date.now());
     this.configDirOption = deps.configDir;
+    this.bodyIdleTimeoutMs =
+      typeof deps.bodyIdleTimeoutMs === "number" && Number.isFinite(deps.bodyIdleTimeoutMs) && deps.bodyIdleTimeoutMs > 0
+        ? deps.bodyIdleTimeoutMs
+        : DOWNLOAD_BODY_IDLE_TIMEOUT_MS;
+    this.bodyTotalTimeoutMs =
+      typeof deps.bodyTotalTimeoutMs === "number" && Number.isFinite(deps.bodyTotalTimeoutMs) && deps.bodyTotalTimeoutMs > 0
+        ? deps.bodyTotalTimeoutMs
+        : DOWNLOAD_BODY_TOTAL_TIMEOUT_MS;
     this.extractMacZipImpl =
       deps.extractMacZip ??
       ((zipPath, destDir) => this.runDittoExtraction(zipPath, destDir));
@@ -496,6 +516,20 @@ export class UpdaterService {
         timer = null;
       }
     };
+    const forceTimeout = () => {
+      timedOut = true;
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    };
+    const armTimeout = (timeoutMs: number) => {
+      clearHeaderTimer();
+      const delay = Number.isFinite(timeoutMs) ? Math.max(1, timeoutMs) : 1000;
+      timer = setTimeout(forceTimeout, delay);
+      (timer as any)?.unref?.();
+    };
     const dispose = () => {
       clearHeaderTimer();
       if (external) {
@@ -506,15 +540,7 @@ export class UpdaterService {
         }
       }
     };
-    timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        controller.abort();
-      } catch {
-        // ignore
-      }
-    }, Math.max(1000, options.timeoutMs));
-    (timer as any)?.unref?.();
+    armTimeout(Math.max(1000, options.timeoutMs));
 
     try {
       for (let hop = 0; hop <= maxRedirects; hop += 1) {
@@ -568,7 +594,11 @@ export class UpdaterService {
         return {
           response,
           finalUrl: current,
+          signal: controller.signal,
           clearHeaderTimer,
+          armTimeout,
+          timeout: forceTimeout,
+          isTimedOut: () => timedOut,
           dispose,
         };
       }
@@ -826,6 +856,7 @@ export class UpdaterService {
     let fetchResult: RedirectFetchResult | null = null;
     let handle: UpdaterFileHandle | null = null;
     let abortController: AbortController | null = null;
+    let clearBodyTimers: (() => void) | null = null;
 
     try {
       // 1. Resolve the published checksum before touching the network for the binary.
@@ -886,8 +917,8 @@ export class UpdaterService {
         timeoutMs: DOWNLOAD_HEADERS_TIMEOUT_MS,
         signal: abortControllerLocal.signal,
       });
-      fetchResult.clearHeaderTimer();
-      const response = fetchResult.response;
+      const assetFetch = fetchResult;
+      const response = assetFetch.response;
       if (!responseOk(response)) {
         throw new UpdaterError(
           UPDATE_ERROR_CODES.DOWNLOAD_FAILED,
@@ -901,6 +932,34 @@ export class UpdaterService {
           `The update download exceeds the ${formatBytes(MAX_DOWNLOAD_BYTES)} limit.`,
         );
       }
+
+      // Keep both an idle timeout (reset per received chunk/hop) and an
+      // overall body deadline active after the response headers arrive.
+      const abortRejection = new Promise<never>((_, reject) => {
+        const signal = assetFetch.signal;
+        const onAbort = () => {
+          if (this.cancelled) {
+            reject(new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled."));
+          } else {
+            reject(new UpdaterError(UPDATE_ERROR_CODES.TIMEOUT, "The update download timed out."));
+          }
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      });
+      abortRejection.catch(() => {});
+      let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+      const armBodyIdleTimer = () => assetFetch.armTimeout(this.bodyIdleTimeoutMs);
+      deadlineTimer = setTimeout(() => assetFetch.timeout(), Math.max(1, this.bodyTotalTimeoutMs));
+      (deadlineTimer as any)?.unref?.();
+      clearBodyTimers = () => {
+        if (deadlineTimer) {
+          clearTimeout(deadlineTimer);
+          deadlineTimer = null;
+        }
+      };
+      armBodyIdleTimer();
+      const readWithAbort = (promise: Promise<any>) => Promise.race([promise, abortRejection]);
 
       const hash = createHash("sha256");
       let downloaded = 0;
@@ -930,9 +989,11 @@ export class UpdaterService {
               }
               throw new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled.");
             }
-            const { done, value } = await reader.read();
+            armBodyIdleTimer();
+            const { done, value } = await readWithAbort(reader.read());
             if (done) break;
             if (!value || !value.byteLength) continue;
+            armBodyIdleTimer();
             const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
             downloaded += chunk.byteLength;
             if (downloaded > MAX_DOWNLOAD_BYTES) {
@@ -949,6 +1010,7 @@ export class UpdaterService {
             hash.update(chunk);
             await writeAll(handle, chunk);
             reportProgress();
+            armBodyIdleTimer();
           }
         } finally {
           try {
@@ -958,7 +1020,7 @@ export class UpdaterService {
           }
         }
       } else if (typeof response?.arrayBuffer === "function") {
-        const buffer = new Uint8Array(await response.arrayBuffer());
+        const buffer = new Uint8Array(await readWithAbort(response.arrayBuffer()));
         if (buffer.byteLength > MAX_DOWNLOAD_BYTES) {
           throw new UpdaterError(
             UPDATE_ERROR_CODES.ASSET_TOO_LARGE,
@@ -970,7 +1032,7 @@ export class UpdaterService {
         await writeAll(handle, buffer);
         reportProgress(true);
       } else {
-        const text = String((await response?.text?.()) ?? "");
+        const text = String((await readWithAbort(response?.text?.() ?? Promise.resolve(""))) ?? "");
         const buffer = new TextEncoder().encode(text);
         if (buffer.byteLength > MAX_DOWNLOAD_BYTES) {
           throw new UpdaterError(
@@ -984,6 +1046,8 @@ export class UpdaterService {
         reportProgress(true);
       }
 
+      clearBodyTimers();
+      fetchResult?.clearHeaderTimer();
       await handle.close().catch(() => {});
       handle = null;
       if (this.cancelled) {
@@ -1025,7 +1089,7 @@ export class UpdaterService {
       } catch {
         // best effort
       }
-      this.verified = { asset, path: finalPath, release };
+      this.verified = { asset, path: finalPath, release, expectedHash, expectedSize: downloaded };
       this.setState({
         status: "ready",
         assetName,
@@ -1071,12 +1135,18 @@ export class UpdaterService {
       if (error instanceof UpdaterError) {
         return this.fail(error.code, error.message, { installKind: this.capability.installKind });
       }
+      if (fetchResult?.isTimedOut()) {
+        return this.fail(UPDATE_ERROR_CODES.TIMEOUT, "The update download timed out.", {
+          installKind: this.capability.installKind,
+        });
+      }
       return this.fail(
         UPDATE_ERROR_CODES.DOWNLOAD_FAILED,
         `Update download failed: ${errorMessageOf(error)}`,
         { installKind: this.capability.installKind },
       );
     } finally {
+      clearBodyTimers?.();
       fetchResult?.dispose();
       if (this.downloadAbort === abortController) {
         this.downloadAbort = null;
@@ -1127,6 +1197,52 @@ export class UpdaterService {
     return this.getState();
   }
 
+  /** Re-open the staged artifact and stream-hash it before any install dispatch. */
+  private async verifyStagedArtifact(verified: VerifiedAsset): Promise<void> {
+    const mismatchMessage = "The staged update failed its pre-install SHA-256 verification.";
+    let handle: UpdaterFileHandle | null = null;
+    let digest = "";
+    let bytesRead = 0;
+    try {
+      const stat = await this.fs.stat(verified.path);
+      if (!stat.isFile() || stat.size <= 0 || (verified.expectedSize > 0 && stat.size !== verified.expectedSize)) {
+        throw new UpdaterError(UPDATE_ERROR_CODES.CHECKSUM_MISMATCH, mismatchMessage);
+      }
+      handle = await this.fs.open(verified.path, "r");
+      const hash = createHash("sha256");
+      const buffer = new Uint8Array(64 * 1024);
+      if (typeof (handle as any).read === "function") {
+        for (;;) {
+          const result = await (handle as any).read(buffer, 0, buffer.length, null);
+          const read = Number(result?.bytesRead ?? 0);
+          if (!Number.isFinite(read) || read <= 0) break;
+          bytesRead += read;
+          hash.update(read === buffer.length ? buffer : buffer.subarray(0, read));
+        }
+      } else {
+        const raw = await this.fs.readFile(verified.path);
+        const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
+        bytesRead = bytes.byteLength;
+        hash.update(bytes);
+      }
+      digest = hash.digest("hex");
+    } catch (error) {
+      if (error instanceof UpdaterError) throw error;
+      throw new UpdaterError(UPDATE_ERROR_CODES.CHECKSUM_MISMATCH, mismatchMessage);
+    } finally {
+      if (handle) {
+        try {
+          await handle.close();
+        } catch {
+          // ignore close failure
+        }
+      }
+    }
+    if (bytesRead <= 0 || digest !== verified.expectedHash) {
+      throw new UpdaterError(UPDATE_ERROR_CODES.CHECKSUM_MISMATCH, mismatchMessage);
+    }
+  }
+
   /** Install the verified update using the platform-specific safe path. */
   async install(): Promise<UpdateState> {
     if (this.state.status === "installing") return this.getState();
@@ -1146,6 +1262,20 @@ export class UpdaterService {
       return this.manualFallback(
         "Automatic installation is not available for this install type. Download the release from GitHub instead.",
       );
+    }
+    try {
+      await this.verifyStagedArtifact(verified);
+    } catch (error) {
+      try {
+        await this.fs.rm(verified.path, { force: true });
+      } catch {
+        // ignore cleanup failure
+      }
+      this.verified = null;
+      const code = error instanceof UpdaterError ? error.code : UPDATE_ERROR_CODES.CHECKSUM_MISMATCH;
+      const message =
+        error instanceof UpdaterError ? error.message : "The staged update failed its pre-install SHA-256 verification.";
+      return this.fail(code, message, { installKind: this.capability.installKind });
     }
     this.setState({ status: "installing", errorCode: null, errorMessage: null });
     try {

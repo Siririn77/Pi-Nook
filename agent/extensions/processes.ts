@@ -6,14 +6,17 @@
  * Ask/Plan, with a defense-in-depth mode check inside the tool itself.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
+	buildSandboxChildEnv,
 	DEFAULT_PERMISSIONS,
+	derivePiNookConfigRoot,
 	normalizePermissionsConfig,
+	scrubAgentChildEnv,
 	type PermissionsConfig,
 	type SandboxStatus,
 } from "./ui/permission-policy.ts";
@@ -268,6 +271,7 @@ interface SandboxArgvInput {
 	extraWritablePaths: string[];
 	command: string;
 	agentDir?: string;
+	configRoot?: string;
 	homeDir?: string;
 }
 
@@ -335,6 +339,69 @@ function resolveSandboxWritable(input: string, cwd: string, home: string): strin
 	return path.resolve(cwd, expanded);
 }
 
+const WORKSPACE_SKIP_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "build", "vendor", ".next", "out", "target", ".cache"]);
+const WORKSPACE_SENSITIVE_DIRS = new Set([".ssh", ".gnupg", ".aws", ".kube"]);
+const WORKSPACE_SENSITIVE_BASENAMES = new Set([".netrc", ".git-credentials", ".npmrc", ".pypirc", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]);
+const CONFIG_ROOT_CHILDREN = ["agent", "profiles", "vault", "remote", "local-api.json", "prefs.json", "permissions.json", "profiles.json", "auth.json", "models.json", "models-store.json", "settings.json", "themes.json", "web-search.json", "plugins", "routines", "inbox"];
+
+function isWorkspaceSecretName(name: string): boolean {
+	const base = name.toLowerCase();
+	if (base === ".env") return true;
+	if (base.startsWith(".env.") && !/^\.env\.(?:example|sample|template|dist)$/.test(base)) return true;
+	if (WORKSPACE_SENSITIVE_BASENAMES.has(base)) return true;
+	return /\.(?:pem|p12|pfx)$/.test(base);
+}
+
+function isInsideOrEqual(parent: string, child: string): boolean {
+	const p = path.resolve(parent);
+	const c = path.resolve(child);
+	return c === p || c.startsWith(`${p}${path.sep}`);
+}
+
+function collectWorkspaceSensitivePaths(cwd: string, masks: { dirs: string[]; files: string[] }): void {
+	let visited = 0;
+	const maxEntries = 2000;
+	const maxDepth = 4;
+	const addDir = (candidate: string) => {
+		const normalized = path.normalize(candidate);
+		if (!masks.dirs.includes(normalized)) masks.dirs.push(normalized);
+	};
+	const addFile = (candidate: string) => {
+		const normalized = path.normalize(candidate);
+		if (!masks.files.includes(normalized)) masks.files.push(normalized);
+	};
+	const walk = (dir: string, depth: number) => {
+		if (depth > maxDepth || visited >= maxEntries) return;
+		let entries: any[];
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (visited >= maxEntries) break;
+			visited += 1;
+			const full = path.join(dir, entry.name);
+			if (entry.isSymbolicLink()) continue;
+			if (entry.isDirectory()) {
+				if (WORKSPACE_SKIP_DIRS.has(entry.name)) continue;
+				if (WORKSPACE_SENSITIVE_DIRS.has(String(entry.name).toLowerCase())) {
+					addDir(full);
+					continue;
+				}
+				walk(full, depth + 1);
+				continue;
+			}
+			if (isWorkspaceSecretName(entry.name)) addFile(full);
+		}
+	};
+	try {
+		if (lstatSync(path.resolve(cwd || ".")).isDirectory()) walk(path.resolve(cwd || "."), 0);
+	} catch {
+		// ignore missing workspace
+	}
+}
+
 function collectSandboxSensitivePaths(opts: SandboxArgvInput, home: string): { dirs: string[]; files: string[] } {
 	const dirs: string[] = [];
 	const files: string[] = [];
@@ -342,6 +409,11 @@ function collectSandboxSensitivePaths(opts: SandboxArgvInput, home: string): { d
 		if (!candidate) return;
 		const normalized = path.normalize(candidate);
 		if (!dirs.includes(normalized) && existsSync(normalized)) dirs.push(normalized);
+	};
+	const addDirAlways = (candidate: string) => {
+		if (!candidate) return;
+		const normalized = path.normalize(candidate);
+		if (normalized && normalized !== path.parse(normalized).root && !dirs.includes(normalized)) dirs.push(normalized);
 	};
 	const addFile = (candidate: string) => {
 		if (!candidate) return;
@@ -352,6 +424,26 @@ function collectSandboxSensitivePaths(opts: SandboxArgvInput, home: string): { d
 		const agent = path.resolve(opts.agentDir);
 		if (agent && agent !== path.parse(agent).root && !dirs.includes(agent)) dirs.push(agent);
 	}
+	const configRoot = opts.configRoot ? path.resolve(opts.configRoot) : derivePiNookConfigRoot(opts.agentDir);
+	if (configRoot && configRoot !== path.parse(configRoot).root) {
+		const cwd = path.resolve(opts.cwd || ".");
+		if (!isInsideOrEqual(configRoot, cwd)) {
+			addDirAlways(configRoot);
+		} else {
+			for (const child of CONFIG_ROOT_CHILDREN) {
+				const candidate = path.join(configRoot, child);
+				if (isInsideOrEqual(candidate, cwd)) continue;
+				if (!existsSync(candidate)) continue;
+				try {
+					if (lstatSync(candidate).isDirectory()) addDir(candidate);
+					else addFile(candidate);
+				} catch {
+					// ignore
+				}
+			}
+		}
+	}
+	if (opts.cwd && String(opts.cwd).trim()) collectWorkspaceSensitivePaths(opts.cwd, { dirs, files });
 	if (home) {
 		addDir(path.join(home, ".ssh"));
 		addDir(path.join(home, ".gnupg"));
@@ -365,6 +457,11 @@ function collectSandboxSensitivePaths(opts: SandboxArgvInput, home: string): { d
 		addFile(path.join(home, ".docker", "config.json"));
 	}
 	return { dirs, files };
+}
+
+function sandboxPathEnvValue(): string {
+	const value = String(process.env.PATH || "").trim();
+	return value || "/usr/local/bin:/usr/bin:/bin";
 }
 
 function escapeSandboxProfileString(value: string): string {
@@ -402,6 +499,9 @@ export function buildLocalSandboxArgv(opts: SandboxArgvInput): SandboxArgvSpec {
 		argv.push("--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc");
 		for (const dir of masks.dirs) argv.push("--tmpfs", dir);
 		for (const file of masks.files) argv.push("--ro-bind", "/dev/null", file);
+		argv.push("--clearenv", "--setenv", "PATH", sandboxPathEnvValue());
+		if (home) argv.push("--setenv", "HOME", home);
+		if (process.env.TERM) argv.push("--setenv", "TERM", String(process.env.TERM));
 		argv.push(opts.network === "off" ? "--unshare-net" : "--share-net");
 		argv.push("--", "/bin/bash", "-lc", opts.command);
 		return { argv, env, degraded: false, reason: `bwrap sandbox (${opts.mode}, network ${opts.network})` };
@@ -429,8 +529,10 @@ export function buildLocalSandboxArgv(opts: SandboxArgvInput): SandboxArgvSpec {
 		for (const dir of masks.dirs) lines.push(`(deny file-read* file-write* (subpath "${escapeSandboxProfileString(dir)}"))`);
 		for (const file of masks.files) lines.push(`(deny file-read* file-write* (literal "${escapeSandboxProfileString(file)}"))`);
 		const profile = lines.join("\n");
+		const envArgv = ["/usr/bin/env", "-i", `PATH=${sandboxPathEnvValue()}`];
+		if (home) envArgv.push(`HOME=${home}`);
 		return {
-			argv: ["sandbox-exec", "-p", profile, "/bin/bash", "-lc", opts.command],
+			argv: ["sandbox-exec", "-p", profile, ...envArgv, "/bin/bash", "-lc", opts.command],
 			env,
 			degraded: false,
 			reason: `sandbox-exec sandbox (${opts.mode}, network ${opts.network})`,
@@ -523,6 +625,7 @@ async function resolveProcessSandbox(command: string, cwd: string): Promise<Proc
 		extraWritablePaths: config.sandbox.extraWritablePaths || [],
 		command,
 		agentDir,
+		configRoot: derivePiNookConfigRoot(agentDir),
 	});
 	if (!result || result.degraded || !Array.isArray(result.argv) || result.argv.length === 0) {
 		const message = result?.reason || "Sandbox argv could not be built";
@@ -545,11 +648,15 @@ async function startProcess(command: string, cwd: string, name: string, group: s
 	const shell = process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : process.env.SHELL || "/bin/bash";
 	let executable = shell;
 	let args = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-lc", command];
-	let env: NodeJS.ProcessEnv = { ...process.env, TERM: process.env.TERM || "xterm-256color", NO_COLOR: "1" };
+	let env: NodeJS.ProcessEnv = scrubAgentChildEnv({
+		...process.env,
+		TERM: process.env.TERM || "xterm-256color",
+		NO_COLOR: "1",
+	});
 	if (sandbox) {
 		executable = sandbox.argv[0]!;
 		args = sandbox.argv.slice(1);
-		env = { ...env, ...(sandbox.env || {}) };
+		env = buildSandboxChildEnv(process.env, sandbox.env);
 	}
 	const id = `bg-${Date.now().toString(36)}-${++sequence}`;
 	let child: ChildProcess;

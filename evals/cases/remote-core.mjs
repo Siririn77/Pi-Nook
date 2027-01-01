@@ -440,6 +440,11 @@ try {
   const reRedeemed = pairing.redeemPairingCode({ code: reCode.code, platform: "telegram", remoteUserId: "u1", chatId: "c1", workspaceRoot: rootA });
   ok(reRedeemed.device.id !== redeemed.device.id && reRedeemed.device.workspaceRoot === realRootA, "re-pair after revoke works with workspaceRoot");
   ok(pairing.listDevices().length === 2, "revoked + new device listed");
+  // Active identity lookup/auth must prefer the re-paired device over the revoked record.
+  const reAuth = pairing.authenticateDevice({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken: reRedeemed.deviceToken });
+  ok(reAuth.id === reRedeemed.device.id, "re-paired device authenticates with the new token");
+  ok(pairing.findDeviceByIdentity("telegram", "u1", "c1")?.id === reRedeemed.device.id, "identity lookup prefers the active device after revoke");
+  expectRemote(() => pairing.authenticateDevice({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken: redeemed.deviceToken }), "UNAUTHORIZED", "old revoked token rejected after re-pair");
   // Vault unavailable fails closed during redeem.
   const uvBase = makeBase("pairing-unavailable");
   const uvBox = makeMockBox({ available: false });
@@ -726,6 +731,16 @@ try {
   const afterRevoke = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, text: "status" });
   ok(!afterRevoke.ok && afterRevoke.errorCode === "DEVICE_REVOKED", "revoked device access denied");
   expectRemote(() => manager.revokeDevice("dev-ffffffffffffffff"), "DEVICE_NOT_FOUND", "revoke unknown device via manager");
+  // Re-pair the same sender after revoke: new token works, old token fails.
+  const rePairInfo = manager.createPairingCode({ platform: "telegram" });
+  const rePairedDispatch = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", text: `pair ${rePairInfo.code}`, displayName: "Replacement phone" });
+  ok(rePairedDispatch.ok && rePairedDispatch.data?.device?.id?.startsWith("dev-") && rePairedDispatch.data.device.id !== device.id, "manager re-pair after revoke creates a new device");
+  const rePairedToken = manager.getDeviceToken(rePairedDispatch.data.device.id);
+  ok(spec.isValidDeviceToken(rePairedToken) && rePairedToken !== deviceToken, "manager resolves the new active device token");
+  const rePairedStatus = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken: rePairedToken, text: "status" });
+  ok(rePairedStatus.ok, "manager dispatch succeeds with the re-paired device token");
+  const oldTokenDispatch = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, text: "status" });
+  ok(!oldTokenDispatch.ok && oldTokenDispatch.errorCode === "UNAUTHORIZED", "old token fails after re-pair");
   // Help + devices commands still work for active narrowed device.
   const help = await manager.dispatch({ platform: "telegram", remoteUserId: "u2", chatId: "c2", deviceToken: narrowToken, text: "help" });
   ok(help.ok && Array.isArray(help.data.commands) && help.data.commands.some((c) => c.type === "send_prompt"), "help lists structured commands only");
@@ -757,6 +772,7 @@ try {
   ok(manager.getStatus().adapters.find((a) => a.id === "telegram")?.state === "running", "adapter status running");
   ok(manager.getStatus().adapters.find((a) => a.id === "telegram")?.detail === "mock adapter ready", "adapter detail exposed safely");
   ok(adapterContext && adapterContext.platform === "telegram" && typeof adapterContext.dispatch === "function" && typeof adapterContext.getStatus === "function", "adapter context exposes dispatch/getStatus");
+  ok(adapterContext.getDeviceToken("u1", "c1") === rePairedToken, "adapter token resolution uses the active device after revoke + re-pair");
   const adapterDispatch = await adapterContext.dispatch({ platform: "telegram", remoteUserId: "u2", chatId: "c2", deviceToken: narrowToken, text: "status" });
   ok(adapterDispatch.ok, "adapter dispatch routes through manager");
   await manager.stop();
@@ -779,7 +795,7 @@ try {
 
   // Global manager audit: prompt body / token / pairing codes never logged.
   const mgrAuditText = readFileSync(path.join(tmp, "manager", "pi-nook", "remote", "audit.jsonl"), "utf8");
-  for (const needle of [promptSentinel, deviceToken, narrowToken, pairInfo.code, narrowCode.code, "rt_", "SECRET_PROMPT"]) {
+  for (const needle of [promptSentinel, deviceToken, narrowToken, rePairedToken, pairInfo.code, narrowCode.code, rePairInfo.code, "rt_", "SECRET_PROMPT"]) {
     ok(!mgrAuditText.includes(needle), `manager audit never contains ${needle === "rt_" ? "device token prefix" : "secret/prompt sentinel"}`);
   }
   ok(mgrAuditText.includes("command.send_prompt") && mgrAuditText.includes("pairing.redeem") && mgrAuditText.includes("pairing.create") && mgrAuditText.includes("config.update") && mgrAuditText.includes("device.revoke"), "manager audits pairing/config/device/commands");
