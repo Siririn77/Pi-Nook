@@ -32,6 +32,24 @@ const api = {
       return () => ipcRenderer.removeListener("routines:changed", listener);
     },
   },
+  focus: {
+    get: () => ipcRenderer.invoke("focus:get"),
+    start: (input?: Record<string, unknown>) => ipcRenderer.invoke("focus:start", input || {}),
+    pause: () => ipcRenderer.invoke("focus:pause"),
+    resume: () => ipcRenderer.invoke("focus:resume"),
+    finish: (input?: { completed?: boolean }) => ipcRenderer.invoke("focus:finish", input || {}),
+    stop: () => ipcRenderer.invoke("focus:stop"),
+    startBreak: (input?: Record<string, unknown>) => ipcRenderer.invoke("focus:start-break", input || {}),
+    skipBreak: () => ipcRenderer.invoke("focus:skip-break"),
+    stats: (query?: Record<string, unknown>) => ipcRenderer.invoke("focus:stats", query || {}),
+    history: (query?: Record<string, unknown>) => ipcRenderer.invoke("focus:history", query || {}),
+    clearHistory: () => ipcRenderer.invoke("focus:clear-history"),
+    onChanged: (callback: (payload: any) => void) => {
+      const listener = (_event: unknown, payload: any) => callback(payload);
+      ipcRenderer.on("focus:changed", listener);
+      return () => ipcRenderer.removeListener("focus:changed", listener);
+    },
+  },
   spotlight: {
     open: () => ipcRenderer.invoke("spotlight:open"),
     onOpen: (callback: () => void) => {

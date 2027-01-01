@@ -47,6 +47,7 @@ try {
   const contextBreakdownCss = readFileSync("src/styles/context-breakdown.css", "utf8");
   const pluginsCss = readFileSync("src/styles/plugins.css", "utf8");
   const remoteCss = readFileSync("src/styles/remote.css", "utf8");
+  const focusCss = readFileSync("src/styles/focus.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
 
@@ -57,12 +58,15 @@ try {
   const idxContextBreakdown = mainTsx.indexOf('import "./styles/context-breakdown.css";');
   const idxSettingsV3 = mainTsx.indexOf('import "./styles/settings-v3.css";');
   const idxRemote = mainTsx.indexOf('import "./styles/remote.css";');
+  const idxRoutines = mainTsx.indexOf('import "./styles/routines.css";');
+  const idxFocus = mainTsx.indexOf('import "./styles/focus.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
   ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
   ok(idxSettingsV3 > idxPlugins && idxSettingsV3 > idxContextBreakdown && idxSettingsV3 < idxCoverage, "settings-v3.css is imported after context-breakdown.css and before theme-coverage.css");
   ok(idxCoverage > idxSignature && idxCoverage > idxRtl, "theme-coverage.css is imported after signature.css and rtl.css");
   ok(idxRemote > idxSettingsV3 && idxRemote < idxCoverage, "remote.css is imported after settings-v3.css and before theme-coverage.css");
+  ok(idxFocus > idxRoutines && idxFocus < idxCoverage, "focus.css is imported after routines.css and before theme-coverage.css");
 
   // 2. Theme mapping covers surface / border / input / overlay / shadow variables.
   const vars = themeCss.themeToCssVars(spec.NOCTURNE_TOKEN_DEFAULTS);
@@ -216,6 +220,7 @@ try {
     ["context-breakdown.css", contextBreakdownCss],
     ["plugins.css", pluginsCss],
     ["remote.css", remoteCss],
+    ["focus.css", focusCss],
     ["base.css", baseCss],
   ]) {
     const hits = paletteLiterals(css);
@@ -233,6 +238,12 @@ try {
   }
   ok(/color-mix\(in srgb, var\(--/.test(pluginsCss), "plugins.css derives tints with color-mix() over theme vars");
   ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(pluginsCss), "plugins.css has no native thin scrollbar overrides");
+  for (const selector of [".focus-coach", ".focus-next-action", ".focus-hud", ".focus-timer", ".focus-stats", ".focus-history-row"]) {
+    ok(focusCss.includes(selector), `focus.css covers ${selector}`);
+  }
+  ok(/color-mix\(in srgb, var\(--/.test(focusCss), "focus.css derives tints with color-mix() over theme vars");
+  ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(focusCss), "focus.css has no native thin scrollbar overrides");
+  ok(focusCss.includes('data-focus-session="true"'), "focus.css dims chrome transiently via data-focus-session");
   for (const selector of [".remote-hero", ".remote-adapter-card", ".remote-pairing-code", ".remote-audit-row", ".remote-confirm-dialog"]) {
     ok(remoteCss.includes(selector), `remote.css covers ${selector}`);
   }

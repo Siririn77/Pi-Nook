@@ -18,6 +18,7 @@ import { useApp } from "../state/store";
 import { basenameOf, homeShorten } from "../lib/format";
 import { ContextRing } from "./ContextRing";
 import { MoreMenu } from "./MoreMenu";
+import { FocusHud } from "./FocusCoach";
 import { useI18n } from "../lib/i18n";
 
 export function TopBar() {
@@ -164,6 +165,7 @@ export function TopBar() {
         <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
           <ContextRing />
         </button>
+        <FocusHud />
         <MoreMenu placement="down" buttonClassName="topbar-more-btn" />
       </div>
     </div>

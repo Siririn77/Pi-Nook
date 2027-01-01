@@ -40,6 +40,7 @@ import { LanguageSettings } from "./LanguageSettings";
 import { PluginsSettings } from "./PluginsSettings";
 import { RemoteAccessSettings } from "./RemoteAccessSettings";
 import { RoutinesSettings } from "./RoutinesSettings";
+import { FocusSettingsSection } from "./FocusCoach";
 import { useI18n } from "../lib/i18n";
 import { homeShorten } from "../lib/format";
 import {
@@ -727,10 +728,9 @@ export function SettingsModal() {
         const notifications = sectionDef("focus", "notifications", t);
         return (
           <>
-            <PlannedSection
-              section={nextAction}
-              note="Coming in v0.5.0 · Focus Coach — focus strip and suggested next action."
-            />
+            <RegistrySection id={nextAction.id} title={nextAction.title} description={nextAction.description}>
+              <FocusSettingsSection />
+            </RegistrySection>
             <RegistrySection id={sessions.id} title={sessions.title} description={sessions.description}>
               <div className="settings-row">
                 <div>

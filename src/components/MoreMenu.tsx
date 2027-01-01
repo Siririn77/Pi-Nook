@@ -4,6 +4,7 @@ import {
   IconDots,
   IconHistory,
   IconInbox,
+  IconPlayerPlay,
   IconPlus,
   IconSearch,
   IconPencil,
@@ -12,6 +13,7 @@ import {
   IconServer,
   IconSettings,
   IconSitemap,
+  IconTarget,
   IconUsersGroup,
   IconWorld,
 } from "@tabler/icons-react";
@@ -113,6 +115,8 @@ export function MoreMenu({
           )}
           <div className="popover-divider" />
           <div className="menu-section-label">Session</div>
+          {item(() => setModal({ kind: "focus" }), t("focus.title"), <IconTarget size={14} />)}
+          {item(() => setModal({ kind: "focus", payload: { start: true } }), t("focus.session.start"), <IconPlayerPlay size={14} />)}
           {item(() => setModal({ kind: "rename" }), "Rename chat", <IconPencil size={14} />)}
           <button
             type="button"

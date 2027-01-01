@@ -127,6 +127,19 @@ import {
   toggleInboxItem,
   updateInboxItem,
 } from "./inbox.ts";
+import {
+  clearFocusHistory,
+  finishFocus,
+  getFocusStats,
+  listFocusHistory,
+  pauseFocus,
+  resumeFocus,
+  skipBreak,
+  startBreak,
+  startFocus,
+  stopFocus,
+  sweepExpiredFocus,
+} from "./focus.ts";
 import type { ShortcutRegistrationStatus } from "../src/types.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1183,6 +1196,49 @@ function registerIpc(): void {
   ipcMain.handle("inbox:clear-archived", () => {
     const result = clearArchivedInbox(inboxConfigRoot());
     if (result.removed > 0) broadcastToWindows("inbox:changed", { reason: "clear-archived", removed: result.removed });
+    return result;
+  });
+  ipcMain.handle("focus:get", () => sweepExpiredFocus(inboxConfigRoot()));
+  ipcMain.handle("focus:start", (_event, input: Record<string, unknown> = {}) => {
+    const result = startFocus(inboxConfigRoot(), (input || {}) as any);
+    broadcastToWindows("focus:changed", { reason: "start", id: result.active?.id });
+    return result;
+  });
+  ipcMain.handle("focus:pause", () => {
+    const result = pauseFocus(inboxConfigRoot());
+    broadcastToWindows("focus:changed", { reason: "pause", id: result.active?.id });
+    return result;
+  });
+  ipcMain.handle("focus:resume", () => {
+    const result = resumeFocus(inboxConfigRoot());
+    broadcastToWindows("focus:changed", { reason: "resume", id: result.active?.id });
+    return result;
+  });
+  ipcMain.handle("focus:finish", (_event, input: { completed?: boolean } = {}) => {
+    const result = finishFocus(inboxConfigRoot(), (input || {}) as any);
+    broadcastToWindows("focus:changed", { reason: "finish", id: result.finalized?.id });
+    return result;
+  });
+  ipcMain.handle("focus:stop", () => {
+    const result = stopFocus(inboxConfigRoot());
+    broadcastToWindows("focus:changed", { reason: "stop", id: result.finalized?.id });
+    return result;
+  });
+  ipcMain.handle("focus:start-break", (_event, input: Record<string, unknown> = {}) => {
+    const result = startBreak(inboxConfigRoot(), (input || {}) as any);
+    broadcastToWindows("focus:changed", { reason: "break-start", id: result.active?.id });
+    return result;
+  });
+  ipcMain.handle("focus:skip-break", () => {
+    const result = skipBreak(inboxConfigRoot());
+    broadcastToWindows("focus:changed", { reason: "break-skip" });
+    return result;
+  });
+  ipcMain.handle("focus:stats", (_event, query: Record<string, unknown> = {}) => getFocusStats(inboxConfigRoot(), (query || {}) as any));
+  ipcMain.handle("focus:history", (_event, query: Record<string, unknown> = {}) => listFocusHistory(inboxConfigRoot(), (query || {}) as any));
+  ipcMain.handle("focus:clear-history", () => {
+    const result = clearFocusHistory(inboxConfigRoot());
+    broadcastToWindows("focus:changed", { reason: "clear-history" });
     return result;
   });
   ipcMain.handle("routines:list", () => getRoutinesService().list());

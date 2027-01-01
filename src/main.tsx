@@ -18,6 +18,7 @@ import "./styles/settings-v3.css";
 import "./styles/remote.css";
 import "./styles/spotlight.css";
 import "./styles/routines.css";
+import "./styles/focus.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
@@ -120,6 +121,13 @@ try {
   });
 } catch {
   // Routines bridge is optional in older preloads.
+}
+try {
+  window.piDesktop?.focus?.onChanged?.(() => {
+    void useApp.getState().loadFocus();
+  });
+} catch {
+  // Focus bridge is optional in older preloads.
 }
 try {
   window.piDesktop?.spotlight?.onOpen?.(() => {

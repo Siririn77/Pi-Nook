@@ -357,6 +357,7 @@ export interface ModalPayloadMap {
   command: Loose<Record<string, any>>;
   spotlight: Loose<{ query?: string }>;
   inbox: Loose<{ itemId?: string }>;
+  focus: Loose<{ start?: boolean }>;
   quickCapture: Loose<{ text?: string; kind?: string }>;
   fork: Loose<Record<string, any>>;
   plan: Loose<Record<string, any>>;
@@ -706,6 +707,95 @@ export interface InboxDeleteResult {
 
 export interface InboxClearArchivedResult {
   removed: number;
+}
+
+export type FocusPhase = "focus" | "short_break" | "long_break";
+
+export interface FocusActiveRecord {
+  id: string;
+  label?: string;
+  taskId?: string;
+  plannedMinutes: number;
+  breakMinutes: number;
+  startedAt: number;
+  endsAt: number;
+  pausedAt?: number;
+  pausedTotalMs: number;
+  phase: FocusPhase;
+  sessionPath?: string;
+  nextActionId?: string;
+}
+
+export interface FocusActiveState extends FocusActiveRecord {
+  remainingMs: number;
+  elapsedMs: number;
+  totalMs: number;
+  paused: boolean;
+  expired: boolean;
+}
+
+export interface FocusHistoryEntry {
+  id: string;
+  label?: string;
+  taskId?: string;
+  nextActionId?: string;
+  sessionPath?: string;
+  startedAt: number;
+  endedAt: number;
+  plannedMinutes: number;
+  actualMinutes: number;
+  completed: boolean;
+  phase: FocusPhase;
+  breakMinutes?: number;
+}
+
+export interface FocusStats {
+  now: number;
+  todaySessions: number;
+  todayMinutes: number;
+  weekSessions: number;
+  weekMinutes: number;
+  totalSessions: number;
+  totalMinutes: number;
+  streakDays: number;
+  abandoned: number;
+  abandonedToday: number;
+}
+
+export interface FocusSnapshot {
+  now: number;
+  active: FocusActiveState | null;
+  history: FocusHistoryEntry[];
+  stats: FocusStats;
+}
+
+export interface FocusMutationResult extends FocusSnapshot {
+  finalized?: FocusHistoryEntry | null;
+  completed?: boolean;
+  breakMinutes?: number;
+}
+
+export interface FocusStartInput {
+  label?: string;
+  taskId?: string;
+  plannedMinutes?: number;
+  breakMinutes?: number;
+  sessionPath?: string;
+  nextActionId?: string;
+}
+
+export interface FocusBreakInput {
+  label?: string;
+  taskId?: string;
+  breakMinutes?: number;
+  long?: boolean;
+  sessionPath?: string;
+  nextActionId?: string;
+}
+
+export interface FocusHistoryResult {
+  entries: FocusHistoryEntry[];
+  stats: FocusStats;
 }
 
 export type RoutineTrigger =
@@ -2119,6 +2209,20 @@ declare global {
         run: (id: string) => Promise<RoutineRunResult>;
         history: (query?: RoutineHistoryQuery) => Promise<RoutineHistoryResult>;
         onChanged: (callback: (payload: { reason?: string; id?: string; status?: RoutineRunStatus; enabled?: boolean } | undefined) => void) => () => void;
+      };
+      focus?: {
+        get: () => Promise<FocusMutationResult>;
+        start: (input?: FocusStartInput) => Promise<FocusMutationResult>;
+        pause: () => Promise<FocusMutationResult>;
+        resume: () => Promise<FocusMutationResult>;
+        finish: (input?: { completed?: boolean }) => Promise<FocusMutationResult>;
+        stop: () => Promise<FocusMutationResult>;
+        startBreak: (input?: FocusBreakInput) => Promise<FocusMutationResult>;
+        skipBreak: () => Promise<FocusMutationResult>;
+        stats: (query?: { now?: number }) => Promise<FocusStats>;
+        history: (query?: { limit?: number }) => Promise<FocusHistoryResult>;
+        clearHistory: () => Promise<FocusMutationResult>;
+        onChanged: (callback: (payload: { reason?: string; id?: string } | undefined) => void) => () => void;
       };
       spotlight: {
         open: () => Promise<{ ok: boolean }>;

@@ -6,6 +6,14 @@ import type {
   AppInfo,
   CompactionSettingsResult,
   ExtensionDialog,
+  FocusActiveState,
+  FocusBreakInput,
+  FocusHistoryEntry,
+  FocusHistoryResult,
+  FocusMutationResult,
+  FocusSnapshot,
+  FocusStartInput,
+  FocusStats,
   GitInfo,
   InboxAddInput,
   InboxCounts,
@@ -124,7 +132,7 @@ import { applyLocaleToDocument, getI18nLanguage, setCustomLocalePacks, setI18nLa
 import type { LocalePack } from "../lib/locale-spec";
 import type { ContextBreakdownResult } from "../lib/context-breakdown";
 
-export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
+export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor";
 export type ModalState = {
   [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
 }[ModalKind];
@@ -148,6 +156,29 @@ export interface AppSettings {
 }
 
 const EMPTY_PLAN: PlanState = { active: false, mode: "build", plan: "", title: "", updatedAt: null };
+const EMPTY_FOCUS_STATS: FocusStats = {
+  now: 0,
+  todaySessions: 0,
+  todayMinutes: 0,
+  weekSessions: 0,
+  weekMinutes: 0,
+  totalSessions: 0,
+  totalMinutes: 0,
+  streakDays: 0,
+  abandoned: 0,
+  abandonedToday: 0,
+};
+
+function focusSnapshotPatch(result: FocusMutationResult | null | undefined): Partial<AppState> {
+  if (!result || typeof result !== "object") return { focusLoading: false, focusError: null };
+  return {
+    focusActive: result.active ? { ...result.active } : null,
+    focusHistory: Array.isArray(result.history) ? result.history : [],
+    focusStats: result.stats ? { ...result.stats } : { ...EMPTY_FOCUS_STATS },
+    focusLoading: false,
+    focusError: null,
+  };
+}
 const SETTINGS_KEY = "pi-nook-settings-v1";
 export const SETTINGS_CATEGORY_KEY = "pi-nook-settings-category-v1";
 const TERMINAL_HEIGHT_KEY = "pi-nook-terminal-height-v1";
@@ -439,6 +470,12 @@ export interface AppState {
   inboxCounts: InboxCounts;
   inboxLoading: boolean;
   inboxError: string | null;
+  focusActive: FocusActiveState | null;
+  focusStats: FocusStats;
+  focusHistory: FocusHistoryEntry[];
+  focusLoading: boolean;
+  focusError: string | null;
+  focusOffer: { label?: string; breakMinutes: number; completed: boolean } | null;
   routines: Routine[];
   routinesHistory: RoutineHistoryEntry[];
   routinesStatus: RoutinesStatus;
@@ -634,6 +671,16 @@ export interface AppState {
   archiveInboxItem: (id: string, archived?: boolean) => Promise<InboxItem | null>;
   deleteInboxItem: (id: string) => Promise<boolean>;
   clearArchivedInbox: () => Promise<number>;
+  loadFocus: () => Promise<FocusMutationResult | null>;
+  loadFocusHistory: () => Promise<FocusHistoryResult | null>;
+  startFocusSession: (input?: FocusStartInput) => Promise<FocusMutationResult | null>;
+  pauseFocusSession: () => Promise<FocusMutationResult | null>;
+  resumeFocusSession: () => Promise<FocusMutationResult | null>;
+  finishFocusSession: (input?: { completed?: boolean }) => Promise<FocusMutationResult | null>;
+  stopFocusSession: () => Promise<FocusMutationResult | null>;
+  startFocusBreak: (input?: FocusBreakInput) => Promise<FocusMutationResult | null>;
+  skipFocusBreak: () => Promise<FocusMutationResult | null>;
+  clearFocusHistory: () => Promise<boolean>;
   loadRoutines: () => Promise<RoutineListResult | null>;
   loadRoutinesHistory: (query?: RoutineHistoryQuery) => Promise<RoutineHistoryResult | null>;
   saveRoutine: (input: {
@@ -806,6 +853,12 @@ export const useApp = create<AppState>((set, get) => ({
   inboxCounts: { total: 0, active: 0, open: 0, archived: 0, done: 0, byKind: { note: 0, task: 0, link: 0, idea: 0, snippet: 0 } },
   inboxLoading: false,
   inboxError: null,
+  focusActive: null,
+  focusStats: { ...EMPTY_FOCUS_STATS },
+  focusHistory: [],
+  focusLoading: false,
+  focusError: null,
+  focusOffer: null,
   routines: [],
   routinesHistory: [],
   routinesStatus: { loaded: false, loading: false, schedulerRunning: false, maxRoutines: 50, error: null },
@@ -925,6 +978,11 @@ export const useApp = create<AppState>((set, get) => ({
             .then(() => window.piDesktop.inbox.list({ archived: "all" }))
             .catch(() => null)
         : Promise.resolve(null);
+      const focusPromise = window.piDesktop?.focus?.get
+        ? Promise.resolve()
+            .then(() => window.piDesktop.focus!.get())
+            .catch(() => null)
+        : Promise.resolve(null);
       const routinesPromise = window.piDesktop?.routines?.list
         ? Promise.resolve()
             .then(async () => {
@@ -934,7 +992,7 @@ export const useApp = create<AppState>((set, get) => ({
             })
             .catch(() => null)
         : Promise.resolve(null);
-      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, routinesHydration] = await Promise.all([
+      const [appInfo, sessions, prefs, workingSessions, swarmGroups, profileList, prefsUi, themeList, localeList, pluginList, pluginTemplates, remoteHydration, inboxHydration, focusHydration, routinesHydration] = await Promise.all([
         window.piDesktop.appInfo(),
         window.piDesktop.sessions.list(),
         window.piDesktop.prefs.get(),
@@ -948,6 +1006,7 @@ export const useApp = create<AppState>((set, get) => ({
         pluginTemplatesPromise,
         remotePromise,
         inboxPromise,
+        focusPromise,
         routinesPromise,
       ]);
       const home = appInfo.homeDir || appInfo.agentDir.replace(/\/\.pi\/agent\/?$/, "") || "/home/siririn";
@@ -1011,6 +1070,16 @@ export const useApp = create<AppState>((set, get) => ({
               inboxCounts: inboxHydration.counts || get().inboxCounts,
             }
           : {}),
+        ...(focusHydration ? focusSnapshotPatch(focusHydration as FocusMutationResult) : {}),
+        ...(focusHydration?.finalized && focusHydration.finalized.phase === "focus" && focusHydration.finalized.completed
+          ? {
+              focusOffer: {
+                label: focusHydration.finalized.label,
+                breakMinutes: Number(focusHydration.breakMinutes) || 5,
+                completed: true,
+              },
+            }
+          : {}),
         ...(routinesHydration
           ? {
               routines: Array.isArray(routinesHydration.list?.routines) ? routinesHydration.list.routines : [],
@@ -1026,6 +1095,14 @@ export const useApp = create<AppState>((set, get) => ({
           : {}),
       });
       const target = sessions.find((s) => s.path === prefs?.lastSessionPath) || null;
+      if (get().focusActive && !get().focusActive!.paused) startFocusTicker();
+      if (focusHydration?.finalized && focusHydration.finalized.phase === "focus" && focusHydration.finalized.completed) {
+        const label = focusHydration.finalized.label;
+        get().pushToast("Focus session complete", "info");
+        if (get().uiPrefs.notifications && get().settings.notifications) {
+          void window.piDesktop.notify?.("Pi Nook · Focus", label ? `${label} — focus session complete` : "Focus session complete").catch(() => undefined);
+        }
+      }
       if (target) {
         await get().openSession(target);
       } else {
@@ -1041,6 +1118,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   resetForProfile: () => {
+    stopFocusTicker();
     clearPendingStream();
     resetCompactionSettingsDeferrals();
     pendingContextReload = false;
@@ -1060,6 +1138,12 @@ export const useApp = create<AppState>((set, get) => ({
       permissionsLoading: false,
       permissionsError: null,
       permissionRequests: [],
+      focusActive: null,
+      focusStats: { ...EMPTY_FOCUS_STATS },
+      focusHistory: [],
+      focusLoading: false,
+      focusError: null,
+      focusOffer: null,
       rpcStatus: "idle",
       rpcError: null,
       rpcLog: [],
@@ -3481,6 +3565,208 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
+  loadFocus: async () => {
+    const api = window.piDesktop?.focus;
+    if (!api?.get) return null;
+    set({ focusLoading: true, focusError: null });
+    try {
+      const result = await api.get();
+      const patch = focusSnapshotPatch(result);
+      const finalized = result?.finalized;
+      if (finalized && finalized.phase === "focus" && finalized.completed) {
+        set({
+          ...patch,
+          focusOffer: {
+            label: finalized.label,
+            breakMinutes: Number(result.breakMinutes) || 5,
+            completed: true,
+          },
+        });
+      } else {
+        set(patch);
+      }
+      if (get().focusActive && !get().focusActive!.paused) startFocusTicker();
+      else stopFocusTicker();
+      if (finalized && finalized.phase === "focus") {
+        get().pushToast(finalized.completed ? "Focus session complete" : "Focus session stopped", "info");
+        if (finalized.completed && get().uiPrefs.notifications && get().settings.notifications) {
+          const label = finalized.label;
+          void window.piDesktop.notify?.("Pi Nook · Focus", label ? `${label} — focus session complete` : "Focus session complete").catch(() => undefined);
+        }
+      }
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ focusLoading: false, focusError: message });
+      return null;
+    }
+  },
+
+  loadFocusHistory: async () => {
+    const api = window.piDesktop?.focus;
+    if (!api?.history) return null;
+    try {
+      const result = await api.history({ limit: 200 });
+      const entries = Array.isArray(result?.entries) ? result.entries : [];
+      set({
+        focusHistory: entries,
+        ...(result?.stats ? { focusStats: { ...result.stats } } : {}),
+      });
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      get().pushToast(`Could not load focus history: ${message}`, "error");
+      return null;
+    }
+  },
+
+  startFocusSession: async (input = {}) => {
+    const api = window.piDesktop?.focus;
+    if (!api?.start) return null;
+    try {
+      const result = await api.start(input);
+      set({ ...focusSnapshotPatch(result), focusOffer: null });
+      if (get().focusActive && !get().focusActive!.paused) startFocusTicker();
+      get().pushToast("Focus session started", "info");
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      set({ focusError: message });
+      get().pushToast(`Could not start focus session: ${message}`, "error");
+      return null;
+    }
+  },
+
+  pauseFocusSession: async () => {
+    const api = window.piDesktop?.focus;
+    if (!api?.pause) return null;
+    try {
+      const result = await api.pause();
+      set(focusSnapshotPatch(result));
+      stopFocusTicker();
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      get().pushToast(`Could not pause focus session: ${message}`, "error");
+      return null;
+    }
+  },
+
+  resumeFocusSession: async () => {
+    const api = window.piDesktop?.focus;
+    if (!api?.resume) return null;
+    try {
+      const result = await api.resume();
+      set(focusSnapshotPatch(result));
+      if (get().focusActive) startFocusTicker();
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      get().pushToast(`Could not resume focus session: ${message}`, "error");
+      return null;
+    }
+  },
+
+  finishFocusSession: async (input = {}) => {
+    const api = window.piDesktop?.focus;
+    if (!api?.finish) return null;
+    try {
+      const result = await api.finish(input);
+      const patch = focusSnapshotPatch(result);
+      const finalized = result?.finalized;
+      if (finalized && finalized.phase === "focus" && result.completed) {
+        set({
+          ...patch,
+          focusOffer: {
+            label: finalized.label,
+            breakMinutes: Number(result.breakMinutes) || 5,
+            completed: true,
+          },
+        });
+        get().pushToast("Focus session complete", "info");
+        if (get().uiPrefs.notifications && get().settings.notifications) {
+          const label = finalized.label;
+          void window.piDesktop.notify?.("Pi Nook · Focus", label ? `${label} — focus session complete` : "Focus session complete").catch(() => undefined);
+        }
+      } else if (finalized) {
+        set({ ...patch, focusOffer: null });
+        get().pushToast(finalized.phase === "focus" ? "Focus session stopped" : "Break complete", "info");
+      } else {
+        set(patch);
+      }
+      if (get().focusActive && !get().focusActive!.paused) startFocusTicker();
+      else stopFocusTicker();
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      get().pushToast(`Could not finish focus session: ${message}`, "error");
+      return null;
+    }
+  },
+
+  stopFocusSession: async () => {
+    const api = window.piDesktop?.focus;
+    if (!api?.stop) return null;
+    try {
+      const result = await api.stop();
+      set({ ...focusSnapshotPatch(result), focusOffer: null });
+      stopFocusTicker();
+      if (result?.finalized) get().pushToast("Focus session stopped", "info");
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      get().pushToast(`Could not stop focus session: ${message}`, "error");
+      return null;
+    }
+  },
+
+  startFocusBreak: async (input = {}) => {
+    const api = window.piDesktop?.focus;
+    if (!api?.startBreak) return null;
+    try {
+      const result = await api.startBreak(input);
+      set({ ...focusSnapshotPatch(result), focusOffer: null });
+      if (get().focusActive) startFocusTicker();
+      get().pushToast("Break started", "info");
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      get().pushToast(`Could not start break: ${message}`, "error");
+      return null;
+    }
+  },
+
+  skipFocusBreak: async () => {
+    const api = window.piDesktop?.focus;
+    if (!api?.skipBreak) return null;
+    try {
+      const result = await api.skipBreak();
+      set({ ...focusSnapshotPatch(result), focusOffer: null });
+      if (!get().focusActive) stopFocusTicker();
+      get().pushToast("Break skipped", "info");
+      return result;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      get().pushToast(`Could not skip break: ${message}`, "error");
+      return null;
+    }
+  },
+
+  clearFocusHistory: async () => {
+    const api = window.piDesktop?.focus;
+    if (!api?.clearHistory) return false;
+    try {
+      const result = await api.clearHistory();
+      set(focusSnapshotPatch(result));
+      get().pushToast("Focus history cleared", "info");
+      return true;
+    } catch (error) {
+      const message = ipcErrorText(error);
+      get().pushToast(`Could not clear focus history: ${message}`, "error");
+      return false;
+    }
+  },
+
   loadRoutines: async () => {
     const api = window.piDesktop?.routines;
     if (!api?.list) return null;
@@ -4656,6 +4942,47 @@ async function syncSessionAfterBranchCommand(
     await hydrateFromRpc(set, get, ++rpcEpoch, path);
   } catch (error) {
     get().pushToast(`Session sync failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
+  }
+}
+
+let focusTickerId: number | null = null;
+let focusFinishInFlight = false;
+
+/** Renderer-only 1s ticker while a focus/break session is running. */
+function startFocusTicker(): void {
+  if (typeof window === "undefined" || focusTickerId !== null) return;
+  focusTickerId = window.setInterval(() => {
+    const state = useApp.getState();
+    const active = state.focusActive;
+    if (!active) {
+      stopFocusTicker();
+      return;
+    }
+    if (active.paused) return;
+    const now = Date.now();
+    const remainingMs = Math.max(0, active.endsAt - now);
+    const elapsedMs = Math.min(active.totalMs, Math.max(0, Math.min(now, active.endsAt) - active.startedAt - active.pausedTotalMs));
+    const expired = now >= active.endsAt;
+    if (remainingMs !== active.remainingMs || elapsedMs !== active.elapsedMs || expired !== active.expired) {
+      useApp.setState({ focusActive: { ...active, remainingMs, elapsedMs, expired } });
+    }
+    if (expired && !focusFinishInFlight) {
+      focusFinishInFlight = true;
+      void useApp
+        .getState()
+        .finishFocusSession({ completed: true })
+        .catch(() => undefined)
+        .finally(() => {
+          focusFinishInFlight = false;
+        });
+    }
+  }, 1000);
+}
+
+function stopFocusTicker(): void {
+  if (focusTickerId !== null && typeof window !== "undefined") {
+    window.clearInterval(focusTickerId);
+    focusTickerId = null;
   }
 }
 

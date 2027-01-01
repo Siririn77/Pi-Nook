@@ -11,6 +11,7 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { MessageList } from "./components/chat/MessageList";
 import { TodoStrip } from "./components/TodoStrip";
+import { FocusCoach } from "./components/FocusCoach";
 import { Composer } from "./components/Composer";
 import { ModalHost } from "./components/ModalHost";
 import { PermissionPrompt } from "./components/PermissionPrompt";
@@ -30,6 +31,7 @@ export default function App() {
   const density = useApp((s) => s.uiPrefs.density);
   const contrast = useApp((s) => s.uiPrefs.contrast);
   const focusMode = useApp((s) => s.uiPrefs.focusMode);
+  const focusSessionActive = useApp((s) => (s.focusActive?.phase === "focus" ? "true" : "false"));
   const fontScale = useApp((s) => s.uiPrefs.fontScale);
   const reducedMotion = useApp((s) => s.uiPrefs.reducedMotion);
   const rpcStatus = useApp((s) => s.rpcStatus);
@@ -198,7 +200,8 @@ export default function App() {
     root.dataset.density = density;
     root.dataset.contrast = contrast;
     root.dataset.focusMode = focusMode;
-  }, [fontScale, reducedMotion, density, contrast, focusMode]);
+    root.dataset.focusSession = focusSessionActive;
+  }, [fontScale, reducedMotion, density, contrast, focusMode, focusSessionActive]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -307,6 +310,7 @@ export default function App() {
       data-density={density}
       data-contrast={contrast}
       data-focus-mode={focusMode}
+      data-focus-session={focusSessionActive}
     >
       <TitleBar />
       <div className={`app-body ${browserOpen ? "browser-open" : ""}`}>
@@ -330,6 +334,7 @@ export default function App() {
           )}
           <TodoStrip />
           <MessageList />
+          <FocusCoach />
           <Composer />
           {terminalEverOpened && (
             <Suspense fallback={null}>

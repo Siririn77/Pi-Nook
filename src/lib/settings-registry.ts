@@ -787,6 +787,8 @@ export type UiPrefs = {
   density: UiDensity;
   contrast: UiContrast;
   focusMode: UiFocusMode;
+  focusNextAction: boolean;
+  focusSuggestBusy: boolean;
   notifications: boolean;
   reducedMotion: boolean;
   fontScale: UiFontScale;
@@ -802,6 +804,8 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   density: "comfortable",
   contrast: "normal",
   focusMode: "off",
+  focusNextAction: true,
+  focusSuggestBusy: false,
   notifications: true,
   reducedMotion: false,
   fontScale: "medium",
@@ -834,6 +838,8 @@ const UI_PREF_KEYS = new Set([
   "density",
   "contrast",
   "focusMode",
+  "focusNextAction",
+  "focusSuggestBusy",
   "notifications",
   "reducedMotion",
   "fontScale",
@@ -925,6 +931,8 @@ export function normalizeUiPrefs(raw: unknown): UiPrefs {
   if (isValidUiDensity(raw.density)) next.density = raw.density;
   if (isValidUiContrast(raw.contrast)) next.contrast = raw.contrast;
   if (isValidUiFocusMode(raw.focusMode)) next.focusMode = raw.focusMode;
+  if (typeof raw.focusNextAction === "boolean") next.focusNextAction = raw.focusNextAction;
+  if (typeof raw.focusSuggestBusy === "boolean") next.focusSuggestBusy = raw.focusSuggestBusy;
   if (typeof raw.notifications === "boolean") next.notifications = raw.notifications;
   if (typeof raw.reducedMotion === "boolean") next.reducedMotion = raw.reducedMotion;
   if (isValidUiFontScale(raw.fontScale)) next.fontScale = raw.fontScale;
@@ -1007,6 +1015,14 @@ export function parseUiPrefsPatch(raw: unknown): UiPrefsPatch {
           throw invalidUiPref(key, 'must be "off", "outline" or "dim"');
         }
         patch.focusMode = value;
+        break;
+      case "focusNextAction":
+        if (typeof value !== "boolean") throw invalidUiPref(key, "must be a boolean");
+        patch.focusNextAction = value;
+        break;
+      case "focusSuggestBusy":
+        if (typeof value !== "boolean") throw invalidUiPref(key, "must be a boolean");
+        patch.focusSuggestBusy = value;
         break;
       case "notifications":
         if (typeof value !== "boolean") throw invalidUiPref(key, "must be a boolean");

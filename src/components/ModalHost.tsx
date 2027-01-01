@@ -55,6 +55,7 @@ import { CommandDeck } from "./CommandDeck";
 import { Spotlight } from "./Spotlight";
 import { QuickCapture } from "./QuickCapture";
 import { InboxModal } from "./InboxModal";
+import { FocusSessionModal } from "./FocusCoach";
 import { WorkbenchModal } from "./Workbench";
 import { ProviderHub } from "./ProviderHub";
 import { DoctorModal } from "./DoctorModal";
@@ -526,6 +527,8 @@ export function ModalHost() {
       return <QuickCapture />;
     case "inbox":
       return <InboxModal />;
+    case "focus":
+      return <FocusSessionModal />;
     case "workbench":
       return <WorkbenchModal />;
     case "recall":

@@ -7,6 +7,7 @@ import {
   IconBrain,
   IconCheck,
   IconClipboardList,
+  IconClock,
   IconCommand,
   IconCpu,
   IconDownload,
@@ -31,6 +32,7 @@ import {
   IconSitemap,
   IconSparkles,
   IconStethoscope,
+  IconTarget,
   IconTerminal2,
   IconUserCircle,
   IconWorld,
@@ -101,6 +103,7 @@ const COMMAND_ICON_IDS: Record<string, React.ReactNode> = {
   about: <IconSparkles size={15} />,
   "quick-capture": <IconInbox size={15} />,
   inbox: <IconInbox size={15} />,
+  focus: <IconTarget size={15} />,
 };
 
 function iconForResult(result: SpotlightResult): React.ReactNode {
@@ -116,6 +119,10 @@ function iconForResult(result: SpotlightResult): React.ReactNode {
       return <IconSettings size={15} />;
     case "open-theme-studio":
       return <IconPalette size={15} />;
+    case "open-focus":
+      return <IconTarget size={15} />;
+    case "start-focus":
+      return <IconClock size={15} />;
     case "open-remote":
       return <IconWorld size={15} />;
     case "open-ide":
@@ -262,6 +269,12 @@ function runSpotlightResult(result: SpotlightResult): void {
       return;
     case "open-theme-studio":
       app.setModal({ kind: "themeStudio" });
+      return;
+    case "open-focus":
+      app.setModal({ kind: "focus" });
+      return;
+    case "start-focus":
+      app.setModal({ kind: "focus", payload: { start: true } });
       return;
     case "open-remote":
       app.setModal({ kind: "settings", payload: { category: "remote" } });

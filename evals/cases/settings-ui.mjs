@@ -440,23 +440,28 @@ try {
   await app.evaluate(`document.querySelector('#settings-panel-appearance button[aria-label="Reduced motion"]')?.click()`);
   await waitFor(() => app.evaluate(`document.documentElement.dataset.reducedMotion === 'false'`), 3000);
 
-  // 5. Focus: planned Next Action, focus mode live (offline/outline/dim), launchpad, quiet notifications, calm defaults.
+  // 5. Focus: real Next Action controls, focus mode live (offline/outline/dim), launchpad, quiet notifications, calm defaults.
   await clickCategory("focus");
-  const focusPlanned = await app.evaluate(`(() => {
+  const focusPane = await app.evaluate(`(() => {
     const pane = document.querySelector('#settings-panel-focus');
     const next = pane?.querySelector('[data-settings-section="next-action"]');
     return {
-      planned: Boolean(next?.classList.contains('settings-planned') && next?.classList.contains('settings-shell')),
-      pill: next?.querySelector('.settings-planned-pill')?.textContent?.trim(),
-      note: next?.querySelector('.settings-planned-note')?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+      planned: Boolean(next?.classList.contains('settings-planned') || next?.classList.contains('settings-shell')),
+      hasNextToggle: Boolean(next?.querySelector('[data-focus-next-action-toggle]')),
+      nextPressed: next?.querySelector('[data-focus-next-action-toggle]')?.getAttribute('aria-pressed'),
+      hasBusyToggle: Boolean(next?.querySelector('[data-focus-busy-toggle]')),
+      busyPressed: next?.querySelector('[data-focus-busy-toggle]')?.getAttribute('aria-pressed'),
+      hasHud: Boolean(next?.querySelector('.focus-settings-hud .focus-hud')),
+      hasOpen: Boolean(next?.querySelector('.focus-settings-open')),
       hasFocusMode: Boolean(pane?.querySelector('[data-focus-mode-option="off"]') && pane?.querySelector('[data-focus-mode-option="outline"]') && pane?.querySelector('[data-focus-mode-option="dim"]')),
       hasLaunchpad: Boolean(pane?.querySelector('button[aria-label="Launchpad visibility"]')),
       hasQuiet: Boolean(pane?.querySelector('button[aria-label="Quiet notifications"]')),
       hasCalm: [...pane.querySelectorAll('button')].some((el) => /Calm defaults/i.test(el.textContent || '')),
     };
   })()`);
-  ok(focusPlanned.planned && focusPlanned.pill === "Planned" && /v0\.5\.0/.test(focusPlanned.note) && /Focus Coach/.test(focusPlanned.note), "Focus renders a planned Next Action shell (Coming in v0.5.0 · Focus Coach)");
-  ok(focusPlanned.hasFocusMode && focusPlanned.hasLaunchpad && focusPlanned.hasQuiet && focusPlanned.hasCalm, "Focus exposes focus mode, launchpad, quiet notifications and Calm defaults");
+  ok(!focusPane.planned && focusPane.hasNextToggle && focusPane.nextPressed === "true" && focusPane.hasBusyToggle && focusPane.busyPressed === "false", "Focus replaces the planned Next Action shell with live show/busy toggles");
+  ok(focusPane.hasHud && focusPane.hasOpen, "Focus Next Action section exposes the session HUD and Open Focus Coach");
+  ok(focusPane.hasFocusMode && focusPane.hasLaunchpad && focusPane.hasQuiet && focusPane.hasCalm, "Focus exposes focus mode, launchpad, quiet notifications and Calm defaults");
   await shot("settings-v3-focus-1440.png");
 
   // Outline focus mode.

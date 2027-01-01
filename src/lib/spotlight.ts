@@ -49,6 +49,8 @@ export type SpotlightResultAction =
   | { type: "quick-capture"; text?: string; kind?: string }
   | { type: "open-inbox"; itemId?: string }
   | { type: "open-settings"; category?: string; section?: string }
+  | { type: "open-focus" }
+  | { type: "start-focus" }
   | { type: "open-theme-studio" }
   | { type: "open-remote" }
   | { type: "open-ide" }
@@ -489,6 +491,22 @@ export const CORE_SPOTLIGHT_ACTIONS: SpotlightActionDef[] = [
     keywords: ["command", "deck", "palette", "classic"],
     shortcut: "F1",
     action: { type: "open-command-deck" },
+    dataKind: "action",
+  },
+  {
+    id: "focus-coach",
+    title: "Focus Coach",
+    subtitle: "Next Action suggestions and focus sessions",
+    keywords: ["focus", "coach", "next", "action", "session", "timer", "history", "productivity"],
+    action: { type: "open-focus" },
+    dataKind: "action",
+  },
+  {
+    id: "focus-session",
+    title: "Start focus session",
+    subtitle: "Start a focus block with breaks, stats and history",
+    keywords: ["focus", "session", "start", "timer", "break", "pomodoro", "deep"],
+    action: { type: "start-focus" },
     dataKind: "action",
   },
 ];
