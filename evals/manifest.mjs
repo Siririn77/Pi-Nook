@@ -5,6 +5,8 @@
  */
 export const cases = [
   { name: "memory-db", file: "cases/memory-db.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "store-integrity", file: "cases/store-integrity.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "recovery", file: "cases/recovery.mjs", suite: "unit", timeoutMs: 180_000 },
   { name: "chat-control", file: "cases/chat-control.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "modes-extension", file: "cases/modes-extension.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "plan-extension", file: "cases/plan-extension.mjs", suite: "unit", timeoutMs: 60_000 },

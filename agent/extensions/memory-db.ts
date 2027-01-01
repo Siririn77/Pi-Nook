@@ -12,16 +12,23 @@
  */
 
 import { DatabaseSync } from "node:sqlite";
+import { createHash, randomBytes } from "node:crypto";
 import {
+	chmodSync,
+	closeSync,
 	copyFileSync,
 	existsSync,
+	fsyncSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	renameSync,
 	statSync,
 	unlinkSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
 import path from "node:path";
 
@@ -124,8 +131,46 @@ function root(agentDir: string): string {
 
 function ensureMemoryDir(agentDir: string): string {
 	const dir = memoryDir(agentDir);
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	try {
+		chmodSync(dir, 0o700);
+	} catch {
+		// best effort on filesystems without POSIX modes
+	}
 	return dir;
+}
+
+function chmodBestEffort(file: string, mode: number): void {
+	try {
+		chmodSync(file, mode);
+	} catch {
+		// best effort
+	}
+}
+
+function secureMemoryDbFiles(agentDir: string): void {
+	const base = memoryDbPath(agentDir);
+	for (const file of [base, `${base}-wal`, `${base}-shm`]) {
+		if (existsSync(file)) chmodBestEffort(file, 0o600);
+	}
+}
+
+function fsyncDirectoryBestEffort(dir: string): void {
+	let fd = -1;
+	try {
+		fd = openSync(dir, "r");
+		fsyncSync(fd);
+	} catch {
+		// directory fsync is unsupported on some filesystems
+	} finally {
+		if (fd >= 0) {
+			try {
+				closeSync(fd);
+			} catch {
+				// ignore
+			}
+		}
+	}
 }
 
 function isProtectedDoc(name: string): name is ProtectedDocName {
@@ -152,11 +197,10 @@ function docTarget(agentDir: string, name: string): { name: ProtectedDocName; fi
 // ---------------------------------------------------------------------------
 
 function ensureSchema(db: DatabaseSync): void {
+	db.exec("PRAGMA busy_timeout = 10000;");
+	db.exec("PRAGMA journal_mode = WAL;");
+	db.exec("PRAGMA synchronous = NORMAL;");
 	db.exec(`
-		PRAGMA journal_mode = WAL;
-		PRAGMA busy_timeout = 5000;
-		PRAGMA synchronous = NORMAL;
-
 		CREATE TABLE IF NOT EXISTS meta (
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
@@ -197,13 +241,178 @@ function ensureSchema(db: DatabaseSync): void {
 	`);
 }
 
+function isCorruptionMessage(message: string): boolean {
+	return /not a database|malformed|corrupt|sqlite_notadb|sqlite_corrupt|database disk image/i.test(message);
+}
+
+function isBusyMessage(message: string): boolean {
+	return /database is locked|database table is locked|sqlite_busy/i.test(message);
+}
+
+const sleepWaitBuffer = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+
+function sleepSyncMs(ms: number): void {
+	if (sleepWaitBuffer) {
+		Atomics.wait(sleepWaitBuffer, 0, 0, ms);
+		return;
+	}
+	const end = Date.now() + ms;
+	while (Date.now() < end) {
+		// fallback busy wait
+	}
+}
+
+/** Open an independent probe and run SQLite's integrity check; never throws. */
+function probeMemoryDbIntegrity(dbPath: string): { corrupt: boolean; error?: string } {
+	let probe: DatabaseSync | null = null;
+	try {
+		probe = new DatabaseSync(dbPath);
+		const row = probe.prepare("PRAGMA integrity_check").get() as any;
+		const result = row ? String(Object.values(row)[0] ?? "") : "";
+		if (result.toLowerCase() === "ok") return { corrupt: false };
+		return { corrupt: true, error: result || "integrity_check failed" };
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return { corrupt: isCorruptionMessage(message), error: message };
+	} finally {
+		if (probe) {
+			try {
+				probe.close();
+			} catch {
+				// ignore close failure on corrupt probe
+			}
+		}
+	}
+}
+
+/** Move corrupted DB + WAL/SHM sidecars aside so the original bytes stay recoverable. */
+function quarantineCorruptMemoryDb(agentDir: string): string | null {
+	const base = memoryDbPath(agentDir);
+	const files = [base, `${base}-wal`, `${base}-shm`].filter((file) => existsSync(file));
+	if (files.length === 0) return null;
+	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+	let backup = `${base}.corrupt-${stamp}`;
+	for (let attempt = 2; existsSync(backup) || existsSync(`${backup}-wal`) || existsSync(`${backup}-shm`); attempt += 1) {
+		backup = `${base}.corrupt-${stamp}-${attempt}`;
+	}
+	let movedBase = false;
+	try {
+		if (existsSync(base)) {
+			renameSync(base, backup);
+			movedBase = true;
+		}
+	} catch {
+		// If the main DB cannot be moved, leave it for the caller's explicit error.
+	}
+	for (const suffix of ["-wal", "-shm"]) {
+		const src = `${base}${suffix}`;
+		if (!existsSync(src)) continue;
+		const dst = `${backup}${suffix}`;
+		try {
+			renameSync(src, dst);
+		} catch {
+			try {
+				copyFileSync(src, dst);
+				chmodBestEffort(dst, 0o600);
+				unlinkSync(src);
+			} catch {
+				// Sidecar could not be quarantined; fresh DB open will surface an explicit error.
+			}
+		}
+	}
+	return movedBase ? backup : null;
+}
+
+function openAndInitMemoryDb(agentDir: string): DatabaseSync {
+	const dbPath = memoryDbPath(agentDir);
+	let lastError: unknown = null;
+	for (let attempt = 0; attempt < 120; attempt += 1) {
+		const db = new DatabaseSync(dbPath);
+		try {
+			ensureSchema(db);
+			return db;
+		} catch (error) {
+			try {
+				db.close();
+			} catch {
+				// ignore cleanup close failure
+			}
+			lastError = error;
+			const message = error instanceof Error ? error.message : String(error);
+			if (!isBusyMessage(message) || attempt === 119) throw error;
+			sleepSyncMs(50);
+		}
+	}
+	throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+function openFreshMemoryDb(agentDir: string): DatabaseSync {
+	const db = openAndInitMemoryDb(agentDir);
+	secureMemoryDbFiles(agentDir);
+	return db;
+}
+
+/** Detect obviously non-SQLite/undersized files before opening, so SQLite cannot delete their WAL/SHM first. */
+function hasValidSqliteHeader(dbPath: string): boolean {
+	try {
+		const info = statSync(dbPath);
+		if (!info.isFile()) return true; // let the normal open error surface
+		if (info.size === 0) return true; // SQLite treats empty files as a fresh DB
+		if (info.size < 100) return false;
+		const header = Buffer.alloc(16);
+		const fd = openSync(dbPath, "r");
+		try {
+			const bytes = readSync(fd, header, 0, 16, 0);
+			if (bytes !== 16) return false;
+		} finally {
+			try { closeSync(fd); } catch {}
+		}
+		return header.toString("utf8") === "SQLite format 3\0";
+	} catch {
+		return true; // unreadable/permission failures follow the normal error path
+	}
+}
+
+function recoverCorruptMemoryDb(agentDir: string): DatabaseSync {
+	const backup = quarantineCorruptMemoryDb(agentDir);
+	try {
+		const fresh = openFreshMemoryDb(agentDir);
+		dbCache.set(agentDir, fresh);
+		return fresh;
+	} catch (recoveryError) {
+		const detail = recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
+		const preserved = backup ? `; original preserved at ${path.basename(backup)}` : "";
+		throw new Error(`Memory database is corrupted and could not be recreated${preserved}: ${detail}`);
+	}
+}
+
 export function openMemoryDb(agentDir: string): DatabaseSync {
 	const key = root(agentDir);
 	const cached = dbCache.get(key);
 	if (cached) return cached;
 	ensureMemoryDir(key);
-	const db = new DatabaseSync(memoryDbPath(key));
-	ensureSchema(db);
+	secureMemoryDbFiles(key);
+	if (!hasValidSqliteHeader(memoryDbPath(key))) {
+		return recoverCorruptMemoryDb(key);
+	}
+	let db: DatabaseSync | null = null;
+	try {
+		db = openAndInitMemoryDb(key);
+	} catch (error) {
+		try {
+			db?.close();
+		} catch {
+			// ignore close failure; never leak the failed handle
+		}
+		db = null;
+		const message = error instanceof Error ? error.message : String(error);
+		const health = probeMemoryDbIntegrity(memoryDbPath(key));
+		if (health.corrupt || isCorruptionMessage(message)) {
+			return recoverCorruptMemoryDb(key);
+		}
+		throw error;
+	}
+	secureMemoryDbFiles(key);
 	dbCache.set(key, db);
 	return db;
 }
@@ -495,69 +704,111 @@ function insertFactRow(db: DatabaseSync, entry: { title: string; body: string; t
 	};
 }
 
-function migrateLegacyFiles(db: DatabaseSync, agentDir: string): MigrationResult {
-	const legacy = legacyMemoryFiles(agentDir);
-	const versionRaw = Number(getMeta(db, "schema_version") || "0");
-	if (versionRaw >= SCHEMA_VERSION) {
-		setMeta(db, "schema_version", String(SCHEMA_VERSION));
-		return { migrated: 0, archiveDir: null, schemaVersion: SCHEMA_VERSION };
+function archiveLegacyFiles(agentDir: string, names: string[], contents: Map<string, Buffer>): string {
+	const hash = createHash("sha256");
+	for (const name of names) {
+		hash.update(name);
+		hash.update("\0");
+		hash.update(contents.get(name) || Buffer.alloc(0));
+		hash.update("\0");
 	}
-	if (legacy.length === 0) {
-		db.exec("BEGIN IMMEDIATE");
+	const digest = hash.digest("hex");
+	const archiveDir = path.join(memoryArchiveRoot(agentDir), `legacy-${digest.slice(0, 24)}`);
+	mkdirSync(archiveDir, { recursive: true, mode: 0o700 });
+	chmodBestEffort(archiveDir, 0o700);
+	for (const name of names) {
+		const content = contents.get(name) || Buffer.alloc(0);
+		const destination = path.join(archiveDir, name);
 		try {
-			setMeta(db, "schema_version", String(SCHEMA_VERSION));
-			db.exec("COMMIT");
+			if (existsSync(destination) && readFileSync(destination).equals(content)) continue;
+		} catch {
+			// rewrite missing/unreadable archive copy
+		}
+		const tmp = `${destination}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+		let fd = -1;
+		try {
+			writeFileSync(tmp, content, { mode: 0o600 });
+			chmodBestEffort(tmp, 0o600);
+			fd = openSync(tmp, "r");
+			fsyncSync(fd);
+			closeSync(fd);
+			fd = -1;
+			renameSync(tmp, destination);
+			chmodBestEffort(destination, 0o600);
 		} catch (error) {
-			db.exec("ROLLBACK");
+			if (fd >= 0) {
+				try { closeSync(fd); } catch {}
+			}
+			try { if (existsSync(tmp)) unlinkSync(tmp); } catch {}
 			throw error;
 		}
-		return { migrated: 0, archiveDir: null, schemaVersion: SCHEMA_VERSION };
 	}
+	fsyncDirectoryBestEffort(archiveDir);
+	return archiveDir;
+}
 
-	const parsed: LegacyEntry[] = [];
-	for (const name of legacy) {
-		try {
-			const content = readFileSync(path.join(memoryDir(agentDir), name), "utf8");
-			parsed.push(...parseLegacyMemoryFile(name, content));
-		} catch {
-			// A broken legacy file should not block the rest of the memory base.
-		}
-	}
-
-	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-	const archiveDir = path.join(memoryArchiveRoot(agentDir), `legacy-${stamp}`);
-	mkdirSync(archiveDir, { recursive: true });
-	for (const name of legacy) {
-		const src = path.join(memoryDir(agentDir), name);
-		const dst = path.join(archiveDir, name);
-		copyFileSync(src, dst);
-	}
-
-	const now = Date.now();
-	let migrated = 0;
+function migrateLegacyFiles(db: DatabaseSync, agentDir: string): MigrationResult {
+	// Acquire SQLite's write lock before reading schema_version so two concurrent
+	// processes (app + subagent / two agents) serialize the whole migration.
 	db.exec("BEGIN IMMEDIATE");
 	try {
+		const versionRaw = Number(getMeta(db, "schema_version") || "0");
+		if (versionRaw >= SCHEMA_VERSION) {
+			setMeta(db, "schema_version", String(SCHEMA_VERSION));
+			db.exec("COMMIT");
+			return { migrated: 0, archiveDir: getMeta(db, "migration_archive"), schemaVersion: SCHEMA_VERSION };
+		}
+		const legacy = legacyMemoryFiles(agentDir);
+		if (legacy.length === 0) {
+			setMeta(db, "schema_version", String(SCHEMA_VERSION));
+			db.exec("COMMIT");
+			return { migrated: 0, archiveDir: null, schemaVersion: SCHEMA_VERSION };
+		}
+
+		const readable: string[] = [];
+		const contents = new Map<string, Buffer>();
+		const parsed: LegacyEntry[] = [];
+		for (const name of legacy) {
+			try {
+				const buffer = readFileSync(path.join(memoryDir(agentDir), name));
+				readable.push(name);
+				contents.set(name, buffer);
+				parsed.push(...parseLegacyMemoryFile(name, buffer.toString("utf8")));
+			} catch {
+				// A broken legacy file should not block the rest of the memory base.
+			}
+		}
+
+		let archiveDir: string | null = null;
+		if (readable.length > 0) archiveDir = archiveLegacyFiles(agentDir, readable, contents);
+
+		const now = Date.now();
+		let migrated = 0;
 		for (const entry of parsed) {
 			insertFactRow(db, entry, now);
 			migrated += 1;
 		}
 		setMeta(db, "schema_version", String(SCHEMA_VERSION));
 		setMeta(db, "migrated_at", String(now));
-		setMeta(db, "migration_archive", archiveDir);
+		if (archiveDir) setMeta(db, "migration_archive", archiveDir);
 		db.exec("COMMIT");
+
+		for (const name of readable) {
+			try {
+				unlinkSync(path.join(memoryDir(agentDir), name));
+			} catch {
+				// originals are safely copied in archive; do not fail if unlink fails
+			}
+		}
+		return { migrated, archiveDir, schemaVersion: SCHEMA_VERSION };
 	} catch (error) {
-		db.exec("ROLLBACK");
+		try {
+			db.exec("ROLLBACK");
+		} catch {
+			// transaction may already be rolled back by SQLite
+		}
 		throw error;
 	}
-
-	for (const name of legacy) {
-		try {
-			unlinkSync(path.join(memoryDir(agentDir), name));
-		} catch {
-			// originals are safely copied in archive; do not fail if unlink fails
-		}
-	}
-	return { migrated, archiveDir, schemaVersion: SCHEMA_VERSION };
 }
 
 export function initializeMemory(agentDir: string): MigrationResult {
@@ -568,6 +819,13 @@ export function initializeMemory(agentDir: string): MigrationResult {
 	}
 	const result = migrateLegacyFiles(db, key);
 	initCache.add(key);
+	secureMemoryDbFiles(key);
+	try {
+		const archive = memoryArchiveRoot(key);
+		if (existsSync(archive)) chmodBestEffort(archive, 0o700);
+	} catch {
+		// best effort
+	}
 	return result;
 }
 
@@ -649,6 +907,7 @@ export function addFact(agentDir: string, input: AddFactInput): MemoryFact {
 	try {
 		const fact = insertFactRow(db, { title, body, tags }, now);
 		db.exec("COMMIT");
+		secureMemoryDbFiles(agentDir);
 		return fact;
 	} catch (error) {
 		db.exec("ROLLBACK");
@@ -672,6 +931,7 @@ export function updateFact(agentDir: string, id: string, patch: UpdateFactPatch)
 		now,
 		clean,
 	);
+	secureMemoryDbFiles(agentDir);
 	return {
 		id: clean,
 		title,
@@ -687,6 +947,7 @@ export function deleteFact(agentDir: string, id: string): boolean {
 	if (!clean) return false;
 	const db = withDb(agentDir);
 	const result = db.prepare("DELETE FROM facts WHERE id = ?").run(clean);
+	secureMemoryDbFiles(agentDir);
 	return Number(result.changes) > 0;
 }
 
@@ -748,10 +1009,47 @@ export function writeDoc(agentDir: string, name: string, content: string): Memor
 	if (name === "soul.md" && !content.trim()) {
 		throw new Error("soul.md is the core of personality; it cannot be emptied.");
 	}
-	mkdirSync(path.dirname(target.file), { recursive: true });
-	const tmp = `${target.file}.tmp-${process.pid}-${Date.now()}`;
-	writeFileSync(tmp, content, "utf8");
-	renameSync(tmp, target.file);
+	const dir = path.dirname(target.file);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	if (path.resolve(dir) === path.resolve(memoryDir(root(agentDir)))) chmodBestEffort(dir, 0o700);
+	let mode = 0o600;
+	try {
+		const existing = statSync(target.file);
+		if (existing.isFile()) mode = existing.mode & 0o777;
+	} catch {
+		// new document defaults to 0600
+	}
+	const tmp = `${target.file}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+	let fd = -1;
+	try {
+		fd = openSync(tmp, "wx", mode);
+		const buffer = Buffer.from(content, "utf8");
+		let offset = 0;
+		while (offset < buffer.length) {
+			offset += writeSync(fd, buffer, offset, buffer.length - offset);
+		}
+		fsyncSync(fd);
+		closeSync(fd);
+		fd = -1;
+		chmodBestEffort(tmp, mode);
+		renameSync(tmp, target.file);
+		chmodBestEffort(target.file, mode);
+		fsyncDirectoryBestEffort(dir);
+	} catch (error) {
+		if (fd >= 0) {
+			try {
+				closeSync(fd);
+			} catch {
+				// ignore
+			}
+		}
+		try {
+			if (existsSync(tmp)) unlinkSync(tmp);
+		} catch {
+			// ignore cleanup failure
+		}
+		throw error;
+	}
 	const stat = statSync(target.file);
 	return {
 		name: target.name,

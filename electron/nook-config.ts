@@ -19,10 +19,8 @@ import {
   lstatSync,
   mkdirSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import {
@@ -31,6 +29,7 @@ import {
   type PiSettingsSnapshot,
 } from "./pi-settings.ts";
 import { loadUiPrefs, updateUiPrefs } from "./prefs.ts";
+import { writeTextAtomic } from "./safe-json-store.ts";
 import {
   listProviders,
   saveProviderConfig,
@@ -813,16 +812,9 @@ export class NookConfigService {
     }
     const file = path.join(targetDir, "SKILL.md");
     const content = buildSkillFile(name, description, body);
-    const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
-      writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
-      renameSync(tmp, file);
+      writeTextAtomic(file, content, { mode: 0o600, dirMode: 0o700 });
     } catch (error) {
-      try {
-        if (existsSync(tmp)) rmSync(tmp, { force: true });
-      } catch {
-        // ignore cleanup
-      }
       throw new NookConfigError(`Cannot write skill file: ${error instanceof Error ? error.message : String(error)}`, "EINVAL");
     }
     const nextState = service.listSkills(workspace);

@@ -409,7 +409,7 @@ try {
   const okVault2 = fakeVault(true);
   const applyVaultDefault = applyBackup(readFileSync(withSecrets), passphrase, { configRoot, overwriteSecrets: true }, { now: () => now1 + 15000, vault: okVault2 });
   ok(applyVaultDefault.vaultImported === true && applyVaultDefault.applied.some((item) => item.id === "vault"), "overwriteSecrets true includes vault in default apply");
-  // SEC-V-6: backup import rejects env:true vault entries fail-closed.
+  // SEC-V-6: backup import restores values but strips env:true (never enables env injection implicitly).
   const envBackupPath = path.join(backupsDir, "env-true.nookbackup");
   const envVault = fakeVault(true, [{ name: "ENV_SECRET", value: "SENTINEL_ENV_BACKUP_VALUE_4411", category: "env", env: true, createdAt: 1700000000000, updatedAt: 1700000000000 }]);
   exportBackup({ configRoot, targetPath: envBackupPath, passphrase, includeSecrets: true, sections: ["vault"] }, { now: () => now1 + 16000, vault: envVault });
@@ -417,8 +417,11 @@ try {
   mkdirSync(envApplyRoot, { recursive: true });
   writeFileSync(path.join(envApplyRoot, "inbox.json"), `${JSON.stringify({ version: 1, items: [{ id: "env-keep", text: "PRESERVE" }] }, null, 2)}\n`, { mode: 0o600 });
   const beforeEnvApply = readFileSync(path.join(envApplyRoot, "inbox.json"), "utf8");
-  expectThrow(() => applyBackup(readFileSync(envBackupPath), passphrase, { configRoot: envApplyRoot, sections: ["inbox", "vault"], overwriteSecrets: true }, { vault: fakeVault(true) }), "INVALID_BACKUP", "backup import rejects env:true vault entries");
-  ok(readFileSync(path.join(envApplyRoot, "inbox.json"), "utf8") === beforeEnvApply, "rejected env:true backup import writes nothing");
+  const envImportedVault = fakeVault(true);
+  const envApply = applyBackup(readFileSync(envBackupPath), passphrase, { configRoot: envApplyRoot, sections: ["inbox", "vault"], overwriteSecrets: true }, { now: () => now1 + 17000, vault: envImportedVault });
+  ok(envApply.ok === true && envApply.vaultImported === true, "backup with env:true vault entries imports with env stripped");
+  ok(envImportedVault.state.imported.length === 1 && envImportedVault.state.imported[0][0].name === "ENV_SECRET" && envImportedVault.state.imported[0][0].value === "SENTINEL_ENV_BACKUP_VALUE_4411" && envImportedVault.state.imported[0][0].env === false, "env:true flag stripped while secret value is preserved");
+  ok(envApply.skipped.some((item) => item.section === "inbox"), "env-stripped backup skips absent non-secret sections cleanly");
   // SEC-V-2 mapping: a vault ETOOLARGE during import maps to INVALID_BACKUP and rolls back non-secret writes.
   const tooLargeVault = fakeVault(true);
   tooLargeVault.importSecretsFromBackup = () => {

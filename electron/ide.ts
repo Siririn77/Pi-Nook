@@ -32,6 +32,7 @@ import {
 } from "node:fs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
+import { isPlainRecord, readJsonStore, withFileLockSync } from "./safe-json-store.ts";
 
 export const IDE_MAX_READ_BYTES = 2 * 1024 * 1024;
 export const IDE_MAX_WRITE_BYTES = 4 * 1024 * 1024;
@@ -494,20 +495,12 @@ function normalizeCommentText(value: unknown): string {
 
 function loadComments(configRoot: string): CommentsFile {
   const file = commentsPath(configRoot);
-  let raw: string;
-  try {
-    const st = statSync(file);
-    if (!st.isFile() || st.size > IDE_MAX_COMMENTS_FILE_BYTES) return { version: 1, comments: [] };
-    raw = readFileSync(file, "utf8");
-  } catch {
-    return { version: 1, comments: [] };
-  }
-  let parsed: any;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { version: 1, comments: [] };
-  }
+  const result = readJsonStore(file, {
+    maxBytes: IDE_MAX_COMMENTS_FILE_BYTES,
+    validate: (raw) => isPlainRecord(raw) && (raw.comments === undefined || Array.isArray(raw.comments)),
+  });
+  if (result.status !== "ok" || !isPlainRecord(result.raw)) return { version: 1, comments: [] };
+  const parsed: any = result.raw;
   const list = Array.isArray(parsed?.comments) ? parsed.comments : [];
   const comments: IdeComment[] = [];
   for (const item of list) {
@@ -568,6 +561,7 @@ function saveComments(configRoot: string, data: CommentsFile): void {
     } catch {
       // ignore
     }
+    fsyncDirectoryBestEffort(dir);
   } catch (error) {
     if (fd >= 0) {
       try {
@@ -604,22 +598,24 @@ export function addIdeComment(
   const line = normalizeLine(input.line);
   const text = normalizeCommentText(input.text);
   const author = normalizeAuthor(input.author, "user");
-  const data = loadComments(configRoot);
-  if (data.comments.length >= IDE_MAX_COMMENTS) throw new IdeError("Maximum number of comments reached", "ETOOLARGE");
-  const now = new Date().toISOString();
-  const comment: IdeComment = {
-    id: `comment-${randomUUID()}`,
-    workspaceRoot: target.rootReal,
-    filePath: target.relativePath,
-    line,
-    text,
-    author,
-    createdAt: now,
-  };
-  if (typeof input.anchor === "string" && input.anchor.trim()) comment.anchor = input.anchor.trim().slice(0, 200);
-  data.comments.push(comment);
-  saveComments(configRoot, data);
-  return comment;
+  return withFileLockSync(commentsPath(configRoot), () => {
+    const data = loadComments(configRoot);
+    if (data.comments.length >= IDE_MAX_COMMENTS) throw new IdeError("Maximum number of comments reached", "ETOOLARGE");
+    const now = new Date().toISOString();
+    const comment: IdeComment = {
+      id: `comment-${randomUUID()}`,
+      workspaceRoot: target.rootReal,
+      filePath: target.relativePath,
+      line,
+      text,
+      author,
+      createdAt: now,
+    };
+    if (typeof input.anchor === "string" && input.anchor.trim()) comment.anchor = input.anchor.trim().slice(0, 200);
+    data.comments.push(comment);
+    saveComments(configRoot, data);
+    return comment;
+  });
 }
 
 export function updateIdeComment(
@@ -628,29 +624,33 @@ export function updateIdeComment(
 ): IdeComment {
   const id = typeof input.id === "string" ? input.id.trim() : "";
   if (!id) throw new IdeError("Comment id is required", "EINVAL");
-  const data = loadComments(configRoot);
-  const found = data.comments.find((comment) => comment.id === id);
-  if (!found) throw new IdeError("Comment not found", "ENOENT");
-  if (input.text !== undefined) found.text = normalizeCommentText(input.text);
-  if (input.line !== undefined) found.line = normalizeLine(input.line);
-  if (input.resolved !== undefined) {
-    if (typeof input.resolved !== "boolean") throw new IdeError("resolved must be a boolean", "EINVAL");
-    found.resolved = input.resolved;
-  }
-  found.updatedAt = new Date().toISOString();
-  saveComments(configRoot, data);
-  return found;
+  return withFileLockSync(commentsPath(configRoot), () => {
+    const data = loadComments(configRoot);
+    const found = data.comments.find((comment) => comment.id === id);
+    if (!found) throw new IdeError("Comment not found", "ENOENT");
+    if (input.text !== undefined) found.text = normalizeCommentText(input.text);
+    if (input.line !== undefined) found.line = normalizeLine(input.line);
+    if (input.resolved !== undefined) {
+      if (typeof input.resolved !== "boolean") throw new IdeError("resolved must be a boolean", "EINVAL");
+      found.resolved = input.resolved;
+    }
+    found.updatedAt = new Date().toISOString();
+    saveComments(configRoot, data);
+    return found;
+  });
 }
 
 export function deleteIdeComment(configRoot: string, input: { id: unknown }): { removed: boolean; id: string } {
   const id = typeof input.id === "string" ? input.id.trim() : "";
   if (!id) throw new IdeError("Comment id is required", "EINVAL");
-  const data = loadComments(configRoot);
-  const index = data.comments.findIndex((comment) => comment.id === id);
-  if (index < 0) return { removed: false, id };
-  data.comments.splice(index, 1);
-  saveComments(configRoot, data);
-  return { removed: true, id };
+  return withFileLockSync(commentsPath(configRoot), () => {
+    const data = loadComments(configRoot);
+    const index = data.comments.findIndex((comment) => comment.id === id);
+    if (index < 0) return { removed: false, id };
+    data.comments.splice(index, 1);
+    saveComments(configRoot, data);
+    return { removed: true, id };
+  });
 }
 
 /* ------------------------------------------------------------------ */

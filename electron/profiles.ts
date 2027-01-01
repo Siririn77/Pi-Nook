@@ -9,7 +9,6 @@
 import {
   chmodSync,
   copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -104,6 +103,28 @@ const NOOK_PRESET_ID_RE = /^nook-[a-z0-9][a-z0-9-]{0,47}$/;
 const DOC_NAMES = ["SOUL.md", "USER.md", "AGENTS.md"] as const;
 const LEGACY_ALIAS: Record<string, string> = { "SOUL.md": "soul.md", "USER.md": "01-user.md", "AGENTS.md": "AGENTS.md" };
 
+import { isPlainRecord, readJsonStore, unknownKeys, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
+
+const PROFILES_MAX_JSON_BYTES = 512 * 1024;
+const NOOK_PRESET_EXTRA = Symbol("nookPresetExtra");
+const NOOK_PRESETS_FILE_EXTRA = Symbol("nookPresetsFileExtra");
+const PROFILE_META_EXTRA = Symbol("profileMetaExtra");
+const NOOK_PRESET_KEYS = new Set(["id", "name", "theme", "createdAt"]);
+const NOOK_PRESETS_FILE_KEYS = new Set(["version", "presets"]);
+const PROFILE_META_KEYS = new Set(["id", "name", "description", "createdAt", "nook"]);
+
+function getSymbolExtra(value: unknown, symbol: symbol): Record<string, unknown> | undefined {
+  const extra = (value as any)?.[symbol];
+  return isPlainRecord(extra) ? extra : undefined;
+}
+
+function attachSymbolExtra<T extends object>(target: T, symbol: symbol, extra: Record<string, unknown> | undefined): T {
+  if (extra && Object.keys(extra).length > 0) {
+    Object.defineProperty(target, symbol, { value: { ...extra }, enumerable: false, configurable: true });
+  }
+  return target;
+}
+
 function configRoot(baseAgentDir: string): string {
   return path.dirname(path.resolve(baseAgentDir));
 }
@@ -121,18 +142,15 @@ function nookPresetsPath(baseAgentDir: string): string {
 }
 
 function writeAtomic(file: string, content: string): void {
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
-  try { chmodSync(tmp, 0o600); } catch {}
-  renameSync(tmp, file);
-  try { chmodSync(file, 0o600); } catch {}
+  writeTextAtomic(file, content, { mode: 0o600, dirMode: 0o700, chmodDir: true });
 }
 
 function readState(baseAgentDir: string): ProfilesState {
   try {
-    const raw = JSON.parse(readFileSync(statePath(baseAgentDir), "utf8"));
-    const activeId = typeof raw?.activeId === "string" && ID_RE.test(raw.activeId) ? raw.activeId : "default";
+    const result = readJsonStore(statePath(baseAgentDir), { maxBytes: PROFILES_MAX_JSON_BYTES, validate: isPlainRecord });
+    if (result.status !== "ok" || !isPlainRecord(result.raw)) return { version: 1, activeId: "default" };
+    const raw = result.raw;
+    const activeId = typeof raw.activeId === "string" && ID_RE.test(raw.activeId) ? raw.activeId : "default";
     return { version: 1, activeId };
   } catch {
     return { version: 1, activeId: "default" };
@@ -172,8 +190,13 @@ function readThemeValue(input: unknown): NookTheme | undefined {
 
 function readNookPresets(baseAgentDir: string): NookPreset[] {
   try {
-    const raw = JSON.parse(readFileSync(nookPresetsPath(baseAgentDir), "utf8"));
-    const list = Array.isArray(raw?.presets) ? raw.presets : [];
+    const result = readJsonStore(nookPresetsPath(baseAgentDir), {
+      maxBytes: PROFILES_MAX_JSON_BYTES,
+      validate: (raw) => isPlainRecord(raw) && (raw.presets === undefined || Array.isArray(raw.presets)),
+    });
+    if (result.status !== "ok" || !isPlainRecord(result.raw)) return [];
+    const raw = result.raw;
+    const list = Array.isArray(raw.presets) ? raw.presets : [];
     const seen = new Set<string>();
     const presets: NookPreset[] = [];
     for (const item of list) {
@@ -186,16 +209,29 @@ function readNookPresets(baseAgentDir: string): NookPreset[] {
       if (!id || !name || name.length > NOOK_PRESET_NAME_MAX || !theme || seen.has(id)) continue;
       seen.add(id);
       const createdAt = typeof entry.createdAt === "string" && entry.createdAt ? entry.createdAt : new Date(0).toISOString();
-      presets.push({ id, name, theme, createdAt });
+      const preset: NookPreset = { id, name, theme, createdAt };
+      attachSymbolExtra(preset, NOOK_PRESET_EXTRA, unknownKeys(entry, NOOK_PRESET_KEYS));
+      presets.push(preset);
     }
-    return presets;
+    return attachSymbolExtra(presets, NOOK_PRESETS_FILE_EXTRA, unknownKeys(raw, NOOK_PRESETS_FILE_KEYS));
   } catch {
     return [];
   }
 }
 
-function writeNookPresets(baseAgentDir: string, presets: NookPreset[]): void {
-  const state: NookPresetsState = { version: 1, presets };
+function writeNookPresets(baseAgentDir: string, presets: NookPreset[], fileExtra?: Record<string, unknown>): void {
+  const extra = fileExtra ?? getSymbolExtra(presets, NOOK_PRESETS_FILE_EXTRA);
+  const state = {
+    ...(extra || {}),
+    version: 1,
+    presets: presets.map((preset) => ({
+      ...(getSymbolExtra(preset, NOOK_PRESET_EXTRA) || {}),
+      id: preset.id,
+      name: preset.name,
+      theme: preset.theme,
+      createdAt: preset.createdAt,
+    })),
+  };
   writeAtomic(nookPresetsPath(baseAgentDir), `${JSON.stringify(state, null, 2)}\n`);
 }
 
@@ -233,52 +269,70 @@ export function saveNookPreset(
   if (!name) throw new Error("Preset name is required");
   if (name.length > NOOK_PRESET_NAME_MAX) throw new Error("Preset name is too long");
   const theme = normalizeNookTheme(input?.theme);
-  const presets = readNookPresets(baseAgentDir);
-  const existingIndex = presets.findIndex((preset) => preset.name.toLowerCase() === name.toLowerCase());
-  let preset: NookPreset;
-  if (existingIndex >= 0) {
-    const existing = presets[existingIndex];
-    preset = { id: existing.id, name, theme, createdAt: existing.createdAt };
-    presets[existingIndex] = preset;
-  } else {
-    if (presets.length >= NOOK_PRESET_LIMIT) throw new Error(`Preset limit reached (${NOOK_PRESET_LIMIT})`);
-    preset = { id: uniquePresetId(presets, name), name, theme, createdAt: new Date().toISOString() };
-    presets.push(preset);
-  }
-  writeNookPresets(baseAgentDir, presets);
-  return {
-    preset: { ...preset, theme: { ...preset.theme } },
-    presets: presets.map((item) => ({ ...item, theme: { ...item.theme } })),
-  };
+  return withFileLockSync(nookPresetsPath(baseAgentDir), () => {
+    const presets = readNookPresets(baseAgentDir);
+    const existingIndex = presets.findIndex((preset) => preset.name.toLowerCase() === name.toLowerCase());
+    let preset: NookPreset;
+    if (existingIndex >= 0) {
+      const existing = presets[existingIndex];
+      preset = attachSymbolExtra({ id: existing.id, name, theme, createdAt: existing.createdAt }, NOOK_PRESET_EXTRA, getSymbolExtra(existing, NOOK_PRESET_EXTRA));
+      presets[existingIndex] = preset;
+    } else {
+      if (presets.length >= NOOK_PRESET_LIMIT) throw new Error(`Preset limit reached (${NOOK_PRESET_LIMIT})`);
+      preset = { id: uniquePresetId(presets, name), name, theme, createdAt: new Date().toISOString() };
+      presets.push(preset);
+    }
+    writeNookPresets(baseAgentDir, presets);
+    return {
+      preset: { ...preset, theme: { ...preset.theme } },
+      presets: presets.map((item) => ({ ...item, theme: { ...item.theme } })),
+    };
+  });
 }
 
 export function deleteNookPreset(baseAgentDir: string, idInput: string): { presets: NookPreset[] } {
   const id = typeof idInput === "string" ? idInput.trim() : "";
-  const presets = readNookPresets(baseAgentDir);
-  if (!id || !NOOK_PRESET_ID_RE.test(id)) return { presets };
-  const next = presets.filter((preset) => preset.id !== id);
-  if (next.length !== presets.length) writeNookPresets(baseAgentDir, next);
-  return { presets: next };
+  return withFileLockSync(nookPresetsPath(baseAgentDir), () => {
+    const presets = readNookPresets(baseAgentDir);
+    if (!id || !NOOK_PRESET_ID_RE.test(id)) return { presets };
+    const next = attachSymbolExtra(presets.filter((preset) => preset.id !== id), NOOK_PRESETS_FILE_EXTRA, getSymbolExtra(presets, NOOK_PRESETS_FILE_EXTRA));
+    if (next.length !== presets.length) writeNookPresets(baseAgentDir, next);
+    return { presets: next };
+  });
 }
 
 function readMeta(agentDir: string, id: string): ProfileMeta {
   try {
-    const raw = JSON.parse(readFileSync(path.join(agentDir, "profile.json"), "utf8"));
-    const nook = readThemeValue(raw?.nook);
-    return {
+    const result = readJsonStore(path.join(agentDir, "profile.json"), { maxBytes: PROFILES_MAX_JSON_BYTES, validate: isPlainRecord });
+    if (result.status !== "ok" || !isPlainRecord(result.raw)) {
+      return { id, name: id === "default" ? "Default" : id, description: "", createdAt: "" };
+    }
+    const raw = result.raw;
+    const nook = readThemeValue(raw.nook);
+    const meta: ProfileMeta = {
       id,
-      name: typeof raw?.name === "string" && raw.name.trim() ? raw.name.trim() : id,
-      description: typeof raw?.description === "string" ? raw.description : "",
-      createdAt: typeof raw?.createdAt === "string" ? raw.createdAt : "",
+      name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : id,
+      description: typeof raw.description === "string" ? raw.description : "",
+      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
       ...(nook ? { nook } : {}),
     };
+    return attachSymbolExtra(meta, PROFILE_META_EXTRA, unknownKeys(raw, PROFILE_META_KEYS));
   } catch {
     return { id, name: id === "default" ? "Default" : id, description: "", createdAt: "" };
   }
 }
 
 function writeMeta(agentDir: string, meta: ProfileMeta): void {
-  writeAtomic(path.join(agentDir, "profile.json"), `${JSON.stringify(meta, null, 2)}\n`);
+  const extra = getSymbolExtra(meta, PROFILE_META_EXTRA) || {};
+  const payload = {
+    ...extra,
+    id: meta.id,
+    name: meta.name,
+    description: meta.description,
+    createdAt: meta.createdAt,
+    ...(meta.nook ? { nook: meta.nook } : {}),
+  };
+  writeAtomic(path.join(agentDir, "profile.json"), `${JSON.stringify(payload, null, 2)}\n`);
 }
 
 function canonicalDocPath(agentDir: string, canonical: string): string {
@@ -367,32 +421,39 @@ function countSessions(agentDir: string): number {
   return count;
 }
 
-function cloneMemoryDatabase(srcDb: string, destDb: string): void {
-  mkdirSync(path.dirname(destDb), { recursive: true, mode: 0o700 });
-  const existingDest = existsSync(destDb);
-  if (existingDest) rmSync(destDb, { force: true });
-  try {
-    const db = new DatabaseSync(srcDb);
+function removeDestinationSidecars(destDb: string): void {
+  for (const suffix of ["", "-wal", "-shm"]) {
     try {
-      const escaped = destDb.replace(/'/g, "''");
-      db.exec(`VACUUM INTO '${escaped}'`);
-    } finally {
-      db.close();
-    }
-    try { chmodSync(destDb, 0o600); } catch {}
-    return;
-  } catch {
-    if (existsSync(destDb)) rmSync(destDb, { force: true });
-    // Non-SQLite fixture or legacy DB fallback: copy the main file and any WAL/SHM sidecars.
-    for (const suffix of ["", "-wal", "-shm"]) {
-      const src = `${srcDb}${suffix}`;
-      const dst = `${destDb}${suffix}`;
-      if (existsSync(src)) {
-        cpSync(src, dst);
-        try { chmodSync(dst, 0o600); } catch {}
-      }
+      if (existsSync(`${destDb}${suffix}`)) rmSync(`${destDb}${suffix}`, { force: true });
+    } catch {
+      // best effort destination cleanup
     }
   }
+}
+
+function cloneMemoryDatabase(srcDb: string, destDb: string): void {
+  mkdirSync(path.dirname(destDb), { recursive: true, mode: 0o700 });
+  removeDestinationSidecars(destDb);
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(srcDb);
+    const row = db.prepare("PRAGMA integrity_check").get() as any;
+    const status = row ? String(Object.values(row)[0] ?? "") : "";
+    if (status.toLowerCase() !== "ok") {
+      throw new Error(`integrity_check failed: ${status || "unknown"}`);
+    }
+    const escaped = destDb.replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escaped}'`);
+  } catch (error) {
+    removeDestinationSidecars(destDb);
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to clone memory database; source may be corrupted: ${message}`);
+  } finally {
+    if (db) {
+      try { db.close(); } catch {}
+    }
+  }
+  try { chmodSync(destDb, 0o600); } catch {}
 }
 
 function inheritFile(baseDir: string, destDir: string, name: string, link: boolean): void {
@@ -528,31 +589,47 @@ export function createProfile(baseAgentDir: string, input: { id?: string; name?:
     sourceMeta = readMeta(sourceDir, cloneFrom);
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  ensureProfileDocs(dir, sourceDir);
-  if (sourceDir && input.cloneMemory !== false) {
-    const srcDb = path.join(sourceDir, "memory", "memory.db");
-    if (existsSync(srcDb)) cloneMemoryDatabase(srcDb, path.join(dir, "memory", "memory.db"));
+  let createdDir = true;
+  try {
+    ensureProfileDocs(dir, sourceDir);
+    if (sourceDir && input.cloneMemory !== false) {
+      const srcDb = path.join(sourceDir, "memory", "memory.db");
+      if (existsSync(srcDb)) cloneMemoryDatabase(srcDb, path.join(dir, "memory", "memory.db"));
+    }
+    const meta: ProfileMeta = {
+      id,
+      name,
+      description: String(input.description || "").trim().slice(0, 240),
+      createdAt: new Date().toISOString(),
+      ...(sourceMeta?.nook ? { nook: { ...sourceMeta.nook } } : {}),
+    };
+    writeMeta(dir, meta);
+    const createdProfile = listProfiles(baseAgentDir).profiles.find((p) => p.id === id);
+    if (!createdProfile) throw new Error(`Failed to create profile "${id}"`);
+    return createdProfile;
+  } catch (error) {
+    if (createdDir) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // best effort cleanup of the newly created profile directory
+      }
+    }
+    throw error;
   }
-  const meta: ProfileMeta = {
-    id,
-    name,
-    description: String(input.description || "").trim().slice(0, 240),
-    createdAt: new Date().toISOString(),
-    ...(sourceMeta?.nook ? { nook: { ...sourceMeta.nook } } : {}),
-  };
-  writeMeta(dir, meta);
-  return listProfiles(baseAgentDir).profiles.find((p) => p.id === id)!;
 }
 
 export function setProfileNookTheme(baseAgentDir: string, idInput: string, themeInput: unknown): ProfileInfo {
   const id = validIdOrThrow(idInput || "default");
   const dir = profileDir(baseAgentDir, id);
   if (!existsSync(dir)) throw new Error(`Unknown profile: ${id}`);
-  const meta = readMeta(dir, id);
-  if (themeInput === null || themeInput === undefined) delete meta.nook;
-  else meta.nook = normalizeNookTheme(themeInput);
-  if (!meta.createdAt) meta.createdAt = new Date().toISOString();
-  writeMeta(dir, meta);
+  withFileLockSync(path.join(dir, "profile.json"), () => {
+    const meta = readMeta(dir, id);
+    if (themeInput === null || themeInput === undefined) delete meta.nook;
+    else meta.nook = normalizeNookTheme(themeInput);
+    if (!meta.createdAt) meta.createdAt = new Date().toISOString();
+    writeMeta(dir, meta);
+  });
   const profile = listProfiles(baseAgentDir).profiles.find((item) => item.id === id);
   if (!profile) throw new Error(`Unknown profile: ${id}`);
   return profile;
@@ -564,7 +641,11 @@ export function setActiveProfile(baseAgentDir: string, idInput: string): { ok: b
     const dir = profileDir(baseAgentDir, id);
     if (!existsSync(dir)) throw new Error(`Unknown profile: ${id}`);
   }
-  writeAtomic(statePath(baseAgentDir), `${JSON.stringify({ version: 1, activeId: id }, null, 2)}\n`);
+  withFileLockSync(statePath(baseAgentDir), () => {
+    // Preserve damaged/oversized bytes before replacing the active-profile state.
+    readJsonStore(statePath(baseAgentDir), { maxBytes: PROFILES_MAX_JSON_BYTES, validate: isPlainRecord });
+    writeAtomic(statePath(baseAgentDir), `${JSON.stringify({ version: 1, activeId: id }, null, 2)}\n`);
+  });
   return { ok: true, activeId: id };
 }
 
@@ -579,8 +660,12 @@ export function deleteProfile(baseAgentDir: string, idInput: string): { ok: bool
     if (error instanceof Error && error.message.includes("not a directory")) throw error;
   }
   rmSync(dir, { recursive: true, force: true });
-  const state = readState(baseAgentDir);
-  if (state.activeId === id) writeAtomic(statePath(baseAgentDir), `${JSON.stringify({ version: 1, activeId: "default" }, null, 2)}\n`);
+  const activeId = withFileLockSync(statePath(baseAgentDir), () => {
+    const state = readState(baseAgentDir);
+    if (state.activeId === id) writeAtomic(statePath(baseAgentDir), `${JSON.stringify({ version: 1, activeId: "default" }, null, 2)}\n`);
+    return state.activeId;
+  });
+  void activeId;
   return { ok: true, activeId: getActiveProfileId(baseAgentDir) };
 }
 
@@ -628,21 +713,36 @@ export function importProfile(baseAgentDir: string, payload: unknown): ProfileIn
     id = `${baseId}-${suffix++}`.slice(0, 32);
   }
   const dir = path.join(profilesRoot(baseAgentDir), id);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const docs = data.docs && typeof data.docs === "object" ? data.docs : {};
-  const fallback: Record<string, string> = { "SOUL.md": "# Soul\n\nStable core of personality and values.\n", "USER.md": "# User\n", "AGENTS.md": "# Agent Working Notes\n" };
-  for (const docName of DOC_NAMES) {
-    const value = typeof docs[docName] === "string" && docs[docName].trim() ? docs[docName] : fallback[docName];
-    writeDoc(dir, docName, value.endsWith("\n") ? value : `${value}\n`);
+  let createdDir = false;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    createdDir = true;
+    const docs = data.docs && typeof data.docs === "object" ? data.docs : {};
+    const fallback: Record<string, string> = { "SOUL.md": "# Soul\n\nStable core of personality and values.\n", "USER.md": "# User\n", "AGENTS.md": "# Agent Working Notes\n" };
+    for (const docName of DOC_NAMES) {
+      const value = typeof docs[docName] === "string" && docs[docName].trim() ? docs[docName] : fallback[docName];
+      writeDoc(dir, docName, value.endsWith("\n") ? value : `${value}\n`);
+    }
+    const meta: ProfileMeta = {
+      id,
+      name,
+      description: String(data.profile.description || "").trim().slice(0, 240),
+      createdAt: new Date().toISOString(),
+    };
+    if (importedNook) meta.nook = importedNook;
+    writeMeta(dir, meta);
+    // Import never brings auth.json, models.json, settings or sessions: only persona docs and Nook palette.
+    const imported = listProfiles(baseAgentDir).profiles.find((p) => p.id === id);
+    if (!imported) throw new Error(`Failed to import profile "${id}"`);
+    return imported;
+  } catch (error) {
+    if (createdDir) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // best effort cleanup of the newly created profile directory
+      }
+    }
+    throw error;
   }
-  const meta: ProfileMeta = {
-    id,
-    name,
-    description: String(data.profile.description || "").trim().slice(0, 240),
-    createdAt: new Date().toISOString(),
-  };
-  if (importedNook) meta.nook = importedNook;
-  writeMeta(dir, meta);
-  // Import never brings auth.json, models.json, settings or sessions: only persona docs and Nook palette.
-  return listProfiles(baseAgentDir).profiles.find((p) => p.id === id)!;
 }

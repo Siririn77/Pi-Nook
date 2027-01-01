@@ -6,7 +6,7 @@
  * are validated data: tokens/spec must normalize and pass WCAG contrast audit.
  * The active theme id is stored per profile in prefs.json (`profiles.<id>.themeId`).
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import {
   THEME_BUILTINS,
@@ -32,10 +32,12 @@ import {
 } from "../src/lib/theme-spec.ts";
 import { loadPrefs, updateProfilePrefs } from "./prefs.ts";
 import { getActiveProfileId } from "./profiles.ts";
+import { isPlainRecord, readJsonStore, unknownKeys, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
 
 export const THEMES_SCHEMA_VERSION = 1;
 export const MAX_CUSTOM_THEMES = 48;
 export const MAX_THEME_IMPORT_BYTES = 512 * 1024;
+export const THEMES_MAX_FILE_BYTES = 1024 * 1024;
 const THEME_ID_RE = /^theme-[a-z0-9][a-z0-9-]{0,56}$/;
 const THEME_NAME_MAX = 80;
 const THEME_DESCRIPTION_MAX = 400;
@@ -50,6 +52,21 @@ interface StoredThemesFile {
 
 function isPlainObject(value: unknown): value is Record<string, any> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+const THEME_EXTRA = Symbol("piNookThemeExtra");
+const THEME_STORED_KEYS = new Set(["id", "name", "description", "tokens", "spec", "source", "createdAt", "updatedAt"]);
+
+function getThemeExtra(theme: unknown): Record<string, unknown> | undefined {
+  const extra = (theme as any)?.[THEME_EXTRA];
+  return isPlainRecord(extra) ? extra : undefined;
+}
+
+function attachThemeExtra<T extends object>(target: T, extra: Record<string, unknown> | undefined): T {
+  if (extra && Object.keys(extra).length > 0) {
+    Object.defineProperty(target, THEME_EXTRA, { value: { ...extra }, enumerable: false, configurable: true });
+  }
+  return target;
 }
 
 export function configRoot(baseAgentDir: string): string {
@@ -132,29 +149,31 @@ function parseStoredRecord(raw: unknown, now: number): ThemeRecord | null {
   };
   if (description) record.description = description;
   if (spec) record.spec = spec;
+  if (isPlainObject(raw)) {
+    attachThemeExtra(record, unknownKeys(raw as Record<string, unknown>, THEME_STORED_KEYS));
+  }
   return record;
 }
 
 function readStoredThemes(baseAgentDir: string): ThemeRecord[] {
   const file = themesFile(baseAgentDir);
-  if (!existsSync(file)) return [];
-  try {
-    const raw = JSON.parse(readFileSync(file, "utf8"));
-    if (!isPlainObject(raw) || !Array.isArray(raw.themes)) return [];
-    const now = Date.now();
-    const out: ThemeRecord[] = [];
-    const seen = new Set<string>();
-    for (const item of raw.themes) {
-      if (out.length >= MAX_CUSTOM_THEMES) break;
-      const record = parseStoredRecord(item, now);
-      if (!record || seen.has(record.id)) continue;
-      seen.add(record.id);
-      out.push(record);
-    }
-    return out;
-  } catch {
-    return [];
+  const result = readJsonStore(file, {
+    maxBytes: THEMES_MAX_FILE_BYTES,
+    validate: (raw) => isPlainObject(raw) && Array.isArray(raw.themes),
+  });
+  if (result.status !== "ok" || !isPlainObject(result.raw) || !Array.isArray(result.raw.themes)) return [];
+  const raw = result.raw;
+  const now = Date.now();
+  const out: ThemeRecord[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.themes) {
+    if (out.length >= MAX_CUSTOM_THEMES) break;
+    const record = parseStoredRecord(item, now);
+    if (!record || seen.has(record.id)) continue;
+    seen.add(record.id);
+    out.push(record);
   }
+  return out;
 }
 
 function writeStoredThemes(baseAgentDir: string, themes: ThemeRecord[]): void {
@@ -164,40 +183,20 @@ function writeStoredThemes(baseAgentDir: string, themes: ThemeRecord[]): void {
     version: THEMES_SCHEMA_VERSION,
     themes: themes.slice(0, MAX_CUSTOM_THEMES).map((theme) => {
       const stored: ThemeRecord = {
+        ...(getThemeExtra(theme) || {}),
         id: theme.id,
         name: theme.name,
         tokens: cloneTokens(theme.tokens),
         source: theme.source === "nook" ? "nook" : "custom",
         createdAt: theme.createdAt,
         updatedAt: theme.updatedAt,
-      };
+      } as ThemeRecord;
       if (theme.description) stored.description = theme.description;
       if (theme.spec) stored.spec = cloneSpec(theme.spec);
       return stored;
     }),
   };
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    try {
-      chmodSync(tmp, 0o600);
-    } catch {
-      // best effort
-    }
-    renameSync(tmp, file);
-    try {
-      chmodSync(file, 0o600);
-    } catch {
-      // best effort
-    }
-  } catch (error) {
-    try {
-      if (existsSync(tmp)) unlinkSync(tmp);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw error;
-  }
+  writeTextAtomic(file, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600, dirMode: 0o700, chmodDir: true });
 }
 
 function allThemes(baseAgentDir: string): ThemeRecord[] {
@@ -285,7 +284,8 @@ export function saveTheme(baseAgentDir: string, inputUnknown: unknown, profileId
   if (input.spec !== undefined && !spec) throw new Error("Invalid theme spec");
   const tokens = resolveTokens(input, spec, name, description, source);
 
-  const stored = readStoredThemes(baseAgentDir);
+  return withFileLockSync(themesFile(baseAgentDir), () => {
+    const stored = readStoredThemes(baseAgentDir);
   const builtin = builtinIds();
   let requestedId: string | undefined;
   if (input.id !== undefined) {
@@ -319,12 +319,14 @@ export function saveTheme(baseAgentDir: string, inputUnknown: unknown, profileId
   if (description) record.description = description;
   if (spec) record.spec = cloneSpec(spec);
 
+  if (existing) attachThemeExtra(record, getThemeExtra(existing));
   const next = [...stored];
   if (existingIndex >= 0) next[existingIndex] = record;
   else next.push(record);
   writeStoredThemes(baseAgentDir, next);
   const list = listThemes(baseAgentDir, profileId);
   return { ...list, theme: cloneRecord(record) };
+  });
 }
 
 function cloneRecord(theme: ThemeRecord): ThemeRecord {
@@ -338,27 +340,32 @@ function cloneRecord(theme: ThemeRecord): ThemeRecord {
   };
   if (theme.description) out.description = theme.description;
   if (theme.spec) out.spec = cloneSpec(theme.spec);
-  return out;
+  return attachThemeExtra(out, getThemeExtra(theme));
 }
 
 export function deleteTheme(baseAgentDir: string, idInput: unknown, profileId?: string): ThemeDeleteResult {
   if (typeof idInput !== "string" || !idInput.trim()) throw new Error("Theme id is required");
   const id = idInput.trim();
   if (builtinIds().has(id)) throw new Error(`Built-in theme "${id}" cannot be deleted`);
-  const stored = readStoredThemes(baseAgentDir);
-  const index = stored.findIndex((theme) => theme.id === id);
-  if (index < 0) return { deleted: false, ...listThemes(baseAgentDir, profileId) };
-  const next = stored.filter((theme) => theme.id !== id);
-  writeStoredThemes(baseAgentDir, next);
-  const profile = activeProfileId(baseAgentDir, profileId);
-  try {
-    if (loadPrefs().profiles?.[profile]?.themeId === id) {
-      updateProfilePrefs(profile, { themeId: "nocturne" });
+  const result = withFileLockSync(themesFile(baseAgentDir), () => {
+    const stored = readStoredThemes(baseAgentDir);
+    const index = stored.findIndex((theme) => theme.id === id);
+    if (index < 0) return { deleted: false } as const;
+    const next = stored.filter((theme) => theme.id !== id);
+    writeStoredThemes(baseAgentDir, next);
+    return { deleted: true } as const;
+  });
+  if (result.deleted) {
+    const profile = activeProfileId(baseAgentDir, profileId);
+    try {
+      if (loadPrefs().profiles?.[profile]?.themeId === id) {
+        updateProfilePrefs(profile, { themeId: "nocturne" });
+      }
+    } catch {
+      // active theme falls back to Nocturne via listThemes even if prefs write fails
     }
-  } catch {
-    // active theme falls back to Nocturne via listThemes even if prefs write fails
   }
-  return { deleted: true, ...listThemes(baseAgentDir, profileId) };
+  return { deleted: result.deleted, ...listThemes(baseAgentDir, profileId) };
 }
 
 export function setActiveTheme(baseAgentDir: string, themeIdInput: unknown, profileId?: string): ThemeListResult {
@@ -452,6 +459,7 @@ export function importThemes(baseAgentDir: string, payloadUnknown: unknown, prof
   if (rawThemes.length === 0) throw new Error("Theme import contains no themes");
   if (rawThemes.length > MAX_CUSTOM_THEMES) throw new Error(`Theme import exceeds the limit of ${MAX_CUSTOM_THEMES} themes`);
 
+  return withFileLockSync(themesFile(baseAgentDir), () => {
   const stored = readStoredThemes(baseAgentDir);
   const next = [...stored];
   const builtins = builtinIds();
@@ -573,6 +581,7 @@ export function importThemes(baseAgentDir: string, payloadUnknown: unknown, prof
     };
     if (description) record.description = description;
     if (spec) record.spec = cloneSpec(spec);
+    if (existing) attachThemeExtra(record, getThemeExtra(existing));
     if (existing) next[existingIndex] = record;
     else next.push(record);
     usedIds.add(id);
@@ -581,6 +590,7 @@ export function importThemes(baseAgentDir: string, payloadUnknown: unknown, prof
 
   if (imported.length > 0) writeStoredThemes(baseAgentDir, next);
   return { imported, skipped, ...listThemes(baseAgentDir, profileId) };
+  });
 }
 
 /* ------------------------------------------------------------------ */

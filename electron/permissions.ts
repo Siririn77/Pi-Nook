@@ -31,6 +31,7 @@ import type {
 } from "../agent/extensions/ui/permission-policy.ts";
 import { detectSandboxStatus } from "./sandbox.ts";
 import type { SandboxStatus } from "./sandbox.ts";
+import { isPlainRecord, readJsonStore, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
 
 export interface PermissionsSnapshot {
   config: PermissionsConfig;
@@ -85,9 +86,9 @@ function readPrefsAgentDir(): string | undefined {
   try {
     const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
     const prefsFile = path.join(base, "pi-nook", "prefs.json");
-    if (!existsSync(prefsFile)) return undefined;
-    const parsed = JSON.parse(readFileSync(prefsFile, "utf8"));
-    const dir = parsed && typeof parsed === "object" ? (parsed as any).agentDir : undefined;
+    const result = readJsonStore(prefsFile, { maxBytes: 1024 * 1024, validate: isPlainRecord });
+    if (result.status !== "ok" || !isPlainRecord(result.raw)) return undefined;
+    const dir = result.raw.agentDir;
     return typeof dir === "string" && dir.trim() ? dir.trim() : undefined;
   } catch {
     return undefined;
@@ -164,46 +165,26 @@ function releaseLock(lockPath: string): void {
 }
 
 function writeConfigFile(file: string, config: PermissionsConfig): void {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, file);
-    chmodSync(file, 0o600);
-  } catch (error) {
-    try {
-      if (existsSync(tmp)) unlinkSync(tmp);
-    } catch {
-      // ignore cleanup error
-    }
-    throw error;
-  }
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeTextAtomic(file, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, dirMode: 0o700, chmodDir: true });
 }
 
 export function loadPermissionsConfig(agentDir?: string): PermissionsConfig {
   const file = permissionsFilePath(agentDir);
-  try {
-    if (!existsSync(file)) return normalizePermissionsConfig(DEFAULT_PERMISSIONS);
-    let raw = readFileSync(file, "utf8");
-    if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
-    if (!raw.trim()) return normalizePermissionsConfig(DEFAULT_PERMISSIONS);
-    return normalizePermissionsConfig(JSON.parse(raw));
-  } catch {
-    return normalizePermissionsConfig(DEFAULT_PERMISSIONS);
-  }
+  const result = readJsonStore(file, { maxBytes: 1024 * 1024, validate: isPlainRecord });
+  if (result.status === "ok") return normalizePermissionsConfig(result.raw);
+  return normalizePermissionsConfig(DEFAULT_PERMISSIONS);
 }
 
 export function savePermissionsConfig(config: unknown, agentDir?: string): PermissionsConfig {
   const normalized = normalizePermissionsConfig(config);
   const file = permissionsFilePath(agentDir);
-  mkdirSync(path.dirname(file), { recursive: true });
-  const lock = acquireLock(file);
-  try {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  withFileLockSync(file, () => {
+    // Preserve damaged/oversized bytes before replacing the store.
+    readJsonStore(file, { maxBytes: 1024 * 1024, validate: isPlainRecord });
     writeConfigFile(file, normalized);
-  } finally {
-    releaseLock(lock);
-  }
+  });
   return normalized;
 }
 

@@ -505,11 +505,15 @@ try {
     }),
   );
   const mixed = listRoutines(corruptRoot);
-  ok(mixed.length === 2 && mixed[0].id === "rtn_good0001" && mixed[1].id === "rtn_good0002", "malformed/duplicate/secret entries skipped, valid kept in order");
+  ok(mixed.length === 3 && mixed[0].id === "rtn_good0001" && mixed[1].id === "rtn_bad5" && mixed[2].id === "rtn_good0002", "malformed/duplicate/secret entries skipped, unknown future field preserved");
   const repaired = createRoutine(corruptRoot, { name: "After repair", trigger: validTrigger, action: validAction });
   ok(repaired.id.startsWith("rtn_"), "mutation repairs malformed store");
   ok((statSync(corruptFile).mode & 0o777) === 0o600, "repaired store is 0600");
-  ok(listRoutines(corruptRoot).length === 3, "valid entries + new routine persisted");
+  ok(listRoutines(corruptRoot).length === 4, "valid entries + new routine persisted");
+  const rawRepaired = JSON.parse(readFileSync(corruptFile, "utf8"));
+  ok(rawRepaired.routines.find((item) => item.id === "rtn_bad5")?.extra === true, "unknown future routine field preserved on rewrite");
+  const corruptBackups = readdirSync(corruptRoot).filter((name) => /\.(corrupt|oversized)-/.test(name));
+  ok(corruptBackups.length >= 1, "corrupt/oversized routines store quarantined before repair: " + JSON.stringify(corruptBackups));
 
   // History corrupt/oversized fallback.
   const badHistRoot = path.join(tmp, "badhist", "pi-nook");

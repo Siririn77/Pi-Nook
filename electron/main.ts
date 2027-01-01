@@ -779,6 +779,18 @@ function isAllowedAppUrl(rawUrl: string): boolean {
   }
 }
 
+function isAllowedAppOrigin(rawOrigin: string): boolean {
+  const origin = String(rawOrigin || "");
+  if (!origin) return false;
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  try {
+    if (devUrl) return new URL(origin).origin === new URL(devUrl).origin;
+    return origin === "file://" || origin === "null" || origin.startsWith("file:///");
+  } catch {
+    return false;
+  }
+}
+
 function attachAppNavigationGuards(win: BrowserWindow): void {
   const guard = (event: { preventDefault: () => void }, url: string) => {
     if (isAllowedAppUrl(url)) return;
@@ -1017,6 +1029,10 @@ function installAppMediaPermission(win: BrowserWindow): void {
       return Boolean(webContents && webContents === win.webContents && isAllowedAppUrl(url));
     };
     ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      if (permission === "clipboard-sanitized-write" || permission === "clipboard-read") {
+        callback(isAppContents(webContents));
+        return;
+      }
       if (permission !== "media") {
         callback(false);
         return;
@@ -1030,7 +1046,10 @@ function installAppMediaPermission(win: BrowserWindow): void {
         callback(false);
       }
     });
-    ses.setPermissionCheckHandler((webContents, permission, _origin, details) => {
+    ses.setPermissionCheckHandler((webContents, permission, origin, details) => {
+      if (permission === "clipboard-sanitized-write" || permission === "clipboard-read") {
+        return isAppContents(webContents) || (!webContents && isAllowedAppOrigin(origin));
+      }
       if (permission !== "media") return false;
       const mediaType = (details as { mediaType?: unknown } | undefined)?.mediaType;
       return isAppContents(webContents) && (mediaType === "audio" || !mediaType);
@@ -1341,20 +1360,26 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
   const previousAgentDir = boundAgentDir;
   const baseAgentDir = getBaseAgentDir();
   const nextAgentDir = path.resolve(agentDir);
+  const errors: string[] = [];
+  const failure = (label: string, error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`[pi-nook] failed to ${label}: ${message}\n`);
+    errors.push(`${label}: ${message}`);
+  };
   try {
     checkpoints.setBaseDir(checkpointsDirForProfile(baseAgentDir, profileId));
   } catch (error) {
-    process.stderr.write(`[pi-nook] failed to set checkpoints dir: ${error instanceof Error ? error.message : String(error)}\n`);
+    failure("set checkpoints dir", error);
   }
   try {
     if (previousAgentDir && previousAgentDir !== nextAgentDir) closeMemoryStore(previousAgentDir);
   } catch (error) {
-    process.stderr.write(`[pi-nook] failed to close previous memory store: ${error instanceof Error ? error.message : String(error)}\n`);
+    failure("close previous memory store", error);
   }
   try {
     initializeMemoryStore(nextAgentDir);
   } catch (error) {
-    process.stderr.write(`[pi-nook] failed to initialize memory store: ${error instanceof Error ? error.message : String(error)}\n`);
+    failure("initialize memory store", error);
   }
   try {
     if (recall) {
@@ -1371,7 +1396,7 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
     recall.start();
   } catch (error) {
     recall = null;
-    process.stderr.write(`[pi-nook] failed to start recall indexer: ${error instanceof Error ? error.message : String(error)}\n`);
+    failure("start recall indexer", error);
   }
   try {
     mcpService = new McpService({
@@ -1382,7 +1407,7 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
   } catch (error) {
     mcpService = null;
     skillsService = null;
-    process.stderr.write(`[pi-nook] failed to rebind MCP/skills services: ${error instanceof Error ? error.message : String(error)}\n`);
+    failure("rebind MCP/skills services", error);
   }
   try {
     if (lspBridge) {
@@ -1412,7 +1437,7 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
       void lspService.shutdown();
       lspService = null;
     }
-    process.stderr.write(`[pi-nook] failed to start LSP bridge: ${error instanceof Error ? error.message : String(error)}\n`);
+    failure("start LSP bridge", error);
   }
   try {
     if (browserBridge) {
@@ -1448,7 +1473,7 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
     browserBridge = null;
     browserManager = null;
     searchService = null;
-    process.stderr.write(`[pi-nook] failed to start browser layer: ${error instanceof Error ? error.message : String(error)}\n`);
+    failure("start browser layer", error);
   }
   try {
     if (stopWatching) {
@@ -1456,10 +1481,14 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
       stopWatching = null;
     }
     stopWatching = watchSessions(nextAgentDir, () => sendToRenderer("sessions:changed"));
-  } catch {
+  } catch (error) {
     stopWatching = null;
+    failure("watch sessions", error);
   }
   boundAgentDir = nextAgentDir;
+  if (errors.length > 0) {
+    throw new Error(`Profile service bind failed: ${errors.join("; ")}`);
+  }
 }
 
 function registerIpc(): void {
@@ -1921,28 +1950,37 @@ function registerIpc(): void {
   ipcMain.handle("profiles:set-active", async (_event, id: string) => {
     const base = getBaseAgentDir();
     const previousActiveId = getActiveProfileId(base);
-    const result = setActiveProfile(base, String(id || "default"));
+    const targetId = String(id || "default");
+    if (targetId === previousActiveId) {
+      return { ok: true, activeId: previousActiveId, profiles: listProfiles(base).profiles };
+    }
+    // Prepare the target profile before mutating active state or touching the
+    // previous RPC/services, so a broken target cannot destabilize the current chat.
+    const preparedDir = prepareProfileRuntime(base, targetId);
+    const result = setActiveProfile(base, targetId);
     if (result.activeId === previousActiveId) {
       return { ok: true, activeId: result.activeId, profiles: listProfiles(base).profiles };
     }
-    // Stop the active RPC process cleanly; background entries of other profiles stay pooled.
+    // Keep the previous active RPC alive/pooled until the new profile's services
+    // are bound; on failure it remains usable for the rollback/hydration path.
     const oldRpc = rpc;
     const oldKey = activeRpcKey;
     const oldEntry = oldKey ? rpcPool.get(oldKey) : undefined;
-    rpc = null;
-    activeRpcKey = null;
-    if (oldKey) rpcPool.delete(oldKey);
-    clearApprovalsForPoolEntry(oldEntry);
-    notifyWorkingChanged();
-    if (oldRpc) {
-      try {
-        await oldRpc.stop();
-      } catch {}
-    }
     try {
       const newActiveId = result.activeId;
-      const newAgentDir = prepareProfileRuntime(base, newActiveId);
+      const newAgentDir = preparedDir;
       await rebindProfileServices(newAgentDir, newActiveId);
+      // Success: now stop the old active RPC; background entries of other profiles stay pooled.
+      rpc = null;
+      activeRpcKey = null;
+      if (oldKey) rpcPool.delete(oldKey);
+      clearApprovalsForPoolEntry(oldEntry);
+      notifyWorkingChanged();
+      if (oldRpc) {
+        try {
+          await oldRpc.stop();
+        } catch {}
+      }
       const listing = listProfiles(base);
       const payload = { activeId: listing.activeId, profiles: listing.profiles };
       clearSessionApprovals(undefined, previousActiveId);
@@ -1957,8 +1995,14 @@ function registerIpc(): void {
         setActiveProfile(base, previousActiveId);
         const restoredDir = prepareProfileRuntime(base, previousActiveId);
         await rebindProfileServices(restoredDir, previousActiveId);
+        if (oldKey && oldEntry && rpcPool.get(oldKey) !== oldEntry) rpcPool.set(oldKey, oldEntry);
+        if (oldRpc && !rpc) {
+          rpc = oldRpc;
+          activeRpcKey = oldKey;
+        }
         broadcastToWindows("profiles:changed", { activeId: previousActiveId, profiles: listProfiles(base).profiles });
         sendToRenderer("sessions:changed");
+        sendToRenderer("swarm:state", swarm.listGroupsPreview());
       } catch (restoreError) {
         process.stderr.write(`[pi-nook] failed to restore profile ${previousActiveId}: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}\n`);
       }
@@ -3318,7 +3362,11 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start nook-config bridge: ${error instanceof Error ? error.message : String(error)}\n`);
   }
-  await rebindProfileServices(agentDir, activeProfileId);
+  try {
+    await rebindProfileServices(agentDir, activeProfileId);
+  } catch (error) {
+    process.stderr.write(`[pi-nook] profile services bind had errors: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
   try {
     const permissionInfo = await startPermissionBridge({
       getAgentDir: () => getAgentDir(),

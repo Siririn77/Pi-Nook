@@ -36,14 +36,18 @@ interface ParseState {
 
 interface CacheEntry {
   mtimeMs: number;
+  ctimeMs: number;
   size: number;
   offset: number;
-  tail: string;
+  tailBytes: Buffer;
+  prefixSample: Buffer;
+  tailSample: Buffer;
   state: ParseState;
   info: SessionInfo;
 }
 
 const cache = new Map<string, CacheEntry>();
+const SAMPLE_BYTES = 64;
 
 function cleanText(value: string, max = 90): string {
   const flat = value.replace(/\s+/g, " ").trim();
@@ -124,57 +128,154 @@ function finalizeInfo(filePath: string, stat: ReturnType<typeof statSync>, state
 function readRange(filePath: string, start: number, end: number): Buffer {
   const length = Math.max(0, end - start);
   const buffer = Buffer.alloc(length);
+  if (length === 0) return buffer;
   const fd = openSync(filePath, "r");
   try {
-    readSync(fd, buffer, 0, length, start);
+    let offset = 0;
+    while (offset < length) {
+      const bytes = readSync(fd, buffer, offset, length - offset, start + offset);
+      if (bytes <= 0) break;
+      offset += bytes;
+    }
   } finally {
     closeSync(fd);
   }
   return buffer;
 }
 
+function forEachCompleteLine(buffer: Buffer, onLine: (line: Buffer) => void): Buffer {
+  let start = 0;
+  for (let i = 0; i < buffer.length; i += 1) {
+    if (buffer[i] !== 0x0a) continue;
+    onLine(buffer.subarray(start, i));
+    start = i + 1;
+  }
+  return buffer.subarray(start);
+}
+
+function applyBufferLine(state: ParseState, line: Buffer): void {
+  const text = line.toString("utf8");
+  if (text.trim()) applyLine(state, text);
+}
+
+function isCompleteJsonLine(line: Buffer): boolean {
+  if (line.length === 0) return true;
+  const text = line.toString("utf8");
+  if (!text.trim()) return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function parseFull(filePath: string, stat: ReturnType<typeof statSync>): CacheEntry {
   const state = createState(filePath, stat);
-  let text = "";
+  let buffer = Buffer.alloc(0);
   try {
-    text = readFileSync(filePath, "utf8");
+    buffer = readFileSync(filePath);
   } catch {
     // keep fallback metadata for unreadable/partially written files
   }
-  const parts = text.split("\n");
-  const tail = parts.pop() ?? "";
-  for (const line of parts) applyLine(state, line);
-  const offset = Buffer.byteLength(text, "utf8");
+  const trailing = forEachCompleteLine(buffer, (line) => applyBufferLine(state, line));
+  let tailBytes = Buffer.from(trailing);
+  if (tailBytes.length > 0 && isCompleteJsonLine(tailBytes)) {
+    applyBufferLine(state, tailBytes);
+    tailBytes = Buffer.alloc(0);
+  }
+  const offset = buffer.length;
   const info = finalizeInfo(filePath, stat, state);
-  return { mtimeMs: Number(stat.mtimeMs), size: Number(stat.size), offset, tail, state, info };
+  const sampleLength = Math.min(SAMPLE_BYTES, buffer.length);
+  const prefixSample = sampleLength > 0 ? Buffer.from(buffer.subarray(0, sampleLength)) : Buffer.alloc(0);
+  const tailStart = Math.max(0, offset - sampleLength);
+  const tailSample = sampleLength > 0 ? Buffer.from(buffer.subarray(tailStart, offset)) : Buffer.alloc(0);
+  return {
+    mtimeMs: Number(stat.mtimeMs),
+    ctimeMs: Number(stat.ctimeMs),
+    size: Number(stat.size),
+    offset,
+    tailBytes,
+    prefixSample,
+    tailSample,
+    state,
+    info,
+  };
+}
+
+function matchesCachedRegion(filePath: string, cached: CacheEntry): boolean {
+  try {
+    if (cached.prefixSample.length > 0) {
+      const current = readRange(filePath, 0, cached.prefixSample.length);
+      if (!current.equals(cached.prefixSample)) return false;
+    }
+    if (cached.tailBytes.length > 0) {
+      const start = cached.offset - cached.tailBytes.length;
+      if (start < 0) return false;
+      const currentTail = readRange(filePath, start, cached.offset);
+      if (!currentTail.equals(cached.tailBytes)) return false;
+    }
+    if (cached.tailSample.length > 0) {
+      const start = cached.offset - cached.tailSample.length;
+      if (start < 0) return false;
+      const current = readRange(filePath, start, cached.offset);
+      if (!current.equals(cached.tailSample)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function parseIncremental(filePath: string, stat: ReturnType<typeof statSync>, cached: CacheEntry): CacheEntry {
   const size = Number(stat.size);
   const mtimeMs = Number(stat.mtimeMs);
+  const ctimeMs = Number(stat.ctimeMs);
+  const stampChanged = mtimeMs !== cached.mtimeMs || ctimeMs !== cached.ctimeMs;
   if (size < cached.offset) {
     return parseFull(filePath, stat);
   }
   if (size === cached.offset) {
+    if (stampChanged) return parseFull(filePath, stat);
     cached.mtimeMs = mtimeMs;
+    cached.ctimeMs = ctimeMs;
     cached.info = { ...cached.info, updatedAt: stat.mtime.toISOString(), size };
     return cached;
   }
-  let chunk = "";
+  // A same/smaller-size rewrite or a truncate+regrow past the old offset can
+  // still arrive with size > offset; compare prefix/tail samples before
+  // trusting the cached parse state.
+  if (stampChanged && !matchesCachedRegion(filePath, cached)) {
+    return parseFull(filePath, stat);
+  }
+  let chunk: Buffer;
   try {
-    chunk = readRange(filePath, cached.offset, size).toString("utf8");
+    chunk = readRange(filePath, cached.offset, size);
   } catch {
     return cached;
   }
-  const text = `${cached.tail}${chunk}`;
-  const parts = text.split("\n");
-  const tail = parts.pop() ?? "";
-  for (const line of parts) applyLine(cached.state, line);
+  const combined = cached.tailBytes.length > 0 ? Buffer.concat([cached.tailBytes, chunk]) : chunk;
+  const trailing = forEachCompleteLine(combined, (line) => applyBufferLine(cached.state, line));
+  let tailBytes = Buffer.from(trailing);
+  if (tailBytes.length > 0 && isCompleteJsonLine(tailBytes)) {
+    applyBufferLine(cached.state, tailBytes);
+    tailBytes = Buffer.alloc(0);
+  }
   cached.offset = size;
-  cached.tail = tail;
+  cached.tailBytes = tailBytes;
   cached.mtimeMs = mtimeMs;
+  cached.ctimeMs = ctimeMs;
   cached.size = size;
   cached.info = finalizeInfo(filePath, stat, cached.state);
+  try {
+    const sampleLength = Math.min(SAMPLE_BYTES, size);
+    cached.tailSample = sampleLength > 0 ? readRange(filePath, size - sampleLength, size) : Buffer.alloc(0);
+    if (cached.prefixSample.length === 0 && sampleLength > 0) {
+      cached.prefixSample = readRange(filePath, 0, sampleLength);
+    }
+  } catch {
+    // samples are only an invalidation heuristic
+  }
   return cached;
 }
 
@@ -195,7 +296,7 @@ export function listSessions(agentDir: string): SessionInfo[] {
       if (!stat.isFile()) return;
       seen.add(filePath);
       const cached = cache.get(filePath);
-      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.ctimeMs === stat.ctimeMs && cached.size === stat.size) {
         results.push(cached.info);
         return;
       }

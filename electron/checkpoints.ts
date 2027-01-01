@@ -16,10 +16,11 @@
  */
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { piNookConfigDir } from "./pi-binary.ts";
+import { isPlainRecord, readJsonStore, withFileLockAsync, writeJsonAtomic } from "./safe-json-store.ts";
 
 export interface CheckpointFileStat {
   path: string;
@@ -118,6 +119,7 @@ const GIT_TIMEOUT_MS = 15_000;
 const MAX_DIFF_CHARS = 240_000;
 const MAX_DIFF_UNTRACKED_FILES = 40;
 const DEFAULT_MAX_CHECKPOINTS = 80;
+export const CHECKPOINTS_MAX_SIDECAR_BYTES = 4 * 1024 * 1024;
 const DEDUPE_WINDOW_MS = 10_000;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -305,31 +307,39 @@ export class CheckpointService {
 
   private readSidecar(repoRoot: string): SidecarState {
     const file = this.sidecarPath(repoRoot);
-    if (!existsSync(file)) return { version: 1, repoRoot, checkpoints: [] };
-    try {
-      const parsed = JSON.parse(readFileSync(file, "utf8"));
-      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.checkpoints)) {
-        return { version: 1, repoRoot, checkpoints: [] };
-      }
-      return { version: 1, repoRoot, checkpoints: parsed.checkpoints.filter((item: any) => item && typeof item.id === "string") };
-    } catch (error) {
-      this.log?.(`checkpoint sidecar unreadable: ${error instanceof Error ? error.message : String(error)}`);
+    const result = readJsonStore(file, {
+      maxBytes: CHECKPOINTS_MAX_SIDECAR_BYTES,
+      validate: (raw) => isPlainRecord(raw) && Array.isArray(raw.checkpoints),
+    });
+    if (result.status === "missing") return { version: 1, repoRoot, checkpoints: [] };
+    if (result.status !== "ok" || !isPlainRecord(result.raw)) {
+      this.log?.(`checkpoint sidecar unreadable: ${result.status === "ok" ? "invalid" : result.error}`);
       return { version: 1, repoRoot, checkpoints: [] };
     }
+    return {
+      version: 1,
+      repoRoot,
+      checkpoints: (result.raw.checkpoints as unknown[]).filter((item: any) => item && typeof item.id === "string") as CheckpointInfo[],
+    };
+  }
+
+  private readSidecarFile(file: string): SidecarState | null {
+    const result = readJsonStore(file, {
+      maxBytes: CHECKPOINTS_MAX_SIDECAR_BYTES,
+      validate: (raw) => isPlainRecord(raw) && Array.isArray(raw.checkpoints),
+    });
+    if (result.status !== "ok" || !isPlainRecord(result.raw)) return null;
+    return {
+      version: 1,
+      repoRoot: typeof result.raw.repoRoot === "string" ? result.raw.repoRoot : "",
+      checkpoints: (result.raw.checkpoints as unknown[]).filter((item: any) => item && typeof item.id === "string") as CheckpointInfo[],
+    };
   }
 
   private writeSidecar(repoRoot: string, state: SidecarState): void {
-    mkdirSync(this.dir, { recursive: true });
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const file = this.sidecarPath(repoRoot);
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    try {
-      chmodSync(tmp, 0o600);
-    } catch {}
-    renameSync(tmp, file);
-    try {
-      chmodSync(file, 0o600);
-    } catch {}
+    writeJsonAtomic(file, state, { mode: 0o600, dirMode: 0o700, chmodDir: true });
   }
 
   private notify(): void {
@@ -378,10 +388,8 @@ export class CheckpointService {
       if (!existsSync(this.dir)) return [];
       for (const name of readdirSync(this.dir)) {
         if (!name.endsWith(".json")) continue;
-        try {
-          const parsed = JSON.parse(readFileSync(path.join(this.dir, name), "utf8"));
-          if (parsed && Array.isArray(parsed.checkpoints)) all.push(...parsed.checkpoints.filter((item: any) => item && typeof item.id === "string"));
-        } catch {}
+        const state = this.readSidecarFile(path.join(this.dir, name));
+        if (state) all.push(...state.checkpoints);
       }
     }
     const session = options.sessionId ? String(options.sessionId) : "";
@@ -404,14 +412,12 @@ export class CheckpointService {
       }
     }
     for (const file of candidates) {
-      try {
-        const parsed = JSON.parse(readFileSync(file, "utf8"));
-        if (!parsed || !Array.isArray(parsed.checkpoints)) continue;
-        const found = parsed.checkpoints.find((item: any) => item?.id === id);
-        if (found && typeof found.repoRoot === "string") {
-          return { checkpoint: found as CheckpointInfo, state: { version: 1, repoRoot: found.repoRoot, checkpoints: parsed.checkpoints }, repoRoot: found.repoRoot };
-        }
-      } catch {}
+      const state = this.readSidecarFile(file);
+      if (!state) continue;
+      const found = state.checkpoints.find((item: any) => item?.id === id);
+      if (found && typeof found.repoRoot === "string") {
+        return { checkpoint: found as CheckpointInfo, state: { version: 1, repoRoot: found.repoRoot, checkpoints: state.checkpoints }, repoRoot: found.repoRoot };
+      }
     }
     return null;
   }
@@ -419,7 +425,9 @@ export class CheckpointService {
   async createCheckpoint(input: CreateCheckpointInput): Promise<CheckpointInfo> {
     const resolved = await resolveGitRepoRoot(input.cwd);
     if (!resolved.ok) throw new Error("error" in resolved ? resolved.error : "Not a git repository");
-    return await this.withRepoLock(resolved.root, () => this.createCheckpointUnlocked(resolved.root, input));
+    return await withFileLockAsync(this.sidecarPath(resolved.root), () =>
+      this.withRepoLock(resolved.root, () => this.createCheckpointUnlocked(resolved.root, input)),
+    );
   }
 
   private async createCheckpointUnlocked(repoRoot: string, input: CreateCheckpointInput): Promise<CheckpointInfo> {
@@ -493,16 +501,26 @@ export class CheckpointService {
           restoredFiles: Array.isArray(input.restoredFiles) && input.restoredFiles.length ? input.restoredFiles.map((item) => String(item).slice(0, 1024)).slice(0, 500) : undefined,
         };
         state.checkpoints.push(checkpoint);
+        const pruneRefs: string[] = [];
         if (state.checkpoints.length > this.maxPerRepo) {
           const sorted = [...state.checkpoints].sort((a, b) => a.createdAt - b.createdAt);
           const remove = sorted.slice(0, state.checkpoints.length - this.maxPerRepo);
           for (const old of remove) {
-            if (old.ref) await runGitCheckpoint(repoRoot, ["update-ref", "-d", old.ref]);
+            if (old.ref) pruneRefs.push(old.ref);
           }
           const removeIds = new Set(remove.map((item) => item.id));
           state.checkpoints = state.checkpoints.filter((item) => !removeIds.has(item.id));
         }
+        // Persist metadata before pruning refs: a failed sidecar write leaves the
+        // old checkpoints and their refs intact instead of dangling entries.
         this.writeSidecar(repoRoot, state);
+        for (const ref of pruneRefs) {
+          try {
+            await runGitCheckpoint(repoRoot, ["update-ref", "-d", ref]);
+          } catch {
+            // Best effort: an orphan ref is harmless and the sidecar no longer references it.
+          }
+        }
         this.notify();
         return checkpoint;
       } finally {
@@ -594,8 +612,9 @@ export class CheckpointService {
       }
       selectedFiles.sort();
     }
-    return await this.withRepoLock(root, async () => {
-      let safety: CheckpointInfo;
+    return await withFileLockAsync(this.sidecarPath(root), () =>
+      this.withRepoLock(root, async () => {
+        let safety: CheckpointInfo;
       try {
         safety = await this.createCheckpointUnlocked(root, {
           cwd: root,
@@ -693,22 +712,30 @@ export class CheckpointService {
       } finally {
         this.removeTempIndex(indexPath);
       }
-    });
+      }),
+    );
   }
 
   async deleteCheckpoint(id: string): Promise<boolean> {
     const found = await this.findCheckpointAcrossRepos(id);
     if (!found) return false;
-    const { checkpoint, state, repoRoot } = found;
-    return await this.withRepoLock(repoRoot, async () => {
-      if (checkpoint.ref) {
-        await runGitCheckpoint(repoRoot, ["update-ref", "-d", checkpoint.ref]);
-      }
-      const remaining = state.checkpoints.filter((item: any) => item?.id !== id);
-      this.writeSidecar(repoRoot, { ...state, checkpoints: remaining });
-      this.notify();
-      return true;
-    });
+    const { checkpoint, repoRoot } = found;
+    return await withFileLockAsync(this.sidecarPath(repoRoot), () =>
+      this.withRepoLock(repoRoot, async () => {
+        const latest = this.readSidecar(repoRoot);
+        const remaining = latest.checkpoints.filter((item: any) => item?.id !== id);
+        this.writeSidecar(repoRoot, { ...latest, repoRoot, checkpoints: remaining });
+        if (checkpoint.ref) {
+          try {
+            await runGitCheckpoint(repoRoot, ["update-ref", "-d", checkpoint.ref]);
+          } catch {
+            // Best effort after metadata is persisted.
+          }
+        }
+        this.notify();
+        return true;
+      }),
+    );
   }
 
   describe(checkpoint: CheckpointInfo): string {

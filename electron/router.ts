@@ -33,6 +33,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { isPlainRecord, quarantineStoreFile, readJsonStore, withFileLockSync } from "./safe-json-store.ts";
 import {
   ROUTER_CLASSIFY_MAX_CHARS,
   ROUTER_MAX_AVAILABLE_MODELS,
@@ -143,25 +144,8 @@ function ensureRouterDir(configRoot: string): string {
 }
 
 function readBoundedJson(file: string, maxBytes: number): unknown | null {
-  try {
-    const info = statSync(file);
-    if (!info.isFile() || info.size > maxBytes) return null;
-  } catch {
-    return null;
-  }
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  if (!text.trim()) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
+  const result = readJsonStore(file, { maxBytes });
+  return result.status === "ok" ? result.raw : null;
 }
 
 function writeJsonAtomic(configRoot: string, filename: string, data: unknown): void {
@@ -218,6 +202,7 @@ export function loadRouterConfig(configRoot: string): RouterConfig {
   try {
     return normalizeRouterConfig(raw);
   } catch {
+    quarantineStoreFile(file, "corrupt");
     return defaultRouterConfig();
   }
 }
@@ -225,7 +210,12 @@ export function loadRouterConfig(configRoot: string): RouterConfig {
 /** Strictly validate and atomically persist the router config (0600, 2 MB cap). */
 export function saveRouterConfig(configRoot: string, input: unknown): RouterConfig {
   const normalized = normalizeRouterConfig(input);
-  writeJsonAtomic(configRoot, ROUTER_CONFIG_FILENAME, normalized);
+  const file = routerConfigPath(configRoot);
+  withFileLockSync(file, () => {
+    // Preserve damaged/oversized/invalid bytes before replacing the config.
+    loadRouterConfig(configRoot);
+    writeJsonAtomic(configRoot, ROUTER_CONFIG_FILENAME, normalized);
+  });
   return normalized;
 }
 
@@ -320,7 +310,8 @@ function pruneEntries(entries: RouterUsageEntry[], now: number): RouterUsageEntr
 export function loadUsageLedger(configRoot: string, options: RouterStoreOptions = {}): StoredLedger {
   const file = usageLedgerPath(configRoot);
   const raw = readBoundedJson(file, ROUTER_MAX_FILE_BYTES);
-  if (!isPlainObject(raw) || raw.version !== ROUTER_SCHEMA_VERSION || !Array.isArray(raw.entries)) {
+  if (!isPlainRecord(raw) || raw.version !== ROUTER_SCHEMA_VERSION || !Array.isArray(raw.entries)) {
+    if (raw !== null) quarantineStoreFile(file, "corrupt");
     return { version: ROUTER_SCHEMA_VERSION, entries: [] };
   }
   let now: number;
@@ -469,8 +460,11 @@ export function recordUsage(configRoot: string, input: unknown, options: RouterS
     ...(estimated ? { estimated: true } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
   };
-  const ledger = loadUsageLedger(configRoot, { now });
-  const nextLedger = saveUsageLedger(configRoot, { version: ROUTER_SCHEMA_VERSION, entries: [...ledger.entries, entry] }, now);
+  const { ledger: nextLedger } = withFileLockSync(usageLedgerPath(configRoot), () => {
+    const ledger = loadUsageLedger(configRoot, { now });
+    const next = saveUsageLedger(configRoot, { version: ROUTER_SCHEMA_VERSION, entries: [...ledger.entries, entry] }, now);
+    return { ledger: next };
+  });
   return {
     ok: true,
     entry,
@@ -500,10 +494,12 @@ export function getUsageSummary(
 /** Explicitly clear the local usage ledger. */
 export function resetUsage(configRoot: string, options: RouterStoreOptions = {}): RouterUsageResetResult {
   const now = normalizeNow(options.now);
-  const ledger = loadUsageLedger(configRoot, { now });
-  const cleared = ledger.entries.length;
   const config = loadRouterConfig(configRoot);
-  saveUsageLedger(configRoot, { version: ROUTER_SCHEMA_VERSION, entries: [] }, now);
+  const cleared = withFileLockSync(usageLedgerPath(configRoot), () => {
+    const ledger = loadUsageLedger(configRoot, { now });
+    saveUsageLedger(configRoot, { version: ROUTER_SCHEMA_VERSION, entries: [] }, now);
+    return ledger.entries.length;
+  });
   return { ok: true, cleared, summary: summaryFor(config, [], now, null) };
 }
 

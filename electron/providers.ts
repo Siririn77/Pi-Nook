@@ -8,9 +8,11 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmdirSync,
   statSync,
@@ -18,6 +20,8 @@ import {
   writeSync,
 } from "node:fs";
 import path from "node:path";
+import { applyPiSettings, getPiSettings, mutatePiSettingsRaw } from "./pi-settings.ts";
+import { isPlainRecord, readJsonStore, withFileLockAsync } from "./safe-json-store.ts";
 
 export type ProviderKind = "builtin" | "gateway" | "local" | "custom";
 export type ProviderAuthMode = "api_key" | "env" | "custom" | "local";
@@ -475,16 +479,12 @@ function stripBom(text: string): string {
 }
 
 function readJsonObject(file: string): Record<string, any> {
-  if (!existsSync(file)) return {};
-  try {
-    const text = stripBom(readFileSync(file, "utf8"));
-    if (!text.trim()) return {};
-    const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return parsed;
-  } catch {
-    return {};
-  }
+  const result = readJsonStore(file, { maxBytes: 2 * 1024 * 1024, validate: isPlainRecord });
+  if (result.status === "missing") return {};
+  if (result.status === "ok" && isPlainRecord(result.raw)) return result.raw as Record<string, any>;
+  const label = path.basename(file);
+  const detail = "error" in result ? result.error : result.status;
+  throw new Error(`${label} is ${result.status}: ${detail}. Restore a backup or remove the damaged file before retrying.`);
 }
 
 function writeJsonAtomic(file: string, data: unknown, mode = 0o600): void {
@@ -534,34 +534,38 @@ function writeJsonAtomic(file: string, data: unknown, mode = 0o600): void {
 }
 
 async function withFileLock<T>(file: string, fn: () => Promise<T> | T): Promise<T> {
-  const lockDir = `${file}.lock`;
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  let acquired = false;
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    try {
-      mkdirSync(lockDir);
-      acquired = true;
-      break;
-    } catch (error: any) {
-      if (error?.code !== "EEXIST") throw error;
-      try {
-        const age = Date.now() - statSync(lockDir).mtimeMs;
-        if (age > 15_000) rmdirSync(lockDir);
-      } catch {
-        // lock raced away
-      }
-      await sleep(50);
-    }
-  }
-  if (!acquired) throw new Error("Timed out waiting for provider config lock");
+  return await withFileLockAsync(file, fn, { timeoutMs: 2000, retryMs: 50, staleMs: 15_000 });
+}
+
+/**
+ * Inherited profile auth is a symlink to the base agent auth.json. Provider
+ * saves/removes write through the link target atomically instead of replacing
+ * the symlink with a regular file containing copies of every base secret.
+ * This keeps a single shared credential store for inherited profiles.
+ */
+function resolveAuthWriteTarget(authFile: string): string {
   try {
-    return await fn();
-  } finally {
-    try {
-      rmdirSync(lockDir);
-    } catch {
-      // already released
+    if (lstatSync(authFile).isSymbolicLink()) {
+      const target = realpathSync(authFile);
+      if (statSync(target).isFile()) return target;
     }
+  } catch {
+    // missing or unreadable link: fall back to direct path handling
+  }
+  return authFile;
+}
+
+async function withAuthFileLock<T>(authFile: string, fn: () => Promise<T> | T): Promise<T> {
+  return await withFileLock(resolveAuthWriteTarget(authFile), fn);
+}
+
+function writeAuthFileContents(authFile: string, auth: Record<string, any>): void {
+  const target = resolveAuthWriteTarget(authFile);
+  writeJsonAtomic(target, auth, 0o600);
+  try {
+    chmodSync(target, 0o600);
+  } catch {
+    // best effort
   }
 }
 
@@ -686,7 +690,7 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
   const env = options.env || process.env;
   const auth = readJsonObject(authPath(options.agentDir));
   const modelsJson = readJsonObject(modelsPath(options.agentDir));
-  const settings = readJsonObject(settingsPath(options.agentDir));
+  const piSettings = getPiSettings(options.agentDir);
   const configuredProviders = modelsJson.providers && typeof modelsJson.providers === "object" ? modelsJson.providers : {};
   const byId = new Map<string, ProviderInfo>();
 
@@ -789,8 +793,8 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
 
   return {
     providers,
-    defaultProvider: typeof settings.defaultProvider === "string" ? settings.defaultProvider : null,
-    defaultModel: typeof settings.defaultModel === "string" ? settings.defaultModel : null,
+    defaultProvider: typeof piSettings.defaultProvider === "string" ? piSettings.defaultProvider : null,
+    defaultModel: typeof piSettings.defaultModel === "string" ? piSettings.defaultModel : null,
     authPath: authPath(options.agentDir),
     modelsPath: modelsPath(options.agentDir),
   };
@@ -941,6 +945,10 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
   const apiKey = String(input.apiKey || input.token || "").trim();
   const clearApiKey = input.clearApiKey === true;
   const existingAuth = readJsonObject(authPath(options.agentDir));
+  const modelsFile = modelsPath(options.agentDir);
+  // Fail closed before any mutation if a target store is corrupt/oversized.
+  readJsonObject(modelsFile);
+  getPiSettings(options.agentDir);
   const existingRawKey = existingAuth[providerId]?.type === "api_key" && typeof existingAuth[providerId].key === "string" ? existingAuth[providerId].key : "";
   const existingStoredKey = existingRawKey && existingRawKey !== "local" ? existingRawKey : "";
   if (mode === "api_key" && !apiKey && (clearApiKey || !existingStoredKey)) throw new Error("API key is required");
@@ -956,7 +964,7 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
   }
 
   const authFile = authPath(options.agentDir);
-  await withFileLock(authFile, async () => {
+  await withAuthFileLock(authFile, async () => {
     const auth = readJsonObject(authFile);
     if (mode === "env") {
       delete auth[providerId];
@@ -969,10 +977,9 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
       else if (!clearApiKey && existingStoredKey) auth[providerId] = { type: "api_key", key: existingStoredKey };
       else auth[providerId] = { type: "api_key", key: "local" };
     }
-    writeJsonAtomic(authFile, auth, 0o600);
+    writeAuthFileContents(authFile, auth);
   });
 
-  const modelsFile = modelsPath(options.agentDir);
   await withFileLock(modelsFile, async () => {
     const modelsJson = readJsonObject(modelsFile);
     if (!modelsJson.providers || typeof modelsJson.providers !== "object") modelsJson.providers = {};
@@ -1006,19 +1013,15 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
   let defaultProvider: string | null = null;
   let defaultModel: string | null = null;
   if (input.setDefault) {
-    const settingsFile = settingsPath(options.agentDir);
-    await withFileLock(settingsFile, async () => {
-      const settings = readJsonObject(settingsFile);
-      settings.defaultProvider = providerId;
-      if (input.defaultModel && input.defaultModel.trim()) settings.defaultModel = input.defaultModel.trim();
-      defaultProvider = settings.defaultProvider;
-      defaultModel = settings.defaultModel || null;
-      writeJsonAtomic(settingsFile, settings, 0o600);
-    });
+    const patch: Record<string, unknown> = { defaultProvider: providerId };
+    if (input.defaultModel && input.defaultModel.trim()) patch.defaultModel = input.defaultModel.trim();
+    const next = applyPiSettings(options.agentDir, patch);
+    defaultProvider = next.defaultProvider;
+    defaultModel = next.defaultModel || null;
   } else {
-    const settings = readJsonObject(settingsPath(options.agentDir));
-    defaultProvider = typeof settings.defaultProvider === "string" ? settings.defaultProvider : null;
-    defaultModel = typeof settings.defaultModel === "string" ? settings.defaultModel : null;
+    const piSettings = getPiSettings(options.agentDir);
+    defaultProvider = typeof piSettings.defaultProvider === "string" ? piSettings.defaultProvider : null;
+    defaultModel = typeof piSettings.defaultModel === "string" ? piSettings.defaultModel : null;
   }
 
   const listed = listProviders(options).providers.find((item) => item.id === providerId);
@@ -1094,15 +1097,20 @@ export async function removeProvider(options: ProviderRuntimeOptions, providerId
   if (!PROVIDER_ID_RE.test(providerId)) throw new Error("Invalid provider id");
   const preset = resolvePreset(providerId);
   const authFile = authPath(options.agentDir);
-  await withFileLock(authFile, async () => {
+  const modelsFile = modelsPath(options.agentDir);
+  const settingsFile = settingsPath(options.agentDir);
+  // Preflight every target store before removing anything.
+  readJsonObject(authFile);
+  if (existsSync(modelsFile)) readJsonObject(modelsFile);
+  if (existsSync(settingsFile)) getPiSettings(options.agentDir);
+  await withAuthFileLock(authFile, async () => {
     const auth = readJsonObject(authFile);
     if (providerId in auth) {
       delete auth[providerId];
-      writeJsonAtomic(authFile, auth, 0o600);
+      writeAuthFileContents(authFile, auth);
     }
   });
   const customish = !preset || preset.kind === "local" || preset.local;
-  const modelsFile = modelsPath(options.agentDir);
   if (existsSync(modelsFile)) {
     await withFileLock(modelsFile, async () => {
       const modelsJson = readJsonObject(modelsFile);
@@ -1121,15 +1129,13 @@ export async function removeProvider(options: ProviderRuntimeOptions, providerId
       }
     });
   }
-  const settingsFile = settingsPath(options.agentDir);
   if (existsSync(settingsFile)) {
-    await withFileLock(settingsFile, async () => {
-      const settings = readJsonObject(settingsFile);
-      if (settings.defaultProvider === providerId) {
-        delete settings.defaultProvider;
-        delete settings.defaultModel;
-        writeJsonAtomic(settingsFile, settings, 0o600);
-      }
+    mutatePiSettingsRaw(options.agentDir, (raw) => {
+      if (raw.defaultProvider !== providerId) return null;
+      const next = { ...raw };
+      delete next.defaultProvider;
+      delete next.defaultModel;
+      return next;
     });
   }
   return { ok: true, providerId };

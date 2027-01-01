@@ -710,6 +710,37 @@ export class SecretsVault {
     return { entries };
   }
 
+  /** Main-only: raw state bytes for backup apply rollback (never exposed). */
+  createBackupRollbackSnapshot(): { metadata?: Buffer; secrets?: Buffer } {
+    const snapshot: { metadata?: Buffer; secrets?: Buffer } = {};
+    try {
+      if (existsSync(this.metadataPath)) snapshot.metadata = readFileSync(this.metadataPath);
+      if (existsSync(this.secretsPath)) snapshot.secrets = readFileSync(this.secretsPath);
+      return snapshot;
+    } catch {
+      throw new VaultError("Failed to snapshot vault state for rollback", "VAULT_ERROR");
+    }
+  }
+
+  restoreBackupRollbackSnapshot(snapshot: unknown): void {
+    if (!snapshot || typeof snapshot !== "object") throw new VaultError("Invalid vault rollback snapshot", "EINVAL");
+    const snap = snapshot as { metadata?: Buffer | string; secrets?: Buffer | string };
+    const restoreFile = (file: string, data: Buffer | string | undefined): void => {
+      if (data === undefined) {
+        try {
+          if (existsSync(file)) unlinkSync(file);
+        } catch {
+          // best effort removal
+        }
+        return;
+      }
+      const text = Buffer.isBuffer(data) ? data.toString("utf8") : String(data);
+      writeAtomic(this.dir, file, text, 0o600);
+    };
+    restoreFile(this.secretsPath, snap.secrets);
+    restoreFile(this.metadataPath, snap.metadata);
+  }
+
   /**
    * Re-encrypts backup secret entries via the secret box and writes atomically.
    * Validates every entry before touching storage; never returns values.

@@ -681,8 +681,9 @@ try {
   ok(mainSrc.includes("attachAppNavigationGuards") && mainSrc.includes('win.webContents.on("will-redirect", guard)'), "main windows guard will-navigate and will-redirect");
   ok(!mainSrc.includes('url.startsWith("file://")'), "will-navigate no longer accepts arbitrary file:// URLs");
   ok(mainSrc.includes('IPC rejected: untrusted sender origin'), "IPC handlers validate sender origin");
-  ok(/permission !== "media"[\s\S]{0,120}callback\(false\)/.test(mainSrc), "non-media permission requests are denied");
-  ok(!/permission !== "media"[\s\S]{0,120}callback\(true\)/.test(mainSrc), "no non-media permission grant remains");
+  ok(/permission !== "media"[\s\S]{0,160}callback\(false\)/.test(mainSrc), "non-media permission requests are denied (except explicit clipboard-sanitized-write allowlist)");
+  ok(mainSrc.includes('permission === "clipboard-sanitized-write"') && /clipboard-sanitized-write[\s\S]{0,160}callback\(isAppContents\(webContents\)\)/.test(mainSrc), "clipboard-sanitized-write is allowed only for trusted app contents");
+  ok(!/permission !== "media"[\s\S]{0,160}callback\(true\)/.test(mainSrc), "no broad non-media permission grant remains");
   ok(mainSrc.includes("PI_NOOK_PERMISSION_SESSION_ID: permissionSessionId") && mainSrc.includes("clearApprovalsForPoolEntry") && mainSrc.includes("clearSessionApprovals(undefined, previousActiveId)"), "main passes stable approval session ids and clears on lifecycle/profile switch");
   ok(mainSrc.includes("getConfigRoot: () => path.dirname(getBaseAgentDir())"), "main passes Pi Nook config root to permission bridge");
   const preloadSrc = readFileSync("electron/preload.ts", "utf8");

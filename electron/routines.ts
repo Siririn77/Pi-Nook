@@ -36,6 +36,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { isPlainRecord, quarantineStoreFile, readJsonStore, unknownKeys, withFileLockSync } from "./safe-json-store.ts";
 
 export const ROUTINES_SCHEMA_VERSION = 1;
 export const ROUTINES_MAX_ROUTINES = 50;
@@ -294,6 +295,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+const ROUTINE_EXTRA = Symbol("routineExtra");
+const ROUTINES_FILE_EXTRA = Symbol("routinesFileExtra");
+const ROUTINES_FILE_KEYS = new Set(["version", "routines"]);
+
+function getExtra(value: unknown, symbol: symbol): Record<string, unknown> | undefined {
+  const extra = (value as any)?.[symbol];
+  return isPlainRecord(extra) ? extra : undefined;
+}
+
+function attachExtra<T extends object>(target: T, symbol: symbol, extra: Record<string, unknown> | undefined): T {
+  if (extra && Object.keys(extra).length > 0) {
+    Object.defineProperty(target, symbol, { value: { ...extra }, enumerable: false, configurable: true });
+  }
+  return target;
+}
+
 function normalizeRoot(configRoot: unknown): string {
   if (typeof configRoot !== "string" || !configRoot.trim()) {
     throw new RoutinesError("Routines config root is required", "EINVAL");
@@ -538,11 +555,15 @@ function cloneTrigger(trigger: RoutineTrigger): RoutineTrigger {
 }
 
 function cloneRoutine(routine: Routine): Routine {
-  return {
-    ...routine,
-    trigger: cloneTrigger(routine.trigger),
-    action: cloneAction(routine.action),
-  };
+  return attachExtra(
+    {
+      ...routine,
+      trigger: cloneTrigger(routine.trigger),
+      action: cloneAction(routine.action),
+    },
+    ROUTINE_EXTRA,
+    getExtra(routine, ROUTINE_EXTRA),
+  );
 }
 
 function normalizeErrorCode(value: unknown): string | undefined {
@@ -641,7 +662,6 @@ interface StoredRoutines {
 function parseStoredRoutine(raw: unknown, nowMs: number): Routine | null {
   if (!isPlainObject(raw)) return null;
   try {
-    assertKnownKeys(raw, STORED_KEYS, "routine");
     const id = normalizeId(raw.id);
     const name = normalizeName(raw.name);
     const description = normalizeDescription(raw.description);
@@ -676,7 +696,7 @@ function parseStoredRoutine(raw: unknown, nowMs: number): Routine | null {
         ? new Date(raw.nextRunAt).toISOString()
         : computeNextRunAt(routine.trigger, nowMs);
     }
-    return routine;
+    return attachExtra(routine, ROUTINE_EXTRA, unknownKeys(raw, STORED_KEYS));
   } catch {
     return null;
   }
@@ -684,19 +704,12 @@ function parseStoredRoutine(raw: unknown, nowMs: number): Routine | null {
 
 function loadRoutines(configRoot: string, nowMs: number = Date.now()): Routine[] {
   const file = routinesFilePath(configRoot);
-  try {
-    const st = statSync(file);
-    if (!st.isFile() || st.size > ROUTINES_MAX_FILE_BYTES) return [];
-  } catch {
-    return [];
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return [];
-  }
-  if (!isPlainObject(parsed) || parsed.version !== ROUTINES_SCHEMA_VERSION) return [];
+  const result = readJsonStore(file, {
+    maxBytes: ROUTINES_MAX_FILE_BYTES,
+    validate: (raw) => isPlainObject(raw) && raw.version === ROUTINES_SCHEMA_VERSION && Array.isArray(raw.routines),
+  });
+  if (result.status !== "ok" || !isPlainObject(result.raw)) return [];
+  const parsed = result.raw;
   const list = Array.isArray(parsed.routines) ? parsed.routines : [];
   const routines: Routine[] = [];
   const seen = new Set<string>();
@@ -707,13 +720,18 @@ function loadRoutines(configRoot: string, nowMs: number = Date.now()): Routine[]
     seen.add(routine.id);
     routines.push(routine);
   }
-  return routines;
+  return attachExtra(routines, ROUTINES_FILE_EXTRA, unknownKeys(parsed, ROUTINES_FILE_KEYS));
 }
 
 function saveRoutines(configRoot: string, routines: Routine[]): void {
   const dir = ensureRoutinesDir(configRoot);
   const file = path.join(dir, "routines.json");
-  const body = JSON.stringify({ version: ROUTINES_SCHEMA_VERSION, routines: routines.slice(0, ROUTINES_MAX_ROUTINES) }, null, 2) + "\n";
+  const extra = getExtra(routines, ROUTINES_FILE_EXTRA);
+  const storedRoutines = routines.slice(0, ROUTINES_MAX_ROUTINES).map((routine) => ({
+    ...(getExtra(routine, ROUTINE_EXTRA) || {}),
+    ...routine,
+  }));
+  const body = JSON.stringify({ ...(extra || {}), version: ROUTINES_SCHEMA_VERSION, routines: storedRoutines }, null, 2) + "\n";
   if (Buffer.byteLength(body, "utf8") > ROUTINES_MAX_FILE_BYTES) {
     throw new RoutinesError("Routines store is too large", "ETOOLARGE");
   }
@@ -799,6 +817,7 @@ export function createRoutine(configRoot: string, input: unknown, nowMs: number 
   const workspace = normalizeWorkspace(input.workspace);
   assertNoSecrets([name, description, workspace, ...actionSecretValues(action)]);
 
+  return withFileLockSync(routinesFilePath(configRoot), () => {
   const stored = loadRoutines(configRoot, nowMs);
   if (stored.length >= ROUTINES_MAX_ROUTINES) {
     throw new RoutinesError(`Routines limit reached (max ${ROUTINES_MAX_ROUTINES})`, "EFULL");
@@ -828,12 +847,14 @@ export function createRoutine(configRoot: string, input: unknown, nowMs: number 
   stored.push(routine);
   saveRoutines(configRoot, stored);
   return cloneRoutine(routine);
+  });
 }
 
 export function updateRoutine(configRoot: string, idInput: unknown, patch: unknown, nowMs: number = Date.now()): Routine {
   const id = normalizeId(idInput);
   if (!isPlainObject(patch)) throw new RoutinesError("Routine update must be an object", "EINVAL");
   assertKnownKeys(patch, UPDATE_KEYS, "routine update");
+  return withFileLockSync(routinesFilePath(configRoot), () => {
   const stored = loadRoutines(configRoot, nowMs);
   const index = stored.findIndex((routine) => routine.id === id);
   if (index < 0) throw new RoutinesError("Routine not found", "ENOENT");
@@ -859,11 +880,13 @@ export function updateRoutine(configRoot: string, idInput: unknown, patch: unkno
   stored[index] = next;
   saveRoutines(configRoot, stored);
   return cloneRoutine(next);
+  });
 }
 
 export function setRoutineEnabled(configRoot: string, idInput: unknown, enabledInput: unknown, nowMs: number = Date.now()): Routine {
   const id = normalizeId(idInput);
   if (typeof enabledInput !== "boolean") throw new RoutinesError("Routine enabled flag must be a boolean", "EINVAL");
+  return withFileLockSync(routinesFilePath(configRoot), () => {
   const stored = loadRoutines(configRoot, nowMs);
   const index = stored.findIndex((routine) => routine.id === id);
   if (index < 0) throw new RoutinesError("Routine not found", "ENOENT");
@@ -876,16 +899,19 @@ export function setRoutineEnabled(configRoot: string, idInput: unknown, enabledI
   stored[index] = next;
   saveRoutines(configRoot, stored);
   return cloneRoutine(next);
+  });
 }
 
 export function deleteRoutine(configRoot: string, idInput: unknown, nowMs: number = Date.now()): { deleted: boolean; id: string } {
   const id = normalizeId(idInput);
+  return withFileLockSync(routinesFilePath(configRoot), () => {
   const stored = loadRoutines(configRoot, nowMs);
   const index = stored.findIndex((routine) => routine.id === id);
   if (index < 0) return { deleted: false, id };
   stored.splice(index, 1);
   saveRoutines(configRoot, stored);
   return { deleted: true, id };
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -966,7 +992,10 @@ function parseHistoryLine(line: string): RoutineHistoryEntry | null {
 function readHistoryFile(file: string): RoutineHistoryEntry[] {
   try {
     const st = statSync(file);
-    if (!st.isFile() || st.size > ROUTINES_HISTORY_MAX_BYTES) return [];
+    if (!st.isFile() || st.size > ROUTINES_HISTORY_MAX_BYTES) {
+      if (st.isFile() && st.size > ROUTINES_HISTORY_MAX_BYTES) quarantineStoreFile(file, "oversized");
+      return [];
+    }
   } catch {
     return [];
   }
@@ -1026,7 +1055,7 @@ function writeNewHistoryFile(file: string, lines: string[]): void {
   }
 }
 
-export function appendRoutineHistory(configRoot: string, entryInput: unknown): RoutineHistoryEntry {
+function appendRoutineHistoryUnlocked(configRoot: string, entryInput: unknown): RoutineHistoryEntry {
   const entry = validateHistoryEntry(entryInput);
   const root = normalizeRoot(configRoot);
   ensureRoutinesDir(root);
@@ -1049,8 +1078,8 @@ export function appendRoutineHistory(configRoot: string, entryInput: unknown): R
     currentRaw = "";
   }
   if (currentOversized) {
-    // A tampered or externally oversized current file is dropped instead of
-    // being preserved into `.1`; the new current starts fresh with this entry.
+    // Preserve the oversized history before starting a fresh current file.
+    quarantineStoreFile(file, "oversized");
     try {
       if (existsSync(file)) unlinkSync(file);
     } catch {
@@ -1106,6 +1135,11 @@ export function appendRoutineHistory(configRoot: string, entryInput: unknown): R
   }
   writeNewHistoryFile(file, [line]);
   return entry;
+}
+
+export function appendRoutineHistory(configRoot: string, entryInput: unknown): RoutineHistoryEntry {
+  const root = normalizeRoot(configRoot);
+  return withFileLockSync(routinesHistoryFilePath(root), () => appendRoutineHistoryUnlocked(root, entryInput));
 }
 
 export function listRoutineHistory(configRoot: string, query: RoutineHistoryQuery = {}): RoutineHistoryResult {
@@ -1396,9 +1430,10 @@ export class RoutinesService {
 
     let updatedRoutine = cloneRoutine(current);
     try {
-      const latest = loadRoutines(root, finishedMs);
-      const index = latest.findIndex((routine) => routine.id === id);
-      if (index >= 0) {
+      updatedRoutine = withFileLockSync(routinesFilePath(root), () => {
+        const latest = loadRoutines(root, finishedMs);
+        const index = latest.findIndex((routine) => routine.id === id);
+        if (index < 0) return cloneRoutine(current);
         const next = cloneRoutine(latest[index]);
         next.lastRunAt = startedAt;
         next.lastRunStatus = outcome.status;
@@ -1408,8 +1443,8 @@ export class RoutinesService {
         else delete next.nextRunAt;
         latest[index] = next;
         saveRoutines(root, latest);
-        updatedRoutine = cloneRoutine(next);
-      }
+        return cloneRoutine(next);
+      });
     } catch (error) {
       this.logError(`routines: failed to persist run state: ${sanitizeRoutineError(error)}`);
     }

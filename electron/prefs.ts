@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isPlainRecord, readJsonStore, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
 import {
   isValidUiThemeId,
   normalizeUiPrefs,
@@ -27,6 +27,8 @@ export interface ProfilePrefs {
   recentWorkspaces?: string[];
   themeId?: string;
 }
+
+export const PREFS_MAX_FILE_BYTES = 1024 * 1024;
 
 export interface Prefs {
   windowBounds?: WindowBounds;
@@ -62,34 +64,41 @@ function parseProfilePrefs(raw: unknown): ProfilePrefs | null {
 function readRawPrefs(): Record<string, unknown> {
   try {
     const file = prefsFile();
-    if (!existsSync(file)) return {};
-    const raw = JSON.parse(readFileSync(file, "utf8"));
-    return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    const result = readJsonStore(file, { maxBytes: PREFS_MAX_FILE_BYTES, validate: isPlainRecord });
+    if (result.status === "ok") return result.raw as Record<string, unknown>;
+    return {};
   } catch {
     return {};
   }
 }
 
 function writePrefsAtomic(data: Record<string, unknown>): void {
-  const file = prefsFile();
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    try {
-      chmodSync(tmp, 0o600);
-    } catch {
-      // best effort chmod
-    }
-    renameSync(tmp, file);
-  } catch (error) {
-    try {
-      if (existsSync(tmp)) unlinkSync(tmp);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw error;
+  writeTextAtomic(prefsFile(), `${JSON.stringify(data, null, 2)}\n`, {
+    mode: 0o600,
+    dirMode: 0o700,
+    chmodDir: true,
+  });
+}
+
+function mergeKnownPrefs(raw: Record<string, unknown>, merged: Prefs): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw, ...(merged as Record<string, unknown>) };
+  if (merged.help === undefined) delete out.help;
+  if (merged.ui && typeof merged.ui === "object" && !Array.isArray(merged.ui)) {
+    const rawUi = isPlainRecord(raw.ui) ? raw.ui : {};
+    const nextUi: Record<string, unknown> = { ...rawUi, ...(merged.ui as Record<string, unknown>) };
+    delete nextUi.themeId;
+    out.ui = nextUi;
   }
+  if (merged.profiles && typeof merged.profiles === "object" && !Array.isArray(merged.profiles)) {
+    const rawProfiles = isPlainRecord(raw.profiles) ? raw.profiles : {};
+    const nextProfiles: Record<string, unknown> = { ...rawProfiles };
+    for (const [id, entry] of Object.entries(merged.profiles)) {
+      const rawEntry = isPlainRecord(rawProfiles[id]) ? (rawProfiles[id] as Record<string, unknown>) : {};
+      nextProfiles[id] = { ...rawEntry, ...(entry as Record<string, unknown>) };
+    }
+    out.profiles = nextProfiles;
+  }
+  return out;
 }
 
 export function prefsFile(): string {
@@ -100,9 +109,9 @@ export function prefsFile(): string {
 export function loadPrefs(): Prefs {
   try {
     const file = prefsFile();
-    if (!existsSync(file)) return {};
-    const raw = JSON.parse(readFileSync(file, "utf8"));
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const result = readJsonStore(file, { maxBytes: PREFS_MAX_FILE_BYTES, validate: isPlainRecord });
+    if (result.status !== "ok") return {};
+    const raw = result.raw as Record<string, any>;
     const prefs: Prefs = {};
     if (raw.windowBounds && typeof raw.windowBounds === "object") {
       const b = raw.windowBounds;
@@ -150,21 +159,20 @@ export function loadPrefs(): Prefs {
 }
 
 export function savePrefs(prefs: Prefs): Prefs {
-  const merged = { ...loadPrefs(), ...prefs };
-  if (merged.ui && typeof merged.ui === "object" && !Array.isArray(merged.ui)) {
-    merged.ui = normalizeUiPrefs(merged.ui);
-  }
-  if (merged.help && typeof merged.help === "object" && !Array.isArray(merged.help)) {
-    const help = normalizeHelpState(merged.help);
-    if (Object.keys(help).length > 0) merged.help = help;
-    else delete merged.help;
-  }
-  try {
-    writePrefsAtomic(merged as Record<string, unknown>);
-  } catch (error) {
-    process.stderr.write(`[prefs] save failed: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  return merged;
+  return withFileLockSync(prefsFile(), () => {
+    const raw = readRawPrefs();
+    const merged = { ...loadPrefs(), ...prefs };
+    if (merged.ui && typeof merged.ui === "object" && !Array.isArray(merged.ui)) {
+      merged.ui = normalizeUiPrefs(merged.ui);
+    }
+    if (merged.help && typeof merged.help === "object" && !Array.isArray(merged.help)) {
+      const help = normalizeHelpState(merged.help);
+      if (Object.keys(help).length > 0) merged.help = help;
+      else delete merged.help;
+    }
+    writePrefsAtomic(mergeKnownPrefs(raw, merged));
+    return merged;
+  });
 }
 
 export function loadHelpState(): HelpState {
@@ -177,13 +185,15 @@ export function loadHelpState(): HelpState {
  * throws on malformed patches without touching the file.
  */
 export function updateHelpState(patch: unknown): HelpState {
-  const raw = readRawPrefs();
-  const next = applyHelpStatePatch(normalizeHelpState(raw.help), patch);
-  const merged: Record<string, unknown> = { ...raw };
-  if (Object.keys(next).length > 0) merged.help = next;
-  else delete merged.help;
-  writePrefsAtomic(merged);
-  return next;
+  return withFileLockSync(prefsFile(), () => {
+    const raw = readRawPrefs();
+    const next = applyHelpStatePatch(normalizeHelpState(raw.help), patch);
+    const merged: Record<string, unknown> = { ...raw };
+    if (Object.keys(next).length > 0) merged.help = next;
+    else delete merged.help;
+    writePrefsAtomic(merged);
+    return next;
+  });
 }
 
 export function updatePrefs(patch: Partial<Prefs>): Prefs {
@@ -231,38 +241,40 @@ export function loadUiPrefs(profileId: string): UiPrefs {
 export function updateUiPrefs(profileId: string, patchUnknown: unknown): UiPrefs {
   const id = String(profileId || "default") || "default";
   const patch = parseUiPrefsPatch(patchUnknown);
-  const raw = readRawPrefs();
-  const next: Record<string, unknown> = { ...raw };
-  const { themeId, ide, ...rest } = patch;
-  const restKeys = Object.keys(rest);
-  if (restKeys.length > 0 || ide !== undefined) {
-    const currentUi = normalizeUiPrefs(raw.ui);
-    const nextUi: UiPrefs = { ...currentUi, ...rest };
-    if (ide !== undefined) nextUi.ide = { ...currentUi.ide, ...ide };
-    // themeId is per-profile; never persist it in the shared global ui block.
-    const globalUi: Partial<UiPrefs> = { ...nextUi };
-    delete globalUi.themeId;
-    next.ui = globalUi;
-  }
-  if (themeId !== undefined) {
-    const currentProfiles =
-      next.profiles && typeof next.profiles === "object" && !Array.isArray(next.profiles)
-        ? (next.profiles as Record<string, unknown>)
-        : {};
-    const profiles: Record<string, unknown> = { ...currentProfiles };
-    const existing = profiles[id];
-    const entry: Record<string, unknown> =
-      existing && typeof existing === "object" && !Array.isArray(existing)
-        ? { ...(existing as Record<string, unknown>) }
-        : {};
-    entry.themeId = themeId;
-    profiles[id] = entry;
-    next.profiles = profiles;
-  }
-  if (restKeys.length > 0 || ide !== undefined || themeId !== undefined) {
-    writePrefsAtomic(next);
-  }
-  return loadUiPrefs(id);
+  return withFileLockSync(prefsFile(), () => {
+    const raw = readRawPrefs();
+    const next: Record<string, unknown> = { ...raw };
+    const { themeId, ide, ...rest } = patch;
+    const restKeys = Object.keys(rest);
+    if (restKeys.length > 0 || ide !== undefined) {
+      const currentUi = normalizeUiPrefs(raw.ui);
+      const nextUi: UiPrefs = { ...currentUi, ...rest };
+      if (ide !== undefined) nextUi.ide = { ...currentUi.ide, ...ide };
+      // themeId is per-profile; never persist it in the shared global ui block.
+      const globalUi: Record<string, unknown> = { ...(isPlainRecord(raw.ui) ? raw.ui : {}), ...(nextUi as Record<string, unknown>) };
+      delete globalUi.themeId;
+      next.ui = globalUi;
+    }
+    if (themeId !== undefined) {
+      const currentProfiles =
+        next.profiles && typeof next.profiles === "object" && !Array.isArray(next.profiles)
+          ? (next.profiles as Record<string, unknown>)
+          : {};
+      const profiles: Record<string, unknown> = { ...currentProfiles };
+      const existing = profiles[id];
+      const entry: Record<string, unknown> =
+        existing && typeof existing === "object" && !Array.isArray(existing)
+          ? { ...(existing as Record<string, unknown>) }
+          : {};
+      entry.themeId = themeId;
+      profiles[id] = entry;
+      next.profiles = profiles;
+    }
+    if (restKeys.length > 0 || ide !== undefined || themeId !== undefined) {
+      writePrefsAtomic(next);
+    }
+    return loadUiPrefs(id);
+  });
 }
 
 export function updateProfilePrefs(
@@ -273,7 +285,7 @@ export function updateProfilePrefs(
   if (patch?.themeId !== undefined && !isValidUiThemeId(patch.themeId)) {
     throw new Error(`Invalid themeId: ${String(patch.themeId)}`);
   }
-  try {
+  return withFileLockSync(prefsFile(), () => {
     const raw = readRawPrefs();
     const currentProfiles =
       raw.profiles && typeof raw.profiles === "object" && !Array.isArray(raw.profiles)
@@ -299,8 +311,6 @@ export function updateProfilePrefs(
       if (patch.recentWorkspaces !== undefined) merged.recentWorkspaces = patch.recentWorkspaces.slice(0, 12);
     }
     writePrefsAtomic(merged);
-  } catch (error) {
-    process.stderr.write(`[prefs] save failed: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  return loadProfilePrefs(id);
+    return loadProfilePrefs(id);
+  });
 }

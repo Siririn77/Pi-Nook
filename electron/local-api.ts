@@ -19,6 +19,7 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { readJsonStore, writeTextAtomic } from "./safe-json-store.ts";
 import http from "node:http";
 import path from "node:path";
 
@@ -193,12 +194,15 @@ function normalizeInfo(value: unknown): LocalApiInfo | null {
   };
 }
 
-/** Read connection info; missing, corrupt or malformed files are ignored. */
+const LOCAL_API_INFO_MAX_BYTES = 16 * 1024;
+
+/** Read connection info; rejects symlinks/oversized/corrupt files. */
 export function readLocalApiInfo(configRoot: string): LocalApiInfo | null {
   try {
     const file = localApiInfoPath(configRoot);
-    const raw = fs.readFileSync(file, "utf8");
-    return normalizeInfo(JSON.parse(raw));
+    const result = readJsonStore(file, { maxBytes: LOCAL_API_INFO_MAX_BYTES, rejectSymlink: true });
+    if (result.status !== "ok") return null;
+    return normalizeInfo(result.raw);
   } catch {
     return null;
   }
@@ -263,58 +267,14 @@ function ensurePrivateDir(dir: string): void {
 }
 
 function writePrivateJsonAtomic(file: string, payload: unknown): void {
-  const dir = path.dirname(file);
-  ensurePrivateDir(dir);
-  const data = JSON.stringify(payload, null, 2) + "\n";
-  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(tmp, "w", 0o600);
-    fs.writeFileSync(fd, data, "utf8");
-    try {
-      fs.fsyncSync(fd);
-    } catch {
-      // best effort
-    }
-    fs.closeSync(fd);
-    fd = null;
-    try {
-      fs.chmodSync(tmp, 0o600);
-    } catch {
-      // best effort
-    }
-    fs.renameSync(tmp, file);
-    try {
-      fs.chmodSync(file, 0o600);
-    } catch {
-      // best effort
-    }
-    try {
-      const dfd = fs.openSync(dir, "r");
-      try {
-        fs.fsyncSync(dfd);
-      } catch {
-        // best effort
-      }
-      fs.closeSync(dfd);
-    } catch {
-      // best effort
-    }
-  } catch (error) {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore
-      }
-    }
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      // ignore
-    }
-    throw error;
-  }
+  // Preserve corrupt/oversized token files before replacing them; refuse symlinks.
+  readJsonStore(file, { maxBytes: LOCAL_API_INFO_MAX_BYTES, rejectSymlink: true });
+  writeTextAtomic(file, JSON.stringify(payload, null, 2) + "\n", {
+    mode: 0o600,
+    dirMode: 0o700,
+    chmodDir: true,
+    rejectSymlink: true,
+  });
 }
 
 function allowedKeysCheck(input: JsonRecord, allowed: string[]): string | null {
@@ -652,13 +612,10 @@ export class LocalApiServer {
       return;
     }
     try {
-      const raw = fs.readFileSync(file, "utf8");
-      let parsed: unknown = null;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        parsed = null;
-      }
+      const result = readJsonStore(file, { maxBytes: LOCAL_API_INFO_MAX_BYTES, rejectSymlink: true, quarantine: false });
+      if (result.status === "missing") return;
+      if (result.status === "unsafe" || result.status === "oversized") return;
+      const parsed: unknown = result.status === "ok" ? result.raw : null;
       if (isPlainObject(parsed) && typeof parsed.token === "string" && !timingSafeTokenEqual(parsed.token, info.token)) {
         return; // A newer instance owns the connection file; keep it.
       }

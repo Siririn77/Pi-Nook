@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { isPlainRecord, readJsonStore, withFileLockSync, writeJsonAtomic } from "./safe-json-store.ts";
 
 /**
  * Project trust for Pi Nook-managed project resources (MCP config, LSP config,
@@ -12,6 +13,7 @@ import path from "node:path";
  */
 
 export const PROJECT_TRUST_FILE = "project-trust.json";
+export const PROJECT_TRUST_MAX_FILE_BYTES = 1024 * 1024;
 
 export function canonicalProjectPath(target: string): string {
   const resolved = path.resolve(target || ".");
@@ -28,18 +30,13 @@ export function projectTrustFile(agentDir: string): string {
 
 export function readProjectTrust(agentDir: string): Record<string, boolean> {
   const file = projectTrustFile(agentDir);
-  if (!existsSync(file)) return {};
-  try {
-    const parsed = JSON.parse(readFileSync(file, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, boolean> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (value === true || value === false) out[key] = value;
-    }
-    return out;
-  } catch {
-    return {};
+  const result = readJsonStore(file, { maxBytes: PROJECT_TRUST_MAX_FILE_BYTES, validate: isPlainRecord });
+  if (result.status !== "ok" || !isPlainRecord(result.raw)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(result.raw)) {
+    if (value === true || value === false) out[key] = value;
   }
+  return out;
 }
 
 
@@ -61,18 +58,18 @@ export function isCwdTrusted(agentDir: string, cwd: string): boolean {
 
 export function setProjectTrust(agentDir: string, cwd: string, trusted: boolean | null): Record<string, boolean> {
   const file = projectTrustFile(agentDir);
-  const data = readProjectTrust(agentDir);
   const key = canonicalProjectPath(cwd);
-  if (trusted === null) {
-    delete data[key];
-  } else {
-    data[key] = trusted;
-  }
-  const sorted: Record<string, boolean> = {};
-  for (const name of Object.keys(data).sort()) sorted[name] = data[name];
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(sorted, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  renameSync(tmp, file);
-  return sorted;
+  return withFileLockSync(file, () => {
+    const data = readProjectTrust(agentDir);
+    if (trusted === null) {
+      delete data[key];
+    } else {
+      data[key] = trusted;
+    }
+    const sorted: Record<string, boolean> = {};
+    for (const name of Object.keys(data).sort()) sorted[name] = data[name];
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeJsonAtomic(file, sorted, { mode: 0o600, dirMode: 0o700, chmodDir: true });
+    return sorted;
+  });
 }

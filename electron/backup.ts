@@ -113,12 +113,18 @@ export interface BackupVaultAdapter {
   available(): boolean;
   exportSecretsForBackup(): { entries: VaultBackupSecretEntry[] };
   importSecretsFromBackup(entries: unknown, options?: { overwrite?: boolean }): { imported: number; skipped: number; total: number };
+  /** Optional exact-state snapshot used to roll back cross-vault apply failures. */
+  createBackupRollbackSnapshot?(): unknown;
+  restoreBackupRollbackSnapshot?(snapshot: unknown): void;
 }
 
 export interface BackupAccessVaultAdapter {
   available(): boolean;
   exportConnectionsForBackup(): { entries: AccessBackupConnectionEntry[] };
   importConnectionsFromBackup(entries: unknown, options?: { overwrite?: boolean }): { imported: number; skipped: number; total: number };
+  /** Optional exact-state snapshot used to roll back cross-vault apply failures. */
+  createBackupRollbackSnapshot?(): unknown;
+  restoreBackupRollbackSnapshot?(snapshot: unknown): void;
 }
 
 export interface BackupDeps {
@@ -979,7 +985,7 @@ function collectPlugins(configRoot: string): { plugins: Array<{ id: string; file
   return { plugins, enabled: enabled.filter((id) => plugins.some((plugin) => plugin.id === id)) };
 }
 
-function writeAtomicFile(absPath: string, content: string, mode: number, safeRoot?: string): void {
+function writeAtomicFile(absPath: string, content: string | Buffer, mode: number, safeRoot?: string): void {
   const dir = path.dirname(absPath);
   if (safeRoot) {
     ensureSafeDir(safeRoot, dir);
@@ -1002,7 +1008,11 @@ function writeAtomicFile(absPath: string, content: string, mode: number, safeRoo
   let fd: number | undefined;
   try {
     fd = openSync(tmp, "wx", mode);
-    writeSync(fd, content, null, "utf8");
+    const buffer = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+    let offset = 0;
+    while (offset < buffer.length) {
+      offset += writeSync(fd, buffer, offset, buffer.length - offset);
+    }
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;
@@ -1306,7 +1316,7 @@ function createFileTransaction(ops: BackupFileOp[], configRoot: string): FileTra
         try {
           assertSafeTargetPath(configRoot, target);
           if (previous?.exists && previous.content !== undefined) {
-            writeAtomicFile(target, previous.content.toString("utf8"), previous.mode || 0o600, configRoot);
+            writeAtomicFile(target, previous.content, previous.mode || 0o600, configRoot);
           } else if (previous && !previous.exists && existsSync(target)) {
             unlinkSync(target);
           }
@@ -1371,10 +1381,11 @@ export function applyBackup(
       if (!vault || !vault.available()) {
         throw new BackupError("Secrets vault is unavailable; cannot import vault secrets", "VAULT_UNAVAILABLE");
       }
-      if (Array.isArray(section.entries) && section.entries.some((entry: any) => entry && entry.env === true)) {
-        throw new BackupError("Backup vault secrets cannot enable env injection; enable it explicitly after import", "INVALID_BACKUP");
+      if (Array.isArray(section.entries)) {
+        // Never enable env injection implicitly from a backup: restore values with env=false;
+        // the user can explicitly opt in again in Settings → Secrets & Vault.
+        vaultEntries = (section.entries as VaultBackupSecretEntry[]).map((entry) => ({ ...entry, env: false }));
       }
-      vaultEntries = section.entries as VaultBackupSecretEntry[];
       continue;
     }
     if (id === "access-vault") {
@@ -1399,15 +1410,69 @@ export function applyBackup(
     applied.push({ id: item.id, count: sectionCount(item.id, item.section), bytes: sectionBytes(item.section) });
   }
   const transaction = createFileTransaction(ops, configRoot);
-  if (ops.length > 0) transaction.apply();
+  // Snapshot both vault stores before mutating either so a later failure can
+  // restore exact pre-import bytes. Adapters without snapshot support rely on
+  // ordering: access-vault runs before vault and files, so an access failure
+  // leaves the secrets vault and non-secret stores untouched.
+  let vaultSnapshot: unknown;
+  let hasVaultSnapshot = false;
+  if (vaultEntries && typeof deps.vault!.createBackupRollbackSnapshot === "function") {
+    try {
+      vaultSnapshot = deps.vault!.createBackupRollbackSnapshot();
+      hasVaultSnapshot = true;
+    } catch {
+      throw new BackupError("Failed to prepare vault rollback snapshot", "EIO");
+    }
+  }
+  let accessSnapshot: unknown;
+  let hasAccessSnapshot = false;
+  if (accessEntries && typeof deps.accessVault!.createBackupRollbackSnapshot === "function") {
+    try {
+      accessSnapshot = deps.accessVault!.createBackupRollbackSnapshot();
+      hasAccessSnapshot = true;
+    } catch {
+      throw new BackupError("Failed to prepare access vault rollback snapshot", "EIO");
+    }
+  }
+  const restoreSnapshots = () => {
+    if (hasAccessSnapshot && typeof deps.accessVault?.restoreBackupRollbackSnapshot === "function") {
+      try {
+        deps.accessVault.restoreBackupRollbackSnapshot(accessSnapshot);
+      } catch {
+        // best-effort compensation; original error is reported below
+      }
+    }
+    if (hasVaultSnapshot && typeof deps.vault?.restoreBackupRollbackSnapshot === "function") {
+      try {
+        deps.vault.restoreBackupRollbackSnapshot(vaultSnapshot);
+      } catch {
+        // best-effort compensation; original error is reported below
+      }
+    }
+  };
+  let accessVaultImported = false;
+  if (accessEntries) {
+    try {
+      const result = deps.accessVault!.importConnectionsFromBackup(accessEntries, { overwrite: true });
+      accessVaultImported = result.total > 0;
+    } catch (error) {
+      const code = (error as any)?.code;
+      if (code === "VAULT_UNAVAILABLE") throw new BackupError("Access vault is unavailable; cannot import SSH/FTP connections", "VAULT_UNAVAILABLE");
+      if (code === "EFULL" || code === "ETOOLARGE" || code === "EINVAL" || code === "ESECRET") {
+        throw new BackupError("Backup SSH/FTP access profiles were rejected", "INVALID_BACKUP");
+      }
+      throw error instanceof BackupError ? error : new BackupError("Failed to import SSH/FTP connections", "EIO");
+    }
+    applied.push({ id: "access-vault", count: accessEntries.length, bytes: sectionBytes(payload.sections["access-vault"]) });
+  }
   let vaultImported = false;
   if (vaultEntries) {
     try {
       const result = deps.vault!.importSecretsFromBackup(vaultEntries, { overwrite: true });
       vaultImported = result.total > 0;
     } catch (error) {
-      // Roll back non-secret writes if vault import fails.
-      transaction.rollback();
+      // Compensate access-vault if it succeeded before this failure.
+      restoreSnapshots();
       const code = (error as any)?.code;
       if (code === "VAULT_UNAVAILABLE") throw new BackupError("Secrets vault is unavailable; cannot import vault secrets", "VAULT_UNAVAILABLE");
       if (code === "EFULL" || code === "ETOOLARGE" || code === "EINVAL" || code === "ESECRET") {
@@ -1417,22 +1482,13 @@ export function applyBackup(
     }
     applied.push({ id: "vault", count: vaultEntries.length, bytes: sectionBytes(payload.sections.vault) });
   }
-  let accessVaultImported = false;
-  if (accessEntries) {
+  if (ops.length > 0) {
     try {
-      const result = deps.accessVault!.importConnectionsFromBackup(accessEntries, { overwrite: true });
-      accessVaultImported = result.total > 0;
+      transaction.apply();
     } catch (error) {
-      // Roll back non-secret writes if access vault import fails.
-      transaction.rollback();
-      const code = (error as any)?.code;
-      if (code === "VAULT_UNAVAILABLE") throw new BackupError("Access vault is unavailable; cannot import SSH/FTP connections", "VAULT_UNAVAILABLE");
-      if (code === "EFULL" || code === "ETOOLARGE" || code === "EINVAL" || code === "ESECRET") {
-        throw new BackupError("Backup SSH/FTP access profiles were rejected", "INVALID_BACKUP");
-      }
-      throw error instanceof BackupError ? error : new BackupError("Failed to import SSH/FTP connections", "EIO");
+      restoreSnapshots();
+      throw error;
     }
-    applied.push({ id: "access-vault", count: accessEntries.length, bytes: sectionBytes(payload.sections["access-vault"]) });
   }
   const counts: Partial<Record<BackupSectionId, number>> = {};
   for (const item of applied) counts[item.id] = item.count;

@@ -373,7 +373,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   try {
     providerList = listProviders({ agentDir, env });
   } catch (error) {
-    add({ id: "providers", group: "Providers", label: "LLM providers", status: "error", detail: error instanceof Error ? error.message : String(error) });
+    add({ id: "providers", group: "Providers", label: "LLM providers", status: "warn", detail: error instanceof Error ? error.message : String(error), hint: "Fix or restore the damaged provider/auth/settings file before saving providers.", action: "providers" });
   }
   if (providerList) {
     const configured = providerList.providers.filter((item) => item.configured);

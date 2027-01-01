@@ -1808,7 +1808,10 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       get().pushToast(`Profile switch failed: ${message}`, "error");
-      await get().loadProfiles().catch(() => undefined);
+      // Main restored the previous active profile (and kept its RPC alive on
+      // rollback); rehydrate the renderer so the current chat remains usable.
+      get().resetForProfile();
+      await get().boot().catch(() => undefined);
       return false;
     } finally {
       set({ profileSwitching: false });

@@ -1,7 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { mutatePiSettingsRaw } from "./pi-settings.ts";
 import { canonicalProjectPath, isCwdTrusted } from "./project-trust.ts";
+import { isPlainRecord, readJsonStore } from "./safe-json-store.ts";
 
 export type SkillSourceKind = "user" | "project" | "package" | "agents" | "settings" | "builtin";
 
@@ -359,35 +361,9 @@ function resolvePackageSkillRoots(pkgDir: string, manifest: Record<string, any>,
 
 function readSettings(agentDir: string): Record<string, any> {
   const file = path.join(agentDir, "settings.json");
-  if (!existsSync(file)) return {};
-  try {
-    const parsed = JSON.parse(stripBom(readFileSync(file, "utf8")));
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeSettingsObject(agentDir: string, object: Record<string, any>, errors: string[]): boolean {
-  const file = path.join(agentDir, "settings.json");
-  try {
-    let indent: string | number = 2;
-    let mode = 0o600;
-    if (existsSync(file)) {
-      const existing = stripBom(readFileSync(file, "utf8"));
-      const match = existing.match(/^\{\r?\n([ \t]+)"/);
-      if (match) indent = match[1];
-      mode = statSync(file).mode & 0o777;
-    }
-    mkdirSync(agentDir, { recursive: true });
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(object, null, indent)}\n`, { encoding: "utf8", mode });
-    renameSync(tmp, file);
-    return true;
-  } catch (error) {
-    errors.push(`Failed to write settings.json: ${error instanceof Error ? error.message : String(error)}`);
-    return false;
-  }
+  const result = readJsonStore(file, { maxBytes: 1024 * 1024, validate: isPlainRecord });
+  if (result.status !== "ok" || !isPlainRecord(result.raw)) return {};
+  return result.raw as Record<string, any>;
 }
 
 function excludedPatterns(agentDir: string): string[] {
@@ -944,8 +920,6 @@ export class SkillsService {
     if (entry.source === "package") {
       return { state, changed: false, error: "Skills bundled in packages are read-only here; edit the package manifest instead" };
     }
-    const settings = readSettings(this.agentDir);
-    const current = Array.isArray(settings.skills) ? settings.skills.filter((item: unknown): item is string => typeof item === "string") : [];
     const fileCanonical = canonicalProjectPath(entry.path);
     const dirCanonical = canonicalProjectPath(entry.dir);
     const isNegativeForSkill = (pattern: string): boolean => {
@@ -956,18 +930,24 @@ export class SkillsService {
       const canonical = canonicalProjectPath(resolved);
       return canonical === fileCanonical || canonical === dirCanonical;
     };
-    const next = current.filter((pattern) => !isNegativeForSkill(pattern));
-    if (!enabled) {
-      const exclusion = `-${entry.path}`;
-      if (!next.includes(exclusion)) next.push(exclusion);
+    let changed = false;
+    try {
+      mutatePiSettingsRaw(this.agentDir, (raw) => {
+        const current = Array.isArray(raw.skills) ? raw.skills.filter((item: unknown): item is string => typeof item === "string") : [];
+        const next = current.filter((pattern) => !isNegativeForSkill(pattern));
+        if (!enabled) {
+          const exclusion = `-${entry.path}`;
+          if (!next.includes(exclusion)) next.push(exclusion);
+        }
+        changed = next.length !== current.length || next.some((item, index) => item !== current[index]);
+        if (!changed) return null;
+        return { ...raw, skills: next };
+      });
+    } catch (error) {
+      const message = `Failed to write settings.json: ${error instanceof Error ? error.message : String(error)}`;
+      return { state: { ...state, errors: [...state.errors, message] }, changed: false, error: message };
     }
-    const changed = next.length !== current.length || next.some((item, index) => item !== current[index]);
     if (!changed) return { state, changed: false };
-    settings.skills = next;
-    const errors: string[] = [];
-    if (!writeSettingsObject(this.agentDir, settings, errors)) {
-      return { state: { ...state, errors: [...state.errors, ...errors] }, changed: false, error: errors[0] };
-    }
     return { state: this.listSkills(workspace, { refresh: true }), changed: true };
   }
 

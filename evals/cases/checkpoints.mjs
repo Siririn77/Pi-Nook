@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
@@ -234,6 +234,85 @@ try {
     threw = true;
   }
   assert(!threw && failedHookResult === undefined, "bridge failure never blocks tool execution");
+
+  // DATA-R-10: corrupt sidecar is quarantined with original bytes; prune writes
+  // the sidecar before deleting old refs so a failed write keeps old refs intact.
+  {
+    const corruptRoot = path.join(tmp, "checkpoints-corrupt");
+    const corruptRepo = path.join(tmp, "repo-corrupt");
+    mkdirSync(corruptRoot, { recursive: true });
+    mkdirSync(corruptRepo, { recursive: true });
+    git(corruptRepo, ["init", "-q"]);
+    git(corruptRepo, ["config", "user.name", "Eval"]);
+    git(corruptRepo, ["config", "user.email", "eval@example.com"]);
+    writeFileSync(path.join(corruptRepo, "a.txt"), "a1\n");
+    git(corruptRepo, ["add", "-A"]);
+    git(corruptRepo, ["commit", "-qm", "init"]);
+    const corruptService = new mod.CheckpointService({ checkpointsDir: corruptRoot, maxCheckpointsPerRepo: 5 });
+    const cpA = await corruptService.createCheckpoint({ cwd: corruptRepo, sessionId: "sess-corrupt", toolName: "edit", dedupe: false });
+    const sidecars = readdirSync(corruptRoot).filter((name) => name.endsWith(".json"));
+    assert(sidecars.length === 1, "one sidecar for corrupt test: " + sidecars.join(","));
+    const sidecarFile = path.join(corruptRoot, sidecars[0]);
+    const corruptBytes = "{broken-checkpoint-sidecar";
+    writeFileSync(sidecarFile, corruptBytes, "utf8");
+    const listedAfterCorrupt = await corruptService.listCheckpoints({ cwd: corruptRepo });
+    assert(listedAfterCorrupt.length === 0, "corrupt sidecar reads as empty list");
+    const corruptBackups = readdirSync(corruptRoot).filter((name) => name.startsWith(`${sidecars[0]}.corrupt-`));
+    assert(corruptBackups.length >= 1 && readFileSync(path.join(corruptRoot, corruptBackups[0]), "utf8") === corruptBytes, "corrupt sidecar quarantined with original bytes");
+    writeFileSync(path.join(corruptRepo, "a.txt"), "a2\n");
+    const cpB = await corruptService.createCheckpoint({ cwd: corruptRepo, sessionId: "sess-corrupt", toolName: "edit", dedupe: false });
+    const listedAfterCreate = await corruptService.listCheckpoints({ cwd: corruptRepo });
+    assert(listedAfterCreate.length === 1 && listedAfterCreate[0].id === cpB.id && !listedAfterCreate.some((c) => c.id === cpA.id), "new checkpoint written after quarantine without stale metadata");
+    assert(readdirSync(corruptRoot).some((name) => name.startsWith(`${sidecars[0]}.corrupt-`)), "corrupt sidecar backup survives subsequent create");
+
+    const pruneRoot = path.join(tmp, "checkpoints-prune");
+    const pruneRepo = path.join(tmp, "repo-prune");
+    mkdirSync(pruneRoot, { recursive: true });
+    mkdirSync(pruneRepo, { recursive: true });
+    git(pruneRepo, ["init", "-q"]);
+    git(pruneRepo, ["config", "user.name", "Eval"]);
+    git(pruneRepo, ["config", "user.email", "eval@example.com"]);
+    writeFileSync(path.join(pruneRepo, "p.txt"), "p0\n");
+    git(pruneRepo, ["add", "-A"]);
+    git(pruneRepo, ["commit", "-qm", "init"]);
+    const pruneService = new mod.CheckpointService({ checkpointsDir: pruneRoot, maxCheckpointsPerRepo: 5 });
+    const createdRefs = [];
+    for (let i = 1; i <= 5; i += 1) {
+      writeFileSync(path.join(pruneRepo, "p.txt"), `p${i}\n`);
+      const cp = await pruneService.createCheckpoint({ cwd: pruneRepo, sessionId: "sess-prune", toolName: "edit", label: `prune-${i}`, dedupe: false });
+      createdRefs.push(cp.ref);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const refsBefore = git(pruneRepo, ["for-each-ref", "--format=%(refname)", "refs/pi-nook/checkpoints"]).trim().split("\n").filter(Boolean);
+    assert(refsBefore.length === 5, "five checkpoint refs before prune: " + refsBefore.length);
+    const originalWriteSidecar = pruneService.writeSidecar.bind(pruneService);
+    let failSidecar = true;
+    pruneService.writeSidecar = (repoRoot, state) => {
+      if (failSidecar) {
+        failSidecar = false;
+        throw new Error("injected sidecar write failure");
+      }
+      return originalWriteSidecar(repoRoot, state);
+    };
+    writeFileSync(path.join(pruneRepo, "p.txt"), "p6\n");
+    let pruneError = null;
+    try {
+      await pruneService.createCheckpoint({ cwd: pruneRepo, sessionId: "sess-prune", toolName: "edit", label: "prune-6", dedupe: false });
+    } catch (error) {
+      pruneError = error;
+    }
+    assert(pruneError instanceof Error && /injected sidecar write failure/.test(pruneError.message), "sidecar failure surfaced");
+    const refsAfterFail = git(pruneRepo, ["for-each-ref", "--format=%(refname)", "refs/pi-nook/checkpoints"]).trim().split("\n").filter(Boolean);
+    for (const ref of createdRefs) assert(refsAfterFail.includes(ref), `sidecar failure keeps old ref ${ref}`);
+    writeFileSync(path.join(pruneRepo, "p.txt"), "p7\n");
+    const cp7 = await pruneService.createCheckpoint({ cwd: pruneRepo, sessionId: "sess-prune", toolName: "edit", label: "prune-7", dedupe: false });
+    const refsAfterRetry = git(pruneRepo, ["for-each-ref", "--format=%(refname)", "refs/pi-nook/checkpoints"]).trim().split("\n").filter(Boolean);
+    assert(refsAfterRetry.length === 5, "prune keeps max 5 refs after retry: " + refsAfterRetry.length);
+    assert(!refsAfterRetry.includes(createdRefs[0]), "oldest ref pruned after successful sidecar write");
+    const pruneSidecar = readdirSync(pruneRoot).find((name) => name.endsWith(".json"));
+    const pruneState = JSON.parse(readFileSync(path.join(pruneRoot, pruneSidecar), "utf8"));
+    assert(pruneState.checkpoints.length === 5 && pruneState.checkpoints.some((c) => c.id === cp7.id) && !pruneState.checkpoints.some((c) => c.label === "prune-1" || c.label === "prune-6"), "sidecar contains 5 newest checkpoints after prune");
+  }
 
   console.log("CHECKPOINTS_OK");
 } finally {

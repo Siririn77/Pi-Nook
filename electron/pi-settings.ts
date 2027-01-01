@@ -8,17 +8,12 @@
  * unique temp file + rename, preserving the existing file mode (or 0600).
  */
 import {
-  chmodSync,
-  existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
-  rmdirSync,
   statSync,
-  unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { isPlainRecord, readJsonStore, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
 
 export const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type PiThinkingLevel = (typeof PI_THINKING_LEVELS)[number];
@@ -74,6 +69,7 @@ const MAX_ENABLED_MODEL_LENGTH = 200;
 const LOCK_ATTEMPTS = 40;
 const LOCK_RETRY_MS = 50;
 const LOCK_STALE_MS = 15_000;
+export const PI_SETTINGS_MAX_BYTES = 1024 * 1024;
 
 const SETTINGS_FIELDS = new Set([
   "defaultProvider",
@@ -117,19 +113,19 @@ function readSettingsRaw(agentDir: string): {
   raw: Record<string, unknown>;
 } {
   const file = piSettingsFile(agentDir);
-  if (!existsSync(file)) return { file, exists: false, raw: {} };
-  let text = readFileSync(file, "utf8");
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new Error(`settings.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  const result = readJsonStore(file, { maxBytes: PI_SETTINGS_MAX_BYTES, validate: isPlainRecord });
+  if (result.status === "missing") return { file, exists: false, raw: {} };
+  if (result.status === "ok" && isPlainRecord(result.raw)) {
+    return { file, exists: true, raw: result.raw as Record<string, unknown> };
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("settings.json must contain a JSON object");
+  if (result.status === "oversized") {
+    throw new Error(`settings.json is too large (max ${PI_SETTINGS_MAX_BYTES} bytes)`);
   }
-  return { file, exists: true, raw: parsed as Record<string, unknown> };
+  if (result.status === "corrupt") {
+    if (/invalid shape/.test(result.error)) throw new Error("settings.json must contain a JSON object");
+    throw new Error(`settings.json is not valid JSON: ${result.error}`);
+  }
+  throw new Error(`settings.json cannot be read safely: ${result.status === "unsafe" ? result.error : result.status}`);
 }
 
 function assertEnum<T extends string>(value: unknown, allowed: readonly T[], field: string): T {
@@ -285,68 +281,47 @@ function validatePatch(raw: unknown): {
 }
 
 function writeSettingsAtomic(file: string, data: Record<string, unknown>): void {
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  let mode = 0o600;
-  try {
-    if (existsSync(file)) mode = statSync(file).mode & 0o777;
-  } catch {
-    // keep default mode
-  }
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: "utf8", mode });
-    try {
-      chmodSync(tmp, mode);
-    } catch {
-      // best effort chmod
-    }
-    renameSync(tmp, file);
-  } catch (error) {
-    try {
-      if (existsSync(tmp)) unlinkSync(tmp);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw error;
-  }
+  writeTextAtomic(file, `${JSON.stringify(data, null, 2)}\n`, {
+    mode: 0o600,
+    preserveMode: true,
+    dirMode: 0o700,
+    chmodDir: true,
+  });
 }
 
 function withSettingsLock<T>(file: string, fn: () => T): T {
-  const lockDir = `${file}.lock`;
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  let acquired = false;
-  for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
-    try {
-      mkdirSync(lockDir);
-      acquired = true;
-      break;
-    } catch (error: any) {
-      if (error?.code !== "EEXIST") throw error;
-      try {
-        const age = Date.now() - statSync(lockDir).mtimeMs;
-        if (age > LOCK_STALE_MS) rmdirSync(lockDir);
-      } catch {
-        // lock raced away
-      }
-      if (attempt < LOCK_ATTEMPTS - 1) sleepSync(LOCK_RETRY_MS);
-    }
-  }
-  if (!acquired) throw new Error("Timed out waiting for settings.json lock");
-  try {
-    return fn();
-  } finally {
-    try {
-      rmdirSync(lockDir);
-    } catch {
-      // already released
-    }
-  }
+  return withFileLockSync(file, fn, {
+    timeoutMs: LOCK_ATTEMPTS * LOCK_RETRY_MS,
+    retryMs: LOCK_RETRY_MS,
+    staleMs: LOCK_STALE_MS,
+  });
 }
 
 /** Read a whitelisted snapshot of `<agentDir>/settings.json`. Never returns unknown keys. */
 export function getPiSettings(agentDir: string): PiSettingsSnapshot {
   const { file, exists, raw } = readSettingsRaw(agentDir);
   return snapshotFromRaw(file, exists, raw);
+}
+
+/**
+ * Strict read-modify-write of the raw settings object for stores that own
+ * non-UI keys (for example `skills`). Throws on corrupt/oversized settings,
+ * preserves unknown keys and existing file mode, and serializes under the
+ * shared settings.json lock. Returning null from `mutate` skips the write.
+ */
+export function mutatePiSettingsRaw(
+  agentDir: string,
+  mutate: (current: Record<string, unknown>) => Record<string, unknown> | null,
+): Record<string, unknown> {
+  const file = piSettingsFile(agentDir);
+  return withSettingsLock(file, () => {
+    const { file: resolvedFile, raw } = readSettingsRaw(agentDir);
+    const current = { ...raw };
+    const next = mutate(current);
+    if (next === null) return current;
+    writeSettingsAtomic(resolvedFile, next);
+    return next;
+  });
 }
 
 /**

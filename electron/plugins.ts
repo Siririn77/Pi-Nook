@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import type { Dirent } from "node:fs";
 import path from "node:path";
+import { isPlainRecord, readJsonStore, writeTextAtomic as writeSafeTextAtomic } from "./safe-json-store.ts";
 import {
   MAX_PLUGINS,
   MAX_PLUGIN_ENTRY_BYTES,
@@ -233,29 +234,7 @@ function assertNotSymlink(file: string, label: string): void {
 }
 
 function writeTextAtomic(file: string, content: string, mode = 0o600): void {
-  const dir = path.dirname(file);
-  const tmp = path.join(dir, `.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  try {
-    writeFileSync(tmp, content, { encoding: "utf8", mode });
-    try {
-      chmodSync(tmp, mode);
-    } catch {
-      // best effort
-    }
-    renameSync(tmp, file);
-    try {
-      chmodSync(file, mode);
-    } catch {
-      // best effort
-    }
-  } catch (error) {
-    try {
-      if (existsSync(tmp)) unlinkSync(tmp);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw error;
-  }
+  writeSafeTextAtomic(file, content, { mode, ensureDir: false });
 }
 
 function cloneManifest(manifest: PluginManifest): PluginManifest {
@@ -302,26 +281,26 @@ function toRecord(stored: StoredPlugin, enabled: boolean): PluginRecord {
 
 function readEnabledRegistry(baseAgentDir: string): EnabledRegistry {
   const file = pluginsRegistryFile(baseAgentDir);
-  try {
-    const stat = lstatSync(file);
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 256 * 1024) return { enabled: [] };
-    const raw = JSON.parse(readFileSync(file, "utf8"));
-    if (!isPlainObject(raw) || raw.version !== PLUGIN_SCHEMA_VERSION || !Array.isArray(raw.enabled)) return { enabled: [] };
-    const seen = new Set<string>();
-    const enabled: string[] = [];
-    for (const item of raw.enabled) {
-      if (typeof item !== "string" || !isValidPluginId(item) || seen.has(item)) continue;
-      seen.add(item);
-      enabled.push(item);
-    }
-    const updatedAt =
-      typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0
-        ? Math.floor(raw.updatedAt)
-        : undefined;
-    return updatedAt === undefined ? { enabled } : { enabled, updatedAt };
-  } catch {
-    return { enabled: [] };
+  const result = readJsonStore(file, {
+    maxBytes: 256 * 1024,
+    rejectSymlink: true,
+    validate: (raw) => isPlainRecord(raw) && raw.version === PLUGIN_SCHEMA_VERSION && Array.isArray(raw.enabled),
+  });
+  if (result.status !== "ok" || !isPlainRecord(result.raw)) return { enabled: [] };
+  const raw = result.raw;
+  const seen = new Set<string>();
+  const enabled: string[] = [];
+  const rawEnabled = Array.isArray(raw.enabled) ? raw.enabled : [];
+  for (const item of rawEnabled) {
+    if (typeof item !== "string" || !isValidPluginId(item) || seen.has(item)) continue;
+    seen.add(item);
+    enabled.push(item);
   }
+  const updatedAt =
+    typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0
+      ? Math.floor(raw.updatedAt)
+      : undefined;
+  return updatedAt === undefined ? { enabled } : { enabled, updatedAt };
 }
 
 function writeEnabledRegistry(baseAgentDir: string, enabledIds: string[]): void {

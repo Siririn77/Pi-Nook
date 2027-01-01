@@ -1,5 +1,6 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
+import { quarantineStoreFile, readJsonStore, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
 import {
   McpClient,
   StdioTransport,
@@ -73,6 +74,7 @@ interface LoadedMcpConfig {
 
 const MAX_LOG_READ_BYTES = 64 * 1024;
 const MAX_LOG_LINES = 40;
+export const MCP_MAX_CONFIG_BYTES = 2 * 1024 * 1024;
 const PROBE_TIMEOUT_MS = 6000;
 const PROBE_CONNECT_TIMEOUT_MS = 5000;
 const STATE_CACHE_MS = 4000;
@@ -105,14 +107,15 @@ export function projectMcpConfigPath(cwd: string): string {
 
 function readConfigFile(file: string, scope: McpScope, state: LoadedMcpConfig, options: { ignoreTrust?: boolean } = {}): void {
   if (!existsSync(file)) return;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripBom(readFileSync(file, "utf8")));
-  } catch (error) {
-    state.errors.push(`${file}: ${error instanceof Error ? error.message : String(error)}`);
+  const result = readJsonStore(file, { maxBytes: MCP_MAX_CONFIG_BYTES });
+  if (result.status === "missing") return;
+  if (result.status !== "ok") {
+    state.errors.push(`${file}: ${result.error}`);
     return;
   }
+  const parsed: unknown = result.raw;
   if (!isRecord(parsed) || (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))) {
+    quarantineStoreFile(file, "corrupt");
     state.errors.push(`${file}: expected an object with an "mcpServers" object`);
     return;
   }
@@ -539,21 +542,23 @@ export class McpService {
 
   private writeConfigObject(file: string, object: Record<string, any>): void {
     let indent: string | number = 2;
-    let mode = 0o600;
     try {
       if (existsSync(file)) {
-        const existing = stripBom(readFileSync(file, "utf8"));
-        const match = existing.match(/^\{\r?\n([ \t]+)"/);
-        if (match) indent = match[1];
-        mode = statSync(file).mode & 0o777;
+        const size = statSync(file).size;
+        if (size <= MCP_MAX_CONFIG_BYTES) {
+          const existing = stripBom(readFileSync(file, "utf8"));
+          const match = existing.match(/^\{\r?\n([ \t]+)"/);
+          if (match) indent = match[1];
+        }
       }
     } catch {
       // ignore
     }
-    mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(object, null, indent)}\n`, { encoding: "utf8", mode });
-    renameSync(tmp, file);
+    writeTextAtomic(file, `${JSON.stringify(object, null, indent)}\n`, {
+      mode: 0o600,
+      preserveMode: true,
+      dirMode: 0o700,
+    });
   }
 
   async setEnabled(cwd: string, name: string, enabled: boolean): Promise<{ state: McpState; changed: boolean; error?: string }> {
@@ -566,17 +571,23 @@ export class McpService {
       return { state, changed: false, error: `MCP server "${name}" was not found in the active configuration` };
     }
     const file = entry.sourcePath;
-    let object: Record<string, any> = {};
     try {
-      const parsed = JSON.parse(stripBom(readFileSync(file, "utf8")));
-      if (isRecord(parsed)) object = parsed;
-    } catch {
-      object = {};
+      withFileLockSync(file, () => {
+        const result = readJsonStore(file, { maxBytes: MCP_MAX_CONFIG_BYTES });
+        if (result.status !== "ok" || !isRecord(result.raw)) {
+          const detail = "error" in result ? result.error : result.status;
+          throw new Error(`cannot read ${file}: ${detail}`);
+        }
+        const object: Record<string, any> = { ...result.raw };
+        if (!isRecord(object.mcpServers)) object.mcpServers = {};
+        const existing = isRecord(object.mcpServers[name]) ? object.mcpServers[name] : {};
+        object.mcpServers[name] = { ...existing, enabled: Boolean(enabled) };
+        this.writeConfigObject(file, object);
+      });
+    } catch (error) {
+      const state = await this.getState(workspace, { refresh: true });
+      return { state, changed: false, error: `Failed to update MCP config: ${error instanceof Error ? error.message : String(error)}` };
     }
-    if (!isRecord(object.mcpServers)) object.mcpServers = {};
-    const existing = isRecord(object.mcpServers[name]) ? object.mcpServers[name] : {};
-    object.mcpServers[name] = { ...existing, enabled: Boolean(enabled) };
-    this.writeConfigObject(file, object);
     this.cache.delete(workspace);
     const state = await this.getState(workspace, { refresh: true });
     return { state, changed: true };
@@ -593,7 +604,9 @@ export class McpService {
     const workspace = canonicalProjectPath(cwd || process.cwd());
     const file = scope === "project" ? projectMcpConfigPath(workspace) : mcpConfigPath(this.agentDir);
     if (!existsSync(file)) {
-      this.writeConfigObject(file, { mcpServers: {} });
+      withFileLockSync(file, () => {
+        if (!existsSync(file)) this.writeConfigObject(file, { mcpServers: {} });
+      });
     }
     return file;
   }

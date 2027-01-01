@@ -31,6 +31,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { readJsonStore, withFileLockSync } from "./safe-json-store.ts";
 
 export const FOCUS_SCHEMA_VERSION = 1;
 export const FOCUS_MAX_HISTORY = 200;
@@ -330,19 +331,12 @@ function sortHistory(entries: FocusHistoryEntry[]): FocusHistoryEntry[] {
 function loadFocus(configRoot: string): StoredFocus {
   const empty: StoredFocus = { version: FOCUS_SCHEMA_VERSION, history: [] };
   const file = focusFilePath(configRoot);
-  try {
-    const st = statSync(file);
-    if (!st.isFile() || st.size > FOCUS_MAX_FILE_BYTES) return empty;
-  } catch {
-    return empty;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return empty;
-  }
-  if (!isPlainObject(parsed) || parsed.version !== FOCUS_SCHEMA_VERSION) return empty;
+  const result = readJsonStore(file, {
+    maxBytes: FOCUS_MAX_FILE_BYTES,
+    validate: (raw) => isPlainObject(raw) && raw.version === FOCUS_SCHEMA_VERSION,
+  });
+  if (result.status !== "ok" || !isPlainObject(result.raw)) return empty;
+  const parsed = result.raw;
   const active = parsed.active !== undefined ? parseActiveRecord(parsed.active) || undefined : undefined;
   const rawHistory = Array.isArray(parsed.history) ? parsed.history : [];
   const history: FocusHistoryEntry[] = [];
@@ -606,7 +600,7 @@ export function getFocusStats(configRoot: string, options: FocusStatsOptions = {
  * Finalize an expired active session as completed. Used by `focus:get` so a
  * session that finished while the app was closed is recorded on restart.
  */
-export function sweepExpiredFocus(configRoot: string, nowInput?: number): FocusMutationResult {
+function sweepExpiredFocusUnlocked(configRoot: string, nowInput?: number): FocusMutationResult {
   const now = normalizeNow(nowInput);
   const state = loadFocus(configRoot);
   if (!isExpiredActive(state.active, now)) {
@@ -625,7 +619,7 @@ export function sweepExpiredFocus(configRoot: string, nowInput?: number): FocusM
   };
 }
 
-export function startFocus(configRoot: string, input: FocusStartInput = {}, nowInput?: number): FocusMutationResult {
+function startFocusUnlocked(configRoot: string, input: FocusStartInput = {}, nowInput?: number): FocusMutationResult {
   if (!isPlainObject(input)) throw new FocusError("Focus start input must be an object", "EINVAL");
   assertKnownKeys(
     input,
@@ -671,7 +665,7 @@ export function startFocus(configRoot: string, input: FocusStartInput = {}, nowI
   return { ...makeSnapshot(state, now), finalized: autoFinalized, completed: false, breakMinutes };
 }
 
-export function pauseFocus(configRoot: string, nowInput?: number): FocusMutationResult {
+function pauseFocusUnlocked(configRoot: string, nowInput?: number): FocusMutationResult {
   const now = normalizeNow(nowInput);
   const state = loadFocus(configRoot);
   if (!state.active) throw new FocusError("No active focus session", "ENOENT");
@@ -681,7 +675,7 @@ export function pauseFocus(configRoot: string, nowInput?: number): FocusMutation
   return { ...makeSnapshot(state, now), finalized: null, completed: false };
 }
 
-export function resumeFocus(configRoot: string, nowInput?: number): FocusMutationResult {
+function resumeFocusUnlocked(configRoot: string, nowInput?: number): FocusMutationResult {
   const now = normalizeNow(nowInput);
   const state = loadFocus(configRoot);
   if (!state.active) throw new FocusError("No active focus session", "ENOENT");
@@ -694,7 +688,7 @@ export function resumeFocus(configRoot: string, nowInput?: number): FocusMutatio
   return { ...makeSnapshot(state, now), finalized: null, completed: false };
 }
 
-export function finishFocus(configRoot: string, input: FocusFinishInput = {}, nowInput?: number): FocusMutationResult {
+function finishFocusUnlocked(configRoot: string, input: FocusFinishInput = {}, nowInput?: number): FocusMutationResult {
   if (!isPlainObject(input)) throw new FocusError("Focus finish input must be an object", "EINVAL");
   assertKnownKeys(input, new Set(["completed"]), "focus finish");
   const completed = normalizeBoolean(input.completed, true, "completed");
@@ -715,7 +709,7 @@ export function finishFocus(configRoot: string, input: FocusFinishInput = {}, no
 }
 
 /** Abandon the active session (recorded as completed:false) or no-op when idle. */
-export function stopFocus(configRoot: string, nowInput?: number): FocusMutationResult {
+function stopFocusUnlocked(configRoot: string, nowInput?: number): FocusMutationResult {
   const now = normalizeNow(nowInput);
   const state = loadFocus(configRoot);
   if (!state.active) return { ...makeSnapshot(state, now), finalized: null, completed: false };
@@ -732,7 +726,7 @@ export function stopFocus(configRoot: string, nowInput?: number): FocusMutationR
   };
 }
 
-export function startBreak(configRoot: string, input: FocusBreakInput = {}, nowInput?: number): FocusMutationResult {
+function startBreakUnlocked(configRoot: string, input: FocusBreakInput = {}, nowInput?: number): FocusMutationResult {
   if (!isPlainObject(input)) throw new FocusError("Focus break input must be an object", "EINVAL");
   assertKnownKeys(
     input,
@@ -779,7 +773,7 @@ export function startBreak(configRoot: string, input: FocusBreakInput = {}, nowI
 }
 
 /** Dismiss an active break without recording history; no-op otherwise. */
-export function skipBreak(configRoot: string, nowInput?: number): FocusMutationResult {
+function skipBreakUnlocked(configRoot: string, nowInput?: number): FocusMutationResult {
   const now = normalizeNow(nowInput);
   const state = loadFocus(configRoot);
   if (state.active && state.active.phase !== "focus") {
@@ -789,12 +783,48 @@ export function skipBreak(configRoot: string, nowInput?: number): FocusMutationR
   return { ...makeSnapshot(state, now), finalized: null, completed: false };
 }
 
-export function clearFocusHistory(configRoot: string, nowInput?: number): FocusMutationResult {
+function clearFocusHistoryUnlocked(configRoot: string, nowInput?: number): FocusMutationResult {
   const now = normalizeNow(nowInput);
   const state = loadFocus(configRoot);
   state.history = [];
   saveFocus(configRoot, state);
   return { ...makeSnapshot(state, now), finalized: null, completed: false };
+}
+
+export function sweepExpiredFocus(configRoot: string, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => sweepExpiredFocusUnlocked(configRoot, nowInput));
+}
+
+export function startFocus(configRoot: string, input: FocusStartInput = {}, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => startFocusUnlocked(configRoot, input, nowInput));
+}
+
+export function pauseFocus(configRoot: string, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => pauseFocusUnlocked(configRoot, nowInput));
+}
+
+export function resumeFocus(configRoot: string, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => resumeFocusUnlocked(configRoot, nowInput));
+}
+
+export function finishFocus(configRoot: string, input: FocusFinishInput = {}, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => finishFocusUnlocked(configRoot, input, nowInput));
+}
+
+export function stopFocus(configRoot: string, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => stopFocusUnlocked(configRoot, nowInput));
+}
+
+export function startBreak(configRoot: string, input: FocusBreakInput = {}, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => startBreakUnlocked(configRoot, input, nowInput));
+}
+
+export function skipBreak(configRoot: string, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => skipBreakUnlocked(configRoot, nowInput));
+}
+
+export function clearFocusHistory(configRoot: string, nowInput?: number): FocusMutationResult {
+  return withFileLockSync(focusFilePath(configRoot), () => clearFocusHistoryUnlocked(configRoot, nowInput));
 }
 
 export function listFocusHistory(configRoot: string, query: FocusHistoryQuery = {}): { entries: FocusHistoryEntry[]; stats: FocusStats } {

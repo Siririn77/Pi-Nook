@@ -30,6 +30,7 @@ import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { formatBytes } from "../lib/format";
+import { BACKUP_IMPORT_NON_SECRET_SECTIONS, selectBackupImportSections } from "../lib/backup-import";
 import type {
   BackupExportOptions,
   BackupImportOptions,
@@ -41,17 +42,7 @@ import type {
   VaultSetInput,
 } from "../types";
 
-const NON_SECRET_SECTIONS: BackupNonSecretSectionId[] = [
-  "preferences",
-  "themes",
-  "locales",
-  "inbox",
-  "routines",
-  "router",
-  "focus",
-  "ide-comments",
-  "plugins",
-];
+const NON_SECRET_SECTIONS = BACKUP_IMPORT_NON_SECRET_SECTIONS;
 
 const CATEGORIES: VaultCategory[] = ["api_key", "token", "env", "other"];
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -433,18 +424,19 @@ export function SecretsVaultSettings() {
       setImportError(t("backup.passphraseShort"));
       return;
     }
-    const sections = NON_SECRET_SECTIONS.filter((id) => selectedSections[id]);
-    const importVault = importVaultOverwrite && backupPreview.includeSecrets && vaultAvailable;
-    if (importVault) sections.push("vault" as BackupNonSecretSectionId);
-    if (sections.length === 0) {
+    const selection = selectBackupImportSections(selectedSections, backupPreview, {
+      overwriteSecrets: importVaultOverwrite,
+      vaultAvailable,
+    });
+    if (selection.sections.length === 0) {
       setImportError(t("backup.noSectionsSelected"));
       return;
     }
     const options: BackupImportOptions = {
       filePath: importPath.trim(),
       passphrase: importPassphrase,
-      sections: sections as BackupSectionId[],
-      overwriteSecrets: importVault,
+      sections: selection.sections,
+      overwriteSecrets: selection.overwriteSecrets,
     };
     setConfirm({ kind: "import", options, importPassphrase });
   };
