@@ -157,7 +157,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
 
   // Runtime
   const runtimeKind = options.appInfo?.piRuntime || "unknown";
-  const runtimeStatus: DoctorStatus = runtimeKind === "missing" || runtimeKind === "unknown" ? "error" : "ok";
+  const runtimeStatus: DoctorStatus = runtimeKind === "missing" || runtimeKind === "unknown" ? "error" : runtimeKind === "external" ? "warn" : "ok";
   add({
     id: "runtime",
     group: "Core",
@@ -167,9 +167,14 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
       runtimeKind === "embedded"
         ? `Embedded Pi ${options.appInfo?.piVersion || "unknown"}`
         : runtimeKind === "external"
-          ? "External pi binary"
+          ? "External pi binary (unsupported: Nook safety extensions disabled)"
           : "Pi runtime not found",
-    hint: runtimeStatus === "error" ? "Run npm run vendor:pi or reinstall Pi Nook." : undefined,
+    hint:
+      runtimeKind === "external"
+        ? "External Pi mode skips Nook's bundled permissions and Ask/Plan extensions and requires PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI=1. Use the embedded runtime for full safety."
+        : runtimeStatus === "error"
+          ? "Run npm run vendor:pi or reinstall Pi Nook."
+          : undefined,
     action: runtimeStatus === "error" ? "logs" : undefined,
   });
 
@@ -377,6 +382,9 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   }
   if (providerList) {
     const configured = providerList.providers.filter((item) => item.configured);
+    const missingEnvProviders = providerList.providers.filter((item) => item.missingEnvVar);
+    const missingEnvNames = Array.from(new Set(missingEnvProviders.map((item) => item.missingEnvVar!))).slice(0, 3);
+    const missingEnvHint = missingEnvNames.length > 0 ? ` Set ${missingEnvNames.join(", ")} in the environment or switch the provider to API key mode.` : "";
     const defaultProvider = providerList.defaultProvider;
     const defaultInfo = defaultProvider ? providerList.providers.find((item) => item.id === defaultProvider) : undefined;
     if (configured.length === 0) {
@@ -385,8 +393,12 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
         group: "Providers",
         label: "LLM providers",
         status: "warn",
-        detail: "No provider configured",
-        hint: "Open provider setup and add an API key, environment variable, local server or custom endpoint.",
+        detail: missingEnvNames.length > 0
+          ? `No provider configured (missing environment variable: ${missingEnvNames.join(", ")})`
+          : "No provider configured",
+        hint: missingEnvNames.length > 0
+          ? `${missingEnvHint} Then restart Pi Nook.`
+          : "Open provider setup and add an API key, environment variable, local server or custom endpoint.",
         action: "providers",
       });
     } else if (defaultProvider && !defaultInfo?.configured) {
@@ -395,8 +407,10 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
         group: "Providers",
         label: "LLM providers",
         status: "warn",
-        detail: `${configured.length} provider(s) configured, but default provider "${defaultProvider}" is not configured`,
-        hint: "Choose a configured default model in Providers & Models.",
+        detail: `${configured.length} provider(s) configured, but default provider "${defaultProvider}" is not configured${defaultInfo?.missingEnvVar ? ` (missing environment variable ${defaultInfo.missingEnvVar})` : ""}`,
+        hint: defaultInfo?.missingEnvVar
+          ? `Set ${defaultInfo.missingEnvVar} in the environment or choose a configured default model in Providers & Models.`
+          : "Choose a configured default model in Providers & Models.",
         action: "providers",
       });
     } else {

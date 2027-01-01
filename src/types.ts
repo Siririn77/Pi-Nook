@@ -576,6 +576,7 @@ export interface LlmProviderModelInfo {
   name?: string;
   reasoning?: boolean;
   contextWindow?: number;
+  maxTokens?: number;
 }
 
 export interface LlmProviderInfo {
@@ -591,6 +592,7 @@ export interface LlmProviderInfo {
   api?: string;
   keyMasked?: string;
   envVar?: string;
+  missingEnvVar?: string;
   stored: boolean;
   local: boolean;
   requiresKey: boolean;

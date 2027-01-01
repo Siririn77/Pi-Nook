@@ -43,17 +43,24 @@ export interface SwarmTranscriptResult {
 }
 
 interface TranscriptCacheEntry {
+  /** Bytes consumed from the file (always == last read size). */
   offset: number;
   size: number;
-  remainder: string;
+  mtimeMs: number;
+  ctimeMs: number;
+  /** Incomplete trailing bytes; kept raw so split UTF-8 is never corrupted. */
+  remainder: Buffer;
   events: SwarmTranscriptEvent[];
   inode?: number;
+  prefixSample: Buffer;
+  tailSample: Buffer;
 }
 
 const MAX_TEXT_CHARS = 16_000;
 const MAX_ARGS_CHARS = 4_000;
 const MAX_OUTPUT_CHARS = 8_000;
 const MAX_TRANSCRIPT_EVENTS = 600;
+const SAMPLE_BYTES = 64;
 
 const transcriptCache = new Map<string, TranscriptCacheEntry>();
 
@@ -258,45 +265,163 @@ export function readSwarmTranscript(agentDir: string, sessionPath: unknown): Swa
   } catch (error) {
     return { sessionPath: resolved, events: [], error: error instanceof Error ? error.message : String(error) };
   }
+  const size = Number(stat.size) || 0;
+  const mtimeMs = Number(stat.mtimeMs) || 0;
+  const ctimeMs = Number(stat.ctimeMs) || mtimeMs;
   let cached = transcriptCache.get(resolved);
-  if (!cached || stat.size < cached.offset || (cached.inode !== undefined && stat.ino !== 0 && cached.inode !== stat.ino)) {
-    cached = { offset: 0, size: 0, remainder: "", events: [], inode: stat.ino };
+  const inodeChanged = Boolean(cached && cached.inode !== undefined && stat.ino !== 0 && cached.inode !== stat.ino);
+  if (!cached || inodeChanged || size < cached.offset) {
+    cached = parseSwarmTranscriptFull(resolved, stat);
     transcriptCache.set(resolved, cached);
+    return { sessionPath: resolved, events: [...cached.events] };
   }
-  if (stat.size > cached.offset) {
-    try {
-      const length = stat.size - cached.offset;
-      const buffer = Buffer.alloc(length);
-      const fd = openSync(resolved, "r");
-      try {
-        readSync(fd, buffer, 0, length, cached.offset);
-      } finally {
-        closeSync(fd);
-      }
-      const chunk = Buffer.concat([Buffer.from(cached.remainder, "utf8"), buffer]).toString("utf8");
-      const lines = chunk.split("\n");
-      cached.remainder = lines.pop() || "";
-      const entries: any[] = [];
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          entries.push(JSON.parse(trimmed));
-        } catch {
-          // ignore partial/corrupt line
-        }
-      }
-      if (entries.length > 0) {
-        cached.events.push(...entriesToEvents(entries, Date.now()));
-        if (cached.events.length > MAX_TRANSCRIPT_EVENTS) {
-          cached.events = cached.events.slice(-MAX_TRANSCRIPT_EVENTS);
-        }
-      }
-      cached.offset = stat.size;
-      cached.size = stat.size;
-    } catch (error) {
-      return { sessionPath: resolved, events: [...cached.events], error: error instanceof Error ? error.message : String(error) };
+  const stampChanged = Math.floor(cached.mtimeMs) !== Math.floor(mtimeMs) || Math.floor(cached.ctimeMs) !== Math.floor(ctimeMs);
+  if (size === cached.offset) {
+    // Same-size rewrite (mtime/ctime changed) invalidates the whole cache.
+    if (stampChanged) {
+      cached = parseSwarmTranscriptFull(resolved, stat);
+      transcriptCache.set(resolved, cached);
+    } else {
+      cached.mtimeMs = mtimeMs;
+      cached.ctimeMs = ctimeMs;
+      cached.size = size;
     }
+    return { sessionPath: resolved, events: [...cached.events] };
+  }
+  // A truncate+regrow past the old offset can arrive with size > offset;
+  // compare the cached prefix/tail region before trusting incremental reads.
+  if (stampChanged && !matchesCachedTranscriptRegion(resolved, cached)) {
+    cached = parseSwarmTranscriptFull(resolved, stat);
+    transcriptCache.set(resolved, cached);
+    return { sessionPath: resolved, events: [...cached.events] };
+  }
+  try {
+    const chunk = readTranscriptRange(resolved, cached.offset, size);
+    const combined = cached.remainder.length > 0 ? Buffer.concat([cached.remainder, chunk]) : chunk;
+    const { entries, remainder } = consumeTranscriptBuffer(combined);
+    cached.remainder = remainder;
+    if (entries.length > 0) {
+      cached.events.push(...entriesToEvents(entries, Date.now()));
+      if (cached.events.length > MAX_TRANSCRIPT_EVENTS) {
+        cached.events = cached.events.slice(-MAX_TRANSCRIPT_EVENTS);
+      }
+    }
+    cached.offset = size;
+    cached.size = size;
+    cached.mtimeMs = mtimeMs;
+    cached.ctimeMs = ctimeMs;
+    try {
+      const sampleLength = Math.min(SAMPLE_BYTES, size);
+      cached.tailSample = sampleLength > 0 ? readTranscriptRange(resolved, size - sampleLength, size) : Buffer.alloc(0);
+      if (cached.prefixSample.length === 0 && sampleLength > 0) {
+        cached.prefixSample = readTranscriptRange(resolved, 0, sampleLength);
+      }
+    } catch {
+      // samples are only an invalidation heuristic
+    }
+  } catch (error) {
+    return { sessionPath: resolved, events: [...cached.events], error: error instanceof Error ? error.message : String(error) };
   }
   return { sessionPath: resolved, events: [...cached.events] };
+}
+
+function readTranscriptRange(filePath: string, start: number, end: number): Buffer {
+  const length = Math.max(0, end - start);
+  const buffer = Buffer.alloc(length);
+  if (length === 0) return buffer;
+  const fd = openSync(filePath, "r");
+  try {
+    let offset = 0;
+    while (offset < length) {
+      const bytes = readSync(fd, buffer, offset, length - offset, start + offset);
+      if (bytes <= 0) break;
+      offset += bytes;
+    }
+    return offset === length ? buffer : buffer.subarray(0, offset);
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {}
+  }
+}
+
+function consumeTranscriptBuffer(buffer: Buffer): { entries: any[]; remainder: Buffer } {
+  const entries: any[] = [];
+  let start = 0;
+  for (let i = 0; i < buffer.length; i += 1) {
+    if (buffer[i] !== 0x0a) continue;
+    const line = buffer.subarray(start, i);
+    start = i + 1;
+    const text = line.toString("utf8").replace(/\r$/, "").trim();
+    if (!text) continue;
+    try {
+      entries.push(JSON.parse(text));
+    } catch {
+      // ignore corrupt line
+    }
+  }
+  let remainder = Buffer.from(buffer.subarray(start));
+  if (remainder.length > 0) {
+    const text = remainder.toString("utf8").replace(/\r$/, "").trim();
+    if (!text) {
+      remainder = Buffer.alloc(0);
+    } else {
+      try {
+        // A complete trailing JSON entry without a newline is ingested now.
+        entries.push(JSON.parse(text));
+        remainder = Buffer.alloc(0);
+      } catch {
+        // incomplete or split multibyte tail: keep raw bytes for the next read
+      }
+    }
+  }
+  return { entries, remainder };
+}
+
+function matchesCachedTranscriptRegion(filePath: string, cached: TranscriptCacheEntry): boolean {
+  try {
+    if (cached.prefixSample.length > 0) {
+      const current = readTranscriptRange(filePath, 0, cached.prefixSample.length);
+      if (!current.equals(cached.prefixSample)) return false;
+    }
+    if (cached.remainder.length > 0) {
+      const start = cached.offset - cached.remainder.length;
+      if (start < 0) return false;
+      const currentTail = readTranscriptRange(filePath, start, cached.offset);
+      if (!currentTail.equals(cached.remainder)) return false;
+    }
+    if (cached.tailSample.length > 0) {
+      const start = cached.offset - cached.tailSample.length;
+      if (start < 0) return false;
+      const current = readTranscriptRange(filePath, start, cached.offset);
+      if (!current.equals(cached.tailSample)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseSwarmTranscriptFull(filePath: string, stat: ReturnType<typeof statSync>): TranscriptCacheEntry {
+  let buffer: Buffer = Buffer.alloc(0);
+  try {
+    buffer = readTranscriptRange(filePath, 0, Number(stat.size) || 0);
+  } catch {
+    // keep empty cache for unreadable/partially written files
+  }
+  const { entries, remainder } = consumeTranscriptBuffer(buffer);
+  let events: SwarmTranscriptEvent[] = entries.length > 0 ? entriesToEvents(entries, Date.now()) : [];
+  if (events.length > MAX_TRANSCRIPT_EVENTS) events = events.slice(-MAX_TRANSCRIPT_EVENTS);
+  const sampleLength = Math.min(SAMPLE_BYTES, buffer.length);
+  return {
+    offset: buffer.length,
+    size: Number(stat.size) || buffer.length,
+    mtimeMs: Number(stat.mtimeMs) || 0,
+    ctimeMs: Number(stat.ctimeMs) || Number(stat.mtimeMs) || 0,
+    remainder,
+    events,
+    inode: Number(stat.ino) || 0,
+    prefixSample: sampleLength > 0 ? Buffer.from(buffer.subarray(0, sampleLength)) : Buffer.alloc(0),
+    tailSample: sampleLength > 0 ? Buffer.from(buffer.subarray(buffer.length - sampleLength, buffer.length)) : Buffer.alloc(0),
+  };
 }

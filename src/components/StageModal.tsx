@@ -49,8 +49,10 @@ export function StageModal() {
   }, [refresh]);
 
   const selected = takes.find((take) => take.id === selectedId) || null;
+  const stageBusy = creating || busyAction !== null;
 
   const create = async () => {
+    if (creating || busyAction !== null) return;
     setCreating(true);
     try {
       const result = await window.piDesktop.stage.create({ cwd, label: label.trim() || undefined });
@@ -111,6 +113,7 @@ export function StageModal() {
   };
 
   const promote = async (take: StageTake) => {
+    if (creating || busyAction !== null) return;
     if (!window.confirm(`Promote "${take.label}" into the main workspace?\n\nA safety checkpoint is created before any file is written; conflicts abort the promote.`)) return;
     setBusyAction(take.id);
     try {
@@ -130,6 +133,7 @@ export function StageModal() {
   };
 
   const discard = async (take: StageTake) => {
+    if (creating || busyAction !== null) return;
     if (!window.confirm(`Discard "${take.label}"? Its isolated worktree will be removed; the main workspace is untouched.`)) return;
     setBusyAction(take.id);
     try {
@@ -161,10 +165,10 @@ export function StageModal() {
               aria-label="Take label"
               spellCheck={false}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !creating) void create();
+                if (event.key === "Enter" && !creating && !stageBusy) void create();
               }}
             />
-            <button className="btn btn-accent btn-small" onClick={() => void create()} disabled={creating || loading || Boolean(error)}>
+            <button className="btn btn-accent btn-small" onClick={() => void create()} disabled={stageBusy || loading || Boolean(error)}>
               <IconPlayerPlay size={14} /> {creating ? "Starting…" : "Start rehearsal"}
             </button>
           </div>
@@ -206,10 +210,10 @@ export function StageModal() {
                     )}
                     {take.status === "rehearsing" && (
                       <>
-                        <button className="btn btn-accent btn-small" onClick={() => void promote(take)} disabled={busyAction === take.id || !take.exists} title="Promote into main workspace">
+                        <button className="btn btn-accent btn-small" onClick={() => void promote(take)} disabled={stageBusy || !take.exists} title="Promote into main workspace">
                           <IconCheck size={14} /> Promote
                         </button>
-                        <button className="btn btn-ghost btn-small provider-danger" onClick={() => void discard(take)} disabled={busyAction === take.id} title="Discard rehearsal">
+                        <button className="btn btn-ghost btn-small provider-danger" onClick={() => void discard(take)} disabled={stageBusy} title="Discard rehearsal">
                           <IconTrash size={14} />
                         </button>
                       </>

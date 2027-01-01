@@ -2,7 +2,7 @@
  * prompt-lib — Nook Prompt v2 core, rules, section hygiene and context snapshots.
  */
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -176,6 +176,53 @@ pctx.sessionManager = { getBranch: () => [] };
 pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
 assert(pres?.message?.details?.key === "nook/project_context", "snapshot still works after reset");
 
+// Compaction projection keeps entries from firstKeptEntryId through the compaction
+// entry; snapshots inside that kept range must dedupe instead of being re-injected.
+const fixtureHash = pres.message.details.hash;
+const keptSnapshotEntry = {
+	type: "custom_message",
+	customType: "nook-context",
+	details: { key: "nook/project_context", hash: fixtureHash },
+};
+const keptMarkerEntry = {
+	type: "custom",
+	customType: "nook-context-marker",
+	data: { key: "nook/project_context", hash: fixtureHash },
+};
+pctx.sessionManager = {
+	getBranch: () => [
+		{ type: "message", id: "u1", message: { role: "user", content: "hi" } },
+		keptSnapshotEntry,
+		{ type: "message", id: "a1", message: { role: "assistant", content: "ok" } },
+		{ type: "compaction", id: "c1", firstKeptEntryId: "u1", summary: "s" },
+		{ type: "message", id: "u2", message: { role: "user", content: "next" } },
+	],
+};
+pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
+assert(pres === undefined, "snapshot inside compaction kept range dedupes (custom_message)");
+pctx.sessionManager = {
+	getBranch: () => [
+		{ type: "message", id: "u1", message: { role: "user", content: "hi" } },
+		keptMarkerEntry,
+		{ type: "compaction", id: "c1", firstKeptEntryId: "u1", summary: "s" },
+	],
+};
+pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
+assert(pres === undefined, "snapshot inside compaction kept range dedupes (marker)");
+// A snapshot before firstKeptEntryId was summarized away and must be re-injected.
+pctx.sessionManager = {
+	getBranch: () => [
+		{ type: "message", id: "u0", message: { role: "user", content: "old" } },
+		keptSnapshotEntry,
+		{ type: "message", id: "a0", message: { role: "assistant", content: "old answer" } },
+		{ type: "message", id: "u1", message: { role: "user", content: "kept" } },
+		{ type: "compaction", id: "c1", firstKeptEntryId: "u1", summary: "s" },
+	],
+};
+pres = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, pctx);
+assert(pres?.message?.details?.key === "nook/project_context", "snapshot before compaction kept range re-injects");
+assert(pres.message.details.hash === fixtureHash, "re-injected snapshot keeps the same content hash");
+
 const branch = [
 	{ type: "custom_message", customType: "nook-context", details: { key: "nook/project_context", hash: pres.message.details.hash } },
 ];
@@ -210,6 +257,73 @@ writeFileSync(path.join(repo, "AGENTS.md"), cycleA);
 cycleRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, cycleCtx);
 assert(cycleRes?.message?.details?.hash === hashA, "project cycle: returning to A re-injects a fresh snapshot");
 writeFileSync(path.join(repo, "AGENTS.md"), "# Fixture\n\nUse `npm test` before finishing.\n");
+
+// Project docs removal: an active docs snapshot must be superseded by a non-empty tombstone.
+const tombRepo = path.join(temp, "tomb");
+mkdirSync(tombRepo, { recursive: true });
+writeFileSync(path.join(tombRepo, "AGENTS.md"), "# Tomb fixture\n\nFollow tomb rules.\n");
+const tombCtx = { cwd: tombRepo, sessionManager: { getBranch: () => [] } };
+let tombRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, tombCtx);
+assert(tombRes?.message?.details?.key === "nook/project_context", "tombstone: initial docs snapshot returned");
+const tombDocsHash = tombRes.message.details.hash;
+const tombBranch = [{ type: "custom_message", customType: "nook-context", details: tombRes.message.details }];
+tombCtx.sessionManager = { getBranch: () => tombBranch };
+rmSync(path.join(tombRepo, "AGENTS.md"));
+tombRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, tombCtx);
+assert(tombRes?.message?.details?.key === "nook/project_context", "tombstone snapshot emitted when project docs are removed");
+assert(
+	typeof tombRes.message.details.hash === "string" && tombRes.message.details.hash !== tombDocsHash,
+	"tombstone hash differs from docs snapshot",
+);
+assert(
+	tombRes.message.content.includes("<!-- pi-nook:context:nook/project_context:start -->") &&
+		/no local project docs/i.test(tombRes.message.content) &&
+		/removed|absent|missing/i.test(tombRes.message.content) &&
+		!cyrillic(tombRes.message.content),
+	"tombstone says local project docs are absent/removed and is English-only",
+);
+const tombTombstoneDetails = tombRes.message.details;
+tombBranch.push({ type: "custom_message", customType: "nook-context", details: tombTombstoneDetails });
+tombCtx.sessionManager = { getBranch: () => tombBranch };
+tombRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, tombCtx);
+assert(tombRes === undefined, "tombstone snapshot dedupes on the next turn");
+// Kept-range compaction still has the docs snapshot active, so the tombstone is required.
+tombCtx.sessionManager = {
+	getBranch: () => [
+		{ type: "message", id: "u1", message: { role: "user", content: "hi" } },
+		{ type: "custom_message", customType: "nook-context", details: { key: "nook/project_context", hash: tombDocsHash } },
+		{ type: "compaction", id: "c1", firstKeptEntryId: "u1", summary: "s" },
+	],
+};
+tombRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, tombCtx);
+assert(
+	tombRes?.message?.details?.hash === tombTombstoneDetails.hash && /no local project docs/i.test(tombRes.message.content),
+	"tombstone supersedes an old docs snapshot kept by compaction",
+);
+// Marker-only persisted docs snapshot also receives a tombstone.
+tombCtx.sessionManager = {
+	getBranch: () => [{ type: "custom", customType: "nook-context-marker", data: { key: "nook/project_context", hash: tombDocsHash } }],
+};
+tombRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, tombCtx);
+assert(tombRes?.message?.details?.hash === tombTombstoneDetails.hash, "tombstone supersedes a marker-only docs snapshot");
+// Fresh empty workspace with no active snapshot stays quiet.
+const emptyRepo = path.join(temp, "empty");
+mkdirSync(emptyRepo, { recursive: true });
+tombRes = await project.hooks.before_agent_start[0](
+	{ systemPromptOptions: { sections: {}, contextFiles: [] } },
+	{ cwd: emptyRepo, sessionManager: { getBranch: () => [] } },
+);
+assert(tombRes === undefined, "no tombstone when no previous project docs snapshot exists");
+// Restoring docs after the tombstone re-injects the fresh docs snapshot.
+writeFileSync(path.join(tombRepo, "AGENTS.md"), "# Tomb fixture\n\nFollow tomb rules.\n");
+tombCtx.sessionManager = {
+	getBranch: () => [
+		{ type: "custom_message", customType: "nook-context", details: { key: "nook/project_context", hash: tombDocsHash } },
+		{ type: "custom_message", customType: "nook-context", details: tombTombstoneDetails },
+	],
+};
+tombRes = await project.hooks.before_agent_start[0]({ systemPromptOptions: { sections: {}, contextFiles: [] } }, tombCtx);
+assert(tombRes?.message?.details?.hash === tombDocsHash, "restored project docs supersede the tombstone");
 
 // Cache-prefix stability: persisted turn-start snapshot; no ephemeral mutation across turns/tool rounds.
 runtimeMod.setRuntimeAgentMode("build");

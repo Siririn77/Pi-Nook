@@ -1513,7 +1513,7 @@ export function Composer() {
             }
             if (e.key === "Escape" && !mention && historyIndexRef.current < 0) {
               const appState = useApp.getState();
-              if (appState.busy) {
+              if (appState.busy || appState.compacting) {
                 e.preventDefault();
                 void appState.stopAgent();
                 return;
@@ -1687,11 +1687,13 @@ export function Composer() {
                 title={
                   compacting
                     ? "Compacting context — new messages go to the queue"
-                    : "Compact context — summarize older messages to free context"
+                    : busy
+                      ? "Compact context — stop the current run first"
+                      : "Compact context — summarize older messages to free context"
                 }
                 aria-label={compacting ? "Compacting context" : "Compact context"}
                 aria-busy={compacting || undefined}
-                disabled={disabled || compacting}
+                disabled={disabled || compacting || busy}
               >
                 {compacting ? <Spinner size={14} /> : <IconRotateClockwise size={15} />}
               </button>
@@ -1722,13 +1724,13 @@ export function Composer() {
                   {queueMode === "steer" ? "Steer" : "Follow-up"}
                 </button>
               )}
-              {busy && (
+              {(busy || compacting) && (
                 <button
                   type="button"
                   className="composer-stop-btn"
                   onClick={() => void stopAgent()}
-                  title={`${t("composer.stop")} (Esc)`}
-                  aria-label={t("composer.stop")}
+                  title={compacting && !busy ? "Stop compaction (Esc)" : `${t("composer.stop")} (Esc)`}
+                  aria-label={compacting && !busy ? "Stop compaction" : t("composer.stop")}
                 >
                   <IconPlayerStop size={15} />
                 </button>

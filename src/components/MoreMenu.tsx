@@ -45,6 +45,7 @@ export function MoreMenu({
   const inboxOpen = useApp((s) => s.inboxCounts.open);
   const compactSession = useApp((s) => s.compactSession);
   const compacting = useApp((s) => s.compacting);
+  const busy = useApp((s) => s.busy);
   const reloadApp = useApp((s) => s.reloadApp);
   const toggleBrowser = useApp((s) => s.toggleBrowser);
   const browserOpen = useApp((s) => s.browserOpen);
@@ -133,13 +134,15 @@ export function MoreMenu({
             type="button"
             className={`menu-item ${compacting ? "is-busy" : ""}`.trim()}
             role="menuitem"
-            disabled={compacting}
+            disabled={compacting || busy}
             aria-busy={compacting || undefined}
             aria-label={compacting ? "Compacting context" : "Compact context"}
             title={
               compacting
                 ? "Compacting context — new messages go to the queue"
-                : "Compact context — summarize older messages to free context"
+                : busy
+                  ? "Compact context — stop the current run first"
+                  : "Compact context — summarize older messages to free context"
             }
             onClick={() => {
               close();

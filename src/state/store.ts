@@ -1169,6 +1169,8 @@ function recordRouterUsageFromMessage(raw: any): void {
 }
 
 let compactionRunSeq = 0;
+let compactionEventSeq = 0;
+let compactionEndSeq = 0;
 let recallJumpSeq = 0;
 let pendingContextReload = false;
 
@@ -2019,11 +2021,38 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/compaction is in progress/i.test(message)) {
-        set((state) => ({
-          compacting: true,
-          queuedPrompts: [...state.queuedPrompts, { text: trimmed, images, files: fileList }],
-        }));
-        return true;
+        // Reconcile against Pi before re-entering the compacting state: a late
+        // rejection after compaction_end must not strand the prompt in the queue.
+        let stillCompacting = get().compacting;
+        try {
+          const liveState = await rpcCommand<any>({ type: "get_state" });
+          stillCompacting =
+            typeof liveState?.isCompacting === "boolean" ? liveState.isCompacting : get().compacting;
+        } catch {
+          // Cannot verify: only keep the compacting gate if the store already showed one.
+          stillCompacting = get().compacting;
+        }
+        if (stillCompacting) {
+          beginCompactionSettingsSnapshot(get());
+          set((state) => ({
+            compacting: true,
+            queuedPrompts: [...state.queuedPrompts, { text: trimmed, images, files: fileList }],
+          }));
+          return true;
+        }
+        // Compaction ended before the rejection reached the renderer: retry once now.
+        try {
+          const retryCommand: Record<string, any> = { type: "prompt", message: formatPromptWithAttachments(trimmed, fileList) };
+          if (images?.length) retryCommand.images = images;
+          if (get().busy) retryCommand.streamingBehavior = get().queueMode;
+          const retryResult = await rpcCommand<{ disposition?: string }>(retryCommand);
+          if (retryResult?.disposition === "started") set({ busy: true });
+          return true;
+        } catch (retryError) {
+          const retryMessage = retryError instanceof Error ? retryError.message : String(retryError);
+          get().pushToast(`Prompt failed: ${retryMessage}`, "error");
+          return false;
+        }
       }
       get().pushToast(`Prompt failed: ${message}`, "error");
       return false;
@@ -2034,21 +2063,28 @@ export const useApp = create<AppState>((set, get) => ({
 
   stopAgent: async () => {
     const state = get();
-    if (!state.busy && !hasRunningToolExec(state)) return;
+    const hasActiveRun = state.busy || hasRunningToolExec(state);
+    if (!hasActiveRun && !state.compacting) return;
     try {
-      try {
-        await rpcCommand({ type: "clear_queue" });
-      } catch {
-        // queue may be empty
+      if (hasActiveRun) {
+        try {
+          await rpcCommand({ type: "clear_queue" });
+        } catch {
+          // queue may be empty
+        }
       }
       await rpcCommand({ type: "abort" });
-      set({
-        busy: false,
-        queuedPrompts: [],
-        queues: { steering: [], followUp: [] },
-        toolExec: settledStoppedToolExec(get()),
-      });
-      await get().refreshStats();
+      if (hasActiveRun) {
+        set({
+          busy: false,
+          queuedPrompts: [],
+          queues: { steering: [], followUp: [] },
+          toolExec: settledStoppedToolExec(get()),
+        });
+        await get().refreshStats();
+      }
+      // When only compaction was cancelled, keep locally queued prompts: the
+      // aborted compaction_end handler clears compacting and flushes them.
     } catch (error) {
       get().pushToast(`Stop failed: ${error instanceof Error ? error.message : String(error)}`, "error");
     }
@@ -2246,20 +2282,31 @@ export const useApp = create<AppState>((set, get) => ({
 
   compactSession: async () => {
     if (get().compacting) return;
+    if (get().busy || hasRunningToolExec(get())) {
+      get().pushToast("Stop the current run before compacting context", "warning");
+      return;
+    }
+    if (get().rpcStatus !== "ready") {
+      get().pushToast("Pi is not ready yet", "warning");
+      return;
+    }
     beginCompactionSettingsSnapshot(get());
     const runSeq = ++compactionRunSeq;
+    const endBaseline = compactionEndSeq;
     set({ compacting: true });
     try {
       await rpcCommand({ type: "compact" });
       // compaction_end normally clears this before the RPC response resolves; guard against a lost event.
       window.setTimeout(() => {
-        if (!get().compacting || runSeq !== compactionRunSeq) return;
-        set({ compacting: false });
+        if (!get().compacting || runSeq !== compactionRunSeq || endBaseline !== compactionEndSeq) return;
+        const eventSeq = compactionEventSeq;
         void (async () => {
+          await get().refreshMessages();
+          await get().refreshStats();
+          if (!get().compacting || runSeq !== compactionRunSeq || eventSeq !== compactionEventSeq) return;
+          set({ compacting: false });
           await get().flushDeferredAgentSettings();
           if (pendingContextReload && !get().compacting) await get().flushContextReload();
-          await get().refreshStats();
-          await get().refreshMessages();
           await get().flushQueuedPrompts();
         })();
       }, 300);
@@ -2268,10 +2315,14 @@ export const useApp = create<AppState>((set, get) => ({
       // Pi emits compaction_end (and its error toast) before rejecting the command;
       // wait a beat so a transport failure without an event still gets feedback.
       window.setTimeout(() => {
-        if (!get().compacting || runSeq !== compactionRunSeq) return;
-        set({ compacting: false });
-        get().pushToast(compactionErrorText(message), "error");
+        if (!get().compacting || runSeq !== compactionRunSeq || endBaseline !== compactionEndSeq) return;
+        const eventSeq = compactionEventSeq;
         void (async () => {
+          await get().refreshMessages();
+          await get().refreshStats();
+          if (!get().compacting || runSeq !== compactionRunSeq || eventSeq !== compactionEventSeq) return;
+          set({ compacting: false });
+          get().pushToast(compactionErrorText(message), "error");
           await get().flushDeferredAgentSettings();
           if (pendingContextReload && !get().compacting) await get().flushContextReload();
           await get().flushQueuedPrompts();
@@ -2386,8 +2437,15 @@ export const useApp = create<AppState>((set, get) => ({
       const item = pending[index];
       const ok = await get().sendPrompt(item.text, item.images, item.files);
       if (!ok) {
-        if (get().compacting) {
-          set((state) => ({ queuedPrompts: [...pending.slice(index), ...state.queuedPrompts] }));
+        const after = get();
+        // Retryable failures (compacting again, session switching/exiting, or
+        // transport not ready) keep the failed prompt and everything after it.
+        // Hard failures already surfaced a toast: drop just the failed prompt and
+        // restore the remaining queued messages so nothing is silently lost.
+        const retryable = after.compacting || after.rpcStatus !== "ready";
+        const restore = retryable ? pending.slice(index) : pending.slice(index + 1);
+        if (restore.length > 0) {
+          set((state) => ({ queuedPrompts: [...restore, ...state.queuedPrompts] }));
         }
         return;
       }
@@ -5591,6 +5649,7 @@ export const useApp = create<AppState>((set, get) => ({
         return;
       }
       case "compaction_start": {
+        compactionEventSeq += 1;
         beginCompactionSettingsSnapshot(get());
         set({ compacting: true });
         const reason = typeof record.reason === "string" ? record.reason : "manual";
@@ -5604,15 +5663,21 @@ export const useApp = create<AppState>((set, get) => ({
         return;
       }
       case "compaction_end": {
-        set({ compacting: false });
+        const endToken = ++compactionEventSeq;
+        compactionEndSeq += 1;
         if (record.aborted) get().pushToast("Compaction aborted", "warning");
         else if (record.errorMessage) get().pushToast(compactionErrorText(String(record.errorMessage)), "error");
         else get().pushToast("Context compacted", "info");
         void (async () => {
-          await get().flushDeferredAgentSettings();
-          if (pendingContextReload && !get().compacting) await get().flushContextReload();
+          // Refresh messages/stats while the compacting gate is still held so
+          // Context Breakdown reloads with post-compaction data instead of
+          // reconciling against stale pre-compaction provider usage.
           await get().refreshMessages();
           await get().refreshStats();
+          if (endToken !== compactionEventSeq) return;
+          if (get().compacting) set({ compacting: false });
+          await get().flushDeferredAgentSettings();
+          if (pendingContextReload && !get().compacting) await get().flushContextReload();
           await get().flushQueuedPrompts();
         })();
         return;
@@ -5988,6 +6053,20 @@ async function hydrateFromRpc(
     typeof stateData?.thinkingLevel === "string"
       ? stateData.thinkingLevel
       : get().thinkingLevel;
+  const availableThinking = levelsData?.levels?.length ? levelsData.levels : ["off"];
+  const isCompacting =
+    typeof stateData?.isCompacting === "boolean" ? stateData.isCompacting : Boolean(get().compacting);
+  if (isCompacting) {
+    // Reloading/opening during compaction must preserve the deferred-settings
+    // baseline captured from the hydrated session.
+    beginCompactionSettingsSnapshot({
+      model: model ?? null,
+      thinkingLevel,
+      availableThinking,
+      planState: fromMessages.plan,
+      swarmModeActive: branchSwarmActive,
+    });
+  }
 
   set({
     activeSessionPath: activePath ?? null,
@@ -5997,7 +6076,7 @@ async function hydrateFromRpc(
     model,
     thinkingLevel,
     availableModels: modelsData?.models || [],
-    availableThinking: levelsData?.levels?.length ? levelsData.levels : ["off"],
+    availableThinking,
     commands: commandsData?.commands || [],
     stats: statsData ? attachContextFallback(statsData, messages, model ?? null) : null,
     messages,
@@ -6005,6 +6084,7 @@ async function hydrateFromRpc(
     todoItems: fromMessages.todo,
     swarmModeActive: branchSwarmActive,
     busy: Boolean(stateData?.isStreaming),
+    compacting: isCompacting,
     autoCompactionEnabled:
       typeof stateData?.autoCompactionEnabled === "boolean" ? stateData.autoCompactionEnabled : get().autoCompactionEnabled,
     rpcStatus: "ready",
@@ -6017,7 +6097,7 @@ async function hydrateFromRpc(
     void get().flushContextReload();
   }
   if (activePath) {
-    void window.piDesktop.rpc.rekey(activePath).catch(() => undefined);
+    await window.piDesktop.rpc.rekey(activePath).catch(() => undefined);
   }
 }
 
@@ -6060,16 +6140,54 @@ async function syncSessionAfterBranchCommand(
 ) {
   try {
     const stateData = await rpcCommand<any>({ type: "get_state" });
+    const previousPath = get().activeSessionPath;
+    const path =
+      typeof stateData?.sessionFile === "string" && stateData.sessionFile
+        ? stateData.sessionFile
+        : previousPath;
+    const sessionId = typeof stateData?.sessionId === "string" ? stateData.sessionId : get().activeSessionId;
+    clearPendingStream();
+    resetCompactionSettingsDeferrals();
+    const epoch = ++rpcEpoch;
+    if (!previousPath && path) {
+      migrateStoredComposerDraft(newChatDraftKey(get().cwd), sessionDraftKey(path));
+    }
     await get().refreshSessions();
-    const path = typeof stateData?.sessionFile === "string" ? stateData.sessionFile : null;
+    if (epoch !== rpcEpoch) return;
+    const found = path ? get().sessions.find((s) => s.path === path) : undefined;
+    const name =
+      typeof stateData?.sessionName === "string" && stateData.sessionName.trim()
+        ? stateData.sessionName.trim()
+        : found?.name || found?.title || get().sessionName;
+    // Pi fork()/clone() rebinds the active RPC process in place to the new session
+    // file. Rekey that same process instead of calling openSession(), which would
+    // call rpc:start for the new path, spawn a second Pi process and leave the old
+    // pool key pointing at the rebound process.
+    set({
+      activeSessionPath: path ?? null,
+      activeSessionId: sessionId ?? null,
+      ...(name ? { sessionName: name, activeTitle: name } : {}),
+      sessionNavSeq: (get().sessionNavSeq || 0) + 1,
+      messages: [],
+      toolExec: {},
+      busy: false,
+      compacting: false,
+      queuedPrompts: [],
+      queues: { steering: [], followUp: [] },
+      stats: null,
+      contextBreakdown: null,
+      contextBreakdownLoading: false,
+      contextBreakdownError: null,
+    });
+    await hydrateFromRpc(set, get, epoch, path);
+    if (epoch !== rpcEpoch) return;
     if (path) {
-      const found = get().sessions.find((s) => s.path === path);
-      if (found) {
-        await get().openSession(found);
-        return;
+      const isSwarmSession = /[\\/]sessions[\\/]swarm[\\/]/.test(path) || /[\\/]swarm[\\/]/.test(path);
+      if (!isSwarmSession) {
+        await window.piDesktop.prefs.update({ lastSessionPath: path, lastWorkspace: get().cwd });
       }
     }
-    await hydrateFromRpc(set, get, ++rpcEpoch, path);
+    await get().refreshSessions();
   } catch (error) {
     get().pushToast(`Session sync failed: ${error instanceof Error ? error.message : String(error)}`, "warning");
   }

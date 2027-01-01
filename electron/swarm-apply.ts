@@ -6,7 +6,7 @@
  * or discarded. Conflicts (main workspace has diverged for a selected file)
  * are reported and nothing is written.
  */
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { CheckpointService, runGitCheckpoint } from "./checkpoints.ts";
 
@@ -47,6 +47,36 @@ export interface ApplyWorktreeResult {
   error?: string;
 }
 
+function assertRealPathInside(root: string, absolute: string, relative: string): void {
+  try {
+    const realRoot = realpathSync(root);
+    const prefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
+    let probe = absolute;
+    const tail: string[] = [];
+    // Walk up to the deepest existing ancestor (lstat, so broken symlinks are
+    // still detected) and resolve symlinks to confirm the target stays in root.
+    while (true) {
+      try {
+        lstatSync(probe);
+        break;
+      } catch {
+        const parent = path.dirname(probe);
+        if (parent === probe) throw new Error(`Unsafe path: ${relative}`);
+        tail.unshift(path.basename(probe));
+        probe = parent;
+      }
+    }
+    const realExisting = realpathSync(probe);
+    const resolved = tail.length ? path.resolve(realExisting, ...tail) : realExisting;
+    if (resolved !== realRoot && !resolved.startsWith(prefix)) {
+      throw new Error(`Path escapes repository via symlink: ${relative}`);
+    }
+  } catch (error) {
+    if (error instanceof Error && (error.message.startsWith("Path escapes") || error.message.startsWith("Unsafe path"))) throw error;
+    throw new Error(`Unsafe path (unresolvable symlink/ancestor): ${relative}`);
+  }
+}
+
 function resolveInside(root: string, relative: string): string {
   const clean = String(relative || "").replace(/\\/g, "/");
   if (!clean || clean.startsWith("/") || clean.split("/").some((part) => part === "..")) {
@@ -55,6 +85,7 @@ function resolveInside(root: string, relative: string): string {
   const absolute = path.resolve(root, clean);
   const rootWithSep = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
   if (absolute !== root && !absolute.startsWith(rootWithSep)) throw new Error(`Path escapes directory: ${relative}`);
+  assertRealPathInside(root, absolute, relative);
   return absolute;
 }
 
@@ -166,22 +197,42 @@ export async function findWorktreeConflicts(
 ): Promise<string[]> {
   const conflicts: string[] = [];
   for (const relative of selected) {
+    let mainPath: string;
+    let worktreeFile: string;
     try {
       resolveInside(worktreePath, relative);
       resolveInside(repoRoot, relative);
+      mainPath = resolveInside(repoRoot, relative);
+      worktreeFile = resolveInside(worktreePath, relative);
     } catch {
       conflicts.push(relative);
       continue;
     }
-    const mainPath = resolveInside(repoRoot, relative);
-    const worktreeFile = resolveInside(worktreePath, relative);
-    const mainStatus = await runGitCheckpoint(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", relative]);
-    const mainDirty = mainStatus.ok && mainStatus.stdout.replace(/\0/g, "").trim().length > 0;
-    if (!mainDirty) continue;
     const proposedExists = fileExists(worktreeFile);
     const mainExists = fileExists(mainPath);
-    if (!proposedExists && !mainExists) continue; // both deleted — same outcome
+    if (!proposedExists && !mainExists) continue; // nothing to write or delete
     if (proposedExists && mainExists && sameFileContent(worktreeFile, mainPath)) continue;
+    const mainStatus = await runGitCheckpoint(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", relative]);
+    const mainDirty = mainStatus.ok && mainStatus.stdout.replace(/\0/g, "").trim().length > 0;
+    let mainTracked = false;
+    if (mainExists) {
+      const trackedProbe = await runGitCheckpoint(repoRoot, ["ls-files", "--error-unmatch", "--", relative]);
+      mainTracked = trackedProbe.ok;
+    }
+    // Existing untracked/ignored destinations are protected even though git
+    // status does not report ignored files and safety checkpoints (git add -A)
+    // cannot capture them. Clean tracked files are the normal apply case.
+    const unprotectedExisting = mainExists && !mainTracked;
+    if (!mainDirty && !unprotectedExisting) {
+      // Refuse to create a new destination that main's ignore rules exclude:
+      // the safety checkpoint would not be able to restore/remove it.
+      const ignoredProbe = await runGitCheckpoint(repoRoot, ["check-ignore", "-q", "--", relative]);
+      if (ignoredProbe.ok) {
+        conflicts.push(relative);
+        continue;
+      }
+      continue;
+    }
     conflicts.push(relative);
   }
   return conflicts;
@@ -208,14 +259,20 @@ export async function applyWorktreeChanges(options: ApplyWorktreeOptions): Promi
   }
   if (!selected.length) return { ok: false, appliedFiles: [], error: "No changed files selected" };
 
-  // Validate paths first.
+  // Validate paths first (reject traversal and symlinked-parent escapes).
+  const unsafePaths: string[] = [];
+  let firstUnsafeError: string | null = null;
   for (const relative of selected) {
     try {
       resolveInside(worktreePath, relative);
       resolveInside(repoRoot, relative);
     } catch (error) {
-      return { ok: false, appliedFiles: [], error: error instanceof Error ? error.message : String(error) };
+      unsafePaths.push(relative);
+      if (!firstUnsafeError) firstUnsafeError = error instanceof Error ? error.message : String(error);
     }
+  }
+  if (unsafePaths.length) {
+    return { ok: false, appliedFiles: [], conflicts: unsafePaths, error: firstUnsafeError || `Unsafe path: ${unsafePaths.join(", ")}` };
   }
 
   // Conflict detection against the current main workspace.

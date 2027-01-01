@@ -1,5 +1,5 @@
 import { build } from "../../node_modules/esbuild/lib/main.js";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -228,6 +228,60 @@ try {
   transcriptLib.resetSwarmTranscriptCache();
   const transcript3 = transcriptLib.readSwarmTranscript(agentDir, sessionPath);
   assert(transcript3.events.length === transcript2.events.length, "reset cache re-reads full transcript deterministically");
+
+  // Hardened cache (RT-06): no-newline tail, same-size rewrite,
+  // truncate+regrow larger, split multibyte UTF-8 across reads.
+  const noNlPath = path.join(swarmDir, "nonl.jsonl");
+  writeFileSync(noNlPath, JSON.stringify({ type: "session", version: 3, id: "no-nl", timestamp: "2026-01-01T00:00:00.000Z" }) + "\n" + JSON.stringify({ type: "message", id: "n1", timestamp: "2026-01-01T00:00:01.000Z", message: { role: "assistant", content: [{ type: "text", text: "NO_NEWLINE_FINAL" }] } }));
+  const noNl1 = transcriptLib.readSwarmTranscript(agentDir, noNlPath);
+  assert(!noNl1.error && noNl1.events.some((e) => e.text === "NO_NEWLINE_FINAL"), "complete trailing JSON entry without newline is surfaced");
+  const noNl2 = transcriptLib.readSwarmTranscript(agentDir, noNlPath);
+  assert(noNl2.events.length === noNl1.events.length, "repeated read of no-newline transcript is stable");
+
+  const rwPath = path.join(swarmDir, "rewrite.jsonl");
+  const rwHeader = JSON.stringify({ type: "session", version: 3, id: "rw", timestamp: "2026-01-01T00:00:00.000Z" });
+  const rwLine = (id, text) => JSON.stringify({ type: "message", id, timestamp: "2026-01-01T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text }] } });
+  const rwFirst = `${rwHeader}\n${rwLine("r1", "ALPHA_FIRST " + "a".repeat(40))}\n`;
+  const rwSecond = `${rwHeader}\n${rwLine("r1", "OMEGA_SECOND" + "b".repeat(40))}\n`;
+  assert(Buffer.byteLength(rwFirst) === Buffer.byteLength(rwSecond), "same-size rewrite fixture equal bytes");
+  writeFileSync(rwPath, rwFirst);
+  const rwRead1 = transcriptLib.readSwarmTranscript(agentDir, rwPath);
+  assert(rwRead1.events.some((e) => e.text === "ALPHA_FIRST " + "a".repeat(40)), "rewrite fixture initial read");
+  writeFileSync(rwPath, rwSecond);
+  utimesSync(rwPath, new Date(Date.now() + 2000), new Date(Date.now() + 2000));
+  const rwRead2 = transcriptLib.readSwarmTranscript(agentDir, rwPath);
+  assert(rwRead2.events.length === 1 && rwRead2.events[0].text === "OMEGA_SECOND" + "b".repeat(40), "same-size rewrite invalidates transcript cache: " + JSON.stringify(rwRead2.events.map((e) => e.text)));
+
+  const regrowPath = path.join(swarmDir, "regrow.jsonl");
+  const smallBuf = `${rwHeader}\n${rwLine("s1", "SMALL_CONTENT")}\n`;
+  writeFileSync(regrowPath, smallBuf);
+  const regrow1 = transcriptLib.readSwarmTranscript(agentDir, regrowPath);
+  assert(regrow1.events.length === 1 && regrow1.events[0].text === "SMALL_CONTENT", "regrow fixture initial read");
+  const regrownBuf = [
+    rwHeader,
+    rwLine("g1", "REGROWN_ONE " + "x".repeat(80)),
+    rwLine("g2", "REGROWN_TWO"),
+    rwLine("g3", "REGROWN_THREE"),
+  ].join("\n") + "\n";
+  assert(Buffer.byteLength(regrownBuf) > Buffer.byteLength(smallBuf), "regrown transcript fixture larger than old offset");
+  writeFileSync(regrowPath, regrownBuf);
+  utimesSync(regrowPath, new Date(Date.now() + 4000), new Date(Date.now() + 4000));
+  const regrow2 = transcriptLib.readSwarmTranscript(agentDir, regrowPath);
+  const regrowTexts = regrow2.events.map((e) => e.text);
+  assert(regrow2.events.length === 3 && regrowTexts.some((t) => String(t).startsWith("REGROWN_ONE")) && regrowTexts.some((t) => t === "REGROWN_THREE") && !regrowTexts.includes("SMALL_CONTENT"), "truncate+regrow transcript rebuilds without stale events: " + JSON.stringify(regrowTexts));
+
+  const multiPath = path.join(swarmDir, "multibyte.jsonl");
+  const multiText = "Привет мир 🚀 — split tail";
+  const multiFull = Buffer.from(`${rwHeader}\n${rwLine("m1", multiText)}`, "utf8");
+  const emojiPos = multiFull.indexOf(Buffer.from("🚀", "utf8"));
+  assert(emojiPos > 0, "multibyte transcript fixture contains emoji marker");
+  writeFileSync(multiPath, multiFull.subarray(0, emojiPos + 2));
+  const multiPartial = transcriptLib.readSwarmTranscript(agentDir, multiPath);
+  assert(!multiPartial.error && multiPartial.events.length === 0, "partial split multibyte tail is not surfaced yet");
+  writeFileSync(multiPath, multiFull);
+  utimesSync(multiPath, new Date(Date.now() + 6000), new Date(Date.now() + 6000));
+  const multiComplete = transcriptLib.readSwarmTranscript(agentDir, multiPath);
+  assert(multiComplete.events.length === 1 && multiComplete.events[0].text === multiText, "split multibyte transcript tail decoded without corruption: " + JSON.stringify(multiComplete.events.map((e) => e.text)));
   assert(transcriptLib.readSwarmTranscript(agentDir, path.join(swarmDir, "missing.jsonl")).error, "missing file returns error");
   console.log("SWARM_EVENTS_OK", JSON.stringify({
     graphNodes: graph.nodes.length,

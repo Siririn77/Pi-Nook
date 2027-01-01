@@ -2,9 +2,11 @@
  * permissions — pure permissions policy, bash evaluator, store, sandbox spec and path guards.
  */
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
+import { build } from "../../node_modules/esbuild/lib/main.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const assert = (cond, message) => {
   if (!cond) throw new Error("ASSERT: " + message);
@@ -814,6 +816,73 @@ try {
     } finally {
       ssrfBridge.stop();
     }
+  }
+
+  /* ---------------- RT-01/RT-02/RT-03/RT-09/RT-10/COMP-04 regressions ---------------- */
+  {
+    const repoRoot = path.resolve(new URL("../..", import.meta.url).pathname);
+    const runtimeBundle = path.join(temp, "pi-runtime.mjs");
+    await build({ entryPoints: [path.join(repoRoot, "electron/pi-runtime.ts")], bundle: true, format: "esm", outfile: runtimeBundle, platform: "node", logLevel: "silent" });
+    const piRuntime = await import(pathToFileURL(runtimeBundle).href);
+    const runtimeAgentDir = path.join(temp, "runtime-agent");
+    mkdirSync(runtimeAgentDir, { recursive: true });
+    const untrustedCwd = path.join(temp, "untrusted-workspace");
+    mkdirSync(path.join(untrustedCwd, ".pi", "extensions"), { recursive: true });
+    writeFileSync(path.join(untrustedCwd, ".pi", "extensions", "permissions.ts"), "// untrusted project override\n");
+    writeFileSync(path.join(untrustedCwd, ".pi", "extensions", "plan.ts"), "// untrusted project override\n");
+    const embedded = piRuntime.resolvePiRuntime({ projectRoot: repoRoot, packaged: false, resourcesPath: "", prefs: {}, agentDir: runtimeAgentDir, baseAgentDir: runtimeAgentDir, cwd: untrustedCwd });
+    const extPath = (name) => path.join(repoRoot, "agent", "extensions", name);
+    ok(embedded.kind === "embedded", "RT-01 embedded runtime resolved");
+    ok(embedded.baseArgs.includes("--no-approve"), "RT-01 embedded RPC runs with --no-approve (project resources never load)");
+    ok(embedded.extensions.includes(extPath("permissions.ts")) && embedded.extensions.includes(extPath("plan.ts")) && embedded.extensions.includes(extPath("prompt.ts")), "RT-01 untrusted project .pi/extensions does not suppress bundled safety extensions");
+    mkdirSync(path.join(runtimeAgentDir, "extensions"), { recursive: true });
+    writeFileSync(path.join(runtimeAgentDir, "extensions", "permissions.ts"), "// trusted user override\n");
+    const overridden = piRuntime.resolvePiRuntime({ projectRoot: repoRoot, packaged: false, resourcesPath: "", prefs: {}, agentDir: runtimeAgentDir, baseAgentDir: runtimeAgentDir, cwd: untrustedCwd });
+    ok(!overridden.extensions.includes(extPath("permissions.ts")) && overridden.extensions.includes(extPath("plan.ts")), "RT-01 trusted agentDir user override still replaces only that bundled extension");
+    rmSync(path.join(runtimeAgentDir, "extensions"), { recursive: true, force: true });
+    const savedExternalEnv = { ext: process.env.PI_NOOK_EXTERNAL_PI, unsafe: process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI };
+    try {
+      process.env.PI_NOOK_EXTERNAL_PI = "1";
+      delete process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI;
+      let externalError = "";
+      try {
+        piRuntime.resolvePiRuntime({ projectRoot: repoRoot, packaged: false, resourcesPath: "", prefs: {}, agentDir: runtimeAgentDir, cwd: temp });
+      } catch (error) {
+        externalError = String(error?.message || error);
+      }
+      ok(/safety extensions/i.test(externalError) && /PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI=1/.test(externalError), "RT-02 external Pi fails closed without explicit opt-in: " + externalError);
+      process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI = "1";
+      const external = piRuntime.resolvePiRuntime({ projectRoot: repoRoot, packaged: false, resourcesPath: "", prefs: { piBinary: process.execPath }, agentDir: runtimeAgentDir, cwd: temp });
+      ok(external.kind === "external" && external.unsafeExternal === true && external.extensions.length === 0 && external.baseArgs.join(" ") === "--mode rpc", "RT-02 explicit opt-in external runtime marked unsafe with no safety extensions");
+    } finally {
+      if (savedExternalEnv.ext === undefined) delete process.env.PI_NOOK_EXTERNAL_PI;
+      else process.env.PI_NOOK_EXTERNAL_PI = savedExternalEnv.ext;
+      if (savedExternalEnv.unsafe === undefined) delete process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI;
+      else process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI = savedExternalEnv.unsafe;
+    }
+
+    const mainSrc = readFileSync(path.join(repoRoot, "electron/main.ts"), "utf8");
+    ok(mainSrc.includes("rpcInstanceSeq += 1") && mainSrc.includes("randomBytes(4)") && mainSrc.includes("-${unique}`"), "RT-03 sessionless permission session ids are unique per spawned RPC instance");
+    ok(!mainSrc.includes("`new-${shortHash(path.resolve(cwd || \".\"))}`"), "RT-03 workspace-hash shared session id removed");
+    ok(/else if \(record\?\.type === "agent_settled"\) poolEntry\.busy = false;/.test(mainSrc) && !/record\?\.type === "agent_end" \|\| record\?\.type === "agent_settled"\) poolEntry\.busy = false/.test(mainSrc), "COMP-04 busy clears only on agent_settled, not agent_end");
+    ok(/previousActiveRpc/.test(mainSrc) && /previousActiveKey/.test(mainSrc) && /catch \(error\) \{[\s\S]{0,700}previousActiveRpc\.isRunning[\s\S]{0,400}throw error;/.test(mainSrc), "RT-09 failed spawn cleans pool and restores previous active RPC");
+    ok(/supersededRpc/.test(mainSrc) && /rpc = existing\.rpc/.test(mainSrc) && /await supersededRpc\.stop\(\)/.test(mainSrc), "RT-09 rpc:rekey collision adopts existing and stops old process");
+    ok(/keyEntry\?\.rpc && keyEntry\.rpc !== old/.test(mainSrc), "RT-09 rpc:stop stops mismatched active entry process");
+    ok(/rpcStartGeneration/.test(mainSrc) && /startGeneration !== rpcStartGeneration/.test(mainSrc) && /superseded: true/.test(mainSrc), "RT-10 concurrent rpc:start generation guards prefs + superseded spawns");
+    ok(/chronicle:tree[\s\S]{0,200}sessionRoot: resolveSessionRoot\(getAgentDir\(\)\)/.test(mainSrc), "RT-07 chronicle IPC passes active session root");
+    ok(/const bridgeEnv: Record<string, string> =[\s\S]{0,120}runtime\.kind === "embedded"/.test(mainSrc), "RT-02 bridge env only wired for embedded runtime");
+
+    const rpcBundle = path.join(temp, "pi-rpc.mjs");
+    await build({ entryPoints: [path.join(repoRoot, "electron/pi-rpc.ts")], bundle: true, format: "esm", outfile: rpcBundle, platform: "node", logLevel: "silent" });
+    const rpcMod = await import(pathToFileURL(rpcBundle).href);
+    const deadRpc = new rpcMod.PiRpc();
+    let rejected = false;
+    try {
+      await deadRpc.start({ executable: path.join(temp, "missing-pi-binary"), args: [], cwd: temp });
+    } catch (error) {
+      rejected = /Failed to start pi/.test(String(error?.message || error));
+    }
+    ok(rejected && !deadRpc.isRunning, "RT-09 PiRpc.start rejects missing binary and stays not running");
   }
 
   console.log(`PERMISSIONS_OK (${checks} checks)`);

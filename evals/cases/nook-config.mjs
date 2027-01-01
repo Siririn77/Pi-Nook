@@ -166,7 +166,7 @@ try {
       apiKey: SECRET,
       baseUrl: "https://api.example.test/v1/",
       api: "openai-completions",
-      models: [{ id: "test-model", name: "Test Model", contextWindow: 64000 }],
+      models: [{ id: "test-model", name: "Test Model", reasoning: true, contextWindow: 64000, maxTokens: 4096 }],
       setDefault: true,
       defaultModel: "test-model",
     },
@@ -176,6 +176,8 @@ try {
   ok(saved.payload.provider?.keyMasked && saved.payload.provider.keyMasked !== SECRET && /••••/.test(saved.payload.provider.keyMasked), "provider key masked in result");
   ok(!JSON.stringify(saved.payload).includes(SECRET), "secret never appears in provider save response");
   ok(saved.payload.defaultProvider === "custom-test-endpoint" && saved.payload.defaultModel === "test-model", "setDefault updates settings default provider/model");
+  const savedModel = saved.payload.provider?.models?.find((m) => m.id === "test-model");
+  ok(savedModel?.name === "Test Model" && savedModel?.reasoning === true && savedModel?.contextWindow === 64000 && savedModel?.maxTokens === 4096, "saved provider exposes full model metadata incl maxTokens");
   const authFile = path.join(agentDir, "auth.json");
   ok(existsSync(authFile) && (statSync(authFile).mode & 0o777) === 0o600, "auth.json stored 0600");
   ok(readFileSync(authFile, "utf8").includes(SECRET), "main process persisted the key");
@@ -193,6 +195,13 @@ try {
     },
   });
   ok(updated.status === 200 && updated.payload.keyStored === true && updated.payload.models.length === 2, "update without apiKey keeps stored key and updates models");
+  const updatedTestModel = updated.payload.provider?.models?.find((m) => m.id === "test-model");
+  ok(updatedTestModel?.name === "Test Model" && updatedTestModel?.reasoning === true && updatedTestModel?.contextWindow === 64000 && updatedTestModel?.maxTokens === 4096, "id-only models update preserves name/reasoning/contextWindow/maxTokens");
+  const noModelsUpdate = await request("/providers/save", { body: { providerId: "custom-test-endpoint", baseUrl: "https://api.example.test/v2" } });
+  const noModelsTest = noModelsUpdate.payload?.provider?.models?.find((m) => m.id === "test-model");
+  ok(noModelsUpdate.status === 200 && noModelsUpdate.payload?.provider?.models?.length === 2 && noModelsTest?.maxTokens === 4096 && noModelsTest?.name === "Test Model" && noModelsUpdate.payload.provider.models.some((m) => m.id === "test-model-2"), "providers.save without models preserves model metadata and maxTokens");
+  const noModelsDisk = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+  ok(noModelsDisk.providers["custom-test-endpoint"].models.find((m) => m.id === "test-model")?.maxTokens === 4096, "maxTokens persisted in models.json after save without models");
   ok(!JSON.stringify(updated.payload).includes(SECRET), "update response never reveals stored secret");
   ok(readFileSync(authFile, "utf8").includes(SECRET), "stored key survives update without apiKey");
   const badField = await request("/providers/save", { body: { providerId: "custom-x", bogus: 1 } });
@@ -204,6 +213,24 @@ try {
   const envMode = await request("/providers/save", { body: { providerId: "custom-test-endpoint", mode: "env", envVar: "TEST_ENDPOINT_KEY" } });
   ok(envMode.status === 200 && envMode.payload.keyStored === false, "env mode removes stored key reference: " + JSON.stringify(envMode.payload));
   ok(!readFileSync(authFile, "utf8").includes(SECRET), "env mode deletes stored key from auth.json");
+  const badCustomDefault = await request("/providers/save", { body: { providerId: "custom-test-endpoint", baseUrl: "https://api.example.test/v2", setDefault: true, defaultModel: "nonexistent-model" } });
+  ok(badCustomDefault.status === 400 && /Unknown model/.test(badCustomDefault.payload?.error || ""), "providers.save rejects unknown defaultModel for custom provider catalog");
+
+  // PROV-3: preset env override keeps custom env variable through nook_config save.
+  process.env.CUSTOM_PRESET_ENV = "env-preset-secret-value-123";
+  const presetEnvSave = await request("/providers/save", { body: { providerId: "openai", mode: "env", envVar: "CUSTOM_PRESET_ENV" } });
+  ok(presetEnvSave.status === 200 && presetEnvSave.payload.provider?.envVar === "CUSTOM_PRESET_ENV" && presetEnvSave.payload.provider?.envConfigured?.includes("CUSTOM_PRESET_ENV") && presetEnvSave.payload.provider?.source === "env", "preset envVar/envConfigured returned by nook_config provider save");
+  const presetEnvResave = await request("/providers/save", { body: { providerId: "openai" } });
+  ok(presetEnvResave.status === 200 && presetEnvResave.payload.provider?.envVar === "CUSTOM_PRESET_ENV" && presetEnvResave.payload.provider?.source === "env", "providers.save without mode/envVar keeps preset env override");
+  delete process.env.CUSTOM_PRESET_ENV;
+
+  // PROV-7: preset baseUrl/api overrides roundtrip and clear via nook_config.
+  const presetOverride = await request("/providers/save", { body: { providerId: "deepseek", mode: "env", envVar: "DEEPSEEK_API_KEY", baseUrl: "https://proxy.example/v1", api: "openai-responses" } });
+  ok(presetOverride.status === 200 && presetOverride.payload.provider?.baseUrl === "https://proxy.example/v1" && presetOverride.payload.provider?.api === "openai-responses", "preset overrides saved via nook_config");
+  const presetClear = await request("/providers/save", { body: { providerId: "deepseek", mode: "env", envVar: "DEEPSEEK_API_KEY", baseUrl: "", api: "openai-completions" } });
+  ok(presetClear.status === 200 && presetClear.payload.provider?.baseUrl === "https://api.deepseek.com/v1" && presetClear.payload.provider?.api === "openai-completions", "explicit empty baseUrl/preset default api clear overrides via nook_config");
+  const presetClearDisk = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+  ok(!presetClearDisk.providers?.deepseek?.baseUrl && !presetClearDisk.providers?.deepseek?.api, "cleared preset overrides removed from models.json via nook_config");
 
   // 3. Permissions: inspect, update tool/bash/sandbox, validation, reset.
   const perm0 = await request("/permissions", { method: "GET" });
@@ -261,6 +288,14 @@ try {
   const piSet = await request("/settings/update", { body: { pi: { defaultThinkingLevel: "high", hideThinkingBlock: true, defaultProvider: "custom-test-endpoint", defaultModel: "test-model" } } });
   ok(piSet.status === 200 && piSet.payload.pi?.defaultThinkingLevel === "high" && piSet.payload.pi?.hideThinkingBlock === true, "whitelisted pi settings update succeeds: " + JSON.stringify(piSet.payload.error || ""));
   ok(piSet.payload.pi?.defaultProvider === "custom-test-endpoint" && piSet.payload.pi?.defaultModel === "test-model", "configured provider accepted for defaults");
+  const badModel = await request("/settings/update", { body: { pi: { defaultProvider: "custom-test-endpoint", defaultModel: "nonexistent-model" } } });
+  ok(badModel.status === 400 && /Unknown model/.test(badModel.payload?.error || ""), "unknown model rejected in settings for provider with known catalog");
+  const afterBadModelDisk = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8"));
+  ok(afterBadModelDisk.defaultProvider === "custom-test-endpoint" && afterBadModelDisk.defaultModel === "test-model", "rejected unknown model leaves settings defaults unchanged");
+  const providerOnlySwitch = await request("/settings/update", { body: { pi: { defaultProvider: "openai" } } });
+  ok(providerOnlySwitch.status === 200 && providerOnlySwitch.payload.pi?.defaultProvider === "openai" && providerOnlySwitch.payload.pi?.defaultModel === null, "provider-only settings update clears stale defaultModel");
+  const restoredDefaults = await request("/settings/update", { body: { pi: { defaultProvider: "custom-test-endpoint", defaultModel: "test-model" } } });
+  ok(restoredDefaults.status === 200 && restoredDefaults.payload.pi?.defaultProvider === "custom-test-endpoint" && restoredDefaults.payload.pi?.defaultModel === "test-model", "valid provider/model pair accepted after switch");
   const settingsDisk = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8"));
   ok(settingsDisk.customKeep === "verbatim" && settingsDisk.theme === "nocturne", "unknown settings.json keys preserved");
   const badPiKey = await request("/settings/update", { body: { pi: { bogus: true } } });

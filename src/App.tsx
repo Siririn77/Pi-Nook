@@ -238,7 +238,8 @@ export default function App() {
       const inField = target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable);
 
       if (event.key === "Escape") {
-        if (!state.modal && state.dialogs.length === 0 && !inField && state.busy) {
+        const menuOpen = Boolean(document.querySelector('[role="menu"], [role="listbox"], .dropdown-menu, .chip-select-menu'));
+        if (!state.modal && state.dialogs.length === 0 && !inField && !menuOpen && (state.busy || state.compacting)) {
           event.preventDefault();
           void state.stopAgent();
         }

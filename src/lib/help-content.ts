@@ -995,7 +995,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     keywords: ["troubleshoot", "doctor", "diagnostics", "error", "fix", "health", "logs", "provider", "runtime"],
     body: [
       "If Pi Nook cannot connect, chat or run a tool, start with Doctor (Settings → Data, Diagnostics & About → Open Doctor, or Spotlight 'Doctor'). Doctor checks runtime, permissions, agent directory, config files, vault availability and more, then produces a redacted report.",
-      "Provider issues: open Providers & Models, test the connection and verify the default model. A missing runtime can be fixed by choosing an external pi binary in Settings or letting Pi Nook install the embedded runtime.",
+      "Provider issues: open Providers & Models, test the connection and verify the default model. A missing runtime can be fixed by letting Pi Nook install the embedded runtime; external pi binaries are unsupported because they skip Nook's bundled safety extensions (permissions and Ask/Plan enforcement) and require an explicit PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI=1 opt-in.",
       "When reporting a problem, copy the redacted Doctor report and check the verbose log if you enabled it. Never share API keys, tokens or vault values; Pi Nook logs and reports redact secrets.",
     ],
     steps: [

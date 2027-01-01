@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
@@ -79,6 +79,62 @@ try {
   const failedSafety = await applyMod.applyWorktreeChanges({ repoRoot: repo, worktreePath: wt, selectedFiles: ["app.txt"], checkpoints: failingService });
   assert(!failedSafety.ok && /Safety snapshot failed/.test(failedSafety.error || ""), "safety snapshot failure aborts apply: " + JSON.stringify(failedSafety));
   assert(readFileSync(path.join(repo, "app.txt"), "utf8") === "base\n", "no writes after failed safety snapshot");
+
+  // RT-05: symlinked parent escape, ignored-file conflicts, checkpoint restore guard.
+  const repo2 = path.join(tmp, "repo2");
+  const outside = path.join(tmp, "outside");
+  mkdirSync(repo2, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  git(repo2, ["init", "-q"]);
+  git(repo2, ["config", "user.name", "Eval"]);
+  git(repo2, ["config", "user.email", "eval@example.com"]);
+  writeFileSync(path.join(repo2, ".gitignore"), "out\nsecret.txt\nignored-new.txt\n");
+  writeFileSync(path.join(repo2, "base.txt"), "base\n");
+  git(repo2, ["add", "-A"]);
+  git(repo2, ["commit", "-qm", "init"]);
+  symlinkSync(outside, path.join(repo2, "out"));
+  writeFileSync(path.join(repo2, "secret.txt"), "ORIGINAL_SECRET\n");
+  const wtRt05 = path.join(tmp, "worktrees-rt05", "r2", "a");
+  mkdirSync(path.dirname(wtRt05), { recursive: true });
+  git(repo2, ["worktree", "add", "--detach", wtRt05, "HEAD"]);
+  writeFileSync(path.join(wtRt05, ".gitignore"), "base-ignore-only\n");
+  mkdirSync(path.join(wtRt05, "out"), { recursive: true });
+  writeFileSync(path.join(wtRt05, "out", "evil.txt"), "EVIL\n");
+  writeFileSync(path.join(wtRt05, "secret.txt"), "OVERWRITE_SECRET\n");
+  writeFileSync(path.join(wtRt05, "ignored-new.txt"), "IGNORED_NEW\n");
+  const statusRt = await applyMod.listWorktreeStatus(wtRt05);
+  assert(statusRt.some((e) => e.path === "out/evil.txt") && statusRt.some((e) => e.path === "secret.txt") && statusRt.some((e) => e.path === "ignored-new.txt"), "worktree reports RT-05 fixture paths: " + JSON.stringify(statusRt.map((e) => e.path)));
+  const symApply = await applyMod.applyWorktreeChanges({ repoRoot: repo2, worktreePath: wtRt05, selectedFiles: ["out/evil.txt"], checkpoints: service });
+  assert(!symApply.ok && symApply.conflicts?.includes("out/evil.txt"), "symlinked parent apply rejected: " + JSON.stringify(symApply));
+  assert(!existsSync(path.join(outside, "evil.txt")), "symlinked parent writes nothing outside repo");
+  const ignoredApply = await applyMod.applyWorktreeChanges({ repoRoot: repo2, worktreePath: wtRt05, selectedFiles: ["secret.txt"], checkpoints: service });
+  assert(!ignoredApply.ok && ignoredApply.conflicts?.includes("secret.txt"), "existing ignored destination conflict: " + JSON.stringify(ignoredApply));
+  assert(readFileSync(path.join(repo2, "secret.txt"), "utf8") === "ORIGINAL_SECRET\n", "existing ignored file untouched");
+  const newIgnored = await applyMod.applyWorktreeChanges({ repoRoot: repo2, worktreePath: wtRt05, selectedFiles: ["ignored-new.txt"], checkpoints: service });
+  assert(!newIgnored.ok && newIgnored.conflicts?.includes("ignored-new.txt"), "new ignored destination fails closed: " + JSON.stringify(newIgnored));
+  assert(!existsSync(path.join(repo2, "ignored-new.txt")), "new ignored destination not written");
+  const conflictsPre = await applyMod.findWorktreeConflicts(repo2, wtRt05, ["out/evil.txt", "secret.txt", "ignored-new.txt"]);
+  assert(conflictsPre.length === 3, "findWorktreeConflicts reports all RT-05 conflicts: " + JSON.stringify(conflictsPre));
+
+  const repo3 = path.join(tmp, "repo3");
+  mkdirSync(path.join(repo3, "sub"), { recursive: true });
+  git(repo3, ["init", "-q"]);
+  git(repo3, ["config", "user.name", "Eval"]);
+  git(repo3, ["config", "user.email", "eval@example.com"]);
+  writeFileSync(path.join(repo3, "sub", "file.txt"), "v1\n");
+  git(repo3, ["add", "-A"]);
+  git(repo3, ["commit", "-qm", "init"]);
+  const cp3 = await service.createCheckpoint({ cwd: repo3, sessionId: "rt05", toolName: "edit", label: "rt05 base" });
+  rmSync(path.join(repo3, "sub"), { recursive: true, force: true });
+  symlinkSync(outside, path.join(repo3, "sub"));
+  let restoreRejected = false;
+  try {
+    await service.restoreCheckpoint(cp3.id, { files: ["sub/file.txt"] });
+  } catch (error) {
+    restoreRejected = /symlink|Unsafe|escapes/i.test(String(error?.message || error));
+  }
+  assert(restoreRejected, "partial checkpoint restore rejects symlinked parent escape");
+  assert(!existsSync(path.join(outside, "file.txt")), "checkpoint restore writes nothing outside repo");
 
   // Runtime history persistence + apply/discard through the public API.
   const wt2 = path.join(tmp, "worktrees", "hist-group", "hist-agent");

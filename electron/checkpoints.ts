@@ -16,7 +16,7 @@
  */
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { piNookConfigDir } from "./pi-binary.ts";
@@ -193,6 +193,34 @@ function repoKey(repoRoot: string): string {
   return crypto.createHash("sha1").update(repoRoot).digest("hex").slice(0, 16);
 }
 
+function assertRealPathInsideRoot(root: string, absolute: string, relative: string): void {
+  try {
+    const realRoot = realpathSync(root);
+    const prefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
+    let probe = absolute;
+    const tail: string[] = [];
+    while (true) {
+      try {
+        lstatSync(probe);
+        break;
+      } catch {
+        const parent = path.dirname(probe);
+        if (parent === probe) throw new Error(`Unsafe path: ${relative}`);
+        tail.unshift(path.basename(probe));
+        probe = parent;
+      }
+    }
+    const realExisting = realpathSync(probe);
+    const resolved = tail.length ? path.resolve(realExisting, ...tail) : realExisting;
+    if (resolved !== realRoot && !resolved.startsWith(prefix)) {
+      throw new Error(`Path escapes repository via symlink: ${relative}`);
+    }
+  } catch (error) {
+    if (error instanceof Error && (error.message.startsWith("Path escapes") || error.message.startsWith("Unsafe path"))) throw error;
+    throw new Error(`Unsafe path (unresolvable symlink/ancestor): ${relative}`);
+  }
+}
+
 function resolveInsideRoot(root: string, relative: string): string {
   const clean = String(relative || "").replace(/\\/g, "/");
   if (!clean || clean.startsWith("/") || clean.split("/").some((part) => part === "..")) {
@@ -201,6 +229,7 @@ function resolveInsideRoot(root: string, relative: string): string {
   const absolute = path.resolve(root, clean);
   const rootWithSep = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
   if (absolute !== root && !absolute.startsWith(rootWithSep)) throw new Error(`Path escapes repository: ${relative}`);
+  assertRealPathInsideRoot(root, absolute, relative);
   return absolute;
 }
 

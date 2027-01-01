@@ -413,7 +413,14 @@ export class NookConfigService {
     const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
     if (!providerId) throw new NookConfigError("providerId is required", "EINVAL");
     const existing = listProviders({ agentDir: this.agentDir }).providers.find((item) => item.id === providerId);
-    const mode = input.mode === undefined ? (existing?.local ? "local" : "api_key") : String(input.mode);
+    const mode =
+      input.mode === undefined
+        ? existing?.envVar || existing?.source === "env"
+          ? "env"
+          : existing?.local
+            ? "local"
+            : "api_key"
+        : String(input.mode);
     if (!(PROVIDER_MODES as readonly string[]).includes(mode)) {
       throw new NookConfigError(`Provider mode must be one of: ${PROVIDER_MODES.join(", ")}`, "EINVAL");
     }
@@ -432,6 +439,8 @@ export class NookConfigService {
         throw new NookConfigError("envVar must be a valid environment variable name", "EINVAL");
       }
       saveInput.envVar = input.envVar.trim();
+    } else if (mode === "env" && existing?.envVar) {
+      saveInput.envVar = existing.envVar;
     }
     if (input.baseUrl !== undefined) {
       if (typeof input.baseUrl !== "string") throw new NookConfigError("baseUrl must be a string", "EINVAL");
@@ -454,6 +463,7 @@ export class NookConfigService {
         ...(model.name ? { name: model.name } : {}),
         ...(model.reasoning ? { reasoning: true } : {}),
         ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+        ...(typeof model.maxTokens === "number" ? { maxTokens: model.maxTokens } : {}),
       }));
     }
     if (input.defaultModel !== undefined) {
@@ -676,9 +686,15 @@ export class NookConfigService {
     const profileId = this.profileId;
     const result: { profileId: string; pi?: PiSettingsSnapshot; ui?: UiPrefs } = { profileId };
     if (input.pi !== undefined) {
-      const providerIds = new Set(listProviders({ agentDir }).providers.map((provider) => provider.id));
+      const providers = listProviders({ agentDir }).providers;
+      const providerIds = new Set(providers.map((provider) => provider.id));
+      const modelCatalog = new Map(providers.map((provider) => [provider.id, provider.models.map((model) => model.id)]));
       const snapshot = applyPiSettings(agentDir, input.pi, {
         validateProvider: (provider) => providerIds.has(provider),
+        validateModel: (provider, model) => {
+          const known = modelCatalog.get(provider) || [];
+          return known.length === 0 || known.includes(model);
+        },
       });
       result.pi = snapshot;
       this.options.onPiSettingsChanged?.(snapshot);

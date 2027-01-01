@@ -625,8 +625,26 @@ try {
   ok(!existsSync(path.join(baseRuntime, "plugins")) && !existsSync(path.join(baseRuntime, "plugin-runtime")), "runtime loading does not write inside agent dir");
   ok(!existsSync(path.join(fakeHome, ".pi")), "plugin runtime loading does not touch ~/.pi/agent");
   const savedExternal = process.env.PI_NOOK_EXTERNAL_PI;
+  const savedUnsafeExternal = process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI;
   process.env.PI_NOOK_EXTERNAL_PI = "1";
   try {
+    delete process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI;
+    let externalRejected = false;
+    try {
+      piRuntime.resolvePiRuntime({
+        projectRoot: root,
+        packaged: false,
+        resourcesPath: "",
+        prefs: {},
+        agentDir: baseRuntime,
+        baseAgentDir: baseRuntime,
+        cwd: tmp,
+      });
+    } catch (error) {
+      externalRejected = /PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI=1/.test(String(error?.message || error));
+    }
+    ok(externalRejected, "external Pi binary fails closed without explicit unsafe opt-in");
+    process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI = "1";
     const external = piRuntime.resolvePiRuntime({
       projectRoot: root,
       packaged: false,
@@ -636,10 +654,12 @@ try {
       baseAgentDir: baseRuntime,
       cwd: tmp,
     });
-    ok(external.kind === "external" && same(external.baseArgs, ["--mode", "rpc"]) && external.extensions.length === 0, "external Pi binary gets no plugin loadout flags");
+    ok(external.kind === "external" && same(external.baseArgs, ["--mode", "rpc"]) && external.extensions.length === 0 && external.unsafeExternal === true, "external Pi binary gets no plugin loadout flags and is marked unsafe");
   } finally {
     if (savedExternal === undefined) delete process.env.PI_NOOK_EXTERNAL_PI;
     else process.env.PI_NOOK_EXTERNAL_PI = savedExternal;
+    if (savedUnsafeExternal === undefined) delete process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI;
+    else process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI = savedUnsafeExternal;
   }
 
   // Source wiring checks.

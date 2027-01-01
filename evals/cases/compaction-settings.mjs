@@ -20,6 +20,8 @@ writeFileSync(path.join(workspace, "README.md"), "# fixture\n");
 
 let releaseCompaction = false;
 let compactionInFlight = false;
+let holdStream = false;
+let releaseStream = false;
 const compactionRequests = [];
 const mockRequests = [];
 
@@ -45,7 +47,8 @@ const mock = http.createServer((req, res) => {
     const messages = payload.messages || [];
     const allText = messages.map((m) => contentText(m.content)).join("\n");
     const systemText = messages.filter((m) => m.role === "system").map((m) => contentText(m.content)).join("\n");
-    const isCompaction = /conversation to summarize/i.test(allText);
+    const isCompaction = /conversation to summarize|conversation messages to incorporate/i.test(allText);
+    const isHeldStream = !isCompaction && /HOLD_STREAM/.test(allText);
     const record = {
       model: payload.model || null,
       reasoningEffort: payload.reasoning_effort ?? payload.reasoning?.effort ?? null,
@@ -61,6 +64,10 @@ const mock = http.createServer((req, res) => {
       while (!releaseCompaction && Date.now() - started < 25000) await sleep(25);
     } else {
       mockRequests.push(record);
+      if (holdStream && /HOLD_STREAM/.test(allText)) {
+        const started = Date.now();
+        while (!releaseStream && Date.now() - started < 20000) await sleep(25);
+      }
     }
     if (res.writableEnded || res.destroyed) return;
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
@@ -68,7 +75,11 @@ const mock = http.createServer((req, res) => {
     res.socket?.setNoDelay(true);
     res.write(chunk(payload, { role: "assistant", content: "" }));
     res.write(chunk(payload, { content: isCompaction ? "## Goal\n- SUMMARY_OK\n" : "MOCK_REPLY" }));
-    res.write(chunk(payload, {}, "stop", { prompt_tokens: isCompaction ? 60 : 120, completion_tokens: isCompaction ? 12 : 20, total_tokens: isCompaction ? 72 : 140 }));
+    res.write(chunk(payload, {}, "stop", {
+      prompt_tokens: isCompaction ? 60 : isHeldStream ? 900000 : 120,
+      completion_tokens: isCompaction ? 12 : isHeldStream ? 1000 : 20,
+      total_tokens: isCompaction ? 72 : isHeldStream ? 901000 : 140,
+    }));
     setTimeout(() => {
       if (!res.destroyed && !res.writableEnded) {
         res.write("data: [DONE]\n\n");
@@ -198,6 +209,47 @@ try {
   await waitFor(() => evaluate(`(() => { const st = document.querySelector('.titlebar-status')?.textContent || ''; return st.includes('Ready') && (document.querySelector('.composer-chip-model')?.textContent || '').includes('mock-model'); })()`), 30000);
   await sleep(1300);
 
+  // Compact must be disabled while a run is streaming (Pi compact() aborts active runs).
+  holdStream = true;
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await send("Input.insertText", { text: "HOLD_STREAM" });
+  await key("Enter", "Enter", 13);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.composer-stop-btn'))`), 8000);
+  await waitFor(() => Promise.resolve(mockRequests.some((r) => r.allText.includes("HOLD_STREAM"))), 8000);
+  const busyCompact = await evaluate(`({
+    inlineDisabled: document.querySelector('.composer-chip-compact')?.disabled,
+    inlineAria: document.querySelector('.composer-chip-compact')?.getAttribute('aria-label'),
+    inlineBusy: document.querySelector('.composer-chip-compact')?.getAttribute('aria-busy'),
+    inlineTitle: document.querySelector('.composer-chip-compact')?.getAttribute('title') || '',
+  })`);
+  console.log("BUSY_COMPACT", JSON.stringify(busyCompact));
+  ok(
+    busyCompact.inlineDisabled === true &&
+      busyCompact.inlineAria === "Compact context" &&
+      busyCompact.inlineBusy !== "true" &&
+      /stop|finish|current run/i.test(busyCompact.inlineTitle),
+    "inline Compact is disabled while a run is streaming",
+  );
+  await evaluate(`document.querySelector('.composer-chip-icon').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`), 3000);
+  const busyMenu = await evaluate(`(() => {
+    const menu = document.querySelector('.more-menu-wrap .dropdown-menu');
+    const item = menu?.querySelector('.menu-item[aria-label="Compact context"]');
+    return { disabled: Boolean(item?.disabled), title: item?.title || '', busy: item?.getAttribute('aria-busy') };
+  })()`);
+  console.log("BUSY_MORE_COMPACT", JSON.stringify(busyMenu));
+  ok(busyMenu.disabled && busyMenu.busy !== "true" && /stop|finish|current run/i.test(busyMenu.title), "More menu Compact is disabled while a run is streaming");
+  await evaluate(`document.querySelector('.composer-chip-icon').click()`);
+  await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
+  await evaluate(`document.querySelector('.composer-chip-compact')?.click()`);
+  await sleep(150);
+  ok(compactionRequests.length === 0, "no compaction request while a run is streaming");
+  releaseStream = true;
+  await waitFor(() => evaluate(`!document.querySelector('.composer-stop-btn')`), 12000);
+  await waitFor(() => evaluate(`(document.querySelector('.titlebar-status')?.textContent || '').includes('Ready')`), 12000);
+  await sleep(200);
+  holdStream = false;
+
   // More menu exposes both Compact context and Reload app while idle.
   await evaluate(`document.querySelector('.composer-chip-icon').click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`), 3000);
@@ -228,6 +280,17 @@ try {
   console.log("COMPACTION_START", JSON.stringify({ model: compactionStart.model, hasOld: compactionStart.allText.includes("OLD_USER_MARKER"), hasRecent: compactionStart.allText.includes("RECENT_USER_MARKER") }));
   ok(compactionStart.model === "mock-model", "compaction starts on the old model snapshot");
   ok(compactionStart.allText.includes("OLD_USER_MARKER"), "compaction summarizes old history");
+
+  // Reload the renderer while compaction is in flight: hydration must restore
+  // compacting state from Pi get_state.isCompacting and the deferred settings snapshot.
+  await send("Page.reload");
+  await sleep(700);
+  await waitFor(() => evaluate(`(() => {
+    const st = document.querySelector('.titlebar-status')?.textContent || '';
+    return st.includes('Ready') && document.querySelector('.composer')?.classList.contains('is-compacting');
+  })()`), 20000);
+  await waitFor(() => evaluate(`(document.querySelector('.composer-chip-model')?.textContent || '').includes('mock-model')`), 8000);
+  await sleep(200);
 
   const controls = await evaluate(`({
     modeDisabled: document.querySelector('.composer-chip-mode')?.disabled,
@@ -296,8 +359,10 @@ try {
   })()`);
   console.log("INLINE_RELOAD_CONFIRM", JSON.stringify(inlineReloadDuringCompaction));
   ok(inlineReloadDuringCompaction.confirms === 1 && inlineReloadDuringCompaction.alive && inlineReloadDuringCompaction.compacting, "inline Reload app confirms during compaction and does not relaunch eval app");
-  await key("Escape", "Escape", 27);
-  await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
+  if (await evaluate(`Boolean(document.querySelector('.more-menu-wrap .dropdown-menu'))`)) {
+    await key("Escape", "Escape", 27);
+    await waitFor(() => evaluate(`!document.querySelector('.more-menu-wrap .dropdown-menu')`), 3000);
+  }
   ok(controls.modeTitle.includes("applies after compaction") && controls.modelTitle.includes("applies after compaction") && controls.thinkingTitle.includes("applies after compaction"), "controls explain deferred application");
 
   // 1. Change Mode -> Ask during compaction (must not hit Pi yet).
@@ -386,12 +451,42 @@ try {
   ok(!sessionBeforeRelease.some((e) => e.type === "model_change" && e.modelId === "mock-pro"), "no model entry before compaction finishes");
   ok(!sessionBeforeRelease.some((e) => e.type === "thinking_level_change" && e.thinkingLevel === "high"), "no reasoning entry before compaction finishes");
 
+  // Open Context Breakdown while compaction is held to verify it reloads with fresh
+  // post-compaction stats instead of stale pre-compaction provider usage.
+  await evaluate(`document.querySelector('.composer-chip-context').click()`);
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.context-breakdown'))`), 6000);
+  await waitFor(() => evaluate(`!document.querySelector('.context-breakdown')?.classList.contains('is-loading')`), 8000);
+  const breakdownBefore = await evaluate(`(() => {
+    const el = document.querySelector('.context-breakdown');
+    return { generatedAt: el?.getAttribute('data-generated-at') || '', text: el?.innerText || '' };
+  })()`);
+
   // Release compaction and let deferred settings + queued prompt apply.
   releaseCompaction = true;
   await waitFor(() => Promise.resolve(mockRequests.some((r) => r.allText.includes("AFTER_COMPACTION"))), 15000);
   await waitFor(() => evaluate(`!document.querySelector('.composer')?.classList.contains('is-compacting')`), 8000);
   await waitFor(() => evaluate(`(document.querySelector('.titlebar-status')?.textContent || '').includes('Ready')`), 12000);
   await sleep(300);
+
+  await waitFor(() => evaluate(`(() => {
+    const el = document.querySelector('.context-breakdown');
+    return Boolean(el && !el.classList.contains('is-loading') && el.getAttribute('data-generated-at') && el.getAttribute('data-generated-at') !== ${JSON.stringify(breakdownBefore.generatedAt)});
+  })()`), 10000);
+  const breakdownAfter = await evaluate(`(() => {
+    const el = document.querySelector('.context-breakdown');
+    return { generatedAt: el?.getAttribute('data-generated-at') || '', text: el?.innerText || '' };
+  })()`);
+  console.log("BREAKDOWN_AFTER_COMPACTION", JSON.stringify({ before: breakdownBefore.generatedAt, after: breakdownAfter.generatedAt }));
+  ok(
+    breakdownAfter.generatedAt && breakdownAfter.generatedAt !== breakdownBefore.generatedAt,
+    "Context Breakdown reloads after compaction finishes",
+  );
+  ok(
+    !/Unattributed overhead reconciled to Pi usage/.test(breakdownAfter.text),
+    "post-compaction breakdown has no stale pre-compaction residual",
+  );
+  await key("Escape", "Escape", 27);
+  await waitFor(() => evaluate(`!document.querySelector('.modal-card')`), 4000);
 
   const compactionReq = compactionRequests[0];
   ok(compactionReq.model === "mock-model", "running compaction used the old model snapshot, not mock-pro");
@@ -440,6 +535,91 @@ try {
   const ctxAfter = await evaluate(`({ limit: document.querySelectorAll('.compaction-input')[0]?.value, keep: document.querySelectorAll('.compaction-input')[1]?.value, status: document.querySelector('.compaction-status')?.textContent, note: Boolean(document.querySelector('.compaction-pending-note')) })`);
   console.log("CONTEXT_AFTER", JSON.stringify(ctxAfter));
   ok(ctxAfter.limit === "900000" && ctxAfter.keep === "60000" && ctxAfter.status === "Saved for this model" && !ctxAfter.note, "saved compaction settings loaded after compaction + reload");
+
+  // COMP-09: manual compaction can be cancelled with Stop/Esc.
+  await evaluate(`(() => {
+    const set = (el, value) => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(el, String(value)); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    const inputs = [...document.querySelectorAll('.compaction-input')];
+    set(inputs[1], 0);
+  })()`);
+  await sleep(120);
+  await evaluate(`[...document.querySelectorAll('.compaction-buttons button')].find((b) => b.textContent.includes('Apply')).click()`);
+  await waitFor(() => evaluate(`document.querySelector('.compaction-status')?.textContent === 'Saved for this model'`), 6000);
+  await waitFor(() => Promise.resolve(readDisk().compaction?.modelOverrides?.["mock/mock-pro"]?.keepRecentTokens === 0), 6000);
+  await key("Escape", "Escape", 27);
+  await waitFor(() => evaluate(`!document.querySelector('.modal-card')`), 4000);
+  releaseCompaction = false;
+  compactionInFlight = false;
+  // Switch back to the model with the small global keepRecent window; Pi caches
+  // settings per process, so the saved mock-pro override is not active yet.
+  await evaluate(`document.querySelector('.composer-chip-model').click()`);
+  await waitFor(() => evaluate(`document.querySelectorAll('.model-option').length >= 2`), 4000);
+  await evaluate(`[...document.querySelectorAll('.model-option')].find((el) => el.querySelector('.model-option-id')?.textContent === 'mock-model').click()`);
+  await waitFor(() => evaluate(`(document.querySelector('.composer-chip-model')?.textContent || '').includes('mock-model')`), 5000);
+  // Add a fresh turn after the previous compaction so there is something to
+  // summarize for the cancellation scenario.
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await send("Input.insertText", { text: "BEFORE_CANCEL_COMPACTION" });
+  await key("Enter", "Enter", 13);
+  await waitFor(() => Promise.resolve(mockRequests.some((r) => r.allText.includes("BEFORE_CANCEL_COMPACTION"))), 15000);
+  await waitFor(() => evaluate(`!document.querySelector('.composer-stop-btn') && (document.querySelector('.titlebar-status')?.textContent || '').includes('Ready')`), 12000);
+  await sleep(200);
+  await evaluate(`document.querySelector('.composer-chip-compact').click()`);
+  await waitFor(() => Promise.resolve(compactionRequests.length >= 2), 10000);
+  const cancelControls = await evaluate(`({
+    stop: Boolean(document.querySelector('.composer-stop-btn')),
+    stopTitle: document.querySelector('.composer-stop-btn')?.getAttribute('title') || '',
+    stopAria: document.querySelector('.composer-stop-btn')?.getAttribute('aria-label') || '',
+    compactDisabled: document.querySelector('.composer-chip-compact')?.disabled,
+  })`);
+  console.log("COMPACT_CANCEL_CONTROLS", JSON.stringify(cancelControls));
+  ok(
+    cancelControls.stop && /stop compaction/i.test(cancelControls.stopTitle) && /stop compaction/i.test(cancelControls.stopAria) && cancelControls.compactDisabled,
+    "Stop control is available while manual compaction runs",
+  );
+  // Esc in the focused composer aborts manual compaction.
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await key("Escape", "Escape", 27);
+  await sleep(300);
+  releaseCompaction = true;
+  await waitFor(() => evaluate(`!document.querySelector('.composer')?.classList.contains('is-compacting')`), 10000);
+  await waitFor(() => evaluate(`(document.querySelector('.titlebar-status')?.textContent || '').includes('Ready')`), 12000);
+  const cancelResult = await evaluate(`({
+    compacting: document.querySelector('.composer')?.classList.contains('is-compacting'),
+    stop: Boolean(document.querySelector('.composer-stop-btn')),
+    abortedToast: [...document.querySelectorAll('.toast')].some((el) => /Compaction aborted/i.test(el.textContent || '')),
+  })`);
+  console.log("COMPACT_CANCEL_RESULT", JSON.stringify(cancelResult));
+  ok(!cancelResult.compacting && !cancelResult.stop && cancelResult.abortedToast, "Esc cancels manual compaction and the session returns to idle");
+
+  // COMP-08: compaction writes serialize on Pi's settings.json.lock and preserve unknown keys.
+  const lockDir = `${settingsPath}.lock`;
+  mkdirSync(lockDir, { recursive: true });
+  const diskBeforeLock = readDisk();
+  let lockedSettled = false;
+  const lockedWrite = evaluate(
+    `window.piDesktop.settings.compaction.set({ provider: "mock", modelId: "mock-model", contextWindow: 1048576, limit: 880000, keepRecentTokens: 50000 })`,
+    15000,
+  );
+  lockedWrite.then(() => { lockedSettled = true; }, () => { lockedSettled = true; });
+  await sleep(300);
+  ok(!lockedSettled, "compaction settings write waits for the settings.json lock");
+  ok(JSON.stringify(readDisk()) === JSON.stringify(diskBeforeLock), "locked write has not modified settings.json yet");
+  rmSync(lockDir, { recursive: true, force: true });
+  const lockedResult = await lockedWrite;
+  ok(lockedResult?.limit === 880000 && lockedResult?.keepRecentTokens === 50000, "locked write completes after the lock is released");
+  const diskAfterLock = readDisk();
+  ok(
+    diskAfterLock.customFlag === "keep-me" &&
+      diskAfterLock.compaction?.enabled === true &&
+      diskAfterLock.compaction?.modelOverrides?.["mock/mock-model"]?.keepRecentTokens === 50000,
+    "locked write preserves unknown keys and compaction settings",
+  );
+  const compactionSource = readFileSync(path.join(root, "electron/compaction.ts"), "utf8");
+  ok(
+    compactionSource.includes("withFileLockSync") && compactionSource.includes("settingsFile(agentDir)"),
+    "electron/compaction.ts uses the shared settings.json lock for compaction writes",
+  );
 
   console.log("CONSOLE", JSON.stringify(consoleEvents.slice(0, 10)));
   ok(consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error").length === 0, "no renderer errors");

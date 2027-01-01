@@ -17,6 +17,8 @@ export interface ResolvedPiRuntime {
   extensions: string[];
   providerBundled: boolean;
   nodeVersion: string;
+  /** Explicit opt-in external runtime: Nook safety extensions are NOT loaded. */
+  unsafeExternal?: boolean;
 }
 
 interface ResolveOptions {
@@ -45,11 +47,16 @@ function readJsonVersion(file: string): string {
   }
 }
 
-function hasUserExtension(agentDir: string, cwd: string, filename: string): boolean {
-  return (
-    existsSync(path.join(agentDir, "extensions", filename)) ||
-    existsSync(path.join(cwd, ".pi", "extensions", filename))
-  );
+/**
+ * User-level extension overrides live only in the Nook/Pi agent directory
+ * (`<agentDir>/extensions/<name>`). Project-local `.pi/extensions/<name>` files
+ * are untrusted project resources and must never silently suppress bundled
+ * Nook safety extensions (permissions, plan mode, prompt, etc.). Embedded RPC
+ * runs with `--no-approve`, so Pi itself never loads project-local resources;
+ * project overrides would otherwise leave no safety extension loaded at all.
+ */
+function hasUserExtension(agentDir: string, filename: string): boolean {
+  return existsSync(path.join(agentDir, "extensions", filename));
 }
 
 function userHasOllamaProvider(agentDir: string): boolean {
@@ -90,7 +97,7 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
     const extensions: string[] = [];
     for (const filename of ["prompt.ts", "plan.ts", "todo.ts", "memory.ts", "init.ts", "project-context.ts", "swarm.ts", "chat-control.ts", "browser.ts", "checkpoints.ts", "mcp-control.ts", "lsp.ts", "context.ts", "tools-catalog.ts", "rich-media.ts", "processes.ts", "permissions.ts", "debug-log.ts", "theme.ts", "plugins.ts", "routines.ts", "ide.ts", "nook-config.ts"]) {
       const bundledFile = path.join(bundledExtensionsRoot, filename);
-      if (existsSync(bundledFile) && !hasUserExtension(options.agentDir, options.cwd, filename)) {
+      if (existsSync(bundledFile) && !hasUserExtension(options.agentDir, filename)) {
         extensions.push(bundledFile);
       }
     }
@@ -144,7 +151,7 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       entry: embeddedEntry,
       packageDir: embeddedRoot,
       executable: process.execPath,
-      baseArgs: [embeddedEntry, ...extensions.flatMap((ext) => ["--extension", ext]), ...builtinSkillArgs, ...pluginArgs],
+      baseArgs: [embeddedEntry, "--no-approve", ...extensions.flatMap((ext) => ["--extension", ext]), ...builtinSkillArgs, ...pluginArgs],
       env: mergeVaultRuntimeEnv(vaultEnv, {
         ELECTRON_RUN_AS_NODE: "1",
         PI_NOOK_EMBEDDED: "1",
@@ -157,6 +164,16 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
   }
 
   if (forceExternal) {
+    // External Pi binaries keep their own configuration and receive none of
+    // Nook's bundled extensions (permissions, Ask/Plan guards, prompt, todo,
+    // checkpoints, swarm...). Running without them is unsafe by default and
+    // requires an explicit, deliberate opt-in.
+    if (process.env.PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI !== "1") {
+      throw new Error(
+        "External Pi runtime is disabled because it cannot load Nook's bundled safety extensions (permissions approval, Ask/Plan enforcement, prompt and swarm bridges). " +
+          "Use the embedded runtime (unset prefs.piBinary / PI_NOOK_EXTERNAL_PI), or set PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI=1 to explicitly opt in to the unsupported, unguarded external Pi binary mode.",
+      );
+    }
     const binary = resolvePiBinary(options.prefs);
     return {
       kind: "external",
@@ -169,10 +186,11 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       extensions: [],
       providerBundled: false,
       nodeVersion: process.versions.node,
+      unsafeExternal: true,
     };
   }
 
   throw new Error(
-    "Embedded Pi runtime is missing. Run `npm run vendor:pi` (or install a release build), or set PI_NOOK_EXTERNAL_PI=1 to use an external pi binary.",
+    "Embedded Pi runtime is missing. Run `npm run vendor:pi` (or install a release build), or set PI_NOOK_EXTERNAL_PI=1 with PI_NOOK_ALLOW_UNSAFE_EXTERNAL_PI=1 to explicitly opt in to an unsupported external pi binary.",
   );
 }

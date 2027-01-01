@@ -16,6 +16,7 @@ import {
   session,
 } from "electron";
 import type { WebContents } from "electron";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -167,6 +168,8 @@ const projectRoot = path.resolve(__dirname, "..");
 let mainWindow: BrowserWindow | null = null;
 let rpc: PiRpc | null = null;
 let activeRpcKey: string | null = null;
+let rpcStartGeneration = 0;
+let rpcInstanceSeq = 0;
 const rpcPool = new Map<
   string,
   { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean; profileId?: string; agentDir?: string; sessionPath?: string | null; cwd?: string; permissionSessionId?: string }
@@ -524,10 +527,16 @@ function rpcKeyFor(profileId: string, sessionPath: string | null, cwd: string): 
 }
 
 function permissionSessionIdFor(profileId: string, sessionPath: string | null, cwd: string): string {
-  const part = sessionPath
-    ? path.basename(sessionPath).replace(/\.jsonl$/i, "")
-    : `new-${shortHash(path.resolve(cwd || "."))}`;
-  return `${profileId}:${part}`;
+  if (sessionPath) {
+    const part = path.basename(sessionPath).replace(/\.jsonl$/i, "");
+    return `${profileId}:${part}-${shortHash(path.resolve(sessionPath))}`;
+  }
+  // Sessionless chats get a unique id per spawned RPC instance so workspace
+  // siblings never share "Allow for session" approvals, even after rpc:rekey
+  // (which keeps the child env fixed) and stopping one chat clears only its id.
+  rpcInstanceSeq += 1;
+  const unique = `${Date.now().toString(36)}-${rpcInstanceSeq.toString(36)}-${randomBytes(4).toString("hex")}`;
+  return `${profileId}:new-${shortHash(path.resolve(cwd || "."))}-${unique}`;
 }
 
 function clearApprovalsForPoolEntry(entry: { permissionSessionId?: string; profileId?: string } | null | undefined): void {
@@ -629,7 +638,12 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
     vlog("rpc_start", { key, reused, cwd, sessionPath: sessionPath ?? null, profileId: activeProfileId });
     return { rpc: existing.rpc, key, runtime, reused };
   }
-  if (existing) rpcPool.delete(key);
+  if (existing) {
+    rpcPool.delete(key);
+    clearApprovalsForPoolEntry(existing);
+  }
+  const previousActiveRpc = rpc;
+  const previousActiveKey = activeRpcKey;
   const instance = new PiRpc();
   const permissionSessionId = permissionSessionIdFor(activeProfileId, sessionPath, cwd);
   const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false, profileId: activeProfileId, agentDir, sessionPath, cwd, permissionSessionId };
@@ -641,7 +655,9 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   instance.on("record", (record: any) => {
     const wasWorking = poolEntry.busy || poolEntry.compacting;
     if (record?.type === "agent_start") poolEntry.busy = true;
-    else if (record?.type === "agent_end" || record?.type === "agent_settled") poolEntry.busy = false;
+    // Pi docs: agent_end is not settled — retries/compaction/continuation may
+    // still be running. Only agent_settled means the agent is actually idle.
+    else if (record?.type === "agent_settled") poolEntry.busy = false;
     else if (record?.type === "compaction_start") poolEntry.compacting = true;
     else if (record?.type === "compaction_end") poolEntry.compacting = false;
     if (wasWorking !== (poolEntry.busy || poolEntry.compacting)) notifyWorkingChanged();
@@ -720,32 +736,64 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
     extensions: runtime.extensions.map((file) => path.basename(file)),
     busy: false,
   });
-  await instance.start({
-    executable: runtime.executable,
-    args,
-    env: {
-      ...runtime.env,
-      PI_CODING_AGENT_DIR: agentDir,
-      PI_NOOK_PROFILE_ID: activeProfileId,
-      PI_NOOK_PROFILE_NAME: profileName,
-      PI_NOOK_PROFILES: profilesEnv,
-      PI_NOOK_MCP_CONTROL: "1",
-      ...verboseEnv,
-      ...swarmEnv,
-      ...browserEnv,
-      ...checkpointEnv,
-      ...lspEnv,
-      ...themeEnv,
-      ...pluginsEnv,
-      ...routinesEnv,
-      ...ideEnv,
-      ...nookConfigEnv,
-      PI_NOOK_PERMISSION_SESSION_ID: permissionSessionId,
-      PI_NOOK_PERMISSION_CWD: cwd,
-      ...permissionsEnv,
-    },
-    cwd,
-  });
+  // Embedded runs get the full Nook bridge env plus PI_CODING_AGENT_DIR.
+  // Explicit opt-in external Pi mode keeps its own Pi configuration and gets
+  // no safety bridges (it cannot load the bundled Nook extensions).
+  const bridgeEnv: Record<string, string> =
+    runtime.kind === "embedded"
+      ? {
+          PI_CODING_AGENT_DIR: agentDir,
+          PI_NOOK_PROFILE_ID: activeProfileId,
+          PI_NOOK_PROFILE_NAME: profileName,
+          PI_NOOK_PROFILES: profilesEnv,
+          PI_NOOK_MCP_CONTROL: "1",
+          ...verboseEnv,
+          ...swarmEnv,
+          ...browserEnv,
+          ...checkpointEnv,
+          ...lspEnv,
+          ...themeEnv,
+          ...pluginsEnv,
+          ...routinesEnv,
+          ...ideEnv,
+          ...nookConfigEnv,
+          PI_NOOK_PERMISSION_SESSION_ID: permissionSessionId,
+          PI_NOOK_PERMISSION_CWD: cwd,
+          ...permissionsEnv,
+        }
+      : {
+          PI_NOOK_PROFILE_ID: activeProfileId,
+          PI_NOOK_PROFILE_NAME: profileName,
+          PI_NOOK_PROFILES: profilesEnv,
+        };
+  try {
+    await instance.start({
+      executable: runtime.executable,
+      args,
+      env: {
+        ...runtime.env,
+        ...bridgeEnv,
+      },
+      cwd,
+    });
+  } catch (error) {
+    for (const [poolKey, entry] of Array.from(rpcPool.entries())) {
+      if (entry.rpc === instance) rpcPool.delete(poolKey);
+    }
+    clearApprovalsForPoolEntry(poolEntry);
+    if (options.activate && rpc === instance) {
+      const previousEntry = previousActiveKey ? rpcPool.get(previousActiveKey) : undefined;
+      if (previousActiveRpc && previousActiveRpc.isRunning && previousEntry?.rpc === previousActiveRpc) {
+        rpc = previousActiveRpc;
+        activeRpcKey = previousActiveKey;
+      } else {
+        rpc = null;
+        activeRpcKey = null;
+      }
+    }
+    notifyWorkingChanged();
+    throw error;
+  }
   vlog("rpc_spawned", { key, runtimeKind: runtime.kind, runtimeVersion: runtime.version, argCount: args.length });
   evictIdleRpc(options.activate ? undefined : instance);
   notifyWorkingChanged();
@@ -1775,6 +1823,7 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("rpc:start", async (_event, options: { cwd: string; sessionPath?: string | null }) => {
+    const startGeneration = ++rpcStartGeneration;
     const baseAgentDir = getBaseAgentDir();
     const activeProfileId = getActiveProfileId(baseAgentDir);
     const prefs = loadProfilePrefs(activeProfileId);
@@ -1793,6 +1842,23 @@ function registerIpc(): void {
     if (sessionPath && !existsSync(sessionPath)) sessionPath = null;
 
     const ensured = await ensurePooledRpc({ activeProfileId, agentDir, baseAgentDir, prefs, cwd, sessionPath, activate: true });
+    if (startGeneration !== rpcStartGeneration) {
+      // A newer rpc:start superseded this one while it was spawning. Never
+      // persist stale profile prefs and stop/evict the superseded process so
+      // only the latest selection stays active.
+      if (rpc !== ensured.rpc) {
+        for (const [poolKey, entry] of Array.from(rpcPool.entries())) {
+          if (entry.rpc !== ensured.rpc) continue;
+          rpcPool.delete(poolKey);
+          clearApprovalsForPoolEntry(entry);
+        }
+        try {
+          await ensured.rpc.stop();
+        } catch {}
+        notifyWorkingChanged();
+      }
+      return { cwd, sessionPath, binary: ensured.runtime.entry, runtime: ensured.runtime.kind, piVersion: ensured.runtime.version, reused: ensured.reused, superseded: true };
+    }
     // Subagent sessions live under <sessionRoot>/swarm and are viewable from
     // Mission Control; never persist them as the app's last chat.
     const swarmRootPath = path.join(resolveSessionRoot(agentDir), "swarm");
@@ -1886,20 +1952,41 @@ function registerIpc(): void {
     if (!rpc || typeof sessionPath !== "string" || !sessionPath.trim()) return false;
     const resolvedSessionPath = path.resolve(sessionPath);
     const profileId = getActiveProfileId(getBaseAgentDir());
-    const entry = activeRpcKey ? rpcPool.get(activeRpcKey) : undefined;
+    const oldKey = activeRpcKey;
+    const entry = oldKey ? rpcPool.get(oldKey) : undefined;
     const nextKey = rpcKeyFor(profileId, resolvedSessionPath, entry?.cwd || process.cwd());
-    if (activeRpcKey === nextKey) return true;
-    if (activeRpcKey) rpcPool.delete(activeRpcKey);
+    if (oldKey === nextKey) return true;
+    const existing = rpcPool.get(nextKey);
+    if (existing && existing.rpc !== entry?.rpc && existing.rpc.isRunning) {
+      // Another pooled process already serves this session file. Adopt it as
+      // the active process and stop the superseded one so one active session
+      // path maps to exactly one live Pi process.
+      if (oldKey) rpcPool.delete(oldKey);
+      existing.lastUsed = Date.now();
+      existing.sessionPath = resolvedSessionPath;
+      rpcPool.set(nextKey, existing);
+      activeRpcKey = nextKey;
+      const supersededRpc = rpc;
+      rpc = existing.rpc;
+      if (supersededRpc && supersededRpc !== existing.rpc) {
+        try {
+          await supersededRpc.stop();
+        } catch {}
+      }
+      if (entry) clearApprovalsForPoolEntry(entry);
+      notifyWorkingChanged();
+      return true;
+    }
+    if (existing && existing.rpc !== entry?.rpc) {
+      // Dead/stale entry already stored under the target key: drop it first.
+      rpcPool.delete(nextKey);
+      clearApprovalsForPoolEntry(existing);
+    }
+    if (oldKey) rpcPool.delete(oldKey);
     if (entry) {
       entry.lastUsed = Date.now();
       entry.sessionPath = resolvedSessionPath;
-      const existing = rpcPool.get(nextKey);
-      if (existing && existing.rpc !== entry.rpc && existing.rpc.isRunning) {
-        // Another process already serves this session file; keep the existing one in the pool.
-        rpcPool.set(nextKey, existing);
-      } else {
-        rpcPool.set(nextKey, entry);
-      }
+      rpcPool.set(nextKey, entry);
     }
     activeRpcKey = nextKey;
     notifyWorkingChanged();
@@ -2124,9 +2211,16 @@ function registerIpc(): void {
     rpc = null;
     activeRpcKey = null;
     if (key) rpcPool.delete(key);
+    for (const [poolKey, entry] of Array.from(rpcPool.entries())) {
+      if (old && entry.rpc === old) {
+        rpcPool.delete(poolKey);
+        clearApprovalsForPoolEntry(entry);
+      }
+    }
     clearApprovalsForPoolEntry(keyEntry);
     notifyWorkingChanged();
     if (old) await old.stop();
+    if (keyEntry?.rpc && keyEntry.rpc !== old) await keyEntry.rpc.stop();
     return true;
   });
 
@@ -2202,7 +2296,9 @@ function registerIpc(): void {
   );
   ipcMain.handle("stage:compare", (_event, takeIds: string[]) => getStageService().compareTakes(Array.isArray(takeIds) ? takeIds.map(String) : []));
   ipcMain.handle("stage:discard", (_event, takeId: string) => getStageService().discardTake(String(takeId || "")));
-  ipcMain.handle("chronicle:tree", (_event, payload: { sessionPath?: string } = {}) => buildChronicle(String(payload?.sessionPath || "")));
+  ipcMain.handle("chronicle:tree", (_event, payload: { sessionPath?: string } = {}) =>
+    buildChronicle(String(payload?.sessionPath || ""), { sessionRoot: resolveSessionRoot(getAgentDir()) }),
+  );
 
   ipcMain.handle("checkpoints:list", (_event, payload: { cwd?: string; sessionId?: string } = {}) =>
     checkpoints.listCheckpoints({
@@ -2456,9 +2552,15 @@ function registerIpc(): void {
   ipcMain.handle("settings:pi:set", async (_event, patch: unknown) => {
     const agentDir = getAgentDir();
     const before = getPiSettings(agentDir);
-    const providerIds = new Set(listProviders({ agentDir }).providers.map((provider) => provider.id));
+    const providers = listProviders({ agentDir }).providers;
+    const providerIds = new Set(providers.map((provider) => provider.id));
+    const modelCatalog = new Map(providers.map((provider) => [provider.id, provider.models.map((model) => model.id)]));
     const snapshot = applyPiSettings(agentDir, patch, {
       validateProvider: (provider) => providerIds.has(provider),
+      validateModel: (provider, model) => {
+        const known = modelCatalog.get(provider) || [];
+        return known.length === 0 || known.includes(model);
+      },
     });
     const defaultsChanged =
       before.defaultProvider !== snapshot.defaultProvider ||

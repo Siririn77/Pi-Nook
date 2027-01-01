@@ -54,6 +54,7 @@ export interface ProviderModelInfo {
   name?: string;
   reasoning?: boolean;
   contextWindow?: number;
+  maxTokens?: number;
 }
 
 export interface ProviderInfo {
@@ -69,6 +70,7 @@ export interface ProviderInfo {
   api?: string;
   keyMasked?: string;
   envVar?: string;
+  missingEnvVar?: string;
   stored: boolean;
   local: boolean;
   requiresKey: boolean;
@@ -487,6 +489,19 @@ function readJsonObject(file: string): Record<string, any> {
   throw new Error(`${label} is ${result.status}: ${detail}. Restore a backup or remove the damaged file before retrying.`);
 }
 
+/** models.json must be a JSON object whose optional `providers` field is a plain record. */
+function isModelsJsonShape(raw: unknown): boolean {
+  return isPlainRecord(raw) && (raw.providers === undefined || isPlainRecord(raw.providers));
+}
+
+function readModelsObject(file: string): Record<string, any> {
+  const result = readJsonStore(file, { maxBytes: 2 * 1024 * 1024, validate: isModelsJsonShape });
+  if (result.status === "missing") return {};
+  if (result.status === "ok" && isModelsJsonShape(result.raw)) return result.raw as Record<string, any>;
+  const detail = "error" in result ? result.error : result.status;
+  throw new Error(`models.json is ${result.status}: ${detail}. Restore a backup or remove the damaged file before retrying.`);
+}
+
 function writeJsonAtomic(file: string, data: unknown, mode = 0o600): void {
   const dir = path.dirname(file);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -635,6 +650,63 @@ function normalizeModels(input: any): ProviderModelDef[] {
   return out;
 }
 
+function modelDefFromConfigItem(item: any): ProviderModelDef | null {
+  if (!item || typeof item !== "object" || typeof item.id !== "string") return null;
+  const id = item.id.trim();
+  if (!id) return null;
+  const def: ProviderModelDef = { id };
+  if (typeof item.name === "string" && item.name.trim() && item.name.trim() !== id) def.name = item.name.trim().slice(0, 120);
+  if (item.reasoning === true) def.reasoning = true;
+  if (typeof item.contextWindow === "number" && item.contextWindow >= 1024) def.contextWindow = Math.floor(item.contextWindow);
+  if (typeof item.maxTokens === "number" && item.maxTokens >= 128) def.maxTokens = Math.floor(item.maxTokens);
+  return def;
+}
+
+/**
+ * Merge incoming model defs with metadata already stored for the same ids so
+ * omitted fields (name/reasoning/contextWindow/maxTokens) are preserved.
+ * Explicit incoming fields always win, including reasoning:false.
+ */
+function mergeModelDefs(rawInput: any, existingEntry: any): ProviderModelDef[] {
+  const normalized = normalizeModels(rawInput);
+  const rawById = new Map<string, any>();
+  if (Array.isArray(rawInput)) {
+    for (const item of rawInput) {
+      if (!item || typeof item !== "object" || typeof item.id !== "string") continue;
+      const id = item.id.trim();
+      if (id) rawById.set(id, item);
+    }
+  }
+  const oldById = new Map<string, ProviderModelDef>();
+  if (Array.isArray(existingEntry?.models)) {
+    for (const item of existingEntry.models) {
+      const def = modelDefFromConfigItem(item);
+      if (def) oldById.set(def.id, def);
+    }
+  }
+  return normalized.map((def) => {
+    const raw = rawById.get(def.id);
+    const old = oldById.get(def.id);
+    if (!old) return def;
+    const out: ProviderModelDef = { ...def };
+    if ((!raw || typeof raw.name !== "string" || !raw.name.trim()) && !out.name && old.name) out.name = old.name;
+    if (!raw || typeof raw.reasoning !== "boolean") {
+      if (old.reasoning) out.reasoning = true;
+    } else if (raw.reasoning === false) {
+      delete out.reasoning;
+    }
+    if ((!raw || typeof raw.contextWindow !== "number") && typeof old.contextWindow === "number") out.contextWindow = old.contextWindow;
+    if ((!raw || typeof raw.maxTokens !== "number") && typeof old.maxTokens === "number") out.maxTokens = old.maxTokens;
+    return out;
+  });
+}
+
+function isEnvReferenceValue(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return trimmed.startsWith("$") && !trimmed.startsWith("$$") && !trimmed.startsWith("$!");
+}
+
 function modelDefToConfig(def: ProviderModelDef): Record<string, any> {
   return {
     type: "chat",
@@ -662,6 +734,7 @@ function providerModelsFromConfig(entry: any): ProviderModelInfo[] {
       ...(item.name ? { name: item.name } : {}),
       ...(item.reasoning ? { reasoning: true } : {}),
       ...(typeof item.contextWindow === "number" ? { contextWindow: item.contextWindow } : {}),
+      ...(typeof item.maxTokens === "number" ? { maxTokens: item.maxTokens } : {}),
     }));
 }
 
@@ -689,18 +762,26 @@ function configKeyStatus(entry: any, env: Record<string, string | undefined>): "
 export function listProviders(options: ProviderRuntimeOptions): ProviderListResult {
   const env = options.env || process.env;
   const auth = readJsonObject(authPath(options.agentDir));
-  const modelsJson = readJsonObject(modelsPath(options.agentDir));
+  const modelsJson = readModelsObject(modelsPath(options.agentDir));
   const piSettings = getPiSettings(options.agentDir);
-  const configuredProviders = modelsJson.providers && typeof modelsJson.providers === "object" ? modelsJson.providers : {};
+  const configuredProviders: Record<string, any> = isPlainRecord(modelsJson.providers)
+    ? (modelsJson.providers as Record<string, any>)
+    : {};
   const byId = new Map<string, ProviderInfo>();
 
   const buildInfo = (preset: ProviderPreset): ProviderInfo => {
     const credential = auth[preset.id];
     const config = configuredProviders[preset.id];
-    const envConfigured = envConfiguredFor(preset, env);
     const storedKey = credential?.type === "api_key" && typeof credential.key === "string" ? credential.key : "";
     const oauth = credential?.type === "oauth";
     const configKey = configKeyStatus(config, env);
+    const configEnvVar = configEnvVarName(config);
+    const hasConfigEnvRef = Boolean(configEnvVar) || isEnvReferenceValue(config?.apiKey);
+    const envConfigured = hasConfigEnvRef
+      ? configEnvVar && env[configEnvVar]
+        ? [configEnvVar]
+        : []
+      : envConfiguredFor(preset, env);
     let source: ProviderSource = "none";
     let keyMasked: string | undefined;
     if (credential?.type === "api_key" && storedKey) {
@@ -718,8 +799,13 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
     const api = typeof config?.api === "string" && config.api ? config.api : preset.api;
     const models = providerModelsFromConfig(config);
     const localConfigPresent = Boolean(preset.local && config && typeof config === "object" && (config.baseUrl || models.length > 0));
-    if (source === "none" && localConfigPresent) source = "config";
+    if (source === "none" && localConfigPresent && !hasConfigEnvRef) source = "config";
     const configured = source !== "none";
+    const envVar = configEnvVar || (source === "env" ? envConfigured[0] : "") || undefined;
+    const missingEnvVar =
+      hasConfigEnvRef && source === "none" && !storedKey && !oauth
+        ? configEnvVar || String(config?.apiKey || "").trim()
+        : undefined;
     return {
       id: preset.id,
       name: preset.name,
@@ -732,6 +818,8 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
       baseUrl,
       api,
       keyMasked,
+      envVar,
+      ...(missingEnvVar ? { missingEnvVar } : {}),
       stored: Boolean(storedKey) || oauth,
       local: Boolean(preset.local),
       requiresKey: preset.requiresKey !== false,
@@ -756,11 +844,18 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
     const oauth = credential?.type === "oauth";
     const configKey = configKeyStatus(config, env);
     const envVar = configEnvVarName(config);
+    const rawConfigKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
+    const explicitEnvRef = isEnvReferenceValue(rawConfigKey);
     const envConfigured = envVar && env[envVar] ? [envVar] : [];
     const models = providerModelsFromConfig(config);
     const configPresent = Boolean(config && typeof config === "object" && (config.baseUrl || models.length > 0));
-    const source: ProviderSource = hasStoredKey ? "stored" : oauth ? "oauth" : configKey !== "none" ? "config" : configPresent ? "config" : "none";
-    const rawConfigKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
+    let source: ProviderSource;
+    if (hasStoredKey) source = "stored";
+    else if (oauth) source = "oauth";
+    else if (configKey !== "none") source = "config";
+    else if (explicitEnvRef) source = "none";
+    else source = configPresent ? "config" : "none";
+    const missingEnvVar = explicitEnvRef && source === "none" ? envVar || rawConfigKey : undefined;
     byId.set(id, {
       id,
       name: typeof config?.name === "string" && config.name ? config.name : id,
@@ -771,6 +866,7 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
       envVars: [],
       envConfigured,
       envVar: envVar || undefined,
+      ...(missingEnvVar ? { missingEnvVar } : {}),
       baseUrl: typeof config?.baseUrl === "string" ? config.baseUrl : undefined,
       api: typeof config?.api === "string" ? config.api : "openai-completions",
       keyMasked: hasStoredKey ? maskKey(storedKey) : configKey === "literal" && rawConfigKey && rawConfigKey !== "local" ? maskKey(rawConfigKey) : undefined,
@@ -804,8 +900,11 @@ function resolveTestContext(input: ProviderTestInput, options: ProviderRuntimeOp
   const env = options.env || process.env;
   const preset = input.providerId ? resolvePreset(input.providerId) : undefined;
   const auth = readJsonObject(authPath(options.agentDir));
-  const modelsJson = readJsonObject(modelsPath(options.agentDir));
-  const config = input.providerId && modelsJson.providers ? modelsJson.providers[input.providerId] : undefined;
+  const modelsJson = readModelsObject(modelsPath(options.agentDir));
+  const configuredProviders: Record<string, any> = isPlainRecord(modelsJson.providers)
+    ? (modelsJson.providers as Record<string, any>)
+    : {};
+  const config = input.providerId ? configuredProviders[input.providerId] : undefined;
   const credential = input.providerId ? auth[input.providerId] : undefined;
   const baseUrl = normalizeBaseUrl(input.baseUrl || (typeof config?.baseUrl === "string" ? config.baseUrl : "") || preset?.baseUrl || "");
   const api = input.api || (typeof config?.api === "string" ? config.api : "") || preset?.api || "openai-completions";
@@ -821,13 +920,24 @@ function resolveTestContext(input: ProviderTestInput, options: ProviderRuntimeOp
   if (!key && allowStoredKey && rawConfigKey && !rawConfigKey.startsWith("$") && !rawConfigKey.startsWith("!") && rawConfigKey !== "local") {
     key = rawConfigKey;
   }
-  const allowEnvLookup = mode === "env" || !mode || (mode === "api_key" && Boolean(preset));
+  // Env lookup is only for explicit env mode or the detect flow (no mode).
+  // api_key/custom/local modes must never silently borrow an environment key.
+  const allowEnvLookup = mode === "env" || !mode;
+  const explicitEnv = typeof input.envVar === "string" ? input.envVar.trim() : "";
+  const configEnvVar = configEnvVarName(config);
+  let missingEnvVar = "";
   if (!key && allowEnvLookup) {
-    const explicitEnv = typeof input.envVar === "string" ? input.envVar.trim() : "";
-    if (explicitEnv && env[explicitEnv]) key = String(env[explicitEnv]);
-    if (!key) {
-      const candidates = explicitEnv ? (preset?.envVars || []) : [configEnvVarName(config), ...(preset?.envVars || [])].filter(Boolean);
-      for (const name of candidates) {
+    if (explicitEnv) {
+      // An explicitly named variable is authoritative; never fall back to preset vars.
+      if (env[explicitEnv]) key = String(env[explicitEnv]);
+      else missingEnvVar = explicitEnv;
+    } else if (configEnvVar) {
+      if (env[configEnvVar]) key = String(env[configEnvVar]);
+      else missingEnvVar = configEnvVar;
+    } else if (isEnvReferenceValue(rawConfigKey)) {
+      missingEnvVar = rawConfigKey;
+    } else {
+      for (const name of preset?.envVars || []) {
         if (env[name]) {
           key = String(env[name]);
           break;
@@ -836,7 +946,7 @@ function resolveTestContext(input: ProviderTestInput, options: ProviderRuntimeOp
     }
   }
   const local = Boolean(preset?.local) || isLocalHost(baseUrl);
-  return { preset, baseUrl, api, key, local, envConfigured: envConfiguredFor(preset, env) };
+  return { preset, baseUrl, api, key, local, missingEnvVar, envConfigured: envConfiguredFor(preset, env) };
 }
 
 function extractModelIds(payload: any): ProviderModelInfo[] {
@@ -867,9 +977,18 @@ export async function testProvider(options: ProviderRuntimeOptions, input: Provi
   try {
     const context = resolveTestContext(input, options);
     key = context.key;
-    const { preset, baseUrl, api, local } = context;
+    const { preset, baseUrl, api, local, missingEnvVar } = context;
     if (!baseUrl) return { ok: false, latencyMs: Date.now() - started, models: [], error: "Base URL is required" };
     const style = preset?.testStyle || (api === "anthropic-messages" ? "anthropic" : api === "google-generative-ai" ? "google" : "openai");
+    if (!key && missingEnvVar) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        models: [],
+        error: `Environment variable ${missingEnvVar} is not set`,
+        hint: `Set ${missingEnvVar} in the environment, or enter an API key instead.`,
+      };
+    }
     if (!key && !local) {
       return { ok: false, latencyMs: Date.now() - started, models: [], error: "API key is required" };
     }
@@ -941,29 +1060,42 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
   }
   const mode: ProviderAuthMode = input.mode || (preset?.local ? "local" : "api_key");
   const env = options.env || process.env;
-  const envVar = String(input.envVar || preset?.envVars?.[0] || "").trim();
   const apiKey = String(input.apiKey || input.token || "").trim();
   const clearApiKey = input.clearApiKey === true;
-  const existingAuth = readJsonObject(authPath(options.agentDir));
+  const authFile = authPath(options.agentDir);
   const modelsFile = modelsPath(options.agentDir);
-  // Fail closed before any mutation if a target store is corrupt/oversized.
-  readJsonObject(modelsFile);
-  getPiSettings(options.agentDir);
+  // Fail closed before any mutation if a target store is corrupt/oversized/misshapen.
+  const existingAuth = readJsonObject(authFile);
+  const modelsJsonPre = readModelsObject(modelsFile);
+  const piSettingsPre = getPiSettings(options.agentDir);
+  const preEntryRaw = isPlainRecord(modelsJsonPre.providers) ? modelsJsonPre.providers[providerId] : undefined;
+  const preEntry = isPlainRecord(preEntryRaw) ? preEntryRaw : undefined;
+  const existingConfigEnvVar = configEnvVarName(preEntry);
+  const inputEnvVar = typeof input.envVar === "string" ? input.envVar.trim() : "";
+  const envVar = String(inputEnvVar || existingConfigEnvVar || preset?.envVars?.[0] || "").trim();
   const existingRawKey = existingAuth[providerId]?.type === "api_key" && typeof existingAuth[providerId].key === "string" ? existingAuth[providerId].key : "";
   const existingStoredKey = existingRawKey && existingRawKey !== "local" ? existingRawKey : "";
   if (mode === "api_key" && !apiKey && (clearApiKey || !existingStoredKey)) throw new Error("API key is required");
   if (mode === "env" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envVar)) throw new Error("Environment variable name is invalid");
-  const rawBaseUrl = input.baseUrl || preset?.baseUrl || "";
+  const hasExplicitBaseUrl = typeof input.baseUrl === "string";
+  const explicitBaseValue = hasExplicitBaseUrl ? String(input.baseUrl).trim() : undefined;
+  const rawBaseUrl = hasExplicitBaseUrl && explicitBaseValue ? explicitBaseValue : preset?.baseUrl || "";
   const baseUrl = rawBaseUrl ? normalizeBaseUrl(rawBaseUrl) : "";
-  const isCustomConfig = !preset || preset.kind === "custom" || preset.kind === "local" || preset.local;
-  if (isCustomConfig && !baseUrl) throw new Error("Base URL is required for custom and local providers");
-  const api = input.api || preset?.api || "openai-completions";
-  const models = normalizeModels(input.models);
-  if (isCustomConfig && models.length === 0 && preset?.kind !== "builtin" && preset?.kind !== "gateway") {
+  const customish = !preset || preset.kind === "custom" || preset.kind === "local" || preset.local;
+  if (customish && !baseUrl) throw new Error("Base URL is required for custom and local providers");
+  const hasExplicitApi = typeof input.api === "string";
+  const explicitApiValue = hasExplicitApi ? String(input.api).trim() : undefined;
+  const api = explicitApiValue || preset?.api || "openai-completions";
+  const rawModelsInput = input.models !== undefined ? input.models : preEntry?.models;
+  const models = mergeModelDefs(rawModelsInput, preEntry);
+  if (customish && models.length === 0) {
     throw new Error("At least one model id is required for custom and local providers");
   }
+  const requestedModel = input.setDefault && input.defaultModel && input.defaultModel.trim() ? input.defaultModel.trim() : "";
+  if (requestedModel && customish && !models.some((model) => model.id === requestedModel)) {
+    throw new Error(`Unknown model: ${requestedModel} for provider ${providerId}`);
+  }
 
-  const authFile = authPath(options.agentDir);
   await withAuthFileLock(authFile, async () => {
     const auth = readJsonObject(authFile);
     if (mode === "env") {
@@ -980,42 +1112,89 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
     writeAuthFileContents(authFile, auth);
   });
 
+  let effectiveModels = models;
   await withFileLock(modelsFile, async () => {
-    const modelsJson = readJsonObject(modelsFile);
-    if (!modelsJson.providers || typeof modelsJson.providers !== "object") modelsJson.providers = {};
+    const modelsJson = readModelsObject(modelsFile);
+    if (!isPlainRecord(modelsJson.providers)) modelsJson.providers = {};
     if (!modelsJson.$schema) modelsJson.$schema = "https://pi.dev/schemas/models.schema.json";
-    const existing = modelsJson.providers[providerId] && typeof modelsJson.providers[providerId] === "object" ? modelsJson.providers[providerId] : {};
+    const existingRaw = modelsJson.providers[providerId];
+    const existing = isPlainRecord(existingRaw) ? existingRaw : {};
     const existingKeysPresent = Object.keys(existing).length > 0;
     const next: Record<string, any> = { ...existing };
     if (input.name) next.name = input.name.trim().slice(0, 120);
     else if (!next.name && preset) next.name = preset.name;
-    const customish = !preset || preset.kind === "custom" || preset.kind === "local" || preset.local;
     if (customish) {
+      const lockedRawModels = input.models !== undefined ? input.models : existing.models;
+      const lockedModels = mergeModelDefs(lockedRawModels, existing);
+      if (lockedModels.length === 0) throw new Error("At least one model id is required for custom and local providers");
+      effectiveModels = lockedModels;
       next.baseUrl = baseUrl;
       next.api = api;
-      next.models = models.map(modelDefToConfig);
+      next.models = lockedModels.map(modelDefToConfig);
       if (mode === "env" && envVar) next.apiKey = `$${envVar}`;
       else delete next.apiKey;
       modelsJson.providers[providerId] = next;
       writeJsonAtomic(modelsFile, modelsJson, 0o600);
-    } else if (existingKeysPresent || (input.baseUrl && baseUrl && baseUrl !== preset?.baseUrl) || input.api || mode === "env") {
-      const hadOwn = Object.keys(existing).length > 0;
-      if (hadOwn && !next.name && preset) next.name = preset.name;
-      if (input.baseUrl && baseUrl && baseUrl !== preset?.baseUrl) next.baseUrl = baseUrl;
-      if (input.api) next.api = api;
-      if (mode === "env" && envVar) next.apiKey = `$${envVar}`;
-      else if (next.apiKey && String(next.apiKey).startsWith("$") && mode === "api_key") delete next.apiKey;
-      if (Object.keys(next).length > 0) modelsJson.providers[providerId] = next;
-      writeJsonAtomic(modelsFile, modelsJson, 0o600);
+    } else {
+      let touched = false;
+      if (input.name) next.name = input.name.trim().slice(0, 120);
+      else if (existingKeysPresent && !next.name && preset) next.name = preset.name;
+      if (hasExplicitBaseUrl) {
+        if (explicitBaseValue && baseUrl && baseUrl !== preset?.baseUrl) {
+          if (next.baseUrl !== baseUrl) touched = true;
+          next.baseUrl = baseUrl;
+        } else if ("baseUrl" in next) {
+          delete next.baseUrl;
+          touched = true;
+        }
+      }
+      if (hasExplicitApi) {
+        if (explicitApiValue && explicitApiValue !== (preset?.api || "")) {
+          if (next.api !== explicitApiValue) touched = true;
+          next.api = explicitApiValue;
+        } else if ("api" in next) {
+          delete next.api;
+          touched = true;
+        }
+      }
+      if (mode === "env" && envVar) {
+        if (next.apiKey !== `$${envVar}`) touched = true;
+        next.apiKey = `$${envVar}`;
+      } else if (next.apiKey && String(next.apiKey).startsWith("$")) {
+        delete next.apiKey;
+        touched = true;
+      }
+      if (touched || existingKeysPresent || mode === "env") {
+        if (Object.keys(next).length > 0) modelsJson.providers[providerId] = next;
+        else delete modelsJson.providers[providerId];
+        writeJsonAtomic(modelsFile, modelsJson, 0o600);
+      }
     }
   });
 
   let defaultProvider: string | null = null;
   let defaultModel: string | null = null;
   if (input.setDefault) {
-    const patch: Record<string, unknown> = { defaultProvider: providerId };
-    if (input.defaultModel && input.defaultModel.trim()) patch.defaultModel = input.defaultModel.trim();
-    const next = applyPiSettings(options.agentDir, patch);
+    const knownModelIds = customish ? effectiveModels.map((model) => model.id) : providerModelsFromConfig(preEntry).map((model) => model.id);
+    let resolvedModel: string | null = null;
+    if (requestedModel) resolvedModel = requestedModel;
+    else if (piSettingsPre.defaultProvider === providerId && piSettingsPre.defaultModel && (knownModelIds.length === 0 || knownModelIds.includes(piSettingsPre.defaultModel))) {
+      resolvedModel = piSettingsPre.defaultModel;
+    } else if (piSettingsPre.defaultModel && knownModelIds.includes(piSettingsPre.defaultModel)) {
+      resolvedModel = piSettingsPre.defaultModel;
+    } else if (knownModelIds.length > 0) {
+      resolvedModel = knownModelIds[0];
+    } else {
+      resolvedModel = null;
+    }
+    const patch: Record<string, unknown> = { defaultProvider: providerId, defaultModel: resolvedModel };
+    const next = applyPiSettings(options.agentDir, patch, {
+      validateModel: (provider, model) => {
+        if (provider !== providerId) return false;
+        if (!customish) return true;
+        return effectiveModels.some((item) => item.id === model);
+      },
+    });
     defaultProvider = next.defaultProvider;
     defaultModel = next.defaultModel || null;
   } else {
@@ -1030,7 +1209,15 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
     providerId,
     defaultProvider,
     defaultModel,
-    models: listed?.models?.length ? listed.models : models.map((model) => ({ id: model.id, ...(model.name ? { name: model.name } : {}), ...(model.reasoning ? { reasoning: true } : {}), ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) })),
+    models: listed?.models?.length
+      ? listed.models
+      : effectiveModels.map((model) => ({
+          id: model.id,
+          ...(model.name ? { name: model.name } : {}),
+          ...(model.reasoning ? { reasoning: true } : {}),
+          ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+          ...(model.maxTokens ? { maxTokens: model.maxTokens } : {}),
+        })),
     restartRequired: true,
   };
 }
@@ -1067,6 +1254,7 @@ export async function refreshProviderModels(
       ...(model.name || old?.name ? { name: model.name || old?.name } : {}),
       ...(model.reasoning || old?.reasoning ? { reasoning: true } : {}),
       ...(model.contextWindow || old?.contextWindow ? { contextWindow: model.contextWindow || old?.contextWindow } : {}),
+      ...(model.maxTokens || old?.maxTokens ? { maxTokens: model.maxTokens || old?.maxTokens } : {}),
     };
   });
   const preset = resolvePreset(providerId);
@@ -1075,10 +1263,11 @@ export async function refreshProviderModels(
   if (customish) {
     const modelsFile = modelsPath(options.agentDir);
     await withFileLock(modelsFile, async () => {
-      const modelsJson = readJsonObject(modelsFile);
-      if (!modelsJson.providers || typeof modelsJson.providers !== "object") modelsJson.providers = {};
+      const modelsJson = readModelsObject(modelsFile);
+      if (!isPlainRecord(modelsJson.providers)) modelsJson.providers = {};
       if (!modelsJson.$schema) modelsJson.$schema = "https://pi.dev/schemas/models.schema.json";
-      const existing = modelsJson.providers[providerId] && typeof modelsJson.providers[providerId] === "object" ? modelsJson.providers[providerId] : {};
+      const existingRaw = modelsJson.providers[providerId];
+      const existing = isPlainRecord(existingRaw) ? existingRaw : {};
       const next: Record<string, any> = { ...existing };
       if (!next.name) next.name = info.name || providerId;
       if (!next.baseUrl && (info.baseUrl || overrides.baseUrl)) next.baseUrl = info.baseUrl || overrides.baseUrl;
@@ -1101,7 +1290,7 @@ export async function removeProvider(options: ProviderRuntimeOptions, providerId
   const settingsFile = settingsPath(options.agentDir);
   // Preflight every target store before removing anything.
   readJsonObject(authFile);
-  if (existsSync(modelsFile)) readJsonObject(modelsFile);
+  if (existsSync(modelsFile)) readModelsObject(modelsFile);
   if (existsSync(settingsFile)) getPiSettings(options.agentDir);
   await withAuthFileLock(authFile, async () => {
     const auth = readJsonObject(authFile);
@@ -1113,9 +1302,10 @@ export async function removeProvider(options: ProviderRuntimeOptions, providerId
   const customish = !preset || preset.kind === "local" || preset.local;
   if (existsSync(modelsFile)) {
     await withFileLock(modelsFile, async () => {
-      const modelsJson = readJsonObject(modelsFile);
-      const entry = modelsJson.providers && typeof modelsJson.providers === "object" ? modelsJson.providers[providerId] : undefined;
-      if (entry && typeof entry === "object") {
+      const modelsJson = readModelsObject(modelsFile);
+      if (!isPlainRecord(modelsJson.providers)) return;
+      const entry = modelsJson.providers[providerId];
+      if (isPlainRecord(entry)) {
         if (customish) {
           delete modelsJson.providers[providerId];
         } else {
@@ -1124,7 +1314,7 @@ export async function removeProvider(options: ProviderRuntimeOptions, providerId
           delete entry.api;
           if (Object.keys(entry).length === 0) delete modelsJson.providers[providerId];
         }
-        if (modelsJson.providers && Object.keys(modelsJson.providers).length === 0) delete modelsJson.providers;
+        if (Object.keys(modelsJson.providers).length === 0) delete modelsJson.providers;
         writeJsonAtomic(modelsFile, modelsJson, 0o600);
       }
     });

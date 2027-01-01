@@ -145,5 +145,40 @@ assert(failPing.status === "error", "live ping failure error");
 assert(!JSON.stringify(failReport).includes(SECRET), "live failure redacts secret");
 const text = mod.redactDoctorReport(failReport);
 assert(typeof text === "string" && !text.includes(SECRET) && text.includes("provider-ping"), "report text redacted and serializable");
+
+// PROV-2: unresolved $VAR custom endpoint is unconfigured and Doctor warns; keyless custom stays configured.
+const missingEnvDir = path.join(tmp, "agent-missing-env");
+mkdirSync(missingEnvDir, { recursive: true });
+writeFileSync(path.join(missingEnvDir, "settings.json"), JSON.stringify({ defaultProvider: "custom-missing", defaultModel: "m" }));
+writeFileSync(
+  path.join(missingEnvDir, "models.json"),
+  JSON.stringify({ providers: { "custom-missing": { baseUrl: "https://api.missing.example/v1", apiKey: "$MISSING_KEY", models: [{ id: "m" }] } } }),
+);
+const missingReport = await mod.runDoctor({
+  agentDir: missingEnvDir,
+  cwd: workspace,
+  appInfo: { piRuntime: "embedded" },
+  env: { SHELL: "/bin/bash", PATH: process.env.PATH || "" },
+  live: false,
+});
+const missingProviderCheck = missingReport.checks.find((c) => c.id === "providers");
+assert(missingProviderCheck.status === "warn" && /MISSING_KEY/.test(missingProviderCheck.detail) && /MISSING_KEY/.test(missingProviderCheck.hint || ""), "missing $VAR env makes Doctor warn with env var hint");
+assert(!missingReport.checks.some((c) => c.id === "default-model" && c.status === "ok"), "unconfigured $VAR default provider is not reported as healthy default");
+const keylessDir = path.join(tmp, "agent-keyless");
+mkdirSync(keylessDir, { recursive: true });
+writeFileSync(path.join(keylessDir, "settings.json"), JSON.stringify({ defaultProvider: "custom-keyless", defaultModel: "k" }));
+writeFileSync(
+  path.join(keylessDir, "models.json"),
+  JSON.stringify({ providers: { "custom-keyless": { baseUrl: "https://api.keyless.example/v1", models: [{ id: "k" }] } } }),
+);
+const keylessReport = await mod.runDoctor({
+  agentDir: keylessDir,
+  cwd: workspace,
+  appInfo: { piRuntime: "embedded" },
+  env: { SHELL: "/bin/bash", PATH: process.env.PATH || "" },
+  live: false,
+});
+const keylessCheck = keylessReport.checks.find((c) => c.id === "providers");
+assert(keylessCheck.status === "ok" && /custom-keyless/.test(keylessCheck.detail), "keyless custom endpoint stays configured and Doctor ok");
 console.log("DOCTOR_OK");
 process.exit(0);

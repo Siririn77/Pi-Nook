@@ -153,6 +153,51 @@ try {
     ok(savedSettings.defaultProvider === "custom-test" && savedSettings.theme === "dark" && savedSettings.packages?.[0] === "a" && savedSettings.customFuture?.keep === true, "providers settings route preserves unrelated/unknown keys");
   }
 
+  // 3b. Provider models.json shape validation (PROV-8): non-record providers fail closed + quarantine.
+  {
+    for (const [label, payload] of [["array", { providers: [] }], ["string", { providers: "bad" }], ["null", { providers: null }]]) {
+      const agentDir = path.join(tmp, `providers-shape-${label}`);
+      mkdirSync(agentDir, { recursive: true });
+      const modelsFile = path.join(agentDir, "models.json");
+      const authFile = path.join(agentDir, "auth.json");
+      const original = JSON.stringify(payload);
+      writeFileSync(modelsFile, original, "utf8");
+      writeFileSync(authFile, JSON.stringify({ preserve: { type: "api_key", key: "sk-preserve-auth-1234567890" } }), "utf8");
+      let threw = false;
+      try {
+        await providers.saveProviderConfig(
+          { agentDir, env: {} },
+          { providerId: "custom-shape", mode: "api_key", apiKey: "sk-shape-secret-1234567890", baseUrl: "https://api.shape.example/v1", models: [{ id: "m" }] },
+        );
+      } catch {
+        threw = true;
+      }
+      ok(threw, `models.json providers ${label} fails closed on save`);
+      ok(readFileSync(modelsFile, "utf8") === original, `models.json providers ${label} bytes unchanged after save`);
+      ok(
+        backups(agentDir, "models.json", "corrupt").some((name) => readFileSync(path.join(agentDir, name), "utf8") === original),
+        `models.json providers ${label} quarantined with original bytes`,
+      );
+      const authText = readFileSync(authFile, "utf8");
+      ok(authText.includes("sk-preserve-auth") && !authText.includes("sk-shape-secret"), `models.json providers ${label} preflight before auth mutation`);
+      let listThrew = false;
+      try {
+        providers.listProviders({ agentDir, env: {} });
+      } catch {
+        listThrew = true;
+      }
+      ok(listThrew, `models.json providers ${label} fails closed on list`);
+      let removeThrew = false;
+      try {
+        await providers.removeProvider({ agentDir, env: {} }, "custom-shape");
+      } catch {
+        removeThrew = true;
+      }
+      ok(removeThrew, `models.json providers ${label} fails closed on remove`);
+      ok(readFileSync(modelsFile, "utf8") === original, `models.json providers ${label} bytes unchanged after remove`);
+    }
+  }
+
   // 4. Skills: corrupt settings fail closed; valid unrelated settings preserved.
   {
     const agentDir = path.join(tmp, "skills-agent");

@@ -11,7 +11,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
+import { hasActiveContextSnapshot, buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
 
 const MAX_AGENTS_CHARS = 12_000;
 const MAX_MAP_CHARS = 16_000;
@@ -111,6 +111,13 @@ function buildProjectDocsSection(docs: LocalDoc[]): string {
 	return lines.join("\n");
 }
 
+function buildProjectDocsTombstone(): string {
+	return [
+		"No local project docs are present in this workspace (AGENTS.md and PROJECT-MAP.md were removed or are missing).",
+		"The previous nook/project_context snapshot no longer applies — do not follow instructions from it.",
+	].join("\n");
+}
+
 export default function projectContextExtension(pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event: any, ctx: any) => {
 		const options = event?.systemPromptOptions;
@@ -129,19 +136,26 @@ export default function projectContextExtension(pi: ExtensionAPI) {
 
 		options.sections = options.sections ?? {};
 		delete options.sections["project_docs"];
-		if (docs.length === 0) return;
-
-		// Avoid duplicating the local AGENTS file that Pi's built-in loader already placed
-		// in `contextFiles` (the global agent AGENTS.md and ancestor files stay untouched).
-		const localAgentsCanonical = localAgentsPath ? canonical(localAgentsPath) : null;
-		if (localAgentsCanonical && Array.isArray(options.contextFiles)) {
-			options.contextFiles = options.contextFiles.filter((file: any) => {
-				if (!file || typeof file.path !== "string") return true;
-				return canonical(file.path) !== localAgentsCanonical;
-			});
+		const projectContextKey = "nook/project_context";
+		let snapshotBody: string;
+		if (docs.length === 0) {
+			// Only supersede an active docs snapshot; fresh sessions with no local docs stay quiet.
+			if (!hasActiveContextSnapshot(ctx as any, projectContextKey)) return;
+			snapshotBody = buildProjectDocsTombstone();
+		} else {
+			// Avoid duplicating the local AGENTS file that Pi's built-in loader already placed
+			// in `contextFiles` (the global agent AGENTS.md and ancestor files stay untouched).
+			const localAgentsCanonical = localAgentsPath ? canonical(localAgentsPath) : null;
+			if (localAgentsCanonical && Array.isArray(options.contextFiles)) {
+				options.contextFiles = options.contextFiles.filter((file: any) => {
+					if (!file || typeof file.path !== "string") return true;
+					return canonical(file.path) !== localAgentsCanonical;
+				});
+			}
+			snapshotBody = buildProjectDocsSection(docs);
 		}
 
-		const message = buildContextSnapshot(ctx as any, "nook/project_context", buildProjectDocsSection(docs));
+		const message = buildContextSnapshot(ctx as any, projectContextKey, snapshotBody);
 		if (message) {
 			recordContextSnapshot(pi as any, message);
 			return { message };

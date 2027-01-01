@@ -3,7 +3,7 @@
  * local/custom endpoints, defaults, locking, removal and connection test.
  */
 import { build } from "../../node_modules/esbuild/lib/main.js";
-import { mkdtempSync, readFileSync, statSync, existsSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, existsSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -101,7 +101,7 @@ const custom = await mod.saveProviderConfig(
     mode: "local",
     baseUrl: "http://127.0.0.1:8000/v1/",
     api: "openai-completions",
-    models: [{ id: "qwen-coder", reasoning: true, contextWindow: 32768 }],
+    models: [{ id: "qwen-coder", name: "Qwen Coder", reasoning: true, contextWindow: 32768, maxTokens: 8192 }],
     defaultModel: "qwen-coder",
     setDefault: true,
   },
@@ -110,11 +110,31 @@ assert(custom.ok && custom.defaultProvider === "custom-vllm", "custom saved as d
 const models2 = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
 assert(models2.providers["custom-vllm"].baseUrl === "http://127.0.0.1:8000/v1", "base URL normalized");
 assert(models2.providers["custom-vllm"].models[0].id === "qwen-coder", "model saved");
+assert(models2.providers["custom-vllm"].models[0].name === "Qwen Coder", "model name saved");
 assert(models2.providers["custom-vllm"].models[0].contextWindow === 32768, "context window saved");
+assert(models2.providers["custom-vllm"].models[0].maxTokens === 8192, "maxTokens saved");
 list = mod.listProviders({ agentDir, env });
 const customInfo = list.providers.find((p) => p.id === "custom-vllm");
 assert(customInfo && customInfo.kind === "custom" && customInfo.configured && customInfo.local, "custom listed");
 assert(customInfo.models.some((m) => m.id === "qwen-coder"), "custom model listed");
+const customModelInfo = customInfo.models.find((m) => m.id === "qwen-coder");
+assert(customModelInfo.name === "Qwen Coder" && customModelInfo.reasoning === true && customModelInfo.contextWindow === 32768 && customModelInfo.maxTokens === 8192, "listed model exposes full metadata incl maxTokens");
+
+// PROV-1: server-side merge keeps metadata when edit sends ids only; save without models keeps catalog.
+await mod.saveProviderConfig(
+  { agentDir, env },
+  { providerId: "custom-vllm", mode: "local", baseUrl: "http://127.0.0.1:8000/v1", api: "openai-completions", models: [{ id: "qwen-coder" }] },
+);
+let mergedModelJson = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+let mergedModel = mergedModelJson.providers["custom-vllm"].models[0];
+assert(mergedModel.name === "Qwen Coder" && mergedModel.reasoning === true && mergedModel.contextWindow === 32768 && mergedModel.maxTokens === 8192, "save merges omitted model metadata by id");
+await mod.saveProviderConfig(
+  { agentDir, env },
+  { providerId: "custom-vllm", mode: "local", baseUrl: "http://127.0.0.1:8000/v1", api: "openai-completions" },
+);
+mergedModelJson = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+mergedModel = mergedModelJson.providers["custom-vllm"].models[0];
+assert(mergedModelJson.providers["custom-vllm"].models.length === 1 && mergedModel.name === "Qwen Coder" && mergedModel.reasoning === true && mergedModel.contextWindow === 32768 && mergedModel.maxTokens === 8192, "save without models preserves model metadata and maxTokens");
 
 // Custom test (no key, localhost allowed)
 let localTestHeaders = {};
@@ -154,9 +174,11 @@ const refreshFetch = async (url) => {
 const refreshed = await mod.refreshProviderModels({ agentDir, env, fetchImpl: refreshFetch }, "custom-vllm");
 assert(refreshed.ok && refreshed.persisted && refreshed.models.length === 2, "refresh custom discovers and persists");
 const refreshedCoder = refreshed.models.find((m) => m.id === "qwen-coder");
-assert(refreshedCoder.contextWindow === 32768 && refreshedCoder.reasoning === true, "refresh preserves existing model metadata");
+assert(refreshedCoder.contextWindow === 32768 && refreshedCoder.reasoning === true && refreshedCoder.name === "Qwen Coder" && refreshedCoder.maxTokens === 8192, "refresh preserves existing model metadata incl maxTokens");
 assert(refreshed.models.some((m) => m.id === "qwen-max" && m.name === "Qwen Max"), "refresh adds new models");
 const modelsRefresh = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+const persistedCoder = modelsRefresh.providers["custom-vllm"].models.find((m) => m.id === "qwen-coder");
+assert(persistedCoder.maxTokens === 8192 && persistedCoder.name === "Qwen Coder", "refresh persists maxTokens/metadata");
 assert(modelsRefresh.providers["custom-vllm"].models.length === 2 && modelsRefresh.providers["custom-vllm"].baseUrl === "http://127.0.0.1:8000/v1", "refresh writes models.json");
 const refreshedPreset = await mod.refreshProviderModels({ agentDir, env, fetchImpl: async () => new Response(JSON.stringify({ data: [{ id: "gpt-5.2" }, { id: "gpt-5.3" }] }), { status: 200 }) }, "openai");
 assert(refreshedPreset.ok && refreshedPreset.persisted === false && refreshedPreset.models.length === 2, "preset refresh returns live list without rewriting models.json");
@@ -355,6 +377,120 @@ assert(threw, "rejects bad provider id");
 threw = false;
 try { await mod.saveProviderConfig({ agentDir, env }, { providerId: "custom-nourl", mode: "local", models: [{ id: "m" }] }); } catch { threw = true; }
 assert(threw, "rejects custom without baseUrl");
+
+// PROV-2: explicit unresolved $VAR custom endpoint is unconfigured; keyless custom stays configured.
+const missingEnvDir = path.join(tmp, "agent-missing-env");
+mkdirSync(missingEnvDir, { recursive: true });
+writeFileSync(
+  path.join(missingEnvDir, "models.json"),
+  JSON.stringify({
+    providers: {
+      "custom-missing": { baseUrl: "https://api.missing.example/v1", api: "openai-completions", apiKey: "$MISSING_KEY", models: [{ id: "m" }] },
+      "custom-keyless": { baseUrl: "https://api.keyless.example/v1", api: "openai-completions", models: [{ id: "k" }] },
+    },
+  }),
+  "utf8",
+);
+list = mod.listProviders({ agentDir: missingEnvDir, env: {} });
+const missingInfo = list.providers.find((p) => p.id === "custom-missing");
+assert(missingInfo.configured === false && missingInfo.source === "none", "$MISSING custom endpoint reports unconfigured/none");
+assert(missingInfo.missingEnvVar === "MISSING_KEY" && missingInfo.envVar === "MISSING_KEY", "$MISSING exposes missing env var name");
+const keylessInfo = list.providers.find((p) => p.id === "custom-keyless");
+assert(keylessInfo.configured === true && keylessInfo.source === "config" && !keylessInfo.missingEnvVar, "keyless custom endpoint stays configured");
+list = mod.listProviders({ agentDir: missingEnvDir, env: { MISSING_KEY: "present-secret-value" } });
+const resolvedMissing = list.providers.find((p) => p.id === "custom-missing");
+assert(resolvedMissing.configured === true && resolvedMissing.source === "config" && resolvedMissing.envConfigured.includes("MISSING_KEY"), "$MISSING becomes configured when env is present");
+
+// PROV-3: preset env override keeps custom env var name and envConfigured.
+const presetEnv = { ...env, MY_OPENAI_KEY: "env-my-openai-secret-123" };
+await mod.saveProviderConfig({ agentDir, env: presetEnv }, { providerId: "openai", mode: "env", envVar: "MY_OPENAI_KEY" });
+list = mod.listProviders({ agentDir, env: presetEnv });
+let openaiEnvInfo = list.providers.find((p) => p.id === "openai");
+assert(openaiEnvInfo.envVar === "MY_OPENAI_KEY" && openaiEnvInfo.envConfigured.includes("MY_OPENAI_KEY") && !openaiEnvInfo.envConfigured.includes("OPENAI_API_KEY"), "preset env override returns envVar and envConfigured");
+assert(openaiEnvInfo.configured && openaiEnvInfo.source === "env", "preset env override configured from env");
+await mod.saveProviderConfig({ agentDir, env: presetEnv }, { providerId: "openai", mode: "env" });
+const presetEnvModels = JSON.parse(readFileSync(path.join(agentDir, "models.json"), "utf8"));
+assert(presetEnvModels.providers.openai.apiKey === "$MY_OPENAI_KEY", "save without envVar keeps preset env override");
+list = mod.listProviders({ agentDir, env: {} });
+openaiEnvInfo = list.providers.find((p) => p.id === "openai");
+assert(openaiEnvInfo.envVar === "MY_OPENAI_KEY" && openaiEnvInfo.configured === false && openaiEnvInfo.source === "none" && openaiEnvInfo.missingEnvVar === "MY_OPENAI_KEY", "missing preset env override exposed and unconfigured");
+
+// PROV-4: explicit envVar never falls back to preset env; api_key mode never uses env.
+const envDir = path.join(tmp, "agent-env-fallback");
+let envFetchCalled = false;
+const envGuardFetch = async () => {
+  envFetchCalled = true;
+  return new Response(JSON.stringify({ data: [{ id: "x" }] }), { status: 200 });
+};
+const envPreset = { OPENAI_API_KEY: "env-openai-valid-123", MISTRAL_API_KEY: "env-mistral-valid-123" };
+const missingExplicit = await mod.testProvider({ agentDir: envDir, env: envPreset, fetchImpl: envGuardFetch }, { providerId: "openai", mode: "env", envVar: "MY_MISSING_KEY" });
+assert(!missingExplicit.ok && /MY_MISSING_KEY/.test(missingExplicit.error || "") && /MY_MISSING_KEY/.test(missingExplicit.hint || "") && !envFetchCalled, "explicit missing envVar fails with named hint and no preset fallback");
+const apiKeyWithEnv = await mod.testProvider({ agentDir: envDir, env: envPreset, fetchImpl: envGuardFetch }, { providerId: "openai", mode: "api_key" });
+assert(!apiKeyWithEnv.ok && /API key is required/.test(apiKeyWithEnv.error || "") && !envFetchCalled, "api_key mode without key does not silently use env");
+const apiKeyWithEnvVar = await mod.testProvider({ agentDir: envDir, env: envPreset, fetchImpl: envGuardFetch }, { providerId: "mistral", mode: "api_key", envVar: "MISTRAL_API_KEY" });
+assert(!apiKeyWithEnvVar.ok && /API key is required/.test(apiKeyWithEnvVar.error || "") && !envFetchCalled, "api_key mode ignores envVar payload");
+let envModeAuth = "";
+const envModeOk = await mod.testProvider(
+  { agentDir: envDir, env: envPreset, fetchImpl: async (_url, init) => { envModeAuth = String(init?.headers?.Authorization || ""); return new Response(JSON.stringify({ data: [{ id: "x" }] }), { status: 200 }); } },
+  { providerId: "openai", mode: "env", envVar: "OPENAI_API_KEY" },
+);
+assert(envModeOk.ok && envModeAuth === "Bearer env-openai-valid-123", "env mode uses named env var when present");
+
+// PROV-5: switching default provider without defaultModel never leaves old provider model; unknown custom model rejected.
+const defaultsDir = path.join(tmp, "agent-defaults");
+await mod.saveProviderConfig({ agentDir: defaultsDir, env: {} }, { providerId: "openai", mode: "api_key", apiKey: SECRET, defaultModel: "gpt-5.2", setDefault: true });
+const customDefault = await mod.saveProviderConfig(
+  { agentDir: defaultsDir, env: {} },
+  { providerId: "custom-def", name: "Custom Def", mode: "api_key", apiKey: "sk-default-custom-1234567890", baseUrl: "https://api.defaults.example/v1", api: "openai-completions", models: [{ id: "def-a" }, { id: "def-b" }], setDefault: true },
+);
+assert(customDefault.defaultProvider === "custom-def" && customDefault.defaultModel === "def-a", "setDefault without defaultModel picks a valid provider model");
+let defaultsList = mod.listProviders({ agentDir: defaultsDir, env: {} });
+assert(defaultsList.defaultProvider === "custom-def" && defaultsList.defaultModel === "def-a" && defaultsList.defaultModel !== "gpt-5.2", "settings pair atomic after provider switch");
+const presetSwitch = await mod.saveProviderConfig({ agentDir: defaultsDir, env: {} }, { providerId: "anthropic", mode: "api_key", apiKey: "sk-ant-default-1234567890", setDefault: true });
+assert(presetSwitch.defaultProvider === "anthropic" && presetSwitch.defaultModel === null, "provider switch without catalog clears stale defaultModel");
+const defaultsSettings = JSON.parse(readFileSync(path.join(defaultsDir, "settings.json"), "utf8"));
+assert(defaultsSettings.defaultProvider === "anthropic" && !("defaultModel" in defaultsSettings), "stale defaultModel removed from settings.json");
+let unknownModelThrew = false;
+try {
+  await mod.saveProviderConfig({ agentDir: defaultsDir, env: {} }, { providerId: "custom-def", mode: "api_key", apiKey: "", baseUrl: "https://api.defaults.example/v1", api: "openai-completions", models: [{ id: "def-a" }, { id: "def-b" }], defaultModel: "nonexistent-model", setDefault: true });
+} catch (error) {
+  unknownModelThrew = /Unknown model/.test(String(error?.message || error));
+}
+assert(unknownModelThrew, "save rejects unknown defaultModel for custom provider catalog");
+defaultsList = mod.listProviders({ agentDir: defaultsDir, env: {} });
+assert(defaultsList.defaultProvider === "anthropic" && defaultsList.defaultModel === null, "rejected unknown model leaves defaults unchanged");
+
+// PROV-7: preset override clear vs omitted roundtrip.
+const overridesDir = path.join(tmp, "agent-overrides");
+await mod.saveProviderConfig({ agentDir: overridesDir, env: {} }, { providerId: "openai", mode: "api_key", apiKey: SECRET, baseUrl: "https://proxy.example/v1", api: "openai-completions", defaultModel: "gpt-5.2", setDefault: true });
+let overrideOpenai = mod.listProviders({ agentDir: overridesDir, env: {} }).providers.find((p) => p.id === "openai");
+assert(overrideOpenai.baseUrl === "https://proxy.example/v1" && overrideOpenai.api === "openai-completions", "preset baseUrl/api overrides saved");
+await mod.saveProviderConfig({ agentDir: overridesDir, env: {} }, { providerId: "openai", mode: "api_key", apiKey: "" });
+overrideOpenai = mod.listProviders({ agentDir: overridesDir, env: {} }).providers.find((p) => p.id === "openai");
+assert(overrideOpenai.baseUrl === "https://proxy.example/v1" && overrideOpenai.api === "openai-completions", "omitted baseUrl/api preserves existing overrides");
+await mod.saveProviderConfig({ agentDir: overridesDir, env: {} }, { providerId: "openai", mode: "api_key", apiKey: "", baseUrl: "", api: "openai-responses" });
+overrideOpenai = mod.listProviders({ agentDir: overridesDir, env: {} }).providers.find((p) => p.id === "openai");
+assert(overrideOpenai.baseUrl === "https://api.openai.com/v1" && overrideOpenai.api === "openai-responses", "explicit empty baseUrl and preset api clear overrides");
+const overrideModels = JSON.parse(readFileSync(path.join(overridesDir, "models.json"), "utf8"));
+assert(!overrideModels.providers?.openai?.baseUrl && !overrideModels.providers?.openai?.api, "cleared overrides removed from models.json");
+
+// PROV-8: malformed models.json providers shape fails closed (detail coverage in store-integrity).
+const shapeDir = path.join(tmp, "agent-models-shape");
+mkdirSync(shapeDir, { recursive: true });
+const shapeBytes = JSON.stringify({ providers: [] });
+writeFileSync(path.join(shapeDir, "models.json"), shapeBytes, "utf8");
+let shapeListThrew = false;
+try { mod.listProviders({ agentDir: shapeDir, env: {} }); } catch (error) { shapeListThrew = /models\.json/.test(String(error?.message || error)); }
+assert(shapeListThrew, "models.json array providers fails closed on list");
+let shapeSaveThrew = false;
+try { await mod.saveProviderConfig({ agentDir: shapeDir, env: {} }, { providerId: "custom-shape", mode: "api_key", apiKey: "sk-shape-1234567890", baseUrl: "https://api.shape.example/v1", models: [{ id: "m" }] }); } catch (error) { shapeSaveThrew = /models\.json/.test(String(error?.message || error)); }
+assert(shapeSaveThrew && readFileSync(path.join(shapeDir, "models.json"), "utf8") === shapeBytes, "models.json array providers fails closed on save with bytes unchanged");
+
+// PROV-1/6/7 UI source regression checks (ProviderHub).
+const providerHubSrc = readFileSync("src/components/ProviderHub.tsx", "utf8");
+assert(/mergeModelLists/.test(providerHubSrc) && /meta\?\.maxTokens/.test(providerHubSrc), "ProviderHub sends full model metadata incl maxTokens");
+assert(/setRefreshedModels\(/.test(providerHubSrc) && /refreshedModels\[/.test(providerHubSrc), "ProviderHub stores refreshed models for setup/default-model select");
+assert(/baseUrl:\s*baseUrl\.trim\(\)/.test(providerHubSrc) && /api:\s*apiProtocol/.test(providerHubSrc), "ProviderHub sends explicit baseUrl/api so override reset roundtrips");
 
 // SEC-V-7: auth.json / models.json atomic writer uses wx temp + fsync + dir fsync.
 const providersSrc = readFileSync("electron/providers.ts", "utf8");

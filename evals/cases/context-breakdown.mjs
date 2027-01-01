@@ -648,6 +648,173 @@ try {
   ok(compactResult.messagesCount === 4, `compaction fixture counts kept + post-compaction messages (${compactResult.messagesCount})`);
 
   // -------------------------------------------------------------------------
+  // 6b. Truncated tail + compaction projection
+  // -------------------------------------------------------------------------
+  const truncCompactPath = path.join(sessionDir, "2026-02-04T00-00-00-000Z_trunc-compact.jsonl");
+  const truncCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  const truncBaseLines = [
+    { type: "session", version: 3, id: "trunc-compact", timestamp: "2026-02-04T00:00:00.000Z", cwd: workspace },
+    { type: "model_change", id: "tm1", parentId: null, timestamp: "2026-02-04T00:00:00.001Z", provider: "mock", modelId: "mock-model" },
+    {
+      type: "message",
+      id: "old-summarized",
+      parentId: "tm1",
+      timestamp: "2026-02-04T00:00:00.002Z",
+      message: { role: "user", content: [{ type: "text", text: `OLD_SUMMARIZED ${"o".repeat(3000)}` }] },
+    },
+    {
+      type: "message",
+      id: "kept-start",
+      parentId: "old-summarized",
+      timestamp: "2026-02-04T00:00:00.003Z",
+      message: { role: "user", content: [{ type: "text", text: "KEPT_START_MARKER hello" }] },
+    },
+    {
+      type: "message",
+      id: "kept-tail",
+      parentId: "kept-start",
+      timestamp: "2026-02-04T00:00:00.004Z",
+      message: { role: "user", content: [{ type: "text", text: `KEPT_TAIL_MARKER ${"k".repeat(240)}` }] },
+    },
+    {
+      type: "compaction",
+      id: "tcp1",
+      parentId: "kept-tail",
+      timestamp: "2026-02-04T00:00:00.005Z",
+      summary: `COMPACT_SUMMARY_MARKER ${"s".repeat(300)}`,
+      firstKeptEntryId: "kept-start",
+      tokensBefore: 90000,
+    },
+    {
+      type: "message",
+      id: "post-user",
+      parentId: "tcp1",
+      timestamp: "2026-02-04T00:00:00.006Z",
+      message: { role: "user", content: [{ type: "text", text: "POST_COMPACTION_USER hi" }] },
+    },
+    {
+      type: "message",
+      id: "post-assistant",
+      parentId: "post-user",
+      timestamp: "2026-02-04T00:00:00.007Z",
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        usage: { input: 500, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 600, cost: truncCost },
+        content: [{ type: "text", text: "post compaction answer" }],
+      },
+    },
+  ];
+  const truncLineTexts = truncBaseLines.map((line) => JSON.stringify(line));
+  const truncText = truncLineTexts.join("\n") + "\n";
+  writeFileSync(truncCompactPath, truncText);
+  const truncTotalBytes = Buffer.byteLength(truncText);
+  const keptTailLineText = truncLineTexts[truncBaseLines.findIndex((line) => line.id === "kept-tail")];
+  const keptTailOffset = Buffer.byteLength(truncText.slice(0, truncText.indexOf(keptTailLineText)));
+  // Start one byte before the kept-tail line; readSessionBranch drops the partial
+  // first line, so the retained tail begins at kept-tail while kept-start is cut.
+  const truncMaxBytes = truncTotalBytes - keptTailOffset + 1;
+  const truncResult = backend.buildSessionContextBreakdown({
+    agentDir,
+    sessionRoot,
+    sessionPath: truncCompactPath,
+    cwd: workspace,
+    contextWindow: 128000,
+    maxBytes: truncMaxBytes,
+    now: "2026-02-04T00:00:00.000Z",
+  });
+  const truncFull = backend.buildSessionContextBreakdown({
+    agentDir,
+    sessionRoot,
+    sessionPath: truncCompactPath,
+    cwd: workspace,
+    contextWindow: 128000,
+    maxBytes: 1024 * 1024,
+    now: "2026-02-04T00:00:00.000Z",
+  });
+  const truncMessages = truncResult.buckets.find((bucket) => bucket.id === "messages");
+  ok(
+    truncResult.messagesCount === 3 && truncFull.messagesCount === 4,
+    `truncated tail keeps retained pre-compaction entries after a missing firstKeptEntryId (${truncResult.messagesCount} vs full ${truncFull.messagesCount})`,
+  );
+  ok(
+    truncMessages?.items?.some((item) => item.label === "User messages") &&
+      truncResult.warnings?.some((warning) => /large; analyzed/.test(warning)) &&
+      truncResult.warnings?.some((warning) => /kept range starts before the analyzed tail/i.test(warning)),
+    "truncated compaction projection reports the cut kept-range boundary: " + JSON.stringify(truncResult.warnings),
+  );
+  ok(
+    truncResult.usedTokens === 600,
+    `truncated compaction breakdown trusts the post-compaction assistant usage (${truncResult.usedTokens}/${truncResult.source})`,
+  );
+
+  // Compaction entry entirely outside the analyzed tail emits an explicit boundary warning.
+  const outsideTailPath = path.join(sessionDir, "2026-02-04T00-00-00-001Z_compaction-outside.jsonl");
+  const outsideLines = [
+    { type: "session", version: 3, id: "outside-compact", timestamp: "2026-02-04T00:01:00.000Z", cwd: workspace },
+    { type: "model_change", id: "om1", parentId: null, timestamp: "2026-02-04T00:01:00.001Z", provider: "mock", modelId: "mock-model" },
+    {
+      type: "message",
+      id: "outside-old",
+      parentId: "om1",
+      timestamp: "2026-02-04T00:01:00.002Z",
+      message: { role: "user", content: [{ type: "text", text: `OUTSIDE_OLD ${"o".repeat(3000)}` }] },
+    },
+    {
+      type: "compaction",
+      id: "ocp1",
+      parentId: "outside-old",
+      timestamp: "2026-02-04T00:01:00.003Z",
+      summary: `OUTSIDE_COMPACTION_SUMMARY ${"s".repeat(300)}`,
+      firstKeptEntryId: "outside-old",
+      tokensBefore: 90000,
+    },
+    {
+      type: "message",
+      id: "outside-tail-user",
+      parentId: "ocp1",
+      timestamp: "2026-02-04T00:01:00.004Z",
+      message: { role: "user", content: [{ type: "text", text: "OUTSIDE_TAIL_USER hi" }] },
+    },
+    {
+      type: "message",
+      id: "outside-tail-assistant",
+      parentId: "outside-tail-user",
+      timestamp: "2026-02-04T00:01:00.005Z",
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        usage: { input: 700, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 800, cost: truncCost },
+        content: [{ type: "text", text: "outside tail answer" }],
+      },
+    },
+  ];
+  const outsideTexts = outsideLines.map((line) => JSON.stringify(line));
+  const outsideText = outsideTexts.join("\n") + "\n";
+  writeFileSync(outsideTailPath, outsideText);
+  const outsideTailLine = outsideTexts[outsideLines.findIndex((line) => line.id === "outside-tail-user")];
+  const outsideTailOffset = Buffer.byteLength(outsideText.slice(0, outsideText.indexOf(outsideTailLine)));
+  const outsideMaxBytes = Buffer.byteLength(outsideText) - outsideTailOffset + 1;
+  const outsideResult = backend.buildSessionContextBreakdown({
+    agentDir,
+    sessionRoot,
+    sessionPath: outsideTailPath,
+    cwd: workspace,
+    contextWindow: 128000,
+    maxBytes: outsideMaxBytes,
+    now: "2026-02-04T00:01:00.000Z",
+  });
+  ok(
+    outsideResult.messagesCount === 2 &&
+      outsideResult.warnings?.some((warning) => /compaction summary/i.test(warning) && /outside the analyzed window/i.test(warning)),
+    "compaction entry outside the analyzed tail emits an explicit boundary warning: " + JSON.stringify(outsideResult.warnings),
+  );
+  ok(
+    !outsideResult.buckets.find((bucket) => bucket.id === "messages")?.items?.some((item) => item.label === "Compaction summary"),
+    "compaction summary outside the tail is not fabricated",
+  );
+
+  // -------------------------------------------------------------------------
   // 7. Wiring contracts (IPC, preload, types, store, CSS/theme, modal)
   // -------------------------------------------------------------------------
   const mainSource = readFileSync("electron/main.ts", "utf8");
@@ -679,6 +846,62 @@ try {
       storeSource.includes("refreshContextBreakdown") &&
       storeSource.includes("contextBreakdown"),
     "store wires contextBreakdown state and refresh actions",
+  );
+  const syncBranchStart = storeSource.indexOf("async function syncSessionAfterBranchCommand");
+  const syncBranchBlock =
+    syncBranchStart >= 0 ? storeSource.slice(syncBranchStart, storeSource.indexOf("let focusTickerId", syncBranchStart)) : "";
+  ok(
+    syncBranchBlock.includes("hydrateFromRpc") && !syncBranchBlock.includes("get().openSession("),
+    "fork/clone rekeys the rebound active RPC instead of spawning a second openSession",
+  );
+  const compactionEndStart = storeSource.indexOf('case "compaction_end": {');
+  const compactionEndBlock =
+    compactionEndStart >= 0 ? storeSource.slice(compactionEndStart, storeSource.indexOf('case "auto_retry_start":', compactionEndStart)) : "";
+  ok(
+    /refreshMessages\(\)[\s\S]*refreshStats\(\)[\s\S]*compacting: false/.test(compactionEndBlock),
+    "compaction_end refreshes messages/stats before releasing the compacting gate",
+  );
+  ok(
+    storeSource.includes('typeof stateData?.isCompacting === "boolean"') &&
+      storeSource.includes("compacting: isCompacting") &&
+      /stateData\?\.isCompacting === "boolean"[\s\S]{0,1600}beginCompactionSettingsSnapshot/.test(storeSource),
+    "hydrateFromRpc restores Pi isCompacting and begins the deferred settings snapshot",
+  );
+  ok(
+    /compaction is in progress[\s\S]{0,1500}type: "get_state"[\s\S]{0,800}isCompacting/.test(storeSource),
+    "sendPrompt reconciles compaction errors against live get_state.isCompacting",
+  );
+  ok(
+    /compactSession: async \(\) => \{[\s\S]{0,300}get\(\)\.busy/.test(storeSource),
+    "compactSession refuses to run while an agent run is busy",
+  );
+  const flushQueuedStart = storeSource.indexOf("flushQueuedPrompts: async");
+  const flushQueuedBlock =
+    flushQueuedStart >= 0 ? storeSource.slice(flushQueuedStart, storeSource.indexOf("refreshStats: async", flushQueuedStart)) : "";
+  ok(
+    flushQueuedBlock.includes("const restore =") && flushQueuedBlock.includes("pending.slice(index + 1)"),
+    "flushQueuedPrompts restores remaining queued prompts when a send fails",
+  );
+  ok(
+    /stopAgent: async \(\) => \{[\s\S]{0,500}state\.compacting/.test(storeSource),
+    "stopAgent accepts cancelling a manual compaction",
+  );
+  const composerSource = readFileSync("src/components/Composer.tsx", "utf8");
+  const moreMenuSource = readFileSync("src/components/MoreMenu.tsx", "utf8");
+  const compactionSource = readFileSync("electron/compaction.ts", "utf8");
+  ok(
+    composerSource.includes("appState.busy || appState.compacting") &&
+      composerSource.includes("disabled={disabled || compacting || busy}") &&
+      composerSource.includes("busy || compacting"),
+    "Composer disables Compact while busy and exposes Stop/Esc while compacting",
+  );
+  ok(
+    moreMenuSource.includes("disabled={compacting || busy}"),
+    "More menu disables Compact while a run is busy",
+  );
+  ok(
+    compactionSource.includes("withFileLockSync") && compactionSource.includes("SETTINGS_LOCK_OPTIONS"),
+    "compaction settings writes serialize on the shared settings.json lock",
   );
   ok(
     !/from\s+["'](?:node:|electron|react)/.test(libSource),

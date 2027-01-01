@@ -3,7 +3,7 @@
  * compaction events, token stats, scrubbing data and read-only behavior.
  */
 import { build } from "../../node_modules/esbuild/lib/main.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -60,6 +60,36 @@ try {
   writeFileSync(empty, "");
   const emptyRes = mod.buildChronicle(empty);
   assert(emptyRes.ok && emptyRes.nodes.length === 0, "empty session ok");
+
+  // RT-07: extension, active session-root, realpath/symlink, and size guards.
+  const nonJsonl = path.join(tmp, "session.txt");
+  writeFileSync(nonJsonl, JSON.stringify({ type: "message", id: "u1", message: { role: "user", content: "x" } }) + "\n");
+  const nonJsonlRes = mod.buildChronicle(nonJsonl);
+  assert(!nonJsonlRes.ok && /jsonl/i.test(nonJsonlRes.error || ""), "non-.jsonl path rejected");
+  const sessionsRoot = path.join(tmp, "sessions");
+  mkdirSync(sessionsRoot, { recursive: true });
+  const inside = path.join(sessionsRoot, "inside.jsonl");
+  writeFileSync(inside, readFileSync(file, "utf8"));
+  const outsideRoot = mod.buildChronicle(file, { sessionRoot: sessionsRoot });
+  assert(!outsideRoot.ok && /outside the allowed session directory/i.test(outsideRoot.error || ""), "path outside active session root rejected: " + outsideRoot.error);
+  const insideRoot = mod.buildChronicle(inside, { sessionRoot: sessionsRoot });
+  assert(insideRoot.ok && insideRoot.nodes.length > 0, "session inside active root allowed");
+  const traversal = mod.buildChronicle(path.join(sessionsRoot, "..", path.basename(file)), { sessionRoot: sessionsRoot });
+  assert(!traversal.ok, "traversal path rejected");
+  const linkPath = path.join(sessionsRoot, "escape.jsonl");
+  try {
+    symlinkSync(file, linkPath);
+    const linkRes = mod.buildChronicle(linkPath, { sessionRoot: sessionsRoot });
+    assert(!linkRes.ok && /outside the allowed session directory/i.test(linkRes.error || ""), "symlink escape rejected: " + linkRes.error);
+  } catch {
+    // symlink creation can be unavailable on some filesystems; non-fatal
+  }
+  const oversized = mod.buildChronicle(file, { maxBytes: 64 });
+  assert(!oversized.ok && /too large/i.test(oversized.error || ""), "oversized session rejected: " + oversized.error);
+  const emptyPath = path.join(tmp, "emptydir.jsonl");
+  mkdirSync(emptyPath, { recursive: true });
+  const dirRes = mod.buildChronicle(emptyPath);
+  assert(!dirRes.ok && /regular file/i.test(dirRes.error || ""), "directory path rejected: " + dirRes.error);
   console.log("CHRONICLE_OK");
 } finally {
   rmSync(tmp, { recursive: true, force: true });

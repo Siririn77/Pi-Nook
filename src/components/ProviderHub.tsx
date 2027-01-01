@@ -22,6 +22,30 @@ import type {
 
 type AuthMode = "api_key" | "env" | "custom" | "local";
 
+function mergeModelLists(...lists: Array<LlmProviderModelInfo[] | undefined>): LlmProviderModelInfo[] {
+  const map = new Map<string, LlmProviderModelInfo>();
+  for (const list of lists) {
+    for (const item of list || []) {
+      if (!item || typeof item.id !== "string" || !item.id) continue;
+      const prev = map.get(item.id);
+      const itemName = item.name && item.name !== item.id ? item.name : undefined;
+      const prevName = prev?.name && prev.name !== item.id ? prev.name : undefined;
+      const name = itemName || prevName || item.name || prev?.name;
+      const reasoning = item.reasoning === true || prev?.reasoning === true ? true : undefined;
+      const contextWindow = typeof item.contextWindow === "number" ? item.contextWindow : prev?.contextWindow;
+      const maxTokens = typeof item.maxTokens === "number" ? item.maxTokens : prev?.maxTokens;
+      map.set(item.id, {
+        id: item.id,
+        ...(name ? { name } : {}),
+        ...(reasoning ? { reasoning: true } : {}),
+        ...(typeof contextWindow === "number" ? { contextWindow } : {}),
+        ...(typeof maxTokens === "number" ? { maxTokens } : {}),
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 function sourceLabel(provider: LlmProviderInfo): string {
   if (provider.source === "stored") return provider.keyMasked ? `key ${provider.keyMasked}` : provider.local ? "local endpoint" : "no API key";
   if (provider.source === "env") return `env ${provider.envConfigured.join(", ")}`;
@@ -32,6 +56,7 @@ function sourceLabel(provider: LlmProviderInfo): string {
     if (provider.local) return "local endpoint";
     return provider.kind === "custom" ? "no API key" : "models.json";
   }
+  if (provider.missingEnvVar) return `missing env ${provider.missingEnvVar}`;
   return "not configured";
 }
 
@@ -67,6 +92,7 @@ export function ProviderHub() {
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [refreshedModels, setRefreshedModels] = useState<Record<string, LlmProviderModelInfo[]>>({});
   const [error, setError] = useState<string | null>(null);
 
   const refresh = async () => {
@@ -99,6 +125,7 @@ export function ProviderHub() {
 
   const startSetup = (preset?: LlmProviderPresetInfo, existing?: LlmProviderInfo) => {
     setEditing({ preset, existing });
+    const providerId = preset?.id || existing?.id || "";
     const existingEnvVar = existing?.envVar || existing?.envConfigured?.find((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
     const nextMode: AuthMode = existing?.envVar || existing?.source === "env" ? "env" : preset?.local ? "local" : preset ? "api_key" : "custom";
     setMode(nextMode);
@@ -107,11 +134,12 @@ export function ProviderHub() {
     setEnvVar(existingEnvVar || existing?.envConfigured?.[0] || preset?.envVars?.[0] || "");
     setBaseUrl(existing?.baseUrl || preset?.baseUrl || "");
     setApiProtocol(existing?.api || preset?.api || "openai-completions");
-    const existingModelIds = (existing?.models || []).map((item) => item.id);
+    const mergedModels = mergeModelLists(existing?.models, providerId ? refreshedModels[providerId] : undefined);
+    const existingModelIds = mergedModels.map((item) => item.id);
     const fallbackModel = existing?.id && list?.defaultProvider === existing.id && list?.defaultModel ? [list.defaultModel] : [];
     const modelIds = Array.from(new Set([...fallbackModel, ...existingModelIds]));
     setModelsText(modelIds.join("\n"));
-    setDiscovered(existing?.models || []);
+    setDiscovered(mergedModels);
     setDefaultModel(modelIds[0] || "");
     setTestResult(null);
     setError(null);
@@ -144,7 +172,9 @@ export function ProviderHub() {
       });
       setTestResult(result);
       if (result.models?.length) {
-        setDiscovered(result.models);
+        const providerId = editing.preset?.id || editing.existing?.id || "";
+        const merged = mergeModelLists(editing.existing?.models, providerId ? refreshedModels[providerId] : undefined, discovered, result.models);
+        setDiscovered(merged);
         if (!defaultModel) setDefaultModel(result.models[0].id);
         if (isCustomOrLocal && !modelsText.trim()) {
           setModelsText(result.models.slice(0, 60).map((item) => item.id).join("\n"));
@@ -179,6 +209,9 @@ export function ProviderHub() {
       setError("Enter an API key.");
       return;
     }
+    const modelMeta = new Map(
+      mergeModelLists(editing.existing?.models, refreshedModels[providerId], discovered).map((item) => [item.id, item]),
+    );
     setSaving(true);
     setError(null);
     try {
@@ -189,9 +222,22 @@ export function ProviderHub() {
         apiKey: apiKey.trim() || undefined,
         clearApiKey: clearApiKey || undefined,
         envVar: envVar.trim() || undefined,
-        baseUrl: isCustomOrLocal || baseUrl !== preset?.baseUrl ? baseUrl.trim() : undefined,
-        api: isCustomOrLocal || apiProtocol !== preset?.api ? apiProtocol : undefined,
-        models: isCustomOrLocal ? models.map((id) => ({ id })) : undefined,
+        // Send explicit values for presets too so cleared overrides and
+        // preset-default protocol selections reset the stored override.
+        baseUrl: baseUrl.trim(),
+        api: apiProtocol,
+        models: isCustomOrLocal
+          ? models.map((id) => {
+              const meta = modelMeta.get(id);
+              return {
+                id,
+                ...(meta?.name ? { name: meta.name } : {}),
+                ...(meta?.reasoning === true ? { reasoning: true } : {}),
+                ...(typeof meta?.contextWindow === "number" ? { contextWindow: meta.contextWindow } : {}),
+                ...(typeof meta?.maxTokens === "number" ? { maxTokens: meta.maxTokens } : {}),
+              };
+            })
+          : undefined,
         defaultModel: selectedModel || undefined,
         setDefault: true,
       });
@@ -220,6 +266,7 @@ export function ProviderHub() {
     try {
       const result = await window.piDesktop.providers.refreshModels(provider.id);
       if (result.ok) {
+        setRefreshedModels((prev) => ({ ...prev, [provider.id]: result.models }));
         pushToast(`${provider.name}: ${result.models.length} model${result.models.length === 1 ? "" : "s"}${result.persisted ? " saved" : ""} · ${result.latencyMs} ms`, "info");
         await refresh();
       } else {

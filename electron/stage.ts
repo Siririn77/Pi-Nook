@@ -88,6 +88,7 @@ export class StageService {
   private readonly log?: (message: string, fields?: Record<string, unknown>) => void;
   private readonly onChange?: () => void;
   private readonly maxTakes: number;
+  private readonly locks = new Map<string, Promise<unknown>>();
 
   constructor(options: StageServiceOptions) {
     this.stageRoot = path.resolve(options.stageRoot);
@@ -99,6 +100,19 @@ export class StageService {
 
   get stageDir(): string {
     return this.stageRoot;
+  }
+
+  /** Serialize all sidecar mutations per repository; callers re-read state inside the lock. */
+  private withRepoLock<T>(repoRoot: string, task: () => Promise<T>): Promise<T> {
+    const key = path.resolve(repoRoot);
+    const previous = this.locks.get(key) || Promise.resolve();
+    const run = previous.catch(() => undefined).then(task);
+    const tail = run.catch(() => undefined);
+    this.locks.set(key, tail);
+    void tail.finally(() => {
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    });
+    return run;
   }
 
   private notify(): void {
@@ -225,6 +239,7 @@ export class StageService {
   async createTake(input: { cwd: string; label?: string; model?: string; prompt?: string }): Promise<StageCreateResult> {
     const repo = await resolveGitRepoRoot(input.cwd);
     if ("error" in repo) return { ok: false, error: repo.error };
+    return await this.withRepoLock(repo.root, async () => {
     const head = await runGitCheckpoint(repo.root, ["rev-parse", "--verify", "HEAD"], { timeoutMs: GIT_TIMEOUT_MS });
     if (!head.ok) return { ok: false, error: "Repository has no commits yet; commit something before starting a Stage rehearsal." };
     const baseCommit = head.stdout.trim();
@@ -264,6 +279,7 @@ export class StageService {
     this.log?.("stage_take_created", { takeId: id, repoRoot: repo.root, baseCommit: shortSha(baseCommit), worktreePath });
     this.notify();
     return { ok: true, take: this.withStatus(take) };
+    });
   }
 
   async getTakeDiff(takeId: string): Promise<StageDiffResult> {
@@ -274,6 +290,9 @@ export class StageService {
   }
 
   async promoteTake(takeId: string, options: { files?: string[]; sessionId?: string } = {}): Promise<StagePromoteResult> {
+    const initial = this.findTake(takeId);
+    if (!initial) return { ok: false, appliedFiles: [], error: "Unknown Stage take", takeId };
+    return await this.withRepoLock(initial.take.repoRoot, async () => {
     const found = this.findTake(takeId);
     if (!found) return { ok: false, appliedFiles: [], error: "Unknown Stage take", takeId };
     const { state, take } = found;
@@ -304,6 +323,7 @@ export class StageService {
     this.log?.("stage_promoted", { takeId: take.id, appliedFiles: result.appliedFiles.length, safetyCheckpointId: result.safetyCheckpointId });
     this.notify();
     return { ...result, takeId: take.id, status: take.status };
+    });
   }
 
   async compareTakes(takeIds: string[]): Promise<{ ok: boolean; takes: Array<{ id: string; label: string; status: StageTakeStatus; model?: string; prompt?: string; files: string[]; diffChars: number; truncated: boolean; binary: boolean; error?: string }>; error?: string }> {
@@ -334,6 +354,9 @@ export class StageService {
   }
 
   async discardTake(takeId: string): Promise<StageDiscardResult> {
+    const initial = this.findTake(takeId);
+    if (!initial) return { ok: false, takeId, error: "Unknown Stage take" };
+    return await this.withRepoLock(initial.take.repoRoot, async () => {
     const found = this.findTake(takeId);
     if (!found) return { ok: false, takeId, error: "Unknown Stage take" };
     const { state, take } = found;
@@ -352,5 +375,6 @@ export class StageService {
     this.log?.("stage_discarded", { takeId: take.id });
     this.notify();
     return { ok: true, takeId: take.id, status: take.status };
+    });
   }
 }

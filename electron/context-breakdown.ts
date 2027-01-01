@@ -83,6 +83,7 @@ export interface SessionBranchReadResult {
   cwd: string | null;
   model: { provider?: string; modelId?: string } | null;
   truncated: boolean;
+  truncatedHead: boolean;
   corruptLines: number;
   bytesRead: number;
   sizeBytes: number;
@@ -221,7 +222,7 @@ function readBytesRange(filePath: string, start: number, length: number): Buffer
   }
 }
 
-function applyCompactionProjection(branch: any[]): any[] {
+function applyCompactionProjection(branch: any[], options?: { truncated?: boolean }): any[] {
   let compactionIndex = -1;
   for (let index = branch.length - 1; index >= 0; index -= 1) {
     if (branch[index]?.type === "compaction") {
@@ -239,6 +240,14 @@ function applyCompactionProjection(branch: any[]): any[] {
       const entry = branch[index];
       if (entry?.id === firstKept) found = true;
       if (found && !(entry?.type === "message" && entry?.message?.role === "system")) out.push(entry);
+    }
+    if (!found && options?.truncated) {
+      // The tail read cut the branch before firstKeptEntryId; every retained
+      // pre-compaction entry is chronologically after that boundary and is kept.
+      for (let index = 0; index < compactionIndex; index += 1) {
+        const entry = branch[index];
+        if (!(entry?.type === "message" && entry?.message?.role === "system")) out.push(entry);
+      }
     }
   }
   for (let index = compactionIndex + 1; index < branch.length; index += 1) out.push(branch[index]);
@@ -331,7 +340,16 @@ export function readSessionBranch(
     branch.reverse();
   }
   if (branch.length === 0) branch = linear;
-  const activeEntries = applyCompactionProjection(branch);
+  const headEntry = branch[0];
+  const truncatedHead =
+    truncated &&
+    Boolean(
+      headEntry &&
+        typeof headEntry.parentId === "string" &&
+        headEntry.parentId &&
+        !byId.has(headEntry.parentId),
+    );
+  const activeEntries = applyCompactionProjection(branch, { truncated });
   return {
     sessionPath: target,
     entries: activeEntries,
@@ -340,6 +358,7 @@ export function readSessionBranch(
     cwd,
     model,
     truncated,
+    truncatedHead,
     corruptLines,
     bytesRead: buffer.length,
     sizeBytes,
@@ -1147,6 +1166,20 @@ export function buildSessionContextBreakdown(options: ContextBreakdownSessionOpt
           ? `~${Math.max(1, Math.round(limitBytes / (1024 * 1024)))} MB`
           : `~${Math.max(1, Math.round(limitBytes / 1024))} KB`;
       warnings.push(`Session file is large; analyzed the last ${label} of the active branch.`);
+      const branchCompactions = read.branch.filter((entry) => entry?.type === "compaction");
+      if (branchCompactions.length === 0 && read.truncatedHead) {
+        warnings.push(
+          "Session tail starts mid-branch; any earlier compaction summary and kept context are outside the analyzed window.",
+        );
+      } else if (branchCompactions.length > 0) {
+        const latestCompaction = branchCompactions[branchCompactions.length - 1];
+        const firstKept = typeof latestCompaction?.firstKeptEntryId === "string" ? latestCompaction.firstKeptEntryId : null;
+        if (firstKept && !read.branch.some((entry) => entry?.id === firstKept)) {
+          warnings.push(
+            "Compaction kept range starts before the analyzed tail; earlier kept entries are not included in this breakdown.",
+          );
+        }
+      }
     }
     if (read.corruptLines > 0) {
       warnings.push(`Ignored ${read.corruptLines} malformed session line${read.corruptLines === 1 ? "" : "s"}.`);

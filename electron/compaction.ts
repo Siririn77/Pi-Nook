@@ -1,11 +1,17 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { withFileLockSync } from "./safe-json-store.ts";
 
 export const COMPACTION_DEFAULTS = {
   enabled: true,
   reserveTokens: 16384,
   keepRecentTokens: 20000,
 } as const;
+
+// Pi's SettingsManager serializes settings.json writes with proper-lockfile on
+// `<settings.json>.lock` (mkdir lock dir). Reuse the same lock path/protocol so
+// compaction writes never race Pi's read-modify-write and lose fields.
+const SETTINGS_LOCK_OPTIONS = { timeoutMs: 3_000, retryMs: 25, staleMs: 15_000 };
 
 export interface CompactionModelOverride {
   reserveTokens?: number;
@@ -208,27 +214,41 @@ export function applyCompactionSettings(agentDir: string, input: CompactionUpdat
   const modelId = String(input?.modelId || "").trim();
   if (!provider || !modelId) throw new Error("Model provider and id are required");
   const modelKey = `${provider}/${modelId}`;
+  const file = settingsFile(agentDir);
 
-  const settings = readSettingsObject(agentDir);
-  readCompaction(settings);
-  const next: Record<string, any> = { ...settings };
-  const existingCompaction = isPlainObject(settings.compaction) ? { ...settings.compaction } : {};
-  const existingOverrides = isPlainObject(existingCompaction.modelOverrides)
-    ? { ...existingCompaction.modelOverrides }
-    : {};
+  const applyLocked = (mutate: (settings: Record<string, any>) => Record<string, any>): CompactionSettingsResult =>
+    withFileLockSync(
+      file,
+      () => {
+        // Re-read under the shared lock so a concurrent Pi SettingsManager write
+        // (compaction.enabled, model overrides, unknown keys) is merged, not lost.
+        const settings = readSettingsObject(agentDir);
+        readCompaction(settings);
+        const next = mutate(settings);
+        writeSettingsObject(agentDir, next);
+        return resolveSettings(readCompaction(next), input);
+      },
+      SETTINGS_LOCK_OPTIONS,
+    );
 
   if (input.reset) {
-    delete existingOverrides[modelKey];
-    if (Object.keys(existingOverrides).length > 0) {
-      existingCompaction.modelOverrides = existingOverrides;
-      next.compaction = existingCompaction;
-    } else {
-      delete existingCompaction.modelOverrides;
-      if (Object.keys(existingCompaction).length > 0) next.compaction = existingCompaction;
-      else delete next.compaction;
-    }
-    writeSettingsObject(agentDir, next);
-    return getCompactionSettings(agentDir, input);
+    return applyLocked((settings) => {
+      const next: Record<string, any> = { ...settings };
+      const existingCompaction = isPlainObject(settings.compaction) ? { ...settings.compaction } : {};
+      const existingOverrides = isPlainObject(existingCompaction.modelOverrides)
+        ? { ...existingCompaction.modelOverrides }
+        : {};
+      delete existingOverrides[modelKey];
+      if (Object.keys(existingOverrides).length > 0) {
+        existingCompaction.modelOverrides = existingOverrides;
+        next.compaction = existingCompaction;
+      } else {
+        delete existingCompaction.modelOverrides;
+        if (Object.keys(existingCompaction).length > 0) next.compaction = existingCompaction;
+        else delete next.compaction;
+      }
+      return next;
+    });
   }
 
   const contextWindow = Number(input.contextWindow);
@@ -250,14 +270,20 @@ export function applyCompactionSettings(agentDir: string, input: CompactionUpdat
     throw new Error(`Keep recent must be less than context limit minus 1024 tokens (max ${Math.max(0, limit - 1025)})`);
   }
   const reserveTokens = contextWindow - limit;
-  const previous = isPlainObject(existingOverrides[modelKey]) ? existingOverrides[modelKey] : {};
-  existingOverrides[modelKey] = {
-    ...previous,
-    reserveTokens,
-    keepRecentTokens,
-  };
-  existingCompaction.modelOverrides = existingOverrides;
-  next.compaction = existingCompaction;
-  writeSettingsObject(agentDir, next);
-  return getCompactionSettings(agentDir, input);
+  return applyLocked((settings) => {
+    const next: Record<string, any> = { ...settings };
+    const existingCompaction = isPlainObject(settings.compaction) ? { ...settings.compaction } : {};
+    const existingOverrides = isPlainObject(existingCompaction.modelOverrides)
+      ? { ...existingCompaction.modelOverrides }
+      : {};
+    const previous = isPlainObject(existingOverrides[modelKey]) ? existingOverrides[modelKey] : {};
+    existingOverrides[modelKey] = {
+      ...previous,
+      reserveTokens,
+      keepRecentTokens,
+    };
+    existingCompaction.modelOverrides = existingOverrides;
+    next.compaction = existingCompaction;
+    return next;
+  });
 }

@@ -4,7 +4,7 @@
  */
 import { build } from "../../node_modules/esbuild/lib/main.js";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -105,6 +105,34 @@ try {
   const tooFew = await stage.compareTakes([third.take.id]);
   assert(!tooFew.ok && tooFew.error, "compare requires 2+ takes");
   await stage.discardTake(third.take.id);
+
+  // RT-08: concurrent promote/discard/create serialize sidecar mutations.
+  const takeA = await stage.createTake({ cwd: repo, label: "Concurrent promote" });
+  const takeB = await stage.createTake({ cwd: repo, label: "Concurrent discard" });
+  assert(takeA.ok && takeB.ok && takeA.take && takeB.take, "concurrency fixtures created");
+  writeFileSync(path.join(takeA.take.worktreePath, "concurrent-a.txt"), "from A\n");
+  writeFileSync(path.join(takeB.take.worktreePath, "concurrent-b.txt"), "from B\n");
+  const [promoteRes, discardRes] = await Promise.all([
+    stage.promoteTake(takeA.take.id, { sessionId: "stage-concurrency" }),
+    stage.discardTake(takeB.take.id),
+  ]);
+  assert(promoteRes.ok && promoteRes.appliedFiles.includes("concurrent-a.txt"), "concurrent promote ok: " + JSON.stringify(promoteRes));
+  assert(discardRes.ok && discardRes.status === "discarded", "concurrent discard ok: " + JSON.stringify(discardRes));
+  const afterConcurrent = await stage.listTakes(repo);
+  assert(afterConcurrent.takes.find((t) => t.id === takeA.take.id)?.status === "promoted", "concurrent promote status persisted");
+  assert(afterConcurrent.takes.find((t) => t.id === takeB.take.id)?.status === "discarded", "concurrent discard status persisted without lost update");
+  assert(!existsSync(takeA.take.worktreePath) && !existsSync(takeB.take.worktreePath), "both concurrent worktrees removed");
+  const [createdA, createdB] = await Promise.all([
+    stage.createTake({ cwd: repo, label: "Concurrent create A" }),
+    stage.createTake({ cwd: repo, label: "Concurrent create B" }),
+  ]);
+  assert(createdA.ok && createdB.ok && createdA.take && createdB.take, "concurrent creates both succeed: " + JSON.stringify([createdA.error, createdB.error]));
+  const afterCreates = await stage.listTakes(repo);
+  assert(afterCreates.takes.some((t) => t.id === createdA.take.id) && afterCreates.takes.some((t) => t.id === createdB.take.id), "both concurrent created takes persisted in sidecar");
+  await Promise.all([stage.discardTake(createdA.take.id), stage.discardTake(createdB.take.id)]);
+  for (const name of readdirSync(stageRoot).filter((entry) => entry.endsWith(".json"))) {
+    JSON.parse(readFileSync(path.join(stageRoot, name), "utf8"));
+  }
 
   // unknown / invalid take ids
   const missing = await stage.getTakeDiff("take-nope-000000");

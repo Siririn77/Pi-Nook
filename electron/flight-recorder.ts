@@ -5,7 +5,7 @@
  * byte-offset cache, never `get_entries`), joins matching shadow checkpoints
  * by toolCallId/entryId, and returns bounded summaries with lazy details.
  */
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import type { CheckpointInfo, CheckpointService } from "./checkpoints.ts";
 
@@ -95,13 +95,16 @@ const MAX_TIMELINE_LIMIT = 100;
 const MAX_SUMMARY_BYTES = 420;
 const MAX_DETAIL_CHARS = 32_000;
 const MAX_ARGS_CHARS = 16_000;
-const CHUNK_SIZE = 512 * 1024;
+const SAMPLE_BYTES = 64;
 
 interface SessionCache {
   path: string;
   size: number;
   mtimeMs: number;
+  ctimeMs: number;
+  /** Bytes consumed from the file (always == last read size). */
   offset: number;
+  /** Incomplete trailing bytes not yet terminated by a newline. */
   pending: Buffer;
   entries: Map<string, any>;
   lastId: string | null;
@@ -109,6 +112,8 @@ interface SessionCache {
   cwd: string | null;
   title: string;
   firstUserText: string;
+  prefixSample: Buffer;
+  tailSample: Buffer;
 }
 
 const sessionCache = new Map<string, SessionCache>();
@@ -208,46 +213,177 @@ function toolTitle(toolName: string | null | undefined): string {
   return name.length <= 24 ? name : `${name.slice(0, 23)}…`;
 }
 
-function parseLinesIntoCache(cache: SessionCache, targetPath: string, size: number, mtimeMs: number, initial: boolean): void {
+function readRange(targetPath: string, start: number, end: number): Buffer {
+  const length = Math.max(0, end - start);
+  const buffer = Buffer.alloc(length);
+  if (length === 0) return buffer;
   const fd = openSync(targetPath, "r");
-  let readPos = cache.offset;
-  let pending = cache.pending.length ? Buffer.from(cache.pending) : Buffer.alloc(0);
-  let completeEnd = cache.offset;
   try {
-    while (readPos < size) {
-      const toRead = Math.min(CHUNK_SIZE, size - readPos);
-      const chunk = Buffer.allocUnsafe(toRead);
-      const bytesRead = readSync(fd, chunk, 0, toRead, readPos);
-      if (bytesRead <= 0) break;
-      readPos += bytesRead;
-      const current = chunk.subarray(0, bytesRead);
-      const combined = pending.length > 0 ? Buffer.concat([pending, current]) : current;
-      let lineStart = 0;
-      for (let i = 0; i < combined.length; i++) {
-        if (combined[i] !== 10) continue;
-        const lineBuffer = combined.subarray(lineStart, i);
-        if (lineBuffer.length > 0) {
-          const line = lineBuffer.toString("utf8").replace(/\r$/, "");
-          if (line.trim()) ingestEntry(cache, line);
-        }
-        lineStart = i + 1;
-      }
-      completeEnd = readPos - (combined.length - lineStart);
-      pending = lineStart < combined.length ? Buffer.from(combined.subarray(lineStart)) : Buffer.alloc(0);
+    let offset = 0;
+    while (offset < length) {
+      const bytes = readSync(fd, buffer, offset, length - offset, start + offset);
+      if (bytes <= 0) break;
+      offset += bytes;
     }
+    return offset === length ? buffer : buffer.subarray(0, offset);
   } finally {
     try {
       closeSync(fd);
     } catch {}
   }
-  cache.offset = completeEnd;
-  cache.pending = pending;
-  cache.size = size;
-  cache.mtimeMs = mtimeMs;
-  if (!cache.title) {
-    const fallback = cleanTitle(path.basename(targetPath, ".jsonl"), 120);
-    cache.title = cache.firstUserText || fallback;
+}
+
+function forEachCompleteLine(buffer: Buffer, onLine: (line: Buffer) => void): Buffer {
+  let start = 0;
+  for (let i = 0; i < buffer.length; i += 1) {
+    if (buffer[i] !== 0x0a) continue;
+    onLine(buffer.subarray(start, i));
+    start = i + 1;
   }
+  return buffer.subarray(start);
+}
+
+function isCompleteJsonLine(line: Buffer): boolean {
+  if (line.length === 0) return true;
+  const text = line.toString("utf8").replace(/\r$/, "");
+  if (!text.trim()) return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function applyBufferLine(cache: SessionCache, line: Buffer): void {
+  const text = line.toString("utf8").replace(/\r$/, "");
+  if (text.trim()) ingestEntry(cache, text);
+}
+
+function matchesCachedRegion(targetPath: string, cached: SessionCache): boolean {
+  try {
+    if (cached.prefixSample.length > 0) {
+      const current = readRange(targetPath, 0, cached.prefixSample.length);
+      if (!current.equals(cached.prefixSample)) return false;
+    }
+    if (cached.pending.length > 0) {
+      const start = cached.offset - cached.pending.length;
+      if (start < 0) return false;
+      const currentTail = readRange(targetPath, start, cached.offset);
+      if (!currentTail.equals(cached.pending)) return false;
+    }
+    if (cached.tailSample.length > 0) {
+      const start = cached.offset - cached.tailSample.length;
+      if (start < 0) return false;
+      const current = readRange(targetPath, start, cached.offset);
+      if (!current.equals(cached.tailSample)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function createEmptyCache(targetPath: string): SessionCache {
+  return {
+    path: targetPath,
+    size: 0,
+    mtimeMs: 0,
+    ctimeMs: 0,
+    offset: 0,
+    pending: Buffer.alloc(0),
+    entries: new Map(),
+    lastId: null,
+    sessionId: null,
+    cwd: null,
+    title: "",
+    firstUserText: "",
+    prefixSample: Buffer.alloc(0),
+    tailSample: Buffer.alloc(0),
+  };
+}
+
+function finalizeCacheTitle(cache: SessionCache, targetPath: string): void {
+  if (cache.title) return;
+  const fallback = cleanTitle(path.basename(targetPath, ".jsonl"), 120);
+  cache.title = cache.firstUserText || fallback;
+}
+
+function parseFull(targetPath: string, stat: ReturnType<typeof statSync>): SessionCache {
+  const cache = createEmptyCache(targetPath);
+  let buffer = Buffer.alloc(0);
+  try {
+    buffer = readFileSync(targetPath);
+  } catch {
+    // keep empty cache for unreadable/partially written files
+  }
+  const trailing = forEachCompleteLine(buffer, (line) => applyBufferLine(cache, line));
+  let pending = Buffer.from(trailing);
+  // A complete trailing JSON entry without a newline is ingested immediately;
+  // only a genuinely incomplete tail is kept pending for the next read.
+  if (pending.length > 0 && isCompleteJsonLine(pending)) {
+    applyBufferLine(cache, pending);
+    pending = Buffer.alloc(0);
+  }
+  cache.offset = buffer.length;
+  cache.size = Number(stat.size) || buffer.length;
+  cache.mtimeMs = Number(stat.mtimeMs) || 0;
+  cache.ctimeMs = Number(stat.ctimeMs) || cache.mtimeMs;
+  cache.pending = pending;
+  finalizeCacheTitle(cache, targetPath);
+  const sampleLength = Math.min(SAMPLE_BYTES, buffer.length);
+  cache.prefixSample = sampleLength > 0 ? Buffer.from(buffer.subarray(0, sampleLength)) : Buffer.alloc(0);
+  cache.tailSample = sampleLength > 0 ? Buffer.from(buffer.subarray(buffer.length - sampleLength, buffer.length)) : Buffer.alloc(0);
+  return cache;
+}
+
+function parseIncremental(targetPath: string, stat: ReturnType<typeof statSync>, cached: SessionCache): SessionCache {
+  const size = Number(stat.size) || 0;
+  const mtimeMs = Number(stat.mtimeMs) || 0;
+  const ctimeMs = Number(stat.ctimeMs) || mtimeMs;
+  const stampChanged = mtimeMs !== cached.mtimeMs || ctimeMs !== cached.ctimeMs;
+  if (size < cached.offset) return parseFull(targetPath, stat);
+  if (size === cached.offset) {
+    if (stampChanged) return parseFull(targetPath, stat);
+    cached.mtimeMs = mtimeMs;
+    cached.ctimeMs = ctimeMs;
+    cached.size = size;
+    return cached;
+  }
+  // A same-size rewrite or a truncate+regrow past the old offset can still
+  // arrive with size > offset; verify the cached prefix/tail region first.
+  if (stampChanged && !matchesCachedRegion(targetPath, cached)) {
+    return parseFull(targetPath, stat);
+  }
+  let chunk: Buffer;
+  try {
+    chunk = readRange(targetPath, cached.offset, size);
+  } catch {
+    return cached;
+  }
+  const combined = cached.pending.length > 0 ? Buffer.concat([cached.pending, chunk]) : chunk;
+  const trailing = forEachCompleteLine(combined, (line) => applyBufferLine(cached, line));
+  let pending = Buffer.from(trailing);
+  if (pending.length > 0 && isCompleteJsonLine(pending)) {
+    applyBufferLine(cached, pending);
+    pending = Buffer.alloc(0);
+  }
+  cached.pending = pending;
+  cached.offset = size;
+  cached.size = size;
+  cached.mtimeMs = mtimeMs;
+  cached.ctimeMs = ctimeMs;
+  finalizeCacheTitle(cached, targetPath);
+  try {
+    const sampleLength = Math.min(SAMPLE_BYTES, size);
+    cached.tailSample = sampleLength > 0 ? readRange(targetPath, size - sampleLength, size) : Buffer.alloc(0);
+    if (cached.prefixSample.length === 0 && sampleLength > 0) {
+      cached.prefixSample = readRange(targetPath, 0, sampleLength);
+    }
+  } catch {
+    // samples are only an invalidation heuristic
+  }
+  return cached;
 }
 
 function ingestEntry(cache: SessionCache, line: string): void {
@@ -285,38 +421,19 @@ function loadSessionCache(targetPath: string): SessionCache {
   }
   const size = Number(stat.size) || 0;
   const mtimeMs = Number(stat.mtimeMs) || 0;
-  let cache = sessionCache.get(targetPath);
-  if (
-    cache &&
-    (size < cache.offset || (size === cache.size && Math.floor(mtimeMs) !== Math.floor(cache.mtimeMs))) &&
-    !(size === cache.size && Math.floor(mtimeMs) === Math.floor(cache.mtimeMs))
-  ) {
-    // Rewritten or truncated file: rebuild from the beginning.
-    sessionCache.delete(targetPath);
-    cache = undefined;
-  }
+  const ctimeMs = Number(stat.ctimeMs) || mtimeMs;
+  const cache = sessionCache.get(targetPath);
   if (!cache) {
-    cache = {
-      path: targetPath,
-      size: 0,
-      mtimeMs: 0,
-      offset: 0,
-      pending: Buffer.alloc(0),
-      entries: new Map(),
-      lastId: null,
-      sessionId: null,
-      cwd: null,
-      title: "",
-      firstUserText: "",
-    };
-    sessionCache.set(targetPath, cache);
-    parseLinesIntoCache(cache, targetPath, size, mtimeMs, true);
+    const created = parseFull(targetPath, stat);
+    sessionCache.set(targetPath, created);
+    return created;
+  }
+  if (cache.size === size && Math.floor(cache.mtimeMs) === Math.floor(mtimeMs) && Math.floor(cache.ctimeMs) === Math.floor(ctimeMs)) {
     return cache;
   }
-  if (size !== cache.size || Math.floor(mtimeMs) !== Math.floor(cache.mtimeMs) || cache.offset < size) {
-    parseLinesIntoCache(cache, targetPath, size, mtimeMs, false);
-  }
-  return cache;
+  const next = parseIncremental(targetPath, stat, cache);
+  if (next !== cache) sessionCache.set(targetPath, next);
+  return next;
 }
 
 function getBranchEntries(cache: SessionCache): any[] {

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
@@ -232,6 +232,64 @@ try {
   assert(new Set(afterAppend.events.map((event) => event.id)).size === afterAppend.events.length, "append introduces no duplicates");
   const again = await recorder.timeline({ sessionPath: sessionFile, limit: 100 });
   assert(again.total === afterAppend.total, "repeat timeline is stable");
+
+  // Hardened incremental cache (RT-04): no-newline tail, same-size rewrite,
+  // truncate+regrow larger, and split multibyte tail.
+  const headerFor = (id) => JSON.stringify({ type: "session", version: 3, id, timestamp: iso(0), cwd: workspace });
+  const msgFor = (id, text, parentId = null) => JSON.stringify({ type: "message", id, parentId, timestamp: iso(1), message: { role: "user", content: [{ type: "text", text }] } });
+  const tailNoNl = path.join(sessionRoot, "--ws--", "2026-01-03T00-00-00-000Z_tailnonl.jsonl");
+  writeFileSync(tailNoNl, `${headerFor("sess-nonl")}\n${msgFor("nl1", "NO_NEWLINE_TAIL " + "z".repeat(300))}`);
+  const noNl1 = await recorder.timeline({ sessionPath: tailNoNl, limit: 100 });
+  assert(noNl1.events.some((event) => event.id === "entry:nl1"), "final complete JSON entry without newline is ingested");
+  const noNl2 = await recorder.timeline({ sessionPath: tailNoNl, limit: 100 });
+  const noNl3 = await recorder.timeline({ sessionPath: tailNoNl, limit: 100 });
+  assert(noNl2.total === noNl1.total && noNl3.total === noNl1.total && new Set(noNl3.events.map((event) => event.id)).size === noNl3.events.length, "repeated reads with no trailing newline are stable: " + [noNl1.total, noNl2.total, noNl3.total].join("/"));
+  const noNlDetail = await recorder.event({ sessionPath: tailNoNl, eventId: "entry:nl1" });
+  assert(noNlDetail && noNlDetail.detail.text && noNlDetail.detail.text.includes("NO_NEWLINE_TAIL"), "detail reads trailing no-newline entry repeatedly");
+  appendFileSync(tailNoNl, "\n" + JSON.stringify({ type: "message", id: "nl2", parentId: "nl1", timestamp: iso(2), message: { role: "assistant", content: [{ type: "text", text: "AFTER_NO_NEWLINE" }] } }) + "\n");
+  const noNl4 = await recorder.timeline({ sessionPath: tailNoNl, limit: 100 });
+  assert(noNl4.events.some((event) => event.id === "entry:nl2") && noNl4.total === noNl1.total + 1, "append after no-newline tail works");
+
+  const rewriteFile = path.join(sessionRoot, "--ws--", "2026-01-04T00-00-00-000Z_rewrite.jsonl");
+  const firstBuf = `${headerFor("sess-rw")}\n${msgFor("rw1", "ALPHA_FIRST " + "a".repeat(40))}\n`;
+  const secondBuf = `${headerFor("sess-rw")}\n${msgFor("rw1", "OMEGA_SECOND" + "b".repeat(40))}\n`;
+  assert(Buffer.byteLength(firstBuf) === Buffer.byteLength(secondBuf), "same-size rewrite fixture equal bytes");
+  writeFileSync(rewriteFile, firstBuf);
+  const rwFirst = await recorder.timeline({ sessionPath: rewriteFile, limit: 100 });
+  assert(rwFirst.events.some((event) => event.id === "entry:rw1"), "rewrite fixture initial read");
+  writeFileSync(rewriteFile, secondBuf);
+  utimesSync(rewriteFile, new Date(Date.now() + 2000), new Date(Date.now() + 2000));
+  const rwSecond = await recorder.timeline({ sessionPath: rewriteFile, limit: 100 });
+  const rwDetail = await recorder.event({ sessionPath: rewriteFile, eventId: "entry:rw1" });
+  assert(rwSecond.total === 1 && rwDetail?.detail.text?.includes("OMEGA_SECOND"), "same-size rewrite invalidates cache: " + JSON.stringify(rwDetail?.detail.text?.slice(0, 30)));
+
+  const small = `${headerFor("sess-small")}\n${msgFor("s1", "SMALL_CONTENT")}\n`;
+  writeFileSync(rewriteFile, small);
+  utimesSync(rewriteFile, new Date(Date.now() + 4000), new Date(Date.now() + 4000));
+  const smallRead = await recorder.timeline({ sessionPath: rewriteFile, limit: 100 });
+  assert(smallRead.events.some((event) => event.id === "entry:s1"), "small fixture read");
+  const regrown = [headerFor("sess-big"), msgFor("big1", "REGROWN_ONE " + "x".repeat(80)), msgFor("big2", "REGROWN_TWO", "big1"), msgFor("big3", "REGROWN_THREE", "big2")].join("\n") + "\n";
+  assert(Buffer.byteLength(regrown) > Buffer.byteLength(small), "regrown fixture larger than old offset");
+  writeFileSync(rewriteFile, regrown);
+  utimesSync(rewriteFile, new Date(Date.now() + 6000), new Date(Date.now() + 6000));
+  const regrownRead = await recorder.timeline({ sessionPath: rewriteFile, limit: 100 });
+  const regrownIds = regrownRead.events.map((event) => event.id);
+  assert(regrownRead.total === 3 && regrownIds.includes("entry:big1") && regrownIds.includes("entry:big3") && !regrownIds.includes("entry:s1"), "truncate+regrow past old offset rebuilds from byte 0: " + JSON.stringify(regrownIds));
+
+  const multiFile = path.join(sessionRoot, "--ws--", "2026-01-05T00-00-00-000Z_multi.jsonl");
+  const multiText = "Привет мир 🚀 — multibyte tail";
+  const multiFull = Buffer.from(`${headerFor("sess-multi")}\n${msgFor("m1", multiText)}`, "utf8");
+  const emojiPos = multiFull.indexOf(Buffer.from("🚀", "utf8"));
+  assert(emojiPos > 0, "multibyte fixture contains emoji marker");
+  writeFileSync(multiFile, multiFull.subarray(0, emojiPos + 2));
+  const multiPartial = await recorder.timeline({ sessionPath: multiFile, limit: 100 });
+  assert(multiPartial.total === 0, "partial split multibyte tail is not ingested prematurely");
+  writeFileSync(multiFile, multiFull);
+  utimesSync(multiFile, new Date(Date.now() + 8000), new Date(Date.now() + 8000));
+  const multiComplete = await recorder.timeline({ sessionPath: multiFile, limit: 100 });
+  assert(multiComplete.total === 1 && multiComplete.events[0].id === "entry:m1", "multibyte tail ingested after completion");
+  const multiDetail = await recorder.event({ sessionPath: multiFile, eventId: "entry:m1" });
+  assert(multiDetail?.detail.text === multiText, "split multibyte tail decoded without corruption: " + JSON.stringify(multiDetail?.detail.text));
 
   // Summary byte cap on large events + detail truncation.
   const hugeFile = path.join(sessionRoot, "--ws--", "2026-01-02T00-00-00-000Z_huge.jsonl");

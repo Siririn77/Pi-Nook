@@ -344,9 +344,11 @@ export function applyPiSettings(
     const hasModel = present.has("defaultModel");
     let effectiveProvider = current.defaultProvider;
     let effectiveModel = current.defaultModel;
+    let providerChanged = false;
 
     if (hasProvider) {
       const provider = patch.defaultProvider ?? null;
+      providerChanged = provider !== current.defaultProvider;
       effectiveProvider = provider;
       if (provider === null) delete next.defaultProvider;
       else next.defaultProvider = provider;
@@ -361,6 +363,13 @@ export function applyPiSettings(
       if (!opts.validateProvider(effectiveProvider)) {
         throw new Error(`Unknown provider: ${effectiveProvider}`);
       }
+    }
+    // Switching providers without an explicit model must never leave a model
+    // that belongs to the previous provider behind: clear it explicitly so the
+    // pair stays atomic (callers may then pick a valid default for the new provider).
+    if (hasProvider && !hasModel && providerChanged && effectiveModel) {
+      effectiveModel = null;
+      delete next.defaultModel;
     }
     if ((hasProvider || hasModel) && effectiveProvider && effectiveModel && opts.validateModel) {
       if (!opts.validateModel(effectiveProvider, effectiveModel)) {

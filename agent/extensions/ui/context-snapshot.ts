@@ -22,10 +22,14 @@ function hashText(text: string): string {
 }
 
 /**
- * Latest snapshot hash for a key since the last compaction/branch summary.
+ * Latest snapshot hash for a key in the active model context.
  * Comparing with the newest snapshot (not any earlier one) means state cycles
  * A -> B -> A re-inject A, so the latest persisted snapshot never contradicts
  * the live context.
+ *
+ * Pi keeps entries from `firstKeptEntryId` through the latest compaction entry
+ * in the model context, so snapshots inside that kept range are still active
+ * and must dedupe instead of being re-injected.
  */
 function latestSnapshotHash(ctx: SnapshotContext | undefined, key: string): string | null {
 	let branch: any[] = [];
@@ -34,13 +38,37 @@ function latestSnapshotHash(ctx: SnapshotContext | undefined, key: string): stri
 	} catch {
 		return null;
 	}
-	let start = 0;
+	let lastBoundary = -1;
+	let lastBoundaryType: string | null = null;
 	for (let index = 0; index < branch.length; index += 1) {
 		const type = branch[index]?.type;
-		if (type === "compaction" || type === "branch_summary") start = index + 1;
+		if (type === "compaction" || type === "branch_summary") {
+			lastBoundary = index;
+			lastBoundaryType = type;
+		}
+	}
+	const indices: number[] = [];
+	if (lastBoundary < 0) {
+		for (let index = 0; index < branch.length; index += 1) indices.push(index);
+	} else if (lastBoundaryType === "compaction") {
+		const compaction = branch[lastBoundary];
+		const firstKept = typeof compaction?.firstKeptEntryId === "string" ? compaction.firstKeptEntryId : null;
+		let start = lastBoundary;
+		if (firstKept) {
+			for (let index = 0; index < lastBoundary; index += 1) {
+				if (branch[index]?.id === firstKept) {
+					start = index;
+					break;
+				}
+			}
+		}
+		for (let index = start; index < lastBoundary; index += 1) indices.push(index);
+		for (let index = lastBoundary + 1; index < branch.length; index += 1) indices.push(index);
+	} else {
+		for (let index = lastBoundary + 1; index < branch.length; index += 1) indices.push(index);
 	}
 	let latest: string | null = null;
-	for (let index = start; index < branch.length; index += 1) {
+	for (const index of indices) {
 		const entry = branch[index];
 		if (entry?.type === "custom_message" && entry?.customType === CONTEXT_SNAPSHOT_TYPE) {
 			if (entry?.details?.key === key && typeof entry?.details?.hash === "string") latest = entry.details.hash;
@@ -49,6 +77,11 @@ function latestSnapshotHash(ctx: SnapshotContext | undefined, key: string): stri
 		}
 	}
 	return latest;
+}
+
+/** Whether an active (compaction-projected) snapshot for `key` exists in context. */
+export function hasActiveContextSnapshot(ctx: SnapshotContext | undefined, key: string): boolean {
+	return latestSnapshotHash(ctx, key) !== null;
 }
 
 /** Persist a branch-local marker so the same snapshot is not injected again. */

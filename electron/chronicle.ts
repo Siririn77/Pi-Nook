@@ -3,7 +3,8 @@
  * durations, errors, tokens) from a session JSONL transcript for visual
  * scrubbing and branching. Read-only; never mutates the session file.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
 
 export type ChronicleNodeKind = "user" | "assistant" | "tool" | "event" | "compaction";
 
@@ -97,22 +98,73 @@ function toolCallsFrom(content: unknown): RawToolCall[] {
   return out;
 }
 
+export interface ChronicleOptions {
+  /** Active session root; when set, only `.jsonl` files inside it are readable. */
+  sessionRoot?: string;
+  /** Maximum readable session size in bytes (default 12 MiB). */
+  maxBytes?: number;
+}
+
+const DEFAULT_MAX_CHRONICLE_BYTES = 12 * 1024 * 1024;
+
+function realOrResolved(target: string): string {
+  const resolved = path.resolve(target);
+  try {
+    return path.normalize(realpathSync.native(resolved));
+  } catch {
+    try {
+      return path.normalize(realpathSync(resolved));
+    } catch {
+      return resolved;
+    }
+  }
+}
+
+/** Same lexical + realpath guard as context-breakdown: only `.jsonl` under the active session root. */
+function isAllowedChroniclePath(sessionRoot: string, sessionPath: string): boolean {
+  if (!sessionPath || !sessionRoot) return false;
+  const root = path.resolve(String(sessionRoot));
+  const target = path.resolve(String(sessionPath));
+  if (!target.toLowerCase().endsWith(".jsonl")) return false;
+  if (target === root) return false;
+  if (!target.startsWith(`${root}${path.sep}`)) return false;
+  if (existsSync(root) && existsSync(target)) {
+    const realRoot = realOrResolved(root);
+    const realTarget = realOrResolved(target);
+    if (!realTarget.startsWith(`${realRoot}${path.sep}`)) return false;
+  }
+  return true;
+}
+
 function summarizeToolInput(name: string, input: string): string {
   if (!input || input === "{}") return name;
   return `${name} · ${input}`;
 }
 
-export function buildChronicle(sessionPathInput: string): ChronicleResult {
+export function buildChronicle(sessionPathInput: string, options: ChronicleOptions = {}): ChronicleResult {
   const sessionPath = String(sessionPathInput || "");
   const emptyStats: ChronicleStats = { entries: 0, nodes: 0, userTurns: 0, assistantTurns: 0, toolCalls: 0, errors: 0, totalDurationMs: 0, tokensIn: 0, tokensOut: 0 };
-  if (!sessionPath || !existsSync(sessionPath)) {
-    return { ok: false, sessionPath, nodes: [], roots: [], stats: emptyStats, error: "Session file not found" };
+  const fail = (error: string): ChronicleResult => ({ ok: false, sessionPath, nodes: [], roots: [], stats: emptyStats, error });
+  if (!sessionPath) return fail("Session file not found");
+  if (!sessionPath.toLowerCase().endsWith(".jsonl")) return fail("Session path must be a .jsonl file");
+  if (options.sessionRoot && !isAllowedChroniclePath(options.sessionRoot, sessionPath)) {
+    return fail("Session path is outside the allowed session directory");
   }
+  if (!existsSync(sessionPath)) return fail("Session file not found");
+  let stat;
+  try {
+    stat = statSync(sessionPath);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+  if (!stat.isFile()) return fail("Session file is not a regular file");
+  const maxBytes = Math.max(256, Math.min(DEFAULT_MAX_CHRONICLE_BYTES * 4, Number(options.maxBytes) || DEFAULT_MAX_CHRONICLE_BYTES));
+  if (Number(stat.size) > maxBytes) return fail(`Session file is too large (${stat.size} bytes; limit ${maxBytes})`);
   let raw = "";
   try {
     raw = readFileSync(sessionPath, "utf8");
   } catch (error) {
-    return { ok: false, sessionPath, nodes: [], roots: [], stats: emptyStats, error: error instanceof Error ? error.message : String(error) };
+    return fail(error instanceof Error ? error.message : String(error));
   }
   const lines = raw.split(/\r?\n/).filter((line) => line.trim());
   const nodes: ChronicleNode[] = [];
