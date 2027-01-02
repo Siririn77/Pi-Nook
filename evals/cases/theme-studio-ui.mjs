@@ -187,6 +187,49 @@ try {
   ok(studio.cards.length === 8 && studio.cards[0] === "nocturne", "Theme Studio lists eight built-ins");
   ok(studio.modal && studio.modal.w <= 1440 && studio.modal.h <= 920 && studio.modal.top >= 0 && studio.modal.left >= 0, "Theme Studio modal fits 1440x920: " + JSON.stringify(studio.modal));
   ok(studio.overflow <= 0, "no horizontal page overflow with Theme Studio");
+  const accentAria = await app.evaluate(`(() => {
+    const labels = [...document.querySelectorAll('.theme-studio-colors input[type="text"]')].map((el) => el.getAttribute('aria-label') || '');
+    const seedAccent = document.querySelector('input[aria-label="Accent hex"]');
+    const blocks = [...document.querySelectorAll('.theme-studio-block')];
+    const seedBlock = blocks.find((block) => (block.querySelector('.theme-studio-block-title')?.textContent || '').trim() === 'Seeds');
+    const nookBlock = blocks.find((block) => (block.querySelector('.theme-studio-block-title')?.textContent || '').trim() === 'Nook Palette');
+    return {
+      accentHexCount: labels.filter((label) => label === 'Accent hex').length,
+      seedAccentInSeeds: Boolean(seedBlock && seedAccent && seedBlock.contains(seedAccent)),
+      nookAccentLabel: Boolean(nookBlock?.querySelector('input[aria-label="Nook Accent hex"]')),
+    };
+  })()`);
+  ok(accentAria.accentHexCount === 1 && accentAria.seedAccentInSeeds && accentAria.nookAccentLabel, "seed and Nook accent color fields expose distinct accessible names");
+
+  // Invalid seed input wires aria-invalid/describedby to the field error and keeps the global alert.
+  const seedAccentBefore = await app.evaluate(`document.querySelector('input[aria-label="Accent hex"]')?.value || ""`);
+  await setInput('input[aria-label="Accent hex"]', "#zzzzzz");
+  await waitFor(() => app.evaluate(`document.querySelector('input[aria-label="Accent hex"]')?.getAttribute('aria-invalid') === 'true'`), 3000);
+  const invalidSeed = await app.evaluate(`(() => {
+    const input = document.querySelector('input[aria-label="Accent hex"]');
+    const describedBy = input?.getAttribute('aria-describedby') || '';
+    const errorEl = describedBy ? document.getElementById(describedBy.split(/\\s+/)[0]) : null;
+    return {
+      invalid: input?.getAttribute('aria-invalid'),
+      classInvalid: Boolean(input?.classList.contains('is-invalid')),
+      describedBy,
+      fieldError: errorEl?.textContent?.trim() || '',
+      fieldRole: errorEl?.getAttribute('role') || '',
+      globalError: document.querySelector('.theme-studio-error[role="alert"]')?.textContent?.trim() || '',
+    };
+  })()`);
+  ok(
+    invalidSeed.invalid === "true" &&
+      invalidSeed.classInvalid &&
+      Boolean(invalidSeed.describedBy) &&
+      /Enter valid #rrggbb colors/i.test(invalidSeed.fieldError) &&
+      invalidSeed.fieldRole === "alert" &&
+      /Enter valid #rrggbb colors/i.test(invalidSeed.globalError),
+    "invalid seed input exposes field aria-invalid/describedby error and preserves the global seed alert",
+  );
+  await setInput('input[aria-label="Accent hex"]', seedAccentBefore);
+  await waitFor(() => app.evaluate(`!document.querySelector('.theme-studio-hex-input.is-invalid') && !document.querySelector('.theme-studio-error')`), 3000);
+  ok(true, "valid seed input clears inline and global seed errors");
   const shot1 = artifactPath("theme-studio-1440x920.png");
   await app.screenshot(shot1);
   console.log("ARTIFACT", shot1);

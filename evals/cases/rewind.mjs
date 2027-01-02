@@ -25,21 +25,51 @@ const logs = [];
 let mock;
 let app;
 
-// Static accessibility contract: modal Rewind + nested restore alertdialog focus layers.
+// Static accessibility contract: modal Rewind + nested restore ConfirmDialog focus layers.
 const rewindSrc = readFileSync("src/components/RewindModal.tsx", "utf8");
-const confirmIdx = rewindSrc.indexOf('className="rewind-confirm"');
-const confirmBlock = confirmIdx >= 0 ? rewindSrc.slice(confirmIdx, confirmIdx + 320) : "";
+const confirmDialogSrc = readFileSync("src/components/ConfirmDialog.tsx", "utf8");
+const themeCoverageCss = readFileSync("src/styles/theme-coverage.css", "utf8");
+const confirmIdx = rewindSrc.indexOf("<ConfirmDialog");
+const confirmEnd = confirmIdx >= 0 ? rewindSrc.indexOf("/>", confirmIdx) : -1;
+const confirmBlock = confirmIdx >= 0 && confirmEnd > confirmIdx ? rewindSrc.slice(confirmIdx, confirmEnd + 2) : "";
 ok(
-  rewindSrc.includes("useDialogFocus({") &&
-    rewindSrc.includes("active: confirming") &&
+  rewindSrc.includes('from "./ConfirmDialog"') &&
+    rewindSrc.includes("useDialogFocus({") &&
     rewindSrc.includes("isTopDialogLayer(dialogLayerRef.current)"),
-  "Rewind wires dialog-focus layers/trap and gates its key handler for nested confirms",
+  "Rewind wires dialog-focus layers/trap, uses shared ConfirmDialog and gates its key handler for nested confirms",
 );
 ok(
-  confirmBlock.includes('role="alertdialog"') &&
-    confirmBlock.includes('aria-modal="true"') &&
-    rewindSrc.includes("initialFocusRef: confirmCancelRef"),
-  "Rewind inline restore confirm is a modal alertdialog that focuses Cancel",
+  confirmDialogSrc.includes('role="alertdialog"') &&
+    confirmDialogSrc.includes('aria-modal="true"') &&
+    confirmDialogSrc.includes("aria-busy=") &&
+    confirmDialogSrc.includes("busy?: boolean") &&
+    confirmDialogSrc.includes("initialFocusRef: cancelRef") &&
+    confirmBlock.includes("busy={restoring}") &&
+    confirmBlock.includes('dialogClassName="rewind-confirm"') &&
+    confirmBlock.includes('overlayClassName="rewind-confirm-overlay"') &&
+    confirmBlock.includes('titleClassName="rewind-confirm-text"') &&
+    confirmBlock.includes('actionsClassName="rewind-confirm-actions"') &&
+    confirmBlock.includes("onCancel={() => setConfirming(false)}") &&
+    confirmBlock.includes("onConfirm={() => void handleRestore()}"),
+  "Rewind restore confirm delegates alertdialog/Cancel-first focus/busy state to ConfirmDialog and keeps Rewind classes/actions",
+);
+const cssRuleBody = (css, selector) => {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return css.match(new RegExp(`(?:^|[}\\s])${escaped}\\s*\\{([^}]*)\\}`))?.[1] || "";
+};
+const rewindOverlayRule = cssRuleBody(themeCoverageCss, ".rewind-confirm-overlay");
+const rewindCardRule = cssRuleBody(themeCoverageCss, ".rewind-confirm.modal-card");
+const rewindActionsRule = cssRuleBody(themeCoverageCss, ".rewind-confirm.modal-card .rewind-confirm-actions");
+ok(
+  /z-index\s*:\s*var\(--z-confirm\)/.test(rewindOverlayRule) &&
+    /display\s*:\s*flex/.test(rewindCardRule) &&
+    /flex-direction\s*:\s*column/.test(rewindCardRule) &&
+    /align-items\s*:\s*stretch/.test(rewindCardRule) &&
+    /justify-content\s*:\s*flex-start/.test(rewindCardRule) &&
+    /background\s*:\s*var\(--modal-bg\)/.test(rewindCardRule) &&
+    /border\s*:\s*1px\s+solid\s+var\(--border\)/.test(rewindCardRule) &&
+    /margin-top\s*:\s*0/.test(rewindActionsRule),
+  "theme-coverage overrides legacy Rewind inline banner CSS with a --z-confirm overlay and opaque column modal card",
 );
 ok(
   /setRestoring\(false\);\s*setConfirming\(false\);/.test(rewindSrc),
@@ -50,8 +80,8 @@ ok(
   dialogFocusSrc.includes("isBodyOrRoot") &&
     dialogFocusSrc.includes("isDisabledElement") &&
     dialogFocusSrc.includes("focusDialogFallback") &&
-    /RESTORE_RETRY_DELAYS\s*=\s*\[60,\s*160\]/.test(dialogFocusSrc),
-  "dialog-focus rejects body/root openers, retries temporarily disabled openers and falls back safely",
+    /RESTORE_RETRY_DELAYS\s*=\s*\[60,\s*160,\s*400\]/.test(dialogFocusSrc),
+  "dialog-focus rejects body/root openers, retries temporarily disabled openers (0/60/160/400ms) and falls back safely",
 );
 
 async function waitForFile(file, expected, timeout = 12000) {
@@ -170,12 +200,23 @@ try {
     first?.focus();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
     const wrapsBackward = document.activeElement === last;
+    const overlay = confirm?.parentElement;
+    const overlayStyle = overlay ? getComputedStyle(overlay) : null;
+    const cardStyle = confirm ? getComputedStyle(confirm) : null;
+    const expectedZ = getComputedStyle(document.documentElement).getPropertyValue('--z-confirm').trim();
     return {
       role: confirm?.getAttribute('role') || '',
       modal: confirm?.getAttribute('aria-modal') || '',
       cancelFocused,
       wrapsForward,
       wrapsBackward,
+      overlayZ: overlayStyle?.zIndex || '',
+      expectedZ,
+      cardDisplay: cardStyle?.display || '',
+      cardDirection: cardStyle?.flexDirection || '',
+      cardAlign: cardStyle?.alignItems || '',
+      cardJustify: cardStyle?.justifyContent || '',
+      cardOpaque: Boolean(cardStyle && (cardStyle.backgroundImage !== 'none' || (cardStyle.backgroundColor !== 'transparent' && cardStyle.backgroundColor !== 'rgba(0, 0, 0, 0)'))),
     };
   })()`);
   ok(
@@ -185,6 +226,16 @@ try {
   ok(
     confirmA11y.cancelFocused && confirmA11y.wrapsForward && confirmA11y.wrapsBackward,
     "restore confirmation focuses Cancel and traps Tab/Shift+Tab: " + JSON.stringify(confirmA11y),
+  );
+  ok(
+    confirmA11y.expectedZ !== "" &&
+      confirmA11y.overlayZ === confirmA11y.expectedZ &&
+      confirmA11y.cardDisplay === "flex" &&
+      confirmA11y.cardDirection === "column" &&
+      confirmA11y.cardAlign === "stretch" &&
+      confirmA11y.cardJustify === "flex-start" &&
+      confirmA11y.cardOpaque,
+    "restore confirmation renders as an opaque column modal card above the Rewind modal: " + JSON.stringify(confirmA11y),
   );
   const confirmText = await app.evaluate(`document.querySelector('.rewind-confirm')?.innerText || ''`);
   ok(/safety checkpoint/i.test(confirmText), "restore confirmation explains mandatory safety snapshot");

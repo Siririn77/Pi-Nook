@@ -4,6 +4,7 @@ import type { PermissionSandboxConfig, PermissionsConfig, SandboxMode, SandboxNe
 import type { ConfigUpdater } from "../PermissionsSettings";
 import { SANDBOX_MODES, SANDBOX_NETWORKS } from "./model";
 import { isComposingEvent } from "../../lib/keyboard";
+import { Toggle } from "../ui";
 
 const SANDBOX_MODE_INFO: Array<{ value: SandboxMode; title: string; desc: string; warn?: boolean }> = [
   {
@@ -145,15 +146,11 @@ export function SandboxSection({
             If the sandbox backend is unavailable, block sandboxed actions instead of running them unsandboxed.
           </div>
         </div>
-        <button
-          type="button"
-          className={`toggle ${config.sandbox.failClosed ? "is-on" : ""}`}
-          aria-pressed={config.sandbox.failClosed}
+        <Toggle
+          checked={config.sandbox.failClosed}
+          onChange={(next) => updateSandbox({ failClosed: next })}
           aria-label="Fail closed"
-          onClick={() => updateSandbox({ failClosed: !config.sandbox.failClosed })}
-        >
-          <span />
-        </button>
+        />
       </div>
 
       <div className="perm-sandbox-paths">

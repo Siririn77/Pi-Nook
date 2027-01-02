@@ -3,7 +3,7 @@
  * no <select>/<option> in src, HarnessSelect listbox/option contract, and
  * harness-styled webkit scrollbars without scrollbar-width: thin / scrollbar-color.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { ROOT } from "../lib/index.mjs";
 
@@ -162,6 +162,61 @@ assert(
 
 // Static computed-specificity checks: the default trigger skin must stay below single-class site skins.
 const stripCssComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+// Strip JS/TS line and block comments while keeping string literals, so
+// commented-out hex examples do not trip the raw-palette scan.
+const stripSourceComments = (source) => {
+  let out = "";
+  let index = 0;
+  let state = "code";
+  while (index < source.length) {
+    const ch = source[index];
+    const next = source[index + 1];
+    if (state === "code") {
+      if (ch === "/" && next === "/") {
+        state = "line";
+        index += 2;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        state = "block";
+        index += 2;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === "`") state = ch === "'" ? "single" : ch === '"' ? "double" : "template";
+      out += ch;
+      index += 1;
+      continue;
+    }
+    if (state === "line") {
+      if (ch === "\n") {
+        state = "code";
+        out += ch;
+      }
+      index += 1;
+      continue;
+    }
+    if (state === "block") {
+      if (ch === "*" && next === "/") {
+        state = "code";
+        index += 2;
+      } else {
+        index += 1;
+      }
+      continue;
+    }
+    out += ch;
+    if (ch === "\\") {
+      if (next !== undefined) out += next;
+      index += 2;
+      continue;
+    }
+    if ((state === "single" && ch === "'") || (state === "double" && ch === '"') || (state === "template" && ch === "`")) {
+      state = "code";
+    }
+    index += 1;
+  }
+  return out;
+};
 const specificityOf = (selector) => {
   let cleaned = "";
   let index = 0;
@@ -265,20 +320,197 @@ assert(/role="alertdialog"/.test(confirmSrc) && /aria-modal="true"/.test(confirm
 assert(/initialFocusRef:\s*cancelRef/.test(confirmSrc), "ConfirmDialog keeps Cancel-first focus");
 
 const uiIndex = read(path.join(SRC, "components", "ui", "index.ts"));
-for (const name of ["EmptyState", "Field", "SearchInput", "Badge", "Checkbox", "ProgressBar", "ColorField", "RangeField"]) {
+for (const name of ["EmptyState", "Field", "SearchInput", "Badge", "Checkbox", "ProgressBar", "ColorField", "RangeField", "Toggle"]) {
   assert(new RegExp(`export \\{[^}]*\\b${name}\\b`).test(uiIndex), `src/components/ui exports ${name}`);
 }
+assert(/export type \{[^}]*\bToggleProps\b/.test(uiIndex), "src/components/ui exports ToggleProps");
 const uiDir = path.join(SRC, "components", "ui");
 const uiRawHex = [];
 for (const file of files) {
   if (!file.startsWith(uiDir + path.sep) || !/\.tsx?$/i.test(file)) continue;
-  if (/#[0-9a-fA-F]{3,8}\b/.test(stripCssComments(read(file)))) uiRawHex.push(relative(file));
+  if (/#[0-9a-fA-F]{3,8}\b/.test(stripSourceComments(read(file)))) uiRawHex.push(relative(file));
 }
 assert(uiRawHex.length === 0, "src/components/ui has no raw hex color literals: " + uiRawHex.join(", "));
+const ownedHexFreeFiles = [
+  "src/components/ThemeStudio.tsx",
+  "src/components/AppearanceSettings.tsx",
+  "src/components/SettingsModal.tsx",
+  "src/components/Panels.tsx",
+  "src/components/SkillsPanel.tsx",
+  "src/components/McpPanel.tsx",
+  "src/components/permissions/SandboxSection.tsx",
+  "src/components/BrowserSettingsSection.tsx",
+  "src/components/RemoteAccessSettings.tsx",
+  "src/components/AccessibilitySettings.tsx",
+  "src/components/VoiceSettings.tsx",
+  "src/components/LanguageSettings.tsx",
+];
+const ownedRawHex = [];
+for (const file of ownedHexFreeFiles) {
+  if (/#[0-9a-fA-F]{3,8}\b/.test(stripSourceComments(read(path.join(ROOT, file))))) ownedRawHex.push(file);
+}
+assert(ownedRawHex.length === 0, "owned ThemeStudio/settings screens have no raw hex color literals: " + ownedRawHex.join(", "));
+const togglePath = path.join(uiDir, "Toggle.tsx");
+assert(existsSync(togglePath), "Toggle primitive exists at src/components/ui/Toggle.tsx");
+const toggleSrc = read(togglePath);
+assert(/export function Toggle\b/.test(toggleSrc), "Toggle component is exported");
+assert(/export interface ToggleProps\b/.test(toggleSrc), "ToggleProps type is exported");
+assert(/<button\b/.test(toggleSrc) && /type="button"/.test(toggleSrc), "Toggle renders a type=button button element");
+assert(/role="switch"/.test(toggleSrc), "Toggle exposes switch semantics");
+assert(/aria-checked=\{checked\}/.test(toggleSrc), "Toggle binds aria-checked to its controlled checked state");
+assert(
+  /"aria-label"\?: string/.test(toggleSrc) &&
+    /"aria-labelledby"\?: string/.test(toggleSrc) &&
+    /"aria-describedby"\?: string/.test(toggleSrc) &&
+    /aria-label=\{ariaLabel\}/.test(toggleSrc) &&
+    /aria-labelledby=\{ariaLabelledBy\}/.test(toggleSrc) &&
+    /aria-describedby=\{ariaDescribedBy\}/.test(toggleSrc),
+  "Toggle exposes aria-label, aria-labelledby and aria-describedby forwarding",
+);
+assert(/disabled=\{disabled\}/.test(toggleSrc), "Toggle forwards disabled state");
+assert(!/aria-pressed/.test(toggleSrc), "Toggle uses role=switch/aria-checked instead of aria-pressed");
+assert(
+  /if \(event\.defaultPrevented \|\| disabled\) return;/.test(toggleSrc) && /onChange\(!checked\)/.test(toggleSrc),
+  "Toggle guards onChange with disabled/defaultPrevented before toggling",
+);
+assert(
+  /\["toggle", checked \? "is-on" : "", className\]/.test(toggleSrc),
+  "Toggle keeps the .toggle/.is-on class contract and className passthrough",
+);
+assert(/<span\b/.test(toggleSrc), "Toggle renders the .toggle span knob");
+assert(/onChange\(!checked\)/.test(toggleSrc), "Toggle calls onChange with the next boolean state");
+assert(/\{\.\.\.buttonProps\}/.test(toggleSrc), "Toggle forwards rest button props such as data hooks, title and tooltips");
 const colorFieldSrc = read(path.join(uiDir, "ColorField.tsx"));
 assert(colorFieldSrc.includes("Use a 6-digit hex color"), "ColorField uses the generic 6-digit hex validation message");
 assert(colorFieldSrc.includes("NOCTURNE_TOKEN_DEFAULTS.bg"), "ColorField invalid-color fallback uses NOCTURNE_TOKEN_DEFAULTS.bg");
-assert(/const errorId = shownError \?/.test(colorFieldSrc), "ColorField allocates errorId whenever shownError renders");
+assert(
+  /const errorId = shownError \? `\$\{autoId\}-error` : undefined/.test(colorFieldSrc),
+  "ColorField allocates errorId whenever shownError renders",
+);
+assert(
+  /const describedBy =\s*\[hint \? hintId : "", shownError \? errorId : ""\]\.filter\(Boolean\)\.join\(" "\) \|\| undefined/.test(colorFieldSrc),
+  "ColorField builds aria-describedby from the hint and rendered error ids",
+);
+assert(
+  /aria-invalid=\{invalid \|\| Boolean\(error\)\}/.test(colorFieldSrc) && /aria-describedby=\{describedBy\}/.test(colorFieldSrc),
+  "ColorField wires aria-invalid and aria-describedby onto the hex input",
+);
+assert(
+  /\{shownError \? \(\s*<div className="ui-field-error" id=\{errorId\} role="alert">\s*\{shownError\}\s*<\/div>\s*\) : null\}/.test(colorFieldSrc),
+  "ColorField renders the error node with its errorId and role=alert",
+);
+assert(
+  /if \(!validate\) \{\s*onChange\(next\.trim\(\)\);\s*return;\s*\}/.test(colorFieldSrc),
+  "ColorField raw mode forwards trimmed hex text without normalizing",
+);
+assert(
+  /setDraft\(\(current\) => \{\s*const currentNormalized = normalizeHexColor\(current\);\s*const nextNormalized = normalizeHexColor\(value\);\s*return currentNormalized !== null && currentNormalized === nextNormalized \? current : value;\s*\}\)/.test(colorFieldSrc),
+  "ColorField draft sync avoids stale drafts when both current and next normalize to null",
+);
+const themeStudioSrc = read(path.join(SRC, "components", "ThemeStudio.tsx"));
+assert(
+  /import \{[^}]*\bColorField\b[^}]*\bnormalizeHexColor\b[^}]*\} from "\.\/ui"/.test(themeStudioSrc),
+  "ThemeStudio adopts the shared ColorField primitive and normalizeHexColor",
+);
+assert(!/function ColorField\s*\(/.test(themeStudioSrc), "ThemeStudio no longer defines a local ColorField duplicate");
+assert(!/type="color"/.test(themeStudioSrc), "ThemeStudio color inputs render through ColorField");
+assert(
+  themeStudioSrc.includes("theme-studio-color-field") &&
+    themeStudioSrc.includes("theme-studio-hex-input") &&
+    themeStudioSrc.includes("studio.hexAria") &&
+    themeStudioSrc.includes("studio.colorAria"),
+  "ThemeStudio preserves its stable color-field classes and aria labels through ColorField props",
+);
+assert(
+  /const invalid = normalizeHexColor\(value\) === null;/.test(themeStudioSrc) &&
+    /error=\{invalid \? t\("studio\.errSeeds"\) : undefined\}/.test(themeStudioSrc),
+  "StudioColorField computes per-field hex validity and passes the seed error to ColorField",
+);
+assert(
+  /validate=\{false\}/.test(themeStudioSrc) &&
+    /const trimmed = next\.trim\(\);/.test(themeStudioSrc) &&
+    /normalizeHexColor\(trimmed\)/.test(themeStudioSrc) &&
+    /!trimmed\.startsWith\("#"\) \? normalized : trimmed/.test(themeStudioSrc),
+  "StudioColorField normalizes bare 6-digit hex while keeping raw callback semantics",
+);
+assert(
+  themeStudioSrc.includes('ariaLabel={`${t("studio.nook")} ${t("studio.accent")}`}'),
+  "ThemeStudio gives the Nook palette accent a distinct accessible label",
+);
+const studioInvalidHexRule = appCss.match(/\.theme-studio-hex-input\.is-invalid[\s\S]{0,120}?\{([^}]*)\}/);
+assert(
+  studioInvalidHexRule &&
+    /\.theme-studio-hex-input\[aria-invalid="true"\]/.test(studioInvalidHexRule[0]) &&
+    /border-color\s*:\s*var\(--danger\)/.test(studioInvalidHexRule[1]),
+  "app.css styles ThemeStudio invalid hex inputs with the danger token for class and aria-invalid states",
+);
+const toggleBlocks = (source) => [...source.matchAll(/<Toggle\b[\s\S]*?\/>/g)].map((match) => match[0]);
+const voiceSettingsSrc = read(path.join(SRC, "components", "VoiceSettings.tsx"));
+const a11ySettingsSrc = read(path.join(SRC, "components", "AccessibilitySettings.tsx"));
+assert(
+  /import \{[^}]*\bToggle\b[^}]*\} from "(?:\.\/|\.\.\/)ui"/.test(voiceSettingsSrc) &&
+    /import \{[^}]*\bToggle\b[^}]*\} from "(?:\.\/|\.\.\/)ui"/.test(a11ySettingsSrc),
+  "VoiceSettings and AccessibilitySettings adopt the shared Toggle primitive",
+);
+const voiceToggleBlocks = toggleBlocks(voiceSettingsSrc);
+const a11yToggleBlocks = toggleBlocks(a11ySettingsSrc);
+assert(
+  voiceToggleBlocks.length >= 2 &&
+    ["auto-send", "fallback"].every((hook) => voiceToggleBlocks.some((block) => block.includes(`data-voice-toggle="${hook}"`))) &&
+    voiceToggleBlocks.every((block) => block.includes('className="voice-toggle"')),
+  "VoiceSettings binds both data-voice-toggle hooks and voice-toggle class to Toggle blocks",
+);
+assert(
+  a11yToggleBlocks.length >= 4 &&
+    ["dyslexia-font", "reading-mode", "bionic", "ruler"].every((hook) =>
+      a11yToggleBlocks.some((block) => block.includes(`data-reading-toggle="${hook}"`)),
+    ),
+  "AccessibilitySettings binds all four data-reading-toggle hooks to Toggle blocks",
+);
+const migratedToggleFiles = [
+  ["src/components/VoiceSettings.tsx", 2],
+  ["src/components/AccessibilitySettings.tsx", 4],
+  ["src/components/AppearanceSettings.tsx", 1],
+  ["src/components/SettingsModal.tsx", 7],
+  ["src/components/Panels.tsx", 1],
+  ["src/components/SkillsPanel.tsx", 1],
+  ["src/components/McpPanel.tsx", 1],
+  ["src/components/permissions/SandboxSection.tsx", 1],
+  ["src/components/BrowserSettingsSection.tsx", 3],
+  ["src/components/RemoteAccessSettings.tsx", 3],
+];
+for (const [file, minCount] of migratedToggleFiles) {
+  const source = read(path.join(ROOT, file));
+  const blocks = toggleBlocks(source);
+  assert(/import \{[^}]*\bToggle\b[^}]*\} from "(?:\.\/|\.\.\/)ui"/.test(source), `${file} imports Toggle from the shared ui barrel`);
+  assert(blocks.length >= minCount, `${file} uses at least ${minCount} Toggle primitive(s), found ${blocks.length}`);
+  assert(
+    !/className=\{`toggle(?:\s|\$)/.test(source) && !/className="toggle(?:\s|")/.test(source),
+    `${file} has no raw .toggle button markup left (use Toggle primitive)`,
+  );
+  for (const block of blocks) {
+    assert(/\bchecked=\{/.test(block), `${file} binds Toggle checked state`);
+    assert(/\bonChange=/.test(block), `${file} binds Toggle onChange handler`);
+    assert(/\baria-label(?:ledby)?=/.test(block), `${file} gives every Toggle an accessible name`);
+  }
+}
+const remoteToggleBlocks = toggleBlocks(read(path.join(ROOT, "src/components/RemoteAccessSettings.tsx")));
+assert(
+  remoteToggleBlocks.length >= 3 &&
+    remoteToggleBlocks.every((block) => block.includes("remote-toggle")) &&
+    ["data-remote-master-toggle", "data-remote-approvals-toggle", "data-remote-adapter-toggle"].every((hook) =>
+      remoteToggleBlocks.some((block) => block.includes(hook)),
+    ),
+  "RemoteAccessSettings keeps remote-toggle classes and data hooks on Toggle blocks",
+);
+const browserToggleBlocks = toggleBlocks(read(path.join(ROOT, "src/components/BrowserSettingsSection.tsx")));
+assert(
+  browserToggleBlocks.length >= 3 &&
+    ["Hosted page scraping", "Stealth profile", "Allow downloads"].every((label) =>
+      browserToggleBlocks.some((block) => block.includes(`aria-label="${label}"`)),
+    ),
+  "BrowserSettingsSection toggle buttons expose accessible names matching their visible labels",
+);
 const searchInputSrc = read(path.join(uiDir, "SearchInput.tsx"));
 assert(!/as unknown as React\.ChangeEvent/.test(searchInputSrc), "SearchInput clear path does not fabricate a partial ChangeEvent");
 assert(/dispatchEvent\(new Event\("input"/.test(searchInputSrc), "SearchInput clear dispatches a real bubbling input event");

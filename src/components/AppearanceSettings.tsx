@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import { IconCheck, IconPalette } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
+import { Toggle } from "./ui";
 
 export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void }) {
   const { t } = useI18n();
@@ -99,15 +100,11 @@ export function AppearanceSettings({ onOpenStudio }: { onOpenStudio?: () => void
             <div className="settings-label">{t("appearance.reducedMotion")}</div>
             <div className="settings-desc">{t("appearance.reducedMotionDesc")}</div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${settings.reducedMotion ? "is-on" : ""}`}
-            onClick={() => updateSettings({ reducedMotion: !settings.reducedMotion })}
-            aria-pressed={settings.reducedMotion}
+          <Toggle
+            checked={settings.reducedMotion}
+            onChange={(next) => updateSettings({ reducedMotion: next })}
             aria-label={t("appearance.reducedMotion")}
-          >
-            <span />
-          </button>
+          />
         </div>
         <div className="settings-actions">
           <button type="button" className="btn btn-ghost btn-small" onClick={openStudio}>

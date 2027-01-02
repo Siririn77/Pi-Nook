@@ -15,6 +15,7 @@ import {
 import { useApp } from "../state/store";
 import { homeShorten } from "../lib/format";
 import { Spinner } from "./Spinner";
+import { Toggle } from "./ui";
 
 function statusLabel(status: string): string {
   if (status === "connected") return "Connected";
@@ -177,16 +178,13 @@ export function McpPanel() {
                       {server.status === "connected" ? <IconPlugConnected size={13} /> : <IconCircleX size={13} />}
                       {statusLabel(server.status)}
                     </span>
-                    <button
-                      className={`toggle ${server.enabled && !needsTrust ? "is-on" : ""}`}
+                    <Toggle
+                      checked={server.enabled && !needsTrust}
+                      onChange={() => void setMcpEnabled(server.name, !server.enabled)}
                       aria-label={`${server.enabled ? "Disable" : "Enable"} ${server.name}`}
-                      aria-pressed={server.enabled && !needsTrust}
                       disabled={needsTrust || loading}
                       title={needsTrust ? "Trust this project to manage project MCP servers" : server.enabled ? "Disable server" : "Enable server"}
-                      onClick={() => void setMcpEnabled(server.name, !server.enabled)}
-                    >
-                      <span />
-                    </button>
+                    />
                   </div>
                 </div>
 

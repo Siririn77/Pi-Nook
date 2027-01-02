@@ -11,7 +11,7 @@
  *    plaintext fallback);
  *  - connection hints and notes never contain credentials.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -28,7 +28,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
-import { useDialogFocus } from "./dialog-focus";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import type {
@@ -156,15 +156,6 @@ export function AccessVaultSettings() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [listError, setListError] = useState("");
   const [filter, setFilter] = useState("");
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
-
-  useDialogFocus({
-    active: Boolean(confirm),
-    containerRef: confirmDialogRef,
-    onEscape: () => setConfirm(null),
-    initialFocusRef: cancelRef,
-  });
 
   useEffect(() => {
     if (!available) setEditor(null);
@@ -881,50 +872,36 @@ export function AccessVaultSettings() {
         )}
       </section>
 
+      {/* Shared ConfirmDialog renders role="alertdialog", aria-modal, focus trap and Cancel-first focus. */}
       {confirm && confirmCopy ? (
-        <div className="access-vault-confirm-backdrop" onClick={() => setConfirm(null)}>
-          <div
-            ref={confirmDialogRef}
-            className="access-vault-confirm-dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="access-vault-confirm-title"
-            aria-describedby="access-vault-confirm-desc"
-            data-confirm-kind={confirm.kind}
-            tabIndex={-1}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="access-vault-confirm-head">
+        <ConfirmDialog
+          title={
+            <>
               <span className="access-vault-confirm-icon" aria-hidden="true">
                 <IconAlertTriangle size={17} />
               </span>
-              <h4 id="access-vault-confirm-title" className="access-vault-confirm-title">
-                {confirmCopy.title}
-              </h4>
-            </div>
-            <p id="access-vault-confirm-desc" className="access-vault-confirm-desc">
-              {confirmCopy.desc}
-            </p>
-            <div className="access-vault-confirm-actions">
-              <button
-                ref={cancelRef}
-                type="button"
-                className="btn btn-ghost btn-small access-vault-confirm-cancel"
-                onClick={() => setConfirm(null)}
-              >
-                {confirmCopy.cancel}
-              </button>
-              <button
-                type="button"
-                className="btn btn-small access-vault-confirm-accept access-vault-confirm-danger"
-                disabled={accessVaultSaving}
-                onClick={() => void handleConfirmDelete(confirm.connection)}
-              >
-                {confirmCopy.accept}
-              </button>
-            </div>
-          </div>
-        </div>
+              <h4 className="access-vault-confirm-title">{confirmCopy.title}</h4>
+            </>
+          }
+          message={confirmCopy.desc}
+          confirmLabel={confirmCopy.accept}
+          cancelLabel={confirmCopy.cancel}
+          danger
+          busy={accessVaultSaving}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            if (accessVaultSaving) return;
+            void handleConfirmDelete(confirm.connection);
+          }}
+          dialogClassName="access-vault-confirm-dialog"
+          overlayClassName="access-vault-confirm-backdrop"
+          titleClassName="access-vault-confirm-head"
+          messageClassName="access-vault-confirm-desc"
+          actionsClassName="access-vault-confirm-actions"
+          cancelClassName="btn-small access-vault-confirm-cancel"
+          confirmClassName="btn-small access-vault-confirm-accept access-vault-confirm-danger"
+          data-confirm-kind={confirm.kind}
+        />
       ) : null}
     </div>
   );

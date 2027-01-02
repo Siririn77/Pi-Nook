@@ -15,6 +15,7 @@ import {
   type UpdateStatus,
 } from "../lib/updater-spec";
 import { useApp } from "../state/store";
+import { ProgressBar } from "./ui";
 
 function displayVersion(version: string | null | undefined): string {
   const trimmed = String(version || "").trim();
@@ -216,20 +217,19 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
               {progressText}
             </span>
           </div>
-          <div
+          <ProgressBar
+            bare
+            barAs="span"
             className="updates-progress-track"
+            barClassName={`updates-progress-fill${status === "verifying" ? " is-verifying" : ""}`}
+            value={progress}
             role="progressbar"
             aria-label={t("updates.statusLabel")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progress}
             aria-valuetext={progressText}
-          >
-            <span
-              className={`updates-progress-fill${status === "verifying" ? " is-verifying" : ""}`}
-              style={{ width: `${progress}%` }}
-            />
-          </div>
+          />
         </div>
       ) : null}
 

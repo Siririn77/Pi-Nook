@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   IconAlertTriangle,
   IconCircleCheck,
@@ -24,7 +23,8 @@ import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { isComposingEvent } from "../lib/keyboard";
 import { HarnessSelect } from "./HarnessSelect";
-import { useDialogFocus } from "./dialog-focus";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { Toggle } from "./ui";
 import {
   REMOTE_PLATFORM_IDS,
   REMOTE_PLATFORM_LABELS,
@@ -308,15 +308,6 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
   const [auditStatus, setAuditStatus] = useState<"all" | "ok" | "failed">("all");
   const [auditError, setAuditError] = useState("");
   const syncedSigs = useRef<Record<string, string>>({});
-  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
-  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
-
-  useDialogFocus({
-    active: Boolean(confirmState),
-    containerRef: confirmDialogRef,
-    onEscape: () => setConfirmState(null),
-    initialFocusRef: confirmCancelRef,
-  });
 
   const platformLabel = useCallback((platform: RemotePlatform) => REMOTE_PLATFORM_LABELS[platform] || platform, []);
 
@@ -707,64 +698,41 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
   const pairingExpired = Boolean(pairing) && pairingRemainingMs <= 0;
   const pairingCountdown = `${Math.floor(pairingSeconds / 60)}:${String(pairingSeconds % 60).padStart(2, "0")}`;
 
-  const confirmDialog =
-    confirmState && typeof document !== "undefined"
-      ? createPortal(
-          <div
-            className="remote-confirm-backdrop"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setConfirmState(null);
-            }}
-          >
-            <div
-              ref={confirmDialogRef}
-              className="remote-confirm-dialog"
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby="remote-confirm-title"
-              aria-describedby="remote-confirm-desc"
-              data-confirm-kind={confirmState.kind}
-              tabIndex={-1}
-            >
-              <div className="remote-confirm-icon" aria-hidden="true">
-                <IconAlertTriangle size={18} />
-              </div>
-              <div className="remote-confirm-copy">
-                <h3 id="remote-confirm-title" className="remote-confirm-title">
-                  {confirmState.kind === "approvals"
-                    ? t("remote.approvalsConfirmTitle")
-                    : t("remote.confirmRevokeTitle")}
-                </h3>
-                <p id="remote-confirm-desc" className="remote-confirm-desc">
-                  {confirmState.kind === "approvals"
-                    ? t("remote.approvalsConfirmDesc")
-                    : t("remote.confirmRevokeDesc", {
-                        name: confirmState.device.displayName || confirmState.device.id,
-                      })}
-                </p>
-              </div>
-              <div className="remote-confirm-actions">
-                <button
-                  ref={confirmCancelRef}
-                  type="button"
-                  className="btn btn-ghost btn-small remote-confirm-cancel"
-                  onClick={() => setConfirmState(null)}
-                >
-                  {t("remote.cancel")}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger btn-small remote-confirm-accept"
-                  onClick={() => void acceptConfirm()}
-                >
-                  {confirmState.kind === "approvals" ? t("remote.confirmEnable") : t("remote.confirmRevoke")}
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )
-      : null;
+  // Shared ConfirmDialog renders role="alertdialog" with modal focus trap, Cancel-first focus and Escape cancel.
+  const confirmDialog = confirmState ? (
+    <ConfirmDialog
+      title={
+        <>
+          <span className="remote-confirm-icon" aria-hidden="true">
+            <IconAlertTriangle size={18} />
+          </span>
+          <h3 className="remote-confirm-title">
+            {confirmState.kind === "approvals" ? t("remote.approvalsConfirmTitle") : t("remote.confirmRevokeTitle")}
+          </h3>
+        </>
+      }
+      message={
+        confirmState.kind === "approvals"
+          ? t("remote.approvalsConfirmDesc")
+          : t("remote.confirmRevokeDesc", {
+              name: confirmState.device.displayName || confirmState.device.id,
+            })
+      }
+      confirmLabel={confirmState.kind === "approvals" ? t("remote.confirmEnable") : t("remote.confirmRevoke")}
+      cancelLabel={t("remote.cancel")}
+      danger
+      onCancel={() => setConfirmState(null)}
+      onConfirm={() => void acceptConfirm()}
+      dialogClassName="remote-confirm-dialog"
+      overlayClassName="remote-confirm-backdrop"
+      titleClassName="remote-confirm-copy"
+      messageClassName="remote-confirm-desc"
+      actionsClassName="remote-confirm-actions"
+      cancelClassName="btn-small remote-confirm-cancel"
+      confirmClassName="btn-small remote-confirm-accept"
+      data-confirm-kind={confirmState.kind}
+    />
+  ) : null;
 
   return (
     <div className="remote-settings" data-remote-busy={busy || ""}>
@@ -845,36 +813,28 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
               <div className="remote-toggle-label">{t("remote.enableTitle")}</div>
               <div className="remote-toggle-desc">{t("remote.enableDesc")}</div>
             </div>
-            <button
-              type="button"
-              className={`toggle remote-toggle ${enabled ? "is-on" : ""}`}
-              role="switch"
-              aria-checked={enabled}
+            <Toggle
+              checked={enabled}
+              onChange={() => void toggleEnabled()}
+              className="remote-toggle"
               aria-label={t("remote.enableTitle")}
               data-remote-master-toggle="true"
               disabled={!hasApi || busy === "enable"}
-              onClick={() => void toggleEnabled()}
-            >
-              <span />
-            </button>
+            />
           </div>
           <div className={`remote-toggle-row remote-approvals-row ${approvals ? "is-danger" : ""}`}>
             <div className="remote-toggle-copy">
               <div className="remote-toggle-label">{t("remote.approvalsTitle")}</div>
               <div className="remote-toggle-desc">{t("remote.approvalsDesc")}</div>
             </div>
-            <button
-              type="button"
-              className={`toggle remote-toggle ${approvals ? "is-on is-danger" : ""}`}
-              role="switch"
-              aria-checked={approvals}
+            <Toggle
+              checked={approvals}
+              onChange={requestApprovalsToggle}
+              className={approvals ? "remote-toggle is-danger" : "remote-toggle"}
               aria-label={t("remote.approvalsTitle")}
               data-remote-approvals-toggle="true"
               disabled={!hasApi || busy === "approvals"}
-              onClick={requestApprovalsToggle}
-            >
-              <span />
-            </button>
+            />
           </div>
           <div
             className={`remote-warning remote-approvals-warning ${approvals ? "is-danger" : ""}`}
@@ -1035,18 +995,14 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
                       >
                         {t(statusKey(adapter.state))}
                       </span>
-                      <button
-                        type="button"
-                        className={`toggle remote-toggle ${adapter.enabled ? "is-on" : ""}`}
-                        role="switch"
-                        aria-checked={adapter.enabled}
+                      <Toggle
+                        checked={adapter.enabled}
+                        onChange={() => void toggleAdapterEnabled(adapter)}
+                        className="remote-toggle"
                         aria-label={t("remote.enableAdapterAria", { platform: adapter.label || platformLabel(platform) })}
                         data-remote-adapter-toggle={platform}
                         disabled={!hasApi || anyAdapterBusy}
-                        onClick={() => void toggleAdapterEnabled(adapter)}
-                      >
-                        <span />
-                      </button>
+                      />
                     </div>
                   </div>
 

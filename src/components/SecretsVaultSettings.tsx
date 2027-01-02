@@ -10,7 +10,7 @@
  *  - vault unavailable fails closed (add/edit/copy/env/secret backup disabled);
  *  - backup passphrases are local state only, never persisted or logged.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -27,7 +27,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
-import { useDialogFocus } from "./dialog-focus";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDateTimeFull } from "../lib/format";
@@ -159,15 +159,6 @@ export function SecretsVaultSettings() {
   const [editor, setEditor] = useState<EditorDraft | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [listError, setListError] = useState("");
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
-
-  useDialogFocus({
-    active: Boolean(confirm),
-    containerRef: confirmDialogRef,
-    onEscape: () => setConfirm(null),
-    initialFocusRef: cancelRef,
-  });
 
   const [exportPath, setExportPath] = useState("");
   const [exportPassphrase, setExportPassphrase] = useState("");
@@ -1093,48 +1084,39 @@ export function SecretsVaultSettings() {
         </div>
       </section>
 
+      {/* Shared ConfirmDialog renders role="alertdialog", aria-modal, focus trap and Cancel-first focus. */}
       {confirm && confirmCopy ? (
-        <div className="vault-confirm-backdrop" onClick={() => setConfirm(null)}>
-          <div
-            ref={confirmDialogRef}
-            className="vault-confirm-dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="vault-confirm-title"
-            aria-describedby="vault-confirm-desc"
-            data-confirm-kind={confirm.kind}
-            data-confirm-path={
-              confirm.kind === "import" ? confirm.options.filePath : confirm.kind === "overwrite" ? confirm.options.targetPath : undefined
-            }
-            tabIndex={-1}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="vault-confirm-head">
+        <ConfirmDialog
+          title={
+            <>
               <span className="vault-confirm-icon" aria-hidden="true">
                 <IconAlertTriangle size={17} />
               </span>
-              <h4 id="vault-confirm-title" className="vault-confirm-title">
-                {confirmCopy.title}
-              </h4>
-            </div>
-            <p id="vault-confirm-desc" className="vault-confirm-desc">
-              {confirmCopy.desc}
-            </p>
-            <div className="vault-confirm-actions">
-              <button ref={cancelRef} type="button" className="btn btn-ghost btn-small vault-confirm-cancel" onClick={() => setConfirm(null)}>
-                {confirmCopy.cancel}
-              </button>
-              <button
-                type="button"
-                className={`btn btn-small vault-confirm-accept ${confirmCopy.danger ? "vault-confirm-danger" : "btn-primary"}`}
-                onClick={acceptConfirm}
-                disabled={vaultSaving || backupBusy}
-              >
-                {confirmCopy.accept}
-              </button>
-            </div>
-          </div>
-        </div>
+              <h4 className="vault-confirm-title">{confirmCopy.title}</h4>
+            </>
+          }
+          message={confirmCopy.desc}
+          confirmLabel={confirmCopy.accept}
+          cancelLabel={confirmCopy.cancel}
+          danger={confirmCopy.danger}
+          busy={vaultSaving || backupBusy}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            if (vaultSaving || backupBusy) return;
+            acceptConfirm();
+          }}
+          dialogClassName="vault-confirm-dialog"
+          overlayClassName="vault-confirm-backdrop"
+          titleClassName="vault-confirm-head"
+          messageClassName="vault-confirm-desc"
+          actionsClassName="vault-confirm-actions"
+          cancelClassName="btn-small vault-confirm-cancel"
+          confirmClassName={`btn-small vault-confirm-accept ${confirmCopy.danger ? "vault-confirm-danger" : ""}`}
+          data-confirm-kind={confirm.kind}
+          data-confirm-path={
+            confirm.kind === "import" ? confirm.options.filePath : confirm.kind === "overwrite" ? confirm.options.targetPath : undefined
+          }
+        />
       ) : null}
     </div>
   );

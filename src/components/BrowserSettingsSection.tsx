@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { IconCheck, IconRefresh, IconShieldLock } from "@tabler/icons-react";
 import type { BrowserSettings, ProviderTestResult, PublicSearchConfig } from "../types";
 import { HarnessSelect } from "./HarnessSelect";
+import { Toggle } from "./ui";
 import { isComposingEvent } from "../lib/keyboard";
 
 function maskStatus(provider: { configured: boolean; source: string; keyMasked: string; needsKey: boolean; id: string }): string {
@@ -268,14 +269,11 @@ export function BrowserSettingsSection() {
               Off by default. When enabled, explicit hosted extraction (Jina Reader / Firecrawl) may be used; local scraping still applies SSRF protection and size limits.
             </div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${config?.scrape.hostedOptIn ? "is-on" : ""}`}
-            aria-pressed={Boolean(config?.scrape.hostedOptIn)}
-            onClick={() => void setHostedOptIn(!config?.scrape.hostedOptIn)}
-          >
-            <span />
-          </button>
+          <Toggle
+            checked={Boolean(config?.scrape.hostedOptIn)}
+            onChange={(next) => void setHostedOptIn(next)}
+            aria-label="Hosted page scraping"
+          />
         </div>
         {config?.configPath && <div className="settings-desc browser-settings-path">Config: {config.configPath} (0600, keys never leave the main process)</div>}
 
@@ -338,28 +336,22 @@ export function BrowserSettingsSection() {
               Realistic Chrome UA, minimal automation-signal patches and WebRTC non-proxied UDP disabled. This is privacy hygiene, not a promise to defeat anti-bot systems or CAPTCHAs.
             </div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${stealth ? "is-on" : ""}`}
-            aria-pressed={stealth}
-            onClick={() => setStealth((value) => !value)}
-          >
-            <span />
-          </button>
+          <Toggle
+            checked={stealth}
+            onChange={(next) => setStealth(next)}
+            aria-label="Stealth profile"
+          />
         </div>
         <div className="settings-row">
           <div>
             <div className="settings-label">Allow downloads</div>
             <div className="settings-desc">Off by default — the browser denies downloads unless explicitly enabled here.</div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${downloads ? "is-on" : ""}`}
-            aria-pressed={downloads}
-            onClick={() => setDownloads((value) => !value)}
-          >
-            <span />
-          </button>
+          <Toggle
+            checked={downloads}
+            onChange={(next) => setDownloads(next)}
+            aria-label="Allow downloads"
+          />
         </div>
         <div className="browser-settings-actions">
           <button type="button" className="btn btn-primary btn-small" onClick={() => void saveBrowser()}>

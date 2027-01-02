@@ -554,6 +554,7 @@
 }
 .plugin-confirm-dialog {
   width: min(470px, calc(100vw - 32px));
+  max-width: min(470px, calc(100vw - 32px));
   max-height: calc(100vh - 40px);
   overflow-y: auto;
   display: flex;

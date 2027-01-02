@@ -54,27 +54,32 @@ const configRoot = path.join(temp.xdg, "pi-nook");
 const pluginsRoot = path.join(configRoot, "plugins");
 const registryFile = path.join(configRoot, "plugins.json");
 
-// Static accessibility contract: plugin confirmation uses the shared dialog-focus hook.
+// Static accessibility contract: plugin confirmation uses the shared ConfirmDialog/dialog-focus contract.
 const pluginsSrc = readFileSync("src/components/PluginsSettings.tsx", "utf8");
+const confirmDialogSrc = readFileSync("src/components/ConfirmDialog.tsx", "utf8");
 ok(
-  pluginsSrc.includes("useDialogFocus({") &&
-    pluginsSrc.includes("initialFocusRef: cancelRef") &&
-    pluginsSrc.includes("onEscape: cancelConfirm") &&
+  pluginsSrc.includes('from "./ConfirmDialog"') &&
+    pluginsSrc.includes("<ConfirmDialog") &&
+    pluginsSrc.includes("onCancel={cancelConfirm}") &&
     !pluginsSrc.includes("onConfirmKeyDown") &&
     !pluginsSrc.includes('addEventListener("keydown"'),
-  "Plugins confirm uses shared dialog-focus instead of bespoke key handling",
+  "Plugins confirm uses shared ConfirmDialog/dialog-focus instead of bespoke key handling",
 );
 ok(
-  pluginsSrc.includes('className="plugin-confirm-dialog"') &&
-    pluginsSrc.includes('role="alertdialog"') &&
-    pluginsSrc.includes('aria-modal="true"') &&
+  confirmDialogSrc.includes('role="alertdialog"') &&
+    confirmDialogSrc.includes('aria-modal="true"') &&
+    pluginsSrc.includes('dialogClassName="plugin-confirm-dialog"') &&
+    pluginsSrc.includes('overlayClassName="plugin-confirm-overlay"') &&
+    pluginsSrc.includes('titleClassName="plugin-confirm-head"') &&
+    pluginsSrc.includes('actionsClassName="plugin-confirm-actions"') &&
+    pluginsSrc.includes("busy={busy}") &&
     pluginsSrc.includes("data-confirm-mode={confirmState.mode}"),
-  "Plugins confirm keeps stable alertdialog classes and data hooks",
+  "Plugins confirm relies on ConfirmDialog role semantics and keeps stable alertdialog classes, busy wiring and data hooks",
 );
 ok(
   /if \(!confirmExtension\) captureConfirmReturnFocus\(\);\s*setBusy\(true\);/.test(pluginsSrc) &&
-    pluginsSrc.includes("restoreFocusTo: confirmReturnRef.current"),
-  "Plugins saveEditor captures the opener before busy/await and passes it to dialog-focus",
+    pluginsSrc.includes("returnFocusTo={confirmReturnRef.current}"),
+  "Plugins saveEditor captures the opener before busy/await and passes it to ConfirmDialog",
 );
 
 const modeOf = (target) => statSync(target).mode & 0o777;

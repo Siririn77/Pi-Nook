@@ -7517,6 +7517,10 @@ button:where(.harness-select-trigger:focus-visible) {
   outline-offset: 1px;
   border-color: var(--accent);
 }
+.theme-studio-hex-input.is-invalid,
+.theme-studio-hex-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
 .theme-studio-style-row {
   display: flex;
   flex-direction: column;

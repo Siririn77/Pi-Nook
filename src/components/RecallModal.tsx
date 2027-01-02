@@ -13,6 +13,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { HarnessSelect } from "./HarnessSelect";
+import { EmptyState, SearchInput } from "./ui";
 import type { MemorySearchResult, RecallProgress, RecallSearchResult, RecallStats } from "../types";
 import { formatNumber, formatTime, homeShorten } from "../lib/format";
 import { isComposingEvent } from "../lib/keyboard";
@@ -507,19 +508,21 @@ export function RecallModal() {
         </div>
 
         <div className="recall-search-row">
-          <div className="recall-search-box">
-            <IconSearch size={16} />
-            <input
-              ref={inputRef}
-              className="recall-input"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={onInputKeyDown}
-              placeholder="Search messages, decisions, tools, files…"
-              spellCheck={false}
-              aria-label="Search all chats and memory"
-            />
-          </div>
+          <SearchInput
+            unstyled
+            className="recall-search-box"
+            inputRef={inputRef}
+            type="text"
+            inputClassName="recall-input"
+            iconSize={16}
+            showClear={false}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onInputKeyDown}
+            placeholder="Search messages, decisions, tools, files…"
+            spellCheck={false}
+            aria-label="Search all chats and memory"
+          />
           <div className="recall-export-wrap">
             <button
               type="button"
@@ -683,17 +686,23 @@ export function RecallModal() {
 
         <div className="modal-scroll recall-results">
           {!shouldSearch && (
-            <div className="recall-empty">
-              <IconSearch size={26} />
-              <div className="recall-empty-title">Search everything you and Pi have worked through</div>
-              <div className="recall-empty-sub">
-                Every branch of every chat — including rolled-back turns and tool output — plus long-term memory facts. Narrow results with role, kind, tool, date, chat or workspace filters.
-              </div>
-            </div>
+            <EmptyState
+              unstyled
+              className="recall-empty"
+              icon={<IconSearch size={26} />}
+              title="Search everything you and Pi have worked through"
+              titleClassName="recall-empty-title"
+              message="Every branch of every chat — including rolled-back turns and tool output — plus long-term memory facts. Narrow results with role, kind, tool, date, chat or workspace filters."
+              messageClassName="recall-empty-sub"
+            />
           )}
           {shouldSearch && loading && flatItems.length === 0 && <div className="modal-empty">Searching…</div>}
           {shouldSearch && !loading && flatItems.length === 0 && (
-            <div className="modal-empty">{q ? `No matches for “${q}”.` : "No matches for the current filters."}</div>
+            <EmptyState
+              unstyled
+              className="modal-empty"
+              title={q ? `No matches for “${q}”.` : "No matches for the current filters."}
+            />
           )}
 
           {tab !== "facts" &&

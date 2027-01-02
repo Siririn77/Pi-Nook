@@ -625,6 +625,7 @@
 }
 .access-vault-confirm-dialog {
   width: min(440px, 100%);
+  max-width: min(440px, calc(100vw - 32px));
   max-height: min(80vh, 560px);
   overflow: auto;
   display: flex;

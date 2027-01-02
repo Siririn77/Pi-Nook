@@ -361,11 +361,11 @@ try {
   ok(/Notifications/i.test(general.text) && /Updates/i.test(general.text), "General shows Notifications and Updates sections");
   ok(general.buttons.some((b) => b.includes("pi.dev")) && general.buttons.some((b) => b.includes("GitHub")), "General updates exposes pi.dev and GitHub links");
 
-  const notifBefore = await app.evaluate(`document.querySelector('button[aria-label="Native notifications"]')?.getAttribute('aria-pressed')`);
+  const notifBefore = await app.evaluate(`document.querySelector('button[role="switch"][aria-label="Native notifications"]')?.getAttribute('aria-checked')`);
   await app.evaluate(`document.querySelector('button[aria-label="Native notifications"]')?.click()`);
   await sleep(100);
-  const notifAfter = await app.evaluate(`document.querySelector('button[aria-label="Native notifications"]')?.getAttribute('aria-pressed')`);
-  ok(notifBefore === "true" && notifAfter === "false", `native notifications toggle flips (${notifBefore} -> ${notifAfter})`);
+  const notifAfter = await app.evaluate(`document.querySelector('button[role="switch"][aria-label="Native notifications"]')?.getAttribute('aria-checked')`);
+  ok(notifBefore === "true" && notifAfter === "false", `native notifications switch flips (${notifBefore} -> ${notifAfter})`);
   ok(await waitDisk(() => prefsUi().notifications === false), "native notifications persisted to prefs.json ui.notifications=false");
   await app.evaluate(`document.querySelector('button[aria-label="Native notifications"]')?.click()`);
   ok(await waitDisk(() => prefsUi().notifications === true), "native notifications restored to true");
@@ -486,21 +486,21 @@ try {
 
   // Launchpad visibility toggle.
   await app.evaluate(`document.querySelector('#settings-panel-focus button[aria-label="Launchpad visibility"]')?.click()`);
-  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-focus button[aria-label="Launchpad visibility"]')?.getAttribute('aria-pressed') === 'false'`), 3000);
+  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-focus button[role="switch"][aria-label="Launchpad visibility"]')?.getAttribute('aria-checked') === 'false'`), 3000);
   ok(await waitDisk(() => prefsUi().showNewChatSections === false), "launchpad visibility persisted to prefs.json");
   await app.evaluate(`document.querySelector('#settings-panel-focus button[aria-label="Launchpad visibility"]')?.click()`);
-  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-focus button[aria-label="Launchpad visibility"]')?.getAttribute('aria-pressed') === 'true'`), 3000);
+  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-focus button[role="switch"][aria-label="Launchpad visibility"]')?.getAttribute('aria-checked') === 'true'`), 3000);
 
   // Quiet notifications syncs General toggle.
   await app.evaluate(`document.querySelector('#settings-panel-focus button[aria-label="Quiet notifications"]')?.click()`);
   await waitFor(
     () =>
-      app.evaluate(`document.querySelector('#settings-panel-focus button[aria-label="Quiet notifications"]')?.getAttribute('aria-pressed') === 'false' && document.querySelector('#settings-panel-general button[aria-label="Native notifications"]')?.getAttribute('aria-pressed') === 'false'`),
+      app.evaluate(`document.querySelector('#settings-panel-focus button[role="switch"][aria-label="Quiet notifications"]')?.getAttribute('aria-checked') === 'false' && document.querySelector('#settings-panel-general button[role="switch"][aria-label="Native notifications"]')?.getAttribute('aria-checked') === 'false'`),
     3000,
   );
   ok(await waitDisk(() => prefsUi().notifications === false), "quiet notifications and General toggle stay synced and persisted");
   await app.evaluate(`document.querySelector('#settings-panel-focus button[aria-label="Quiet notifications"]')?.click()`);
-  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-general button[aria-label="Native notifications"]')?.getAttribute('aria-pressed') === 'true'`), 3000);
+  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-general button[role="switch"][aria-label="Native notifications"]')?.getAttribute('aria-checked') === 'true'`), 3000);
 
   // Calm defaults resets focusMode + density (compact -> comfortable).
   await app.evaluate(`[...document.querySelectorAll('#settings-panel-focus button')].find((el) => /Calm defaults/i.test(el.textContent || ''))?.click()`);
@@ -942,7 +942,7 @@ try {
   ok(["workspace", "editor-prefs", "inline-ai"].every((id) => editorInfo.sections.includes(id)), "Editor anchors workspace, editor-prefs and inline-ai");
   ok(editorInfo.inlineAi && editorInfo.openIde && editorInfo.hasWrap && editorInfo.hasFont && editorInfo.hasTabs && editorInfo.hasAutoSave, "Editor exposes word wrap, font size, tab size, auto-save, live Inline AI section and Open IDE Mode entry");
   await app.evaluate(`document.querySelector('#settings-panel-editor button[aria-label="Word wrap"]')?.click()`);
-  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-editor button[aria-label="Word wrap"]')?.getAttribute('aria-pressed') === 'true'`), 3000);
+  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-editor button[role="switch"][aria-label="Word wrap"]')?.getAttribute('aria-checked') === 'true'`), 3000);
   ok(await waitDisk(() => prefsUi().ide?.wordWrap === true), "Editor word wrap persisted to prefs.json ui.ide.wordWrap");
   await setInput("#settings-panel-editor input[aria-label='Editor font size']", "10");
   ok(await waitDisk(() => prefsUi().ide?.fontSize === 10), "Editor font size 10 persisted to prefs.json ui.ide.fontSize");
@@ -961,7 +961,7 @@ try {
   await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-editor [data-tab-size="4"]')?.getAttribute('aria-pressed') === 'true'`), 3000);
   ok(await waitDisk(() => prefsUi().ide?.tabSize === 4), "Editor tab size 4 persisted to prefs.json ui.ide.tabSize");
   await app.evaluate(`document.querySelector('#settings-panel-editor button[aria-label="Auto-save"]')?.click()`);
-  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-editor button[aria-label="Auto-save"]')?.getAttribute('aria-pressed') === 'false'`), 3000);
+  await waitFor(() => app.evaluate(`document.querySelector('#settings-panel-editor button[role="switch"][aria-label="Auto-save"]')?.getAttribute('aria-checked') === 'false'`), 3000);
   ok(await waitDisk(() => prefsUi().ide?.autoSave === false), "Editor auto-save toggle persisted to prefs.json ui.ide.autoSave");
 
   // 16. Accessibility: live dyslexia/reading controls, motion + contrast + font scale synchronized with Appearance.
@@ -1038,7 +1038,7 @@ try {
   await app.evaluate(`document.querySelector('#settings-panel-accessibility button[aria-label="Reduced motion"]')?.click()`);
   await waitFor(
     () =>
-      app.evaluate(`document.documentElement.dataset.reducedMotion === 'true' && document.querySelector('#settings-panel-appearance button[aria-label="Reduced motion"]')?.getAttribute('aria-pressed') === 'true'`),
+      app.evaluate(`document.documentElement.dataset.reducedMotion === 'true' && document.querySelector('#settings-panel-appearance button[role="switch"][aria-label="Reduced motion"]')?.getAttribute('aria-checked') === 'true'`),
     3000,
   );
   ok(true, "accessibility reduced motion syncs with Appearance toggle");

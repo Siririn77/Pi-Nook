@@ -83,7 +83,7 @@ export interface DialogFocusOptions {
   trapTab?: boolean;
 }
 
-const RESTORE_RETRY_DELAYS = [60, 160] as const;
+const RESTORE_RETRY_DELAYS = [60, 160, 400] as const;
 
 function isBodyOrRoot(element: HTMLElement | null): boolean {
   return !element || element === document.body || element === document.documentElement;
@@ -154,6 +154,8 @@ export function useDialogFocus(options: DialogFocusOptions) {
     }
     return () => {
       if (!restoreFocus) return;
+      // Cancel any earlier pending retry from this instance, then schedule a fresh bounded restore.
+      clearRestoreTimer();
       const opener = openerRef.current;
       openerRef.current = null;
       const fallbackContainer = containerRef.current || container;
@@ -190,11 +192,9 @@ export function useDialogFocus(options: DialogFocusOptions) {
     };
   }, [active]);
 
-  useEffect(() => {
-    return () => clearRestoreTimer();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
+  // A pending restore retry is intentionally left alive across unmount: the opener may be
+  // temporarily disabled by the dialog's async work and re-enabled after the card is gone.
+  // The retry chain is bounded (0/60/160/400 ms) and cleared when a new dialog opens.
   useEffect(() => {
     if (!active) return;
     const container = containerRef.current;

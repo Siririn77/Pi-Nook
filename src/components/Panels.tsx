@@ -29,6 +29,7 @@ import { Markdown } from "./chat/Markdown";
 import { ContextBreakdown } from "./ContextBreakdown";
 import { Spinner } from "./Spinner";
 import { HarnessSelect } from "./HarnessSelect";
+import { Badge, EmptyState, ProgressBar, Toggle } from "./ui";
 import type {
   MemoryFact,
   MemoryFactSummary,
@@ -47,13 +48,19 @@ export function PlanPanel() {
     : 0;
   if (!planState.plan && !planState.active) {
     return (
-      <div className="rail-empty">
-        <div className="rail-empty-icon">
-          <IconMap size={26} />
-        </div>
-        <div className="rail-empty-title">{t("panels.plan.emptyTitle")}</div>
+      <EmptyState
+        unstyled
+        className="rail-empty"
+        icon={
+          <div className="rail-empty-icon">
+            <IconMap size={26} />
+          </div>
+        }
+        title={t("panels.plan.emptyTitle")}
+        titleClassName="rail-empty-title"
+      >
         <p>{t("panels.plan.emptyBody")}</p>
-      </div>
+      </EmptyState>
     );
   }
   return (
@@ -61,7 +68,7 @@ export function PlanPanel() {
       <div className="plan-panel-head">
         <div>
           <div className="rail-eyebrow">
-            {planState.active ? <span className="badge badge-accent">{t("panels.plan.activeBadge")}</span> : <span className="badge">{t("panels.plan.savedBadge")}</span>}
+            {planState.active ? <Badge tone="accent">{t("panels.plan.activeBadge")}</Badge> : <Badge>{t("panels.plan.savedBadge")}</Badge>}
           </div>
           <h2 className="plan-panel-title">{planState.title || t("panels.plan.defaultTitle")}</h2>
           <div className="plan-panel-meta">
@@ -107,13 +114,19 @@ export function TodoPanel() {
   const progressValue = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
   if (!items.length) {
     return (
-      <div className="rail-empty">
-        <div className="rail-empty-icon">
-          <IconClipboardList size={26} />
-        </div>
-        <div className="rail-empty-title">{t("panels.todo.emptyTitle")}</div>
+      <EmptyState
+        unstyled
+        className="rail-empty"
+        icon={
+          <div className="rail-empty-icon">
+            <IconClipboardList size={26} />
+          </div>
+        }
+        title={t("panels.todo.emptyTitle")}
+        titleClassName="rail-empty-title"
+      >
         <p>{t("panels.todo.emptyBody")}</p>
-      </div>
+      </EmptyState>
     );
   }
   return (
@@ -125,9 +138,17 @@ export function TodoPanel() {
           </span>
           <span className="todo-progress-percent">{percent}%</span>
         </div>
-        <div className="progress-track" role="progressbar" aria-label={t("panels.todo.doneCount", { done, total: items.length })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressValue}>
-          <div className="progress-fill" style={{ width: `${progressValue}%` }} />
-        </div>
+        <ProgressBar
+          bare
+          className="progress-track"
+          barClassName="progress-fill"
+          value={progressValue}
+          role="progressbar"
+          aria-label={t("panels.todo.doneCount", { done, total: items.length })}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progressValue}
+        />
       </div>
       <div className="todo-list">
         {items.map((item) => (
@@ -528,9 +549,11 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
             );
           })}
           {listEmpty && (
-            <div className="memory-empty compact">
-              <div>{query.trim() ? t("panels.memory.noFactsMatched", { query: query.trim() }) : t("panels.memory.noFacts")}</div>
-            </div>
+            <EmptyState
+              unstyled
+              className="memory-empty compact"
+              title={query.trim() ? t("panels.memory.noFactsMatched", { query: query.trim() }) : t("panels.memory.noFacts")}
+            />
           )}
         </div>
         {indexInfo?.warning && (
@@ -611,13 +634,19 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
             </div>
           </>
         ) : (
-          <div className="memory-empty">
-            <div className="memory-empty-icon">
-              <IconDatabase size={26} />
-            </div>
-            <div className="memory-empty-title">{t("panels.memory.selectFact")}</div>
+          <EmptyState
+            unstyled
+            className="memory-empty"
+            icon={
+              <div className="memory-empty-icon">
+                <IconDatabase size={26} />
+              </div>
+            }
+            title={t("panels.memory.selectFact")}
+            titleClassName="memory-empty-title"
+          >
             <p>{t("panels.memory.emptyCopy")}</p>
-          </div>
+          </EmptyState>
         )}
       </div>
     </div>
@@ -696,9 +725,11 @@ function CompactionSection() {
     return (
       <section className="context-section compaction-section">
         <div className="context-section-title">{t("panels.compaction.title")}</div>
-        <div className="context-empty">
-          {compactionLoading ? t("panels.compaction.loading") : t("panels.compaction.unavailable")}
-        </div>
+        <EmptyState
+          unstyled
+          className="context-empty"
+          title={compactionLoading ? t("panels.compaction.loading") : t("panels.compaction.unavailable")}
+        />
         {!compactionLoading && (
           <div className="compaction-actions">
             <span className="compaction-status">{t("panels.compaction.cannotRead")}</span>
@@ -754,17 +785,13 @@ function CompactionSection() {
         <div className="compaction-auto">
           <span className="compaction-auto-label">{t("panels.compaction.auto")}</span>
           <span className="compaction-auto-state">{autoCompactionEnabled ? t("panels.compaction.on") : t("panels.compaction.off")}</span>
-          <button
-            type="button"
-            className={`toggle ${autoCompactionEnabled ? "is-on" : ""}`}
-            onClick={() => void setAutoCompaction(!autoCompactionEnabled)}
+          <Toggle
+            checked={autoCompactionEnabled}
+            onChange={(next) => void setAutoCompaction(next)}
             aria-label={t("panels.compaction.auto")}
-            aria-pressed={autoCompactionEnabled}
             title={autoCompactionEnabled ? t("panels.compaction.autoOnTitle") : t("panels.compaction.autoOffTitle")}
             disabled={rpcStatus !== "ready" || compactionSaving}
-          >
-            <span />
-          </button>
+          />
         </div>
       </div>
 
@@ -978,7 +1005,7 @@ export function ContextPanel() {
         <div className="context-row">
           <span className="context-label">{t("panels.context.thinking")}</span>
           <span className="context-value">
-            <span className="badge badge-accent">{thinkingLevel}</span>
+            <Badge tone="accent">{thinkingLevel}</Badge>
           </span>
         </div>
         {model?.contextWindow && (
@@ -1000,19 +1027,18 @@ export function ContextPanel() {
             </span>
             <span>{rawPercent != null ? `${rawPercent.toFixed(1)}%` : "—"}</span>
           </div>
-          <div
+          <ProgressBar
+            bare
             className="progress-track"
+            barClassName={`progress-fill ${rawPercent != null && rawPercent >= 85 ? "is-high" : ""}`}
+            value={progressValue}
+            barStyle={{ opacity: estimated ? 0.78 : 1 }}
             role="progressbar"
             aria-label={t("panels.context.usage")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progressValue}
-          >
-            <div
-              className={`progress-fill ${rawPercent != null && rawPercent >= 85 ? "is-high" : ""}`}
-              style={{ width: `${progressValue}%`, opacity: estimated ? 0.78 : 1 }}
-            />
-          </div>
+          />
           <div className="context-usage-note">
             {estimated ? t("panels.context.estimatedNote") : t("panels.context.liveUsage")}
             {remaining != null ? t("panels.context.remaining", { tokens: formatNumber(remaining) }) : ""}
@@ -1051,17 +1077,17 @@ export function ContextPanel() {
 
       <section className="context-section">
         <div className="context-section-title">
-          {t("panels.context.changedFiles")} {changedFiles.length > 0 && <span className="badge">{changedFiles.length}</span>}
+          {t("panels.context.changedFiles")} {changedFiles.length > 0 && <Badge>{changedFiles.length}</Badge>}
         </div>
         {changedFiles.length === 0 ? (
-          <div className="context-empty">{t("panels.context.noChangedFiles")}</div>
+          <EmptyState unstyled className="context-empty" title={t("panels.context.noChangedFiles")} />
         ) : (
           <div className="changed-files">
             {changedFiles.map((file) => (
               <button key={file.path} className="changed-file" title={file.path} onClick={() => openPath(file.path)}>
                 <IconFileText size={14} />
                 <span className="changed-file-path">{file.path}</span>
-                <span className={`badge ${file.tool === "write" ? "badge-accent" : ""}`}>{file.tool}</span>
+                <Badge tone={file.tool === "write" ? "accent" : "neutral"}>{file.tool}</Badge>
               </button>
             ))}
           </div>

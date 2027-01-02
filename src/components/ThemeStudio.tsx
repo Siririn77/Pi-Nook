@@ -12,6 +12,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { ModalShell } from "./ModalShell";
+import { ColorField, normalizeHexColor } from "./ui";
 import {
   NOCTURNE_THEME_SPEC,
   NOCTURNE_TOKEN_DEFAULTS,
@@ -79,51 +80,43 @@ function newDraft(defaultName: string): Draft {
   };
 }
 
-function safeColor(value: string, fallback = NOCTURNE_TOKEN_DEFAULTS.bg): string {
-  return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : fallback;
-}
-
-function colorInputValue(value: string): string {
-  return safeColor(value);
-}
-
-function ColorField({
+function StudioColorField({
   label,
   value,
   onChange,
-  hint,
+  ariaLabel,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  hint?: string;
+  ariaLabel?: string;
 }) {
   const { t } = useI18n();
+  const effectiveLabel = ariaLabel || label;
+  const invalid = normalizeHexColor(value) === null;
+  // ThemeStudio keeps spec-level hex validation (normalizeThemeSpec) and its own skin classes.
   return (
-    <label className="theme-studio-color-field">
-      <span className="theme-studio-field-label">
-        {label}
-        {hint ? <em>{hint}</em> : null}
-      </span>
-      <span className="theme-studio-color-input">
-        <input
-          type="color"
-          value={colorInputValue(value)}
-          aria-label={t("studio.colorAria", { label })}
-          onChange={(event) => onChange(event.target.value.toLowerCase())}
-        />
-        <input
-          type="text"
-          className="theme-studio-hex-input"
-          dir="ltr"
-          value={value}
-          aria-label={t("studio.hexAria", { label })}
-          spellCheck={false}
-          maxLength={7}
-          onChange={(event) => onChange(event.target.value.trim())}
-        />
-      </span>
-    </label>
+    <ColorField
+      label={label}
+      value={value}
+      onChange={(next) => {
+        const trimmed = next.trim();
+        const normalized = normalizeHexColor(trimmed);
+        onChange(normalized && !trimmed.startsWith("#") ? normalized : trimmed);
+      }}
+      error={invalid ? t("studio.errSeeds") : undefined}
+      validate={false}
+      className="theme-studio-color-field"
+      labelClassName="theme-studio-field-label"
+      rowClassName="theme-studio-color-input"
+      swatchClassName=""
+      hexClassName="theme-studio-hex-input"
+      swatchLabel={t("studio.colorAria", { label: effectiveLabel })}
+      hexAriaLabel={t("studio.hexAria", { label: effectiveLabel })}
+      hexDir="ltr"
+      maxLength={7}
+      placeholder=""
+    />
   );
 }
 
@@ -660,22 +653,22 @@ export function ThemeStudio() {
               <div className="theme-studio-block">
                 <div className="theme-studio-block-title">{t("studio.seeds")}</div>
                 <div className="theme-studio-colors">
-                  <ColorField
+                  <StudioColorField
                     label={t("studio.background")}
                     value={draft?.spec.seeds.background || ""}
                     onChange={(value) => patchSeed("background", value)}
                   />
-                  <ColorField
+                  <StudioColorField
                     label={t("studio.surface")}
                     value={draft?.spec.seeds.surface || ""}
                     onChange={(value) => patchSeed("surface", value)}
                   />
-                  <ColorField
+                  <StudioColorField
                     label={t("studio.accent")}
                     value={draft?.spec.seeds.accent || ""}
                     onChange={(value) => patchSeed("accent", value)}
                   />
-                  <ColorField
+                  <StudioColorField
                     label={t("studio.accentAlt")}
                     value={draft?.spec.seeds.accentAlt || ""}
                     onChange={(value) => patchSeed("accentAlt", value)}
@@ -725,22 +718,23 @@ export function ThemeStudio() {
               <div className="theme-studio-block">
                 <div className="theme-studio-block-title">{t("studio.nookPalette")}</div>
                 <div className="theme-studio-colors">
-                  <ColorField
+                  <StudioColorField
                     label={t("studio.nookPrimary")}
                     value={draft?.spec.seeds.nook.primary || ""}
                     onChange={(value) => patchNook("primary", value)}
                   />
-                  <ColorField
+                  <StudioColorField
                     label={t("studio.nookSecondary")}
                     value={draft?.spec.seeds.nook.secondary || ""}
                     onChange={(value) => patchNook("secondary", value)}
                   />
-                  <ColorField
+                  <StudioColorField
                     label={t("studio.accent")}
+                    ariaLabel={`${t("studio.nook")} ${t("studio.accent")}`}
                     value={draft?.spec.seeds.nook.accent || ""}
                     onChange={(value) => patchNook("accent", value)}
                   />
-                  <ColorField
+                  <StudioColorField
                     label={t("studio.nookEyes")}
                     value={draft?.spec.seeds.nook.eyes || ""}
                     onChange={(value) => patchNook("eyes", value)}

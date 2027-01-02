@@ -20,7 +20,7 @@ import {
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { HarnessSelect } from "./HarnessSelect";
-import { useDialogFocus } from "./dialog-focus";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type {
   InboxKind,
   Routine,
@@ -175,16 +175,39 @@ export function RoutinesSettings() {
   const [historyRoutine, setHistoryRoutine] = useState("all");
   const [historyStatus, setHistoryStatus] = useState<"all" | RoutineRunStatus>("all");
   const [historyLoading, setHistoryLoading] = useState(false);
-  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
-  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
   const editorNameRef = useRef<HTMLInputElement | null>(null);
+  const listSectionRef = useRef<HTMLElement | null>(null);
+  const confirmReturnRef = useRef<HTMLElement | null>(null);
+  const focusAfterBusyRef = useRef<{ opener: HTMLElement | null } | null>(null);
 
-  useDialogFocus({
-    active: Boolean(confirm),
-    containerRef: confirmDialogRef,
-    onEscape: () => setConfirm(null),
-    initialFocusRef: confirmCancelRef,
-  });
+  const captureConfirmReturnFocus = () => {
+    const active = document.activeElement;
+    confirmReturnRef.current =
+      active instanceof HTMLElement && active !== document.body && active !== document.documentElement ? active : null;
+  };
+
+  useEffect(() => {
+    if (busyId !== null) return;
+    const pending = focusAfterBusyRef.current;
+    if (!pending) return;
+    focusAfterBusyRef.current = null;
+    confirmReturnRef.current = null;
+    const opener = pending.opener;
+    let disabled = false;
+    if (opener) {
+      try {
+        disabled = opener.matches(":disabled");
+      } catch {
+        disabled = false;
+      }
+    }
+    if (opener && opener.isConnected && !disabled) {
+      opener.focus({ preventScroll: true });
+      if (document.activeElement === opener) return;
+    }
+    const fallback = listSectionRef.current;
+    if (fallback && fallback.isConnected) fallback.focus({ preventScroll: true });
+  }, [busyId]);
 
   const historyQuery = useMemo(() => {
     const query: { routineId?: string; status?: RoutineRunStatus | "all"; limit: number } = { limit: 100 };
@@ -324,23 +347,27 @@ export function RoutinesSettings() {
       if (result) pushToast(t("routines.disabledToast", { name: routine.name }), "info");
       return;
     }
+    captureConfirmReturnFocus();
     setConfirm({ kind: "enable", routine });
   };
 
   const handleAcceptConfirm = async () => {
     const pending = confirm;
     if (!pending) return;
+    focusAfterBusyRef.current = { opener: confirmReturnRef.current };
     setConfirm(null);
     setBusyId(pending.routine.id);
-    if (pending.kind === "enable") {
-      const result = await setRoutineEnabled(pending.routine.id, true, true);
+    try {
+      if (pending.kind === "enable") {
+        const result = await setRoutineEnabled(pending.routine.id, true, true);
+        if (result) pushToast(t("routines.enabledToast", { name: pending.routine.name }), "info");
+        return;
+      }
+      const removed = await deleteRoutine(pending.routine.id);
+      if (removed) pushToast(t("routines.deletedToast", { name: pending.routine.name }), "info");
+    } finally {
       setBusyId(null);
-      if (result) pushToast(t("routines.enabledToast", { name: pending.routine.name }), "info");
-      return;
     }
-    const removed = await deleteRoutine(pending.routine.id);
-    setBusyId(null);
-    if (removed) pushToast(t("routines.deletedToast", { name: pending.routine.name }), "info");
   };
 
   const handleRun = async (routine: Routine) => {
@@ -414,7 +441,7 @@ export function RoutinesSettings() {
 
   return (
     <div className="routines-settings">
-      <section className="settings-section routines-section" data-settings-section="list" tabIndex={-1}>
+      <section ref={listSectionRef} className="settings-section routines-section" data-settings-section="list" tabIndex={-1}>
         <div className="settings-section-head">
           <div className="settings-section-title">{t("settings.v3.section.routines.list")}</div>
           <div className="settings-section-subtitle">{t("settings.v3.sectionDesc.routines.list")}</div>
@@ -833,7 +860,10 @@ export function RoutinesSettings() {
                       type="button"
                       className="btn btn-ghost btn-small routine-delete"
                       disabled={busy || busyId !== null}
-                      onClick={() => setConfirm({ kind: "delete", routine })}
+                      onClick={() => {
+                        captureConfirmReturnFocus();
+                        setConfirm({ kind: "delete", routine });
+                      }}
                     >
                       <IconTrash size={13} /> {t("routines.delete")}
                     </button>
@@ -967,54 +997,39 @@ export function RoutinesSettings() {
         )}
       </section>
 
+      {/* Shared ConfirmDialog renders role="alertdialog", aria-modal, focus trap and Cancel-first focus. */}
       {confirm ? (
-        <div className="routine-confirm-overlay" onClick={() => setConfirm(null)}>
-          <div
-            ref={confirmDialogRef}
-            className="routine-confirm-dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="routine-confirm-title"
-            aria-describedby="routine-confirm-body"
-            data-confirm-kind={confirm.kind}
-            tabIndex={-1}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="routine-confirm-title" id="routine-confirm-title">
-              {confirm.kind === "enable" ? t("routines.confirmEnableTitle") : t("routines.confirmDeleteTitle")}
-            </div>
-            <div className="routine-confirm-body" id="routine-confirm-body">
-              {confirm.kind === "enable"
-                ? t("routines.confirmEnableBody", {
-                    name: confirm.routine.name,
-                    schedule: triggerText(confirm.routine.trigger),
-                    action: actionText(confirm.routine.action),
-                  })
-                : t("routines.confirmDeleteBody", { name: confirm.routine.name })}
-            </div>
-            <div className="routine-warning routine-confirm-warning" role="note">
-              <IconAlertTriangle size={14} aria-hidden="true" />
-              <span>{confirm.kind === "enable" ? t("routines.confirmEnableNote") : t("routines.confirmDeleteNote")}</span>
-            </div>
-            <div className="routine-confirm-actions">
-              <button
-                ref={confirmCancelRef}
-                type="button"
-                className="btn btn-ghost routine-confirm-cancel"
-                onClick={() => setConfirm(null)}
-              >
-                {t("routines.cancel")}
-              </button>
-              <button
-                type="button"
-                className={`btn ${confirm.kind === "delete" ? "btn-danger" : "btn-primary"} routine-confirm-accept`}
-                onClick={() => void handleAcceptConfirm()}
-              >
-                {confirm.kind === "enable" ? t("routines.confirmEnableAction") : t("routines.confirmDeleteAction")}
-              </button>
-            </div>
+        <ConfirmDialog
+          title={confirm.kind === "enable" ? t("routines.confirmEnableTitle") : t("routines.confirmDeleteTitle")}
+          message={
+            confirm.kind === "enable"
+              ? t("routines.confirmEnableBody", {
+                  name: confirm.routine.name,
+                  schedule: triggerText(confirm.routine.trigger),
+                  action: actionText(confirm.routine.action),
+                })
+              : t("routines.confirmDeleteBody", { name: confirm.routine.name })
+          }
+          confirmLabel={confirm.kind === "enable" ? t("routines.confirmEnableAction") : t("routines.confirmDeleteAction")}
+          cancelLabel={t("routines.cancel")}
+          danger={confirm.kind === "delete"}
+          returnFocusTo={confirmReturnRef.current}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void handleAcceptConfirm()}
+          dialogClassName="routine-confirm-dialog"
+          overlayClassName="routine-confirm-overlay"
+          titleClassName="routine-confirm-title"
+          messageClassName="routine-confirm-body"
+          actionsClassName="routine-confirm-actions"
+          cancelClassName="routine-confirm-cancel"
+          confirmClassName="routine-confirm-accept"
+          data-confirm-kind={confirm.kind}
+        >
+          <div className="routine-warning routine-confirm-warning" role="note">
+            <IconAlertTriangle size={14} aria-hidden="true" />
+            <span>{confirm.kind === "enable" ? t("routines.confirmEnableNote") : t("routines.confirmDeleteNote")}</span>
           </div>
-        </div>
+        </ConfirmDialog>
       ) : null}
     </div>
   );

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   IconAlertTriangle,
   IconDownload,
@@ -20,7 +19,7 @@ import type {
   PluginTemplate,
 } from "../types";
 import { PLUGIN_WARNING_TEXT } from "../lib/plugin-spec";
-import { useDialogFocus } from "./dialog-focus";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface SkillDraft {
   path: string;
@@ -200,8 +199,6 @@ export function PluginsSettings() {
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const [confirmState, setConfirmState] = useState<PluginConfirmState | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
   const confirmReturnRef = useRef<HTMLElement | null>(null);
 
   const captureConfirmReturnFocus = () => {
@@ -213,19 +210,11 @@ export function PluginsSettings() {
   };
 
   const cancelConfirm = () => {
+    if (busy) return;
     setConfirmState(null);
     const target = confirmReturnRef.current;
     if (target && target.isConnected && !target.matches(":disabled")) target.focus();
   };
-
-  useDialogFocus({
-    active: Boolean(confirmState),
-    containerRef: dialogRef,
-    onEscape: cancelConfirm,
-    initialFocusRef: cancelRef,
-    restoreFocusTo: confirmReturnRef.current,
-    focusKey: confirmState ? confirmState.mode : null,
-  });
 
   const templates = useMemo(() => pluginTemplates || [], [pluginTemplates]);
   const warningFor = (warning?: string) =>
@@ -1086,62 +1075,42 @@ export function PluginsSettings() {
         </div>
       )}
 
-      {confirmState
-        ? createPortal(
-            <div
-              className="plugin-confirm-overlay"
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget) cancelConfirm();
-              }}
-            >
-              <div
-                ref={dialogRef}
-                className="plugin-confirm-dialog"
-                role="alertdialog"
-                aria-modal="true"
-                aria-labelledby="plugin-confirm-title"
-                aria-describedby="plugin-confirm-desc"
-                data-confirm-mode={confirmState.mode}
-                tabIndex={-1}
-              >
-                <div className="plugin-confirm-head">
-                  <IconShieldExclamation size={20} />
-                  <div className="plugin-confirm-title" id="plugin-confirm-title">
-                    {confirmState.mode === "enable"
-                      ? t("plugins.confirmTitle", { name: confirmState.plugin.name })
-                      : `${t("plugins.addEntry")} · ${t("plugins.runsLocalCode")} · ${confirmState.name}`}
-                  </div>
-                </div>
-                <p className="plugin-confirm-warning" id="plugin-confirm-desc">
-                  {warningFor(confirmState.mode === "enable" ? confirmState.plugin.warning : undefined)}
-                </p>
-                <p className="plugin-confirm-note">
-                  {confirmState.mode === "enable" ? t("plugins.confirmNote") : t("plugins.restartNotice")}
-                </p>
-                <div className="plugin-confirm-actions">
-                  <button
-                    ref={cancelRef}
-                    type="button"
-                    className="btn btn-ghost plugin-confirm-cancel"
-                    onClick={cancelConfirm}
-                    disabled={busy}
-                  >
-                    {t("common.cancel")}
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-danger plugin-confirm-enable ${confirmState.mode === "save" ? "plugin-confirm-save" : ""}`}
-                    onClick={() => void confirmCodeAction()}
-                    disabled={busy}
-                  >
-                    {confirmState.mode === "enable" ? t("plugins.confirmEnable") : t("studio.save")}
-                  </button>
-                </div>
+      {/* Shared ConfirmDialog renders role="alertdialog", aria-modal, focus trap and Cancel-first focus; plugin-confirm-* hooks stay. */}
+      {confirmState ? (
+        <ConfirmDialog
+          key={confirmState.mode}
+          title={
+            <>
+              <IconShieldExclamation size={20} />
+              <div className="plugin-confirm-title">
+                {confirmState.mode === "enable"
+                  ? t("plugins.confirmTitle", { name: confirmState.plugin.name })
+                  : `${t("plugins.addEntry")} · ${t("plugins.runsLocalCode")} · ${confirmState.name}`}
               </div>
-            </div>,
-            document.body,
-          )
-        : null}
+            </>
+          }
+          message={warningFor(confirmState.mode === "enable" ? confirmState.plugin.warning : undefined)}
+          confirmLabel={confirmState.mode === "enable" ? t("plugins.confirmEnable") : t("studio.save")}
+          cancelLabel={t("common.cancel")}
+          danger
+          busy={busy}
+          returnFocusTo={confirmReturnRef.current}
+          onCancel={cancelConfirm}
+          onConfirm={() => void confirmCodeAction()}
+          dialogClassName="plugin-confirm-dialog"
+          overlayClassName="plugin-confirm-overlay"
+          titleClassName="plugin-confirm-head"
+          messageClassName="plugin-confirm-warning"
+          actionsClassName="plugin-confirm-actions"
+          cancelClassName="plugin-confirm-cancel"
+          confirmClassName={`plugin-confirm-enable ${confirmState.mode === "save" ? "plugin-confirm-save" : ""}`}
+          data-confirm-mode={confirmState.mode}
+        >
+          <p className="plugin-confirm-note">
+            {confirmState.mode === "enable" ? t("plugins.confirmNote") : t("plugins.restartNotice")}
+          </p>
+        </ConfirmDialog>
+      ) : null}
     </section>
   );
 }

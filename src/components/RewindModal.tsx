@@ -21,6 +21,7 @@ import type { CheckpointDiff, CheckpointInfo, CheckpointPairDiff } from "../type
 import { formatDateTimeFull, formatTime } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { DiffViewer } from "./GitPanel";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { isTopDialogLayer, useDialogFocus } from "./dialog-focus";
 
 const REWIND_RENDER_WINDOW = 80;
@@ -127,8 +128,6 @@ export function RewindModal() {
 
   const listRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const confirmRef = useRef<HTMLDivElement>(null);
-  const confirmCancelRef = useRef<HTMLButtonElement>(null);
   const loadSeq = useRef(0);
   const diffSeq = useRef(0);
   const pairSeq = useRef(0);
@@ -145,12 +144,6 @@ export function RewindModal() {
   const dialogLayerRef = useDialogFocus({
     containerRef: dialogRef,
     initialFocusRef: dialogRef,
-  });
-  useDialogFocus({
-    active: confirming,
-    containerRef: confirmRef,
-    onEscape: () => setConfirming(false),
-    initialFocusRef: confirmCancelRef,
   });
 
   const loadCheckpoints = useCallback(
@@ -645,60 +638,48 @@ export function RewindModal() {
                   </div>
                 )}
                 {confirming && (
-                  <div
-                    ref={confirmRef}
-                    className="rewind-confirm"
-                    role="alertdialog"
-                    aria-modal="true"
-                    aria-label="Confirm restore"
-                    tabIndex={-1}
-                  >
-                    <div className="rewind-confirm-text">
-                      {selectedFileCount > 0 ? (
-                        <>
-                          <strong>
-                            Restore {selectedFileCount} selected file{selectedFileCount === 1 ? "" : "s"} to this checkpoint?
-                          </strong>
-                          <span>
-                            Only the selected files are replaced; other workspace files stay as they are. A safety snapshot of the
-                            current workspace is created first. Ignored files are never touched.
-                          </span>
-                        </>
+                  <ConfirmDialog
+                    title={
+                      selectedFileCount > 0 ? (
+                        <strong>
+                          Restore {selectedFileCount} selected file{selectedFileCount === 1 ? "" : "s"} to this checkpoint?
+                        </strong>
                       ) : (
-                        <>
-                          <strong>Restore files to this checkpoint?</strong>
-                          <span>
-                            Current workspace files are snapshotted first as a safety checkpoint, then replaced with the snapshot from{" "}
-                            {formatClock(selected.createdAt)}. Ignored files are never touched.
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <div className="rewind-confirm-actions">
-                      <button
-                        ref={confirmCancelRef}
-                        type="button"
-                        className="btn btn-ghost btn-small"
-                        onClick={() => setConfirming(false)}
-                        disabled={restoring}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-small"
-                        onClick={() => void handleRestore()}
-                        disabled={restoring || Boolean(blockedReason)}
-                        title={blockedReason || "Restore files now"}
-                      >
-                        {restoring
-                          ? "Restoring…"
-                          : selectedFileCount > 0
-                            ? `Restore ${selectedFileCount} file${selectedFileCount === 1 ? "" : "s"}`
-                            : "Restore files"}
-                      </button>
-                    </div>
-                  </div>
+                        <strong>Restore files to this checkpoint?</strong>
+                      )
+                    }
+                    message={
+                      selectedFileCount > 0 ? (
+                        <span>
+                          Only the selected files are replaced; other workspace files stay as they are. A safety snapshot of the current
+                          workspace is created first. Ignored files are never touched.
+                        </span>
+                      ) : (
+                        <span>
+                          Current workspace files are snapshotted first as a safety checkpoint, then replaced with the snapshot from{" "}
+                          {formatClock(selected.createdAt)}. Ignored files are never touched.
+                        </span>
+                      )
+                    }
+                    confirmLabel={
+                      restoring
+                        ? "Restoring…"
+                        : selectedFileCount > 0
+                          ? `Restore ${selectedFileCount} file${selectedFileCount === 1 ? "" : "s"}`
+                          : "Restore files"
+                    }
+                    cancelLabel="Cancel"
+                    busy={restoring}
+                    onCancel={() => setConfirming(false)}
+                    onConfirm={() => void handleRestore()}
+                    dialogClassName="rewind-confirm"
+                    overlayClassName="rewind-confirm-overlay"
+                    titleClassName="rewind-confirm-text"
+                    messageClassName="rewind-confirm-text"
+                    actionsClassName="rewind-confirm-actions"
+                    cancelClassName="btn-small"
+                    confirmClassName="btn-small"
+                  />
                 )}
                 {blockedReason && (
                   <div className="rewind-blocked-note">

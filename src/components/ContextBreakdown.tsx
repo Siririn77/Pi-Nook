@@ -12,6 +12,7 @@ import {
 import { useApp } from "../state/store";
 import { getI18nMeta, useI18n } from "../lib/i18n";
 import { Spinner } from "./Spinner";
+import { EmptyState, ProgressBar } from "./ui";
 import {
   CONTEXT_BUCKET_META,
   formatPercent,
@@ -313,8 +314,13 @@ function BucketCard({
           <span className="context-breakdown-bucket-percent">{formatPercent(bucket.percent, 1)}</span>
         </div>
       </div>
-      <div
+      <ProgressBar
+        bare
+        barAs="span"
         className="context-breakdown-bucket-bar"
+        value={percentValue}
+        fillPercent={barWidth}
+        barStyle={{ background: color }}
         role="progressbar"
         aria-label={t("context.segmentTitle", {
           label,
@@ -324,9 +330,7 @@ function BucketCard({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(percentValue * 10) / 10}
-      >
-        <span style={{ width: `${barWidth}%`, background: color }} />
-      </div>
+      />
       {items.length > 0 && (
         <>
           <button
@@ -466,35 +470,47 @@ export function ContextBreakdown() {
           <div className="context-breakdown-loading-copy">{t("context.loadingCopy")}</div>
         </div>
       ) : !breakdown ? (
-        <div className="context-breakdown-empty">
-          <IconDatabase size={24} />
-          <div className="context-breakdown-empty-title">{t("context.emptyTitle")}</div>
-          <div className="context-breakdown-empty-copy">{t("context.emptyCopy")}</div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-small context-breakdown-refresh"
-            onClick={() => void refreshContextBreakdown()}
-            disabled={loading}
-          >
-            <IconRefresh size={13} />
-            {t("context.refresh")}
-          </button>
-        </div>
+        <EmptyState
+          unstyled
+          className="context-breakdown-empty"
+          icon={<IconDatabase size={24} />}
+          title={t("context.emptyTitle")}
+          titleClassName="context-breakdown-empty-title"
+          message={t("context.emptyCopy")}
+          messageClassName="context-breakdown-empty-copy"
+          action={
+            <button
+              type="button"
+              className="btn btn-ghost btn-small context-breakdown-refresh"
+              onClick={() => void refreshContextBreakdown()}
+              disabled={loading}
+            >
+              <IconRefresh size={13} />
+              {t("context.refresh")}
+            </button>
+          }
+        />
       ) : contextWindow <= 0 ? (
-        <div className="context-breakdown-empty">
-          <IconDatabase size={24} />
-          <div className="context-breakdown-empty-title">{t("context.unavailableTitle")}</div>
-          <div className="context-breakdown-empty-copy">{t("context.unavailableCopy")}</div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-small context-breakdown-refresh"
-            onClick={() => void refreshContextBreakdown()}
-            disabled={loading}
-          >
-            <IconRefresh size={13} />
-            {t("context.refresh")}
-          </button>
-        </div>
+        <EmptyState
+          unstyled
+          className="context-breakdown-empty"
+          icon={<IconDatabase size={24} />}
+          title={t("context.unavailableTitle")}
+          titleClassName="context-breakdown-empty-title"
+          message={t("context.unavailableCopy")}
+          messageClassName="context-breakdown-empty-copy"
+          action={
+            <button
+              type="button"
+              className="btn btn-ghost btn-small context-breakdown-refresh"
+              onClick={() => void refreshContextBreakdown()}
+              disabled={loading}
+            >
+              <IconRefresh size={13} />
+              {t("context.refresh")}
+            </button>
+          }
+        />
       ) : (
         <>
           <CompositionBar breakdown={breakdown} />

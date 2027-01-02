@@ -25,13 +25,11 @@ import {
   IconPuzzle,
   IconRadio,
   IconRobot,
-  IconSearch,
   IconServer,
   IconShieldLock,
   IconSparkles,
   IconStethoscope,
   IconTarget,
-  IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { ModalShell } from "./ModalShell";
@@ -49,6 +47,7 @@ import { AccessibilitySettings } from "./AccessibilitySettings";
 import { VoiceSettings } from "./VoiceSettings";
 import { UpdatesSettings } from "./UpdatesSettings";
 import { FocusSettingsSection } from "./FocusCoach";
+import { EmptyState, SearchInput, Toggle } from "./ui";
 import { useI18n } from "../lib/i18n";
 import { isComposingEvent } from "../lib/keyboard";
 import { homeShorten } from "../lib/format";
@@ -631,15 +630,11 @@ export function SettingsModal() {
                   <div className="settings-label">{t("settings.v3.general.nativeNotifications")}</div>
                   <div className="settings-desc">{t("settings.v3.general.notificationsDesc")}</div>
                 </div>
-                <button
-                  type="button"
-                  className={`toggle ${uiPrefs.notifications ? "is-on" : ""}`}
-                  onClick={toggleNotifications}
-                  aria-pressed={uiPrefs.notifications}
+                <Toggle
+                  checked={uiPrefs.notifications}
+                  onChange={() => toggleNotifications()}
                   aria-label={t("settings.v3.general.nativeNotifications")}
-                >
-                  <span />
-                </button>
+                />
               </div>
             </RegistrySection>
 
@@ -792,15 +787,11 @@ export function SettingsModal() {
                   <div className="settings-label">{t("settings.v3.focus.launchpad")}</div>
                   <div className="settings-desc">{t("settings.v3.focus.launchpadDesc")}</div>
                 </div>
-                <button
-                  type="button"
-                  className={`toggle ${uiPrefs.showNewChatSections ? "is-on" : ""}`}
-                  onClick={toggleLaunchpad}
-                  aria-pressed={uiPrefs.showNewChatSections}
+                <Toggle
+                  checked={uiPrefs.showNewChatSections}
+                  onChange={() => toggleLaunchpad()}
                   aria-label={t("settings.v3.focus.launchpad")}
-                >
-                  <span />
-                </button>
+                />
               </div>
               <div className="settings-actions">
                 <button
@@ -825,15 +816,11 @@ export function SettingsModal() {
                   <div className="settings-label">{t("settings.v3.focus.quietNotifications")}</div>
                   <div className="settings-desc">{t("settings.v3.focus.quietDesc")}</div>
                 </div>
-                <button
-                  type="button"
-                  className={`toggle ${uiPrefs.notifications ? "is-on" : ""}`}
-                  onClick={toggleNotifications}
-                  aria-pressed={uiPrefs.notifications}
+                <Toggle
+                  checked={uiPrefs.notifications}
+                  onChange={() => toggleNotifications()}
                   aria-label={t("settings.v3.focus.quietNotifications")}
-                >
-                  <span />
-                </button>
+                />
               </div>
             </RegistrySection>
           </>
@@ -864,15 +851,11 @@ export function SettingsModal() {
                   <div className="settings-label">{t("settings.v3.focus.launchpad")}</div>
                   <div className="settings-desc">{t("settings.v3.focus.launchpadDesc")}</div>
                 </div>
-                <button
-                  type="button"
-                  className={`toggle ${uiPrefs.showNewChatSections ? "is-on" : ""}`}
-                  onClick={toggleLaunchpad}
-                  aria-pressed={uiPrefs.showNewChatSections}
+                <Toggle
+                  checked={uiPrefs.showNewChatSections}
+                  onChange={() => toggleLaunchpad()}
                   aria-label={t("settings.v3.focus.launchpad")}
-                >
-                  <span />
-                </button>
+                />
               </div>
             </RegistrySection>
             <RegistrySection id={messages.id} title={messages.title} description={messages.description}>
@@ -1274,15 +1257,11 @@ export function SettingsModal() {
                   <div className="settings-label">{t("settings.v3.editor.wordWrap")}</div>
                   <div className="settings-desc">{t("settings.v3.editor.wordWrapDesc")}</div>
                 </div>
-                <button
-                  type="button"
-                  className={`toggle ${uiPrefs.ide.wordWrap ? "is-on" : ""}`}
-                  onClick={() => void updateUiPrefs({ ide: { wordWrap: !uiPrefs.ide.wordWrap } })}
-                  aria-pressed={uiPrefs.ide.wordWrap}
+                <Toggle
+                  checked={uiPrefs.ide.wordWrap}
+                  onChange={(next) => void updateUiPrefs({ ide: { wordWrap: next } })}
                   aria-label={t("settings.v3.editor.wordWrap")}
-                >
-                  <span />
-                </button>
+                />
               </div>
               <div className="settings-row">
                 <div>
@@ -1334,15 +1313,11 @@ export function SettingsModal() {
                   <div className="settings-label">{t("settings.v3.editor.autoSave")}</div>
                   <div className="settings-desc">{t("settings.v3.editor.autoSaveDesc")}</div>
                 </div>
-                <button
-                  type="button"
-                  className={`toggle ${uiPrefs.ide.autoSave ? "is-on" : ""}`}
-                  onClick={() => void updateUiPrefs({ ide: { autoSave: !uiPrefs.ide.autoSave } })}
-                  aria-pressed={uiPrefs.ide.autoSave}
+                <Toggle
+                  checked={uiPrefs.ide.autoSave}
+                  onChange={(next) => void updateUiPrefs({ ide: { autoSave: next } })}
                   aria-label={t("settings.v3.editor.autoSave")}
-                >
-                  <span />
-                </button>
+                />
               </div>
             </RegistrySection>
             <RegistrySection id={inlineAi.id} title={inlineAi.title} description={inlineAi.description}>
@@ -1379,15 +1354,11 @@ export function SettingsModal() {
                   <div className="settings-label">{t("appearance.reducedMotion")}</div>
                   <div className="settings-desc">{t("appearance.reducedMotionDesc")}</div>
                 </div>
-                <button
-                  type="button"
-                  className={`toggle ${uiPrefs.reducedMotion ? "is-on" : ""}`}
-                  onClick={() => void updateUiPrefs({ reducedMotion: !uiPrefs.reducedMotion })}
-                  aria-pressed={uiPrefs.reducedMotion}
+                <Toggle
+                  checked={uiPrefs.reducedMotion}
+                  onChange={(next) => void updateUiPrefs({ reducedMotion: next })}
                   aria-label={t("appearance.reducedMotion")}
-                >
-                  <span />
-                </button>
+                />
               </div>
             </RegistrySection>
             <RegistrySection id={contrast.id} title={contrast.title} description={contrast.description}>
@@ -1630,40 +1601,36 @@ export function SettingsModal() {
       <div className="settings-layout settings-v3">
         <nav className="settings-nav" aria-label={t("settings.categories")}>
           <div className="settings-search-wrap">
-            <div className="settings-search" role="search">
-              <IconSearch size={14} className="settings-search-icon" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="search"
-                className="settings-search-input"
-                role="combobox"
-                aria-label={t("settings.v3.searchAria")}
-                aria-expanded={Boolean(trimmedQuery)}
-                aria-controls={trimmedQuery ? "settings-search-results" : undefined}
-                aria-autocomplete="list"
-                aria-activedescendant={
-                  trimmedQuery && results.length > 0 && activeResult >= 0 && activeResult < results.length
-                    ? `settings-search-option-${activeResult}`
-                    : undefined
-                }
-                placeholder={t("settings.v3.searchPlaceholder")}
-                autoComplete="off"
-                spellCheck={false}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={onSearchKeyDown}
-              />
-              {query ? (
-                <button
-                  type="button"
-                  className="settings-search-clear"
-                  aria-label={t("settings.v3.clearSearch")}
-                  onClick={clearSearch}
-                >
-                  <IconX size={12} />
-                </button>
-              ) : null}
-            </div>
+            <SearchInput
+              unstyled
+              className="settings-search"
+              containerProps={{ role: "search" }}
+              inputRef={searchInputRef}
+              type="search"
+              inputClassName="settings-search-input"
+              iconClassName="settings-search-icon"
+              iconSize={14}
+              clearClassName="settings-search-clear"
+              clearIconSize={12}
+              clearLabel={t("settings.v3.clearSearch")}
+              role="combobox"
+              aria-label={t("settings.v3.searchAria")}
+              aria-expanded={Boolean(trimmedQuery)}
+              aria-controls={trimmedQuery ? "settings-search-results" : undefined}
+              aria-autocomplete="list"
+              aria-activedescendant={
+                trimmedQuery && results.length > 0 && activeResult >= 0 && activeResult < results.length
+                  ? `settings-search-option-${activeResult}`
+                  : undefined
+              }
+              placeholder={t("settings.v3.searchPlaceholder")}
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={onSearchKeyDown}
+              onClear={clearSearch}
+            />
           </div>
 
           {trimmedQuery ? (
@@ -1674,9 +1641,12 @@ export function SettingsModal() {
               aria-label={t("settings.v3.searchResultsAria")}
             >
               {results.length === 0 ? (
-                <div className="settings-search-empty" role="status">
-                  {t("settings.v3.noResults")}
-                </div>
+                <EmptyState
+                  unstyled
+                  className="settings-search-empty"
+                  role="status"
+                  title={t("settings.v3.noResults")}
+                />
               ) : (
                 results.map((result, index) => {
                   const info = describeResult(result);

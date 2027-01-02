@@ -36,6 +36,7 @@ import { contentImages, contentToText, toolSummary } from "../../lib/messages";
 import type { ToolExecution, UIMessage } from "../../types";
 import { Markdown } from "./Markdown";
 import { Spinner } from "../Spinner";
+import { ProgressBar } from "../ui";
 import { useApp } from "../../state/store";
 import { hasTaskNumberPrefix } from "../../lib/todo";
 import { redactPreviewText } from "../permissions/model";
@@ -298,16 +299,17 @@ function TodoGroupCardInner({ blocks, message, toolResults, toolExec, liveTurn =
       </div>
 
       {todoItems.length > 0 && (
-        <div
+        <ProgressBar
+          bare
+          barAs="span"
           className="todo-progress-mini"
+          value={progressValue}
           role="progressbar"
           aria-label={`Todo progress: ${doneCount} of ${todoItems.length} done`}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progressValue}
-        >
-          <span style={{ width: `${progressValue}%` }} />
-        </div>
+        />
       )}
 
       {todoItems.length > 0 && !open && (
@@ -536,16 +538,17 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan, live
       </div>
 
       {isTodo && todoItems.length > 0 && (
-        <div
+        <ProgressBar
+          bare
+          barAs="span"
           className="todo-progress-mini"
+          value={todoProgressValue}
           role="progressbar"
           aria-label={`Todo progress: ${todoDone} of ${todoItems.length} done`}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={todoProgressValue}
-        >
-          <span style={{ width: `${todoProgressValue}%` }} />
-        </div>
+        />
       )}
 
       {isTodo && todoItems.length > 0 && !open && (

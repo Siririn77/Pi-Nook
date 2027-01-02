@@ -448,11 +448,19 @@ try {
   ok(!/console\.(log|info|warn|error)\([^)]*(value|passphrase)/i.test(files.main) && !/console\.(log|info|warn|error)\(/i.test(read("electron/secrets-vault.ts")) && !/console\.(log|info|warn|error)\(/i.test(files.backup), "vault/backup modules do not log values or passphrases");
   ok(!/vlog\([^)]*(passphrase|secretValue)/i.test(files.main), "main verbose log never records secrets/passphrases");
   const uiCode = files.ui;
+  const confirmDialogCode = read("src/components/ConfirmDialog.tsx");
   ok(/case "secrets":/.test(files.settingsModal) && /SecretsVaultSettings/.test(files.settingsModal), "Settings Secrets renders SecretsVaultSettings");
   ok(!/PlannedSection/.test(files.settingsModal.match(/case "secrets":[\s\S]*?case "memory":/)?.[0] || "x"), "planned Secrets shells replaced");
   ok(/type="password"/.test(uiCode) && /autoComplete="new-password"/.test(uiCode), "value/passphrase inputs are password fields with new-password autocomplete");
   ok(!/reveal/i.test(uiCode) && !/value\s*:\s*secret\./.test(uiCode), "UI has no reveal control and never renders stored secret values");
-  ok(/role="alertdialog"/.test(uiCode) && /vault-confirm-dialog/.test(uiCode), "UI uses confirm alertdialog");
+  ok(
+    /from "\.\/ConfirmDialog"/.test(uiCode) &&
+      /<ConfirmDialog\b/.test(uiCode) &&
+      /role="alertdialog"/.test(confirmDialogCode) &&
+      /busy=\{vaultSaving \|\| backupBusy\}/.test(uiCode) &&
+      /vault-confirm-dialog/.test(uiCode),
+    "UI uses shared ConfirmDialog alertdialog with busy state and vault-confirm-dialog hook",
+  );
   ok(/vault-secret-row/.test(uiCode) && /vault-secret-form/.test(uiCode) && /vault-backup-card/.test(uiCode) && /vault-settings/.test(uiCode), "UI exposes stable vault-* classes");
   ok(/HarnessSelect/.test(uiCode) && !/<select\b/.test(uiCode), "UI uses HarnessSelect (no native select)");
   ok(/vault-secret-row/.test(files.css) && /vault-secret-form/.test(files.css) && /vault-backup-card/.test(files.css) && /vault-confirm-dialog/.test(files.css), "secrets-vault.css styles stable classes");

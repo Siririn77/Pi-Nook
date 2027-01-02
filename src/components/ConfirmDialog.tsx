@@ -9,6 +9,10 @@ export interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  /** Disables both actions, sets aria-busy and blocks Escape/overlay cancel while work is in flight. */
+  busy?: boolean;
+  confirmDisabled?: boolean;
+  cancelDisabled?: boolean;
   returnFocusTo?: HTMLElement | null;
   onConfirm: () => void;
   onCancel: () => void;
@@ -30,6 +34,9 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   danger = false,
+  busy = false,
+  confirmDisabled = false,
+  cancelDisabled = false,
   returnFocusTo = null,
   onConfirm,
   onCancel,
@@ -51,10 +58,16 @@ export function ConfirmDialog({
   const descId = useId();
   const cardRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const cancelBlocked = Boolean(busy || cancelDisabled);
+  const confirmBlocked = Boolean(busy || confirmDisabled);
+  const requestCancel = () => {
+    if (cancelBlocked) return;
+    onCancel();
+  };
 
   useDialogFocus({
     containerRef: cardRef,
-    onEscape: onCancel,
+    onEscape: requestCancel,
     initialFocusRef: cancelRef,
     restoreFocusTo: returnFocusTo,
   });
@@ -74,12 +87,13 @@ export function ConfirmDialog({
   const confirmClass = ["btn", danger ? "btn-danger" : "btn-primary", confirmClassName].filter(Boolean).join(" ");
 
   return createPortal(
-    <div className={overlayClass} onClick={onCancel}>
+    <div className={overlayClass} onClick={requestCancel}>
       <div
         ref={cardRef}
         className={cardClassName}
         role="alertdialog"
         aria-modal="true"
+        aria-busy={busy ? "true" : undefined}
         aria-labelledby={titleId}
         aria-describedby={descId}
         tabIndex={-1}
@@ -94,10 +108,18 @@ export function ConfirmDialog({
         </div>
         {children}
         <div className={actionsClass}>
-          <button ref={cancelRef} type="button" className={cancelClass} onClick={onCancel}>
+          <button ref={cancelRef} type="button" className={cancelClass} onClick={requestCancel} disabled={cancelBlocked}>
             {cancelText}
           </button>
-          <button type="button" className={confirmClass} onClick={onConfirm}>
+          <button
+            type="button"
+            className={confirmClass}
+            onClick={() => {
+              if (confirmBlocked) return;
+              onConfirm();
+            }}
+            disabled={confirmBlocked}
+          >
             {confirmText}
           </button>
         </div>

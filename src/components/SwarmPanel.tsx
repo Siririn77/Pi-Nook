@@ -33,6 +33,7 @@ import { isComposingEvent } from "../lib/keyboard";
 import type { SwarmAgentState, SwarmGroupState, WorktreeDiffResult } from "../types";
 import { Spinner } from "./Spinner";
 import { HarnessSelect } from "./HarnessSelect";
+import { EmptyState, ProgressBar } from "./ui";
 import { DiffViewer } from "./GitPanel";
 import { NookOffice } from "./NookOffice";
 import { SwarmBoard } from "./SwarmBoard";
@@ -1023,17 +1024,18 @@ function SwarmGroupCard({
         </div>
       </div>
 
-      <div
+      <ProgressBar
+        bare
+        barAs="span"
         className="swarm-progress-track"
+        value={progressValue}
         role="progressbar"
         aria-label={`${group.title}: ${resolved} of ${total} resolved`}
         aria-valuetext={`${done} done, ${recalled} recalled, ${failed} failed, ${cancelled} cancelled, ${running} running, ${queued} queued`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={progressValue}
-      >
-        <span style={{ width: `${progressValue}%` }} />
-      </div>
+      />
 
       {group.error && (
         <div className="swarm-group-error">
@@ -1395,11 +1397,24 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
             onFocusAgent={focusAgentInList}
           />
         ) : filtered.length === 0 ? (
-          <div className="swarm-empty">
-            <div className="swarm-empty-icon">
-              <IconSitemap size={26} />
-            </div>
-            <div className="swarm-empty-title">{groups.length === 0 ? "No swarm runs yet" : "No runs match this filter"}</div>
+          <EmptyState
+            unstyled
+            className="swarm-empty"
+            icon={
+              <div className="swarm-empty-icon">
+                <IconSitemap size={26} />
+              </div>
+            }
+            title={groups.length === 0 ? "No swarm runs yet" : "No runs match this filter"}
+            titleClassName="swarm-empty-title"
+            action={
+              !swarmModeActive ? (
+                <button type="button" className="btn btn-primary btn-small swarm-empty-action" onClick={() => void setSwarmMode(true)}>
+                  <IconSitemap size={14} /> Turn on Swarm mode
+                </button>
+              ) : undefined
+            }
+          >
             <p className="swarm-empty-text">
               Ask the agent to delegate focused work with <code>subagent</code> or run a DAG of tasks with{" "}
               <code>swarm</code>. Each child gets its own Pi session; changes from coder and tester roles stay in an
@@ -1416,12 +1431,7 @@ export function SwarmPanel({ initialView, initialGroupId, initialAgentId }: Swar
                 </div>
               ))}
             </div>
-            {!swarmModeActive && (
-              <button type="button" className="btn btn-primary btn-small swarm-empty-action" onClick={() => void setSwarmMode(true)}>
-                <IconSitemap size={14} /> Turn on Swarm mode
-              </button>
-            )}
-          </div>
+          </EmptyState>
         ) : (
           <div className="swarm-groups">
             {filtered.map((group) => (

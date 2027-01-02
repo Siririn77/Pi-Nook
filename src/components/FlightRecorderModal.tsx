@@ -30,6 +30,7 @@ import type {
 } from "../types";
 import { formatDateTimeFull, formatTime } from "../lib/format";
 import { useI18n } from "../lib/i18n";
+import { EmptyState } from "./ui";
 import { isTopDialogLayer, useDialogFocus } from "./dialog-focus";
 
 const FLIGHT_RENDER_WINDOW = 80;
@@ -405,13 +406,17 @@ export function FlightRecorderModal() {
               <span className="flight-count">{events.length}</span>
             </div>
             {!sessionPath ? (
-              <div className="flight-empty">
-                <IconHistory size={22} />
-                <div>
-                  <div className="flight-empty-title">No active session</div>
-                  <div className="flight-empty-text">Open a chat to inspect its timeline.</div>
-                </div>
-              </div>
+              <EmptyState
+                unstyled
+                className="flight-empty"
+                icon={<IconHistory size={22} />}
+                title={
+                  <>
+                    <div className="flight-empty-title">No active session</div>
+                    <div className="flight-empty-text">Open a chat to inspect its timeline.</div>
+                  </>
+                }
+              />
             ) : loading && events.length === 0 ? (
               <div className="flight-empty">
                 <IconHistory size={22} />
@@ -423,15 +428,19 @@ export function FlightRecorderModal() {
                 <span>{error}</span>
               </div>
             ) : events.length === 0 ? (
-              <div className="flight-empty">
-                <IconHistory size={22} />
-                <div>
-                  <div className="flight-empty-title">{filter === "all" ? "No events yet" : `No ${filter} events`}</div>
-                  <div className="flight-empty-text">
-                    Messages, tool calls, checkpoints, plan/todo/mode changes and compaction show up here.
-                  </div>
-                </div>
-              </div>
+              <EmptyState
+                unstyled
+                className="flight-empty"
+                icon={<IconHistory size={22} />}
+                title={
+                  <>
+                    <div className="flight-empty-title">{filter === "all" ? "No events yet" : `No ${filter} events`}</div>
+                    <div className="flight-empty-text">
+                      Messages, tool calls, checkpoints, plan/todo/mode changes and compaction show up here.
+                    </div>
+                  </>
+                }
+              />
             ) : (
               <>
                 <div className="flight-list" role="listbox" aria-label="Flight events" ref={loadRef}>
@@ -460,15 +469,19 @@ export function FlightRecorderModal() {
 
           <section className="flight-detail" aria-label="Flight event details">
             {!selected ? (
-              <div className="flight-empty flight-detail-empty">
-                <IconHistory size={26} />
-                <div>
-                  <div className="flight-empty-title">Select an event</div>
-                  <div className="flight-empty-text">
-                    Inspect tool arguments and output, jump to the message in chat, or open a linked checkpoint in Rewind.
-                  </div>
-                </div>
-              </div>
+              <EmptyState
+                unstyled
+                className="flight-empty flight-detail-empty"
+                icon={<IconHistory size={26} />}
+                title={
+                  <>
+                    <div className="flight-empty-title">Select an event</div>
+                    <div className="flight-empty-text">
+                      Inspect tool arguments and output, jump to the message in chat, or open a linked checkpoint in Rewind.
+                    </div>
+                  </>
+                }
+              />
             ) : (
               <>
                 <div className="flight-detail-head">

@@ -66,6 +66,37 @@ try {
   ok(initial.sessions === 2, "sidebar lists both sessions");
   ok(initial.working === 0, "no working session at idle");
 
+  // Clearing the sidebar search must keep keyboard focus on the search input (not body).
+  const searchSeeded = await app.evaluate(`(() => {
+    const input = document.querySelector('.sidebar-search input');
+    if (!input) return false;
+    input.focus();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(input, 'Working');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.sidebar-search .search-clear'))`), 3000, 60);
+  const searchClear = await app.evaluate(`(() => {
+    const input = document.querySelector('.sidebar-search input');
+    const clear = document.querySelector('.sidebar-search .search-clear');
+    if (!input || !clear) return { clicked: false };
+    clear.focus();
+    clear.click();
+    return { clicked: true };
+  })()`);
+  const searchFocus = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const input = document.querySelector('.sidebar-search input');
+        return input && input.value === '' ? { focused: document.activeElement === input, value: input.value } : null;
+      })()`),
+    2000,
+    50,
+  ).catch(() => null);
+  ok(searchSeeded && searchClear.clicked && searchFocus?.focused, "clearing sidebar search returns focus to the search input: " + JSON.stringify(searchFocus));
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.session-item-wrap').length === 2`), 2000, 50).catch(() => {});
+
   await typeIntoComposer(app, "SLOW working check");
   await app.evaluate(`document.querySelector('.composer-send-btn')?.click()`);
   const working = await waitFor(

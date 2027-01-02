@@ -15,6 +15,7 @@ import {
   type ReadingWidth,
 } from "../lib/reading";
 import { BionicText } from "./BionicText";
+import { Toggle } from "./ui";
 
 function a11ySectionMeta(id: string, fallbackTitle: string, fallbackDescription: string, t: (key: string) => string) {
   const def = getSettingsCategory("accessibility");
@@ -86,16 +87,12 @@ export function AccessibilitySettings() {
             <div className="settings-label">{t("accessibility.dyslexiaFont")}</div>
             <div className="settings-desc">{t("accessibility.dyslexiaFontDesc")}</div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${uiPrefs.dyslexiaFont ? "is-on" : ""}`}
-            onClick={() => void updateUiPrefs({ dyslexiaFont: !uiPrefs.dyslexiaFont })}
-            aria-pressed={uiPrefs.dyslexiaFont}
+          <Toggle
+            checked={uiPrefs.dyslexiaFont}
+            onChange={(next) => void updateUiPrefs({ dyslexiaFont: next })}
             aria-label={t("accessibility.dyslexiaFont")}
             data-reading-toggle="dyslexia-font"
-          >
-            <span />
-          </button>
+          />
         </div>
         <div className="a11y-font-stack" aria-label={t("accessibility.fontStackLabel")}>
           {t("accessibility.fontStack")}
@@ -114,16 +111,12 @@ export function AccessibilitySettings() {
             <div className="settings-label">{t("accessibility.readingMode")}</div>
             <div className="settings-desc">{t("accessibility.readingModeDesc")}</div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${uiPrefs.readingMode ? "is-on" : ""}`}
-            onClick={() => void updateUiPrefs({ readingMode: !uiPrefs.readingMode })}
-            aria-pressed={uiPrefs.readingMode}
+          <Toggle
+            checked={uiPrefs.readingMode}
+            onChange={(next) => void updateUiPrefs({ readingMode: next })}
             aria-label={t("accessibility.readingMode")}
             data-reading-toggle="reading-mode"
-          >
-            <span />
-          </button>
+          />
         </div>
 
         <div className="settings-row">
@@ -226,16 +219,12 @@ export function AccessibilitySettings() {
             <div className="settings-label">{t("accessibility.bionicReading")}</div>
             <div className="settings-desc">{t("accessibility.bionicReadingDesc")}</div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${uiPrefs.bionicReading ? "is-on" : ""}`}
-            onClick={() => void updateUiPrefs({ bionicReading: !uiPrefs.bionicReading })}
-            aria-pressed={uiPrefs.bionicReading}
+          <Toggle
+            checked={uiPrefs.bionicReading}
+            onChange={(next) => void updateUiPrefs({ bionicReading: next })}
             aria-label={t("accessibility.bionicReading")}
             data-reading-toggle="bionic"
-          >
-            <span />
-          </button>
+          />
         </div>
 
         <div className="settings-row">
@@ -243,16 +232,12 @@ export function AccessibilitySettings() {
             <div className="settings-label">{t("accessibility.readingRuler")}</div>
             <div className="settings-desc">{t("accessibility.readingRulerDesc")}</div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${uiPrefs.readingRuler ? "is-on" : ""}`}
-            onClick={() => void updateUiPrefs({ readingRuler: !uiPrefs.readingRuler })}
-            aria-pressed={uiPrefs.readingRuler}
+          <Toggle
+            checked={uiPrefs.readingRuler}
+            onChange={(next) => void updateUiPrefs({ readingRuler: next })}
             aria-label={t("accessibility.readingRuler")}
             data-reading-toggle="ruler"
-          >
-            <span />
-          </button>
+          />
         </div>
 
         <div className="a11y-reading-preview" data-a11y-preview="reading">

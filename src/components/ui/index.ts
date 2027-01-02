@@ -14,3 +14,5 @@ export { ColorField, normalizeHexColor } from "./ColorField";
 export type { ColorFieldProps } from "./ColorField";
 export { RangeField } from "./RangeField";
 export type { RangeFieldProps } from "./RangeField";
+export { Toggle } from "./Toggle";
+export type { ToggleProps } from "./Toggle";

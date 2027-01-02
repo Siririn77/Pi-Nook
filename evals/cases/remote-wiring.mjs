@@ -100,8 +100,16 @@ try {
   // Step 13: Settings Remote renders the real Remote Access component.
   const remoteUi = read("src/components/RemoteAccessSettings.tsx");
   const remoteCss = read("src/styles/remote.css");
+  const confirmDialogUi = read("src/components/ConfirmDialog.tsx");
   ok(/case "remote":/.test(files.settingsModal) && /RemoteAccessSettings/.test(files.settingsModal), "Settings Remote renders RemoteAccessSettings");
-  ok(/remote-hero/.test(remoteUi) && /type="password"/.test(remoteUi) && /alertdialog/.test(remoteUi), "Remote UI has security hero, write-only secret inputs and confirmation alertdialog");
+  ok(
+    /remote-hero/.test(remoteUi) &&
+      /type="password"/.test(remoteUi) &&
+      /from "\.\/ConfirmDialog"/.test(remoteUi) &&
+      /<ConfirmDialog\b/.test(remoteUi) &&
+      /role="alertdialog"/.test(confirmDialogUi),
+    "Remote UI has security hero, write-only secret inputs and shared ConfirmDialog alertdialog",
+  );
   ok(/remote-pairing-code/.test(remoteUi) && /remote-audit-row/.test(remoteUi) && /remote-adapter-card/.test(remoteUi), "Remote UI exposes stable pairing, audit and adapter classes");
   ok(!/getAdapterSecret|getDeviceToken/.test(remoteUi), "Remote UI never calls main-only secret/token getters");
   ok(/\.remote-hero/.test(remoteCss) && /\.remote-pairing-code/.test(remoteCss) && /\.remote-audit-row/.test(remoteCss), "remote.css styles the stable Remote UI classes");

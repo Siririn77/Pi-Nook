@@ -15,6 +15,7 @@ import {
 import { useApp } from "../state/store";
 import { formatBytes, formatDuration, homeShorten } from "../lib/format";
 import { Spinner } from "./Spinner";
+import { Toggle } from "./ui";
 import type { SkillEntry } from "../types";
 
 function sourceIcon(source: SkillEntry["source"]) {
@@ -233,10 +234,10 @@ export function SkillsPanel() {
                       >
                         {isPreview ? <IconX size={14} /> : <IconEye size={14} />} {isPreview ? "Close" : "View SKILL.md"}
                       </button>
-                      <button
-                        className={`toggle ${skill.enabled ? "is-on" : ""}`}
+                      <Toggle
+                        checked={skill.enabled}
+                        onChange={(next) => void setSkillEnabled(skill.path, next)}
                         aria-label={`${skill.enabled ? "Disable" : "Enable"} skill ${skill.name}`}
-                        aria-pressed={skill.enabled}
                         disabled={loading || !canToggle || skill.status === "invalid"}
                         title={
                           skill.alwaysOn
@@ -249,10 +250,7 @@ export function SkillsPanel() {
                                   ? "Disable skill"
                                   : "Enable skill"
                         }
-                        onClick={() => void setSkillEnabled(skill.path, !skill.enabled)}
-                      >
-                        <span />
-                      </button>
+                      />
                     </div>
                   </div>
                   {skill.description ? (

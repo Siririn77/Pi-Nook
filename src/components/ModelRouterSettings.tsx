@@ -17,7 +17,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
-import { useDialogFocus } from "./dialog-focus";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useI18n } from "../lib/i18n";
 import {
   ROUTER_MAX_FALLBACKS,
@@ -248,19 +248,12 @@ export function ModelRouterSettings() {
   const [guardDraft, setGuardDraft] = useState<GuardDraft>(() => draftFromGuard(config.guard));
   const [guardError, setGuardError] = useState("");
   const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const confirmBusyRef = useRef(false);
   const [previewPrompt, setPreviewPrompt] = useState("");
   const [previewResult, setPreviewResult] = useState<RouterRouteResult | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [previewRunning, setPreviewRunning] = useState(false);
-  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
-  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
-
-  useDialogFocus({
-    active: Boolean(confirm),
-    containerRef: confirmDialogRef,
-    onEscape: () => setConfirm(null),
-    initialFocusRef: confirmCancelRef,
-  });
 
   useEffect(() => {
     void loadRouterConfig();
@@ -642,17 +635,35 @@ export function ModelRouterSettings() {
   };
 
   const acceptConfirm = async () => {
-    if (!confirm) return;
-    if (confirm.kind === "reset-usage") {
-      const ok = await resetRouterUsage();
-      setConfirm(null);
-      if (ok) pushToast(t("router.usageResetToast"), "info");
-      else pushToast(t("router.usageResetFailed", { error: useApp.getState().routerError || t("router.saveFailed") }), "error");
-      return;
+    const pending = confirm;
+    if (!pending || confirmBusyRef.current) return;
+    confirmBusyRef.current = true;
+    setConfirmBusy(true);
+    try {
+      if (pending.kind === "reset-usage") {
+        const ok = await resetRouterUsage();
+        setConfirm(null);
+        if (ok) pushToast(t("router.usageResetToast"), "info");
+        else pushToast(t("router.usageResetFailed", { error: useApp.getState().routerError || t("router.saveFailed") }), "error");
+        return;
+      }
+      if (pending.kind === "delete-rule") {
+        await deleteRule(pending.rule);
+      }
+    } finally {
+      confirmBusyRef.current = false;
+      setConfirmBusy(false);
     }
-    if (confirm.kind === "delete-rule") {
-      await deleteRule(confirm.rule);
-    }
+  };
+
+  const openConfirm = (next: ConfirmState) => {
+    if (confirmBusyRef.current) return;
+    setConfirm(next);
+  };
+
+  const closeConfirm = () => {
+    if (confirmBusyRef.current) return;
+    setConfirm(null);
   };
 
   const refreshUsage = async () => {
@@ -809,7 +820,7 @@ export function ModelRouterSettings() {
             <button type="button" className="btn btn-ghost btn-small router-usage-refresh" onClick={() => void refreshUsage()}>
               <IconRefresh size={14} aria-hidden="true" /> {t("router.refresh")}
             </button>
-            <button type="button" className="btn btn-ghost btn-small router-usage-reset" onClick={() => setConfirm({ kind: "reset-usage" })}>
+            <button type="button" className="btn btn-ghost btn-small router-usage-reset" onClick={() => openConfirm({ kind: "reset-usage" })}>
               <IconTrash size={14} aria-hidden="true" /> {t("router.resetUsage")}
             </button>
           </div>
@@ -1140,7 +1151,7 @@ export function ModelRouterSettings() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-small router-rule-delete"
-                      onClick={() => setConfirm({ kind: "delete-rule", rule })}
+                      onClick={() => openConfirm({ kind: "delete-rule", rule })}
                       aria-label={`${t("router.ruleDelete")}: ${rule.name}`}
                     >
                       <IconTrash size={13} aria-hidden="true" /> {t("router.ruleDelete")}
@@ -1323,7 +1334,7 @@ export function ModelRouterSettings() {
               <span>{t("router.guardNote")}</span>
             </div>
             <div className="router-guard-actions">
-              <button type="button" className="btn btn-ghost btn-small router-guard-reset" onClick={() => setConfirm({ kind: "reset-usage" })}>
+              <button type="button" className="btn btn-ghost btn-small router-guard-reset" onClick={() => openConfirm({ kind: "reset-usage" })}>
                 <IconTrash size={14} aria-hidden="true" /> {t("router.resetUsage")}
               </button>
               <button type="button" className="btn btn-primary btn-small router-guard-save" onClick={() => void saveGuard()} disabled={routerSaving}>
@@ -1480,45 +1491,29 @@ export function ModelRouterSettings() {
         </div>
       </section>
 
+      {/* Shared ConfirmDialog renders role="alertdialog", aria-modal, focus trap and Cancel-first focus. */}
       {confirm ? (
-        <div className="router-confirm-overlay" onClick={() => setConfirm(null)}>
-          <div
-            ref={confirmDialogRef}
-            className="router-confirm-dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="router-confirm-title"
-            aria-describedby="router-confirm-desc"
-            tabIndex={-1}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h4 id="router-confirm-title" className="router-confirm-title">
-              {confirm.kind === "reset-usage" ? t("router.usageResetTitle") : t("router.ruleDeleteTitle")}
-            </h4>
-            <p className="router-confirm-desc" id="router-confirm-desc">
-              {confirm.kind === "reset-usage"
-                ? t("router.usageResetDesc")
-                : t("router.ruleDeleteDesc", { name: confirm.rule.name })}
-            </p>
-            <div className="router-confirm-actions">
-              <button
-                ref={confirmCancelRef}
-                type="button"
-                className="btn btn-ghost btn-small router-confirm-cancel"
-                onClick={() => setConfirm(null)}
-              >
-                {t("router.cancel")}
-              </button>
-              <button
-                type="button"
-                className="btn btn-small btn-danger router-confirm-accept"
-                onClick={() => void acceptConfirm()}
-              >
-                {confirm.kind === "reset-usage" ? t("router.usageResetConfirm") : t("router.ruleDeleteConfirm")}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title={confirm.kind === "reset-usage" ? t("router.usageResetTitle") : t("router.ruleDeleteTitle")}
+          message={
+            confirm.kind === "reset-usage"
+              ? t("router.usageResetDesc")
+              : t("router.ruleDeleteDesc", { name: confirm.rule.name })
+          }
+          confirmLabel={confirm.kind === "reset-usage" ? t("router.usageResetConfirm") : t("router.ruleDeleteConfirm")}
+          cancelLabel={t("router.cancel")}
+          danger
+          busy={confirmBusy}
+          onCancel={closeConfirm}
+          onConfirm={() => void acceptConfirm()}
+          dialogClassName="router-confirm-dialog"
+          overlayClassName="router-confirm-overlay"
+          titleClassName="router-confirm-title"
+          messageClassName="router-confirm-desc"
+          actionsClassName="router-confirm-actions"
+          cancelClassName="btn-small router-confirm-cancel"
+          confirmClassName="btn-small router-confirm-accept"
+        />
       ) : null}
     </section>
   );

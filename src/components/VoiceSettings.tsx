@@ -11,6 +11,7 @@ import {
   IconWorld,
 } from "@tabler/icons-react";
 import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
+import { Toggle } from "./ui";
 import { useI18n } from "../lib/i18n";
 import { useApp } from "../state/store";
 import type { SttConfig, SttProvider } from "../types";
@@ -366,20 +367,16 @@ export function VoiceSettings() {
               <div className="settings-label">{t("voice.autoSend.label")}</div>
               <div className="settings-desc">{t("voice.autoSend.desc")}</div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoSend}
-              aria-label={t("voice.autoSend.label")}
-              className={`toggle voice-toggle ${autoSend ? "is-on" : ""}`.trim()}
-              data-voice-toggle="auto-send"
-              onClick={() => {
-                setAutoSend((value) => !value);
+            <Toggle
+              checked={autoSend}
+              onChange={(next) => {
+                setAutoSend(next);
                 setSaveMessage("");
               }}
-            >
-              <span />
-            </button>
+              aria-label={t("voice.autoSend.label")}
+              className="voice-toggle"
+              data-voice-toggle="auto-send"
+            />
           </div>
 
           <div className="voice-row">
@@ -423,20 +420,16 @@ export function VoiceSettings() {
               <div className="settings-label">{t("voice.fallback.label")}</div>
               <div className="settings-desc">{t("voice.fallback.desc")}</div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={fallbackEnabled}
-              aria-label={t("voice.fallback.label")}
-              className={`toggle voice-toggle ${fallbackEnabled ? "is-on" : ""}`.trim()}
-              data-voice-toggle="fallback"
-              onClick={() => {
-                setFallbackEnabled((value) => !value);
+            <Toggle
+              checked={fallbackEnabled}
+              onChange={(next) => {
+                setFallbackEnabled(next);
                 setSaveMessage("");
               }}
-            >
-              <span />
-            </button>
+              aria-label={t("voice.fallback.label")}
+              className="voice-toggle"
+              data-voice-toggle="fallback"
+            />
           </div>
 
           <div className="voice-chain" data-voice-chain="true">

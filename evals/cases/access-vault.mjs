@@ -746,6 +746,7 @@ try {
   ok(!/console\.(log|info|warn|error)\(/i.test(files.backend) && !/console\.(log|info|warn|error)\(/i.test(files.backup), "access-vault/backup modules never log secrets");
   ok(!/console\.(log|info|warn|error)\([^)]*(password|privateKey|passphrase|secret)/i.test(files.main), "main verbose logging never records credentials");
   // UI invariants.
+  const confirmDialogUi = read("src/components/ConfirmDialog.tsx");
   ok(/AccessVaultSettings/.test(files.settingsModal) && /case "secrets":[\s\S]*?<AccessVaultSettings \/>/.test(files.settingsModal), "Settings secrets renders AccessVaultSettings");
   ok(/HarnessSelect/.test(files.ui) && !/<\s*\/?\s*(?:select|option)\b/i.test(files.ui), "UI uses HarnessSelect with zero native select/option");
   ok(/type="password"/.test(files.ui) && /autoComplete="new-password"/.test(files.ui), "secret inputs are password fields with new-password autocomplete");
@@ -753,7 +754,14 @@ try {
   ok(/textarea[\s\S]*access-vault-privatekey-input/.test(files.ui) && /autoComplete="new-password"/.test(files.ui), "private key input uses textarea with new-password autocomplete");
   ok(!/reveal/i.test(files.ui) && !/value\s*=\s*\{[^}]*(?:connection|existing|metadata|row)\??\.(?:password|privateKey|passphrase)/.test(files.ui), "UI has no reveal control and never renders stored secrets");
   ok(/setEditor\(null\)/.test(files.ui) && /password:\s*""/.test(files.ui), "UI clears editor/secret state after save");
-  ok(/role="alertdialog"/.test(files.ui) && /access-vault-confirm-dialog/.test(files.ui), "UI uses confirm alertdialog for delete");
+  ok(
+    /from "\.\/ConfirmDialog"/.test(files.ui) &&
+      /<ConfirmDialog\b/.test(files.ui) &&
+      /role="alertdialog"/.test(confirmDialogUi) &&
+      /busy=\{accessVaultSaving\}/.test(files.ui) &&
+      /access-vault-confirm-dialog/.test(files.ui),
+    "UI uses shared ConfirmDialog alertdialog with busy delete state and access-vault-confirm-dialog hook",
+  );
   for (const cls of ["access-vault-settings", "access-vault-section", "access-vault-hero", "access-vault-row", "access-vault-form", "access-vault-confirm-dialog", "access-vault-fail-closed"]) {
     ok(files.ui.includes(cls) && files.css.includes(`.${cls}`), `UI + CSS expose stable hook .${cls}`);
   }

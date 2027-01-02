@@ -82,6 +82,19 @@ async function clickSel(selector) {
   await sleep(100);
 }
 
+async function clickFocused(selector) {
+  const done = await app.evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return false;
+    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    el.focus();
+    el.click();
+    return true;
+  })()`);
+  if (!done) throw new Error("Click target not found: " + selector);
+  await sleep(100);
+}
+
 async function pickHarness(triggerSelector, value) {
   await clickSel(triggerSelector);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.harness-select-menu .harness-select-option[data-value=${JSON.stringify(value)}]'))`), 3000);
@@ -411,11 +424,21 @@ try {
   await clickSel(".routine-confirm-cancel");
   await waitFor(() => app.evaluate(`!document.querySelector('.routine-confirm-dialog')`), 2000);
   ok(diskRoutines().find((routine) => routine.id === morningId).enabled === false && (await cardState(morningId)).enabled === "false", "cancel leaves routine disabled");
-  await clickSel(`${cardSel(morningId)} .routine-toggle`);
+  await clickFocused(`${cardSel(morningId)} .routine-toggle`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.routine-confirm-dialog'))`), 2500);
   await clickSel(".routine-confirm-accept");
   ok(await waitDisk(() => diskRoutines().find((routine) => routine.id === morningId)?.enabled === true), "confirm enables routine on disk");
   await waitFor(() => app.evaluate(`document.querySelector(${JSON.stringify(cardSel(morningId))})?.dataset?.enabled === 'true'`), 4000);
+  const enableAcceptFocus = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const toggle = document.querySelector(${JSON.stringify(cardSel(morningId) + " .routine-toggle")});
+        return toggle && document.activeElement === toggle ? true : null;
+      })()`),
+    3000,
+    60,
+  ).catch(() => false);
+  ok(enableAcceptFocus, "accepting enable returns focus to the routine toggle once busy clears");
   const enabledDisk = diskRoutines().find((routine) => routine.id === morningId);
   ok(Number.isFinite(Date.parse(enabledDisk.nextRunAt)) && Date.parse(enabledDisk.nextRunAt) > Date.now() - 5000, "enabled routine has computed nextRunAt");
   const enabledCard = await cardState(morningId);
@@ -534,7 +557,7 @@ try {
   ok(await app.evaluate(`document.querySelectorAll('.routine-history-row').length === 2`), "history refresh reloads entries");
 
   // 9. Delete confirmation cancel -> delete, history retained.
-  await clickSel(`${cardSel(missingId)} .routine-delete`);
+  await clickFocused(`${cardSel(missingId)} .routine-delete`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.routine-confirm-dialog[data-confirm-kind="delete"]'))`), 2500);
   const delDialog = await app.evaluate(`(() => {
     const dialog = document.querySelector('.routine-confirm-dialog');
@@ -560,12 +583,32 @@ try {
   );
   await clickSel(".routine-confirm-cancel");
   await waitFor(() => app.evaluate(`!document.querySelector('.routine-confirm-dialog')`), 2000);
+  const deleteCancelFocus = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const btn = document.querySelector(${JSON.stringify(cardSel(missingId) + " .routine-delete")});
+        return btn && document.activeElement === btn ? true : null;
+      })()`),
+    2000,
+    50,
+  ).catch(() => false);
+  ok(deleteCancelFocus, "canceling delete confirmation returns focus to the routine delete opener");
   ok(Boolean(cardId("Missing session prompt")), "cancel delete keeps routine");
-  await clickSel(`${cardSel(missingId)} .routine-delete`);
+  await clickFocused(`${cardSel(missingId)} .routine-delete`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.routine-confirm-dialog'))`), 2500);
   await clickSel(".routine-confirm-accept");
   ok(await waitDisk(() => !diskRoutines().some((routine) => routine.id === missingId)), "confirm delete removes routine from store");
   await waitFor(() => app.evaluate(`!document.querySelector(${JSON.stringify(cardSel(missingId))})`), 4000);
+  const deleteAcceptFocus = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const section = document.querySelector('.routines-section[data-settings-section="list"]');
+        return section && document.activeElement === section ? true : null;
+      })()`),
+    3000,
+    60,
+  ).catch(() => false);
+  ok(deleteAcceptFocus, "accepting delete moves focus to the stable routines list section after the row is removed");
   ok(await app.evaluate(`document.querySelectorAll('.routine-history-row').length === 2`), "existing history stays after routine deletion");
   ok(await app.evaluate(`document.body.textContent.includes('Routine deleted: Missing session prompt')`), "delete toast shown");
 

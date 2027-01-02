@@ -2,7 +2,6 @@ import React, { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef
 import { createPortal } from "react-dom";
 import {
   IconPlus,
-  IconSearch,
   IconFolder,
   IconFolderOpen,
   IconSettings,
@@ -13,7 +12,6 @@ import {
   IconDownload,
   IconTrash,
   IconMessage2,
-  IconX,
   IconChevronDown,
   IconChevronRight,
   IconCommand,
@@ -31,6 +29,7 @@ import { basenameOf, formatNumber, formatTime, homeShorten } from "../lib/format
 import type { SessionInfo } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ProfileSwitcher } from "./ProfileSwitcher";
+import { EmptyState, SearchInput } from "./ui";
 import { useDialogFocus } from "./dialog-focus";
 import { isComposingEvent } from "../lib/keyboard";
 
@@ -611,28 +610,29 @@ export function Sidebar() {
           <span>{t("app.newChat")}</span>
           <kbd className="btn-new-chat-kbd">Ctrl N</kbd>
         </button>
-        <div className="sidebar-search">
-          <IconSearch size={15} className="search-icon" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !isComposingEvent(e) && search.trim()) {
-                e.preventDefault();
-                setModal({ kind: "recall", payload: { query: search.trim(), workspace: cwd, onlyWorkspace: true } });
-              }
-            }}
-            placeholder={t("app.searchChats")}
-            title={t("sidebar.searchTooltip")}
-            spellCheck={false}
-            aria-label={t("app.searchChats")}
-          />
-          {search && (
-            <button className="icon-btn search-clear" onClick={() => setSearch("")} aria-label={t("sidebar.clearSearch")}>
-              <IconX size={13} />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          unstyled
+          className="sidebar-search"
+          type="text"
+          iconClassName="search-icon"
+          iconSize={15}
+          clearClassName="icon-btn search-clear"
+          clearIconSize={13}
+          clearLabel={t("sidebar.clearSearch")}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !isComposingEvent(e) && search.trim()) {
+              e.preventDefault();
+              setModal({ kind: "recall", payload: { query: search.trim(), workspace: cwd, onlyWorkspace: true } });
+            }
+          }}
+          placeholder={t("app.searchChats")}
+          title={t("sidebar.searchTooltip")}
+          spellCheck={false}
+          aria-label={t("app.searchChats")}
+          onClear={() => setSearch("")}
+        />
       </div>
 
       <div className="sidebar-workspace-wrap">
@@ -725,12 +725,14 @@ export function Sidebar() {
 
       <div className="sidebar-list">
         {!filtered.length && (
-          <div className="sidebar-empty">
-            {hasSearch ? (
-              t("sidebar.noSearchResults")
-            ) : (
-              <>
-                <span>{t("sidebar.noChats")}</span>
+          hasSearch ? (
+            <EmptyState unstyled className="sidebar-empty" title={t("sidebar.noSearchResults")} />
+          ) : (
+            <EmptyState
+              unstyled
+              className="sidebar-empty"
+              title={t("sidebar.noChats")}
+              action={
                 <button
                   className="btn btn-ghost btn-small sidebar-import-btn"
                   disabled={importingSessions}
@@ -741,9 +743,9 @@ export function Sidebar() {
                 >
                   <IconDownload size={14} /> {importingSessions ? t("settings.v3.about.importing") : t("settings.v3.about.importFromPi")}
                 </button>
-              </>
-            )}
-          </div>
+              }
+            />
+          )
         )}
         {workspaceGroups.pinnedItems.length > 0 && (
           <section className="session-group is-pinned">

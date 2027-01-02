@@ -35,11 +35,11 @@ import {
   IconStethoscope,
   IconTarget,
   IconUser,
-  IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { ModalShell } from "./ModalShell";
+import { EmptyState, SearchInput } from "./ui";
 import {
   getHelpShortcuts,
   filterHelpShortcuts,
@@ -364,31 +364,25 @@ export function HelpCenterModal() {
     >
       <div className="help-center" data-tab={selectedTopic ? "article" : tab}>
         <div className="help-toolbar">
-          <div className="help-search">
-            <IconSearch size={15} className="help-search-icon" aria-hidden="true" />
-            <input
-              ref={searchRef}
-              type="search"
-              className="help-search-input"
-              value={query}
-              onChange={(event) => changeQuery(event.target.value)}
-              placeholder={t("help.searchPlaceholder")}
-              aria-label={t("help.searchLabel")}
-              spellCheck={false}
-              autoComplete="off"
-            />
-            {query && (
-              <button
-                type="button"
-                className="help-search-clear"
-                onClick={clearSearch}
-                aria-label={t("help.clearSearch")}
-                title={t("help.clearSearch")}
-              >
-                <IconX size={14} />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            unstyled
+            className="help-search"
+            inputRef={searchRef}
+            type="search"
+            inputClassName="help-search-input"
+            iconClassName="help-search-icon"
+            iconSize={15}
+            clearClassName="help-search-clear"
+            clearIconSize={14}
+            clearLabel={t("help.clearSearch")}
+            value={query}
+            onChange={(event) => changeQuery(event.target.value)}
+            placeholder={t("help.searchPlaceholder")}
+            aria-label={t("help.searchLabel")}
+            spellCheck={false}
+            autoComplete="off"
+            onClear={clearSearch}
+          />
           <div className="help-tabs" role="tablist" aria-label={t("help.tabsLabel")}>
             <button
               type="button"
@@ -527,14 +521,21 @@ export function HelpCenterModal() {
                 </div>
                 <div className="help-body help-topics-body" ref={bodyRef}>
                   {topicResults.length === 0 ? (
-                    <div className="help-empty" role="status">
-                      <IconSearch size={22} aria-hidden="true" />
-                      <div className="help-empty-title">{t("help.noResults")}</div>
-                      <div className="help-empty-hint">{t("help.noResultsHint")}</div>
-                      <button type="button" className="btn btn-ghost btn-small help-empty-clear" onClick={clearSearch}>
-                        {t("help.clearSearch")}
-                      </button>
-                    </div>
+                    <EmptyState
+                      unstyled
+                      className="help-empty"
+                      role="status"
+                      icon={<IconSearch size={22} aria-hidden="true" />}
+                      title={t("help.noResults")}
+                      titleClassName="help-empty-title"
+                      message={t("help.noResultsHint")}
+                      messageClassName="help-empty-hint"
+                      action={
+                        <button type="button" className="btn btn-ghost btn-small help-empty-clear" onClick={clearSearch}>
+                          {t("help.clearSearch")}
+                        </button>
+                      }
+                    />
                   ) : (
                     <div className="help-topic-list" role="list">
                       {topicResults.map(({ topic }) => (
@@ -568,13 +569,19 @@ export function HelpCenterModal() {
                   <p className="help-shortcuts-hint">{t("help.shortcutsHint")}</p>
                 </div>
                 {groupedShortcuts.length === 0 ? (
-                  <div className="help-empty" role="status">
-                    <IconKeyboard size={22} aria-hidden="true" />
-                    <div className="help-empty-title">{t("help.shortcutsEmpty")}</div>
-                    <button type="button" className="btn btn-ghost btn-small help-empty-clear" onClick={clearSearch}>
-                      {t("help.clearSearch")}
-                    </button>
-                  </div>
+                  <EmptyState
+                    unstyled
+                    className="help-empty"
+                    role="status"
+                    icon={<IconKeyboard size={22} aria-hidden="true" />}
+                    title={t("help.shortcutsEmpty")}
+                    titleClassName="help-empty-title"
+                    action={
+                      <button type="button" className="btn btn-ghost btn-small help-empty-clear" onClick={clearSearch}>
+                        {t("help.clearSearch")}
+                      </button>
+                    }
+                  />
                 ) : (
                   <div className="help-shortcuts">
                     {groupedShortcuts.map((group) => (

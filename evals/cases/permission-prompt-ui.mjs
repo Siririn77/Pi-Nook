@@ -486,13 +486,13 @@ try {
       warning: Boolean(document.querySelector('[data-sandbox-warning]')),
       modes, paths,
       networkOff: document.querySelector('.segmented [data-network="off"]')?.getAttribute('aria-pressed'),
-      failClosed: document.querySelector('button[aria-label="Fail closed"]')?.getAttribute('aria-pressed'),
+      failClosed: (() => { const el = document.querySelector('button[aria-label="Fail closed"]'); return el ? { role: el.getAttribute('role'), checked: el.getAttribute('aria-checked') } : null; })(),
     };
   })()`);
   ok(sandboxInfo.backend === "bwrap" && sandboxInfo.available === "true" && /bwrap/.test(sandboxInfo.text) && /linux/.test(sandboxInfo.text), "sandbox shows backend badge, platform and availability: " + sandboxInfo.text);
   ok(!sandboxInfo.warning, "no unavailable warning when backend is available");
   ok(sandboxInfo.modes.length === 3 && sandboxInfo.modes.find((m) => m.mode === "workspace-write")?.checked === "true", "sandbox mode cards show workspace-write active");
-  ok(sandboxInfo.paths.includes("/tmp") && sandboxInfo.networkOff === "true" && sandboxInfo.failClosed === "true", "sandbox initial network off, fail-closed on and paths listed");
+  ok(sandboxInfo.paths.includes("/tmp") && sandboxInfo.networkOff === "true" && sandboxInfo.failClosed?.role === "switch" && sandboxInfo.failClosed?.checked === "true", "sandbox initial network off, fail-closed on and paths listed");
 
   await app.evaluate(`document.querySelector('[data-sandbox-mode="read-only"]')?.click()`);
   await waitFor(() => app.evaluate(`document.querySelector('[data-sandbox-mode="read-only"]')?.getAttribute('aria-checked') === 'true'`), 2000);
@@ -504,9 +504,9 @@ try {
   await app.evaluate(`document.querySelector('[data-perm-section="sandbox"] [data-network="off"]')?.click()`);
   await waitFor(() => app.evaluate(`document.querySelector('[data-perm-section="sandbox"] [data-network="off"]')?.getAttribute('aria-pressed') === 'true'`), 2000);
   await app.evaluate(`document.querySelector('button[aria-label="Fail closed"]')?.click()`);
-  await waitFor(() => app.evaluate(`document.querySelector('button[aria-label="Fail closed"]')?.getAttribute('aria-pressed') === 'false'`), 2000);
+  await waitFor(() => app.evaluate(`document.querySelector('button[aria-label="Fail closed"]')?.getAttribute('aria-checked') === 'false'`), 2000);
   await app.evaluate(`document.querySelector('button[aria-label="Fail closed"]')?.click()`);
-  await waitFor(() => app.evaluate(`document.querySelector('button[aria-label="Fail closed"]')?.getAttribute('aria-pressed') === 'true'`), 2000);
+  await waitFor(() => app.evaluate(`document.querySelector('button[aria-label="Fail closed"]')?.getAttribute('aria-checked') === 'true'`), 2000);
   ok(true, "fail-closed toggle flips off and on");
 
   await setInputValue(".perm-path-input", "/var/tmp/eval-extra");
