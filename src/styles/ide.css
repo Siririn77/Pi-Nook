@@ -6,7 +6,7 @@
 .ide-overlay {
   position: fixed;
   inset: 0;
-  z-index: 280;
+  z-index: var(--z-ide-overlay);
   display: flex;
   background-color: var(--stage);
   color: var(--text);
@@ -56,7 +56,7 @@
   color: var(--text-dim);
   font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1;
   white-space: nowrap;
   direction: ltr;
@@ -81,11 +81,11 @@
   color: var(--text);
   font-family: inherit;
   font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+  transition: background-color var(--duration-base) var(--ease), border-color var(--duration-base) var(--ease), color var(--duration-base) var(--ease);
 }
 
 .ide-btn:hover:not(:disabled) {
@@ -139,7 +139,7 @@
   background-color: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+  transition: background-color var(--duration-base) var(--ease), color var(--duration-base) var(--ease);
 }
 
 .ide-icon-btn:hover {
@@ -208,7 +208,7 @@
 .ide-header-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   min-width: 0;
   color: var(--text);
 }
@@ -220,13 +220,13 @@
   width: 26px;
   height: 26px;
   flex: 0 0 26px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background-color: color-mix(in srgb, var(--accent) 10%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .ide-title {
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   font-size: 13px;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -264,7 +264,7 @@
 .ide-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 
@@ -339,7 +339,7 @@
   background-color: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  transition: background-color 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease);
+  transition: background-color var(--duration-base) var(--ease), color var(--duration-base) var(--ease), transform var(--duration-base) var(--ease);
 }
 
 .ide-rail-btn:hover:not(:disabled) {
@@ -372,7 +372,7 @@
   top: 50%;
   width: 2px;
   height: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: var(--accent);
   transform: translateY(-50%);
   transition: height 160ms var(--ease), opacity 160ms var(--ease);
@@ -395,11 +395,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: var(--accent);
   color: var(--on-accent);
   font-size: 9px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   line-height: 1;
   direction: ltr;
 }
@@ -439,7 +439,7 @@
 .ide-workspace-head {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -451,7 +451,7 @@
   min-width: 0;
   color: var(--text);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   letter-spacing: 0.01em;
 }
 
@@ -485,7 +485,7 @@
 .ide-sidebar-tools {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
   padding: 2px 8px 6px;
 }
 
@@ -512,7 +512,7 @@
   padding-block: 0;
   padding-inline-start: 28px;
   padding-inline-end: 26px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background-color: var(--input-bg);
   color: var(--text);
@@ -521,7 +521,7 @@
   outline: none;
   direction: ltr;
   text-align: left;
-  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+  transition: border-color var(--duration-base) var(--ease), box-shadow var(--duration-base) var(--ease);
 }
 
 .ide-filter:focus {
@@ -570,7 +570,7 @@
   align-items: center;
   gap: 5px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   letter-spacing: 0.055em;
   text-transform: uppercase;
   color: var(--text-dim);
@@ -580,11 +580,11 @@
 .ide-panel-count {
   margin-inline-start: auto;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: var(--soft-tint);
   color: var(--text-dim);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
   direction: ltr;
@@ -604,7 +604,7 @@
 .ide-tree-loading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   padding: 10px 8px;
   font-size: 11px;
   color: var(--text-dim);
@@ -618,7 +618,7 @@
   width: 100%;
   box-sizing: border-box;
   min-height: 26px;
-  padding-block: 4px;
+  padding-block: var(--space-xs);
   padding-inline: 6px 8px;
   border: 0;
   border-inline-start: 2px solid transparent;
@@ -631,7 +631,7 @@
   cursor: pointer;
   min-width: 0;
   overflow: hidden;
-  transition: background-color 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease);
 }
 
 .ide-tree-row:hover {
@@ -676,7 +676,7 @@
   height: 12px;
   flex: 0 0 12px;
   color: var(--faint);
-  transition: transform 140ms var(--ease), color 140ms var(--ease);
+  transition: transform var(--duration-base) var(--ease), color var(--duration-base) var(--ease);
 }
 
 .ide-tree-row.is-dir.is-open .ide-tree-chevron {
@@ -734,10 +734,10 @@
 
 .ide-badge-warn {
   font-size: 10px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   color: var(--warning);
   border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0 4px;
   line-height: 1.3;
 }
@@ -800,7 +800,7 @@
   gap: 6px;
   padding: 7px 9px;
   margin-block: 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid color-mix(in srgb, var(--error) 32%, transparent);
   background-color: color-mix(in srgb, var(--error) 12%, transparent);
   color: var(--error);
@@ -871,7 +871,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-2xs);
   padding-inline: 8px 4px;
   max-width: 210px;
   min-width: 0;
@@ -923,7 +923,7 @@
 }
 
 .ide-tab.is-active .ide-tab-name {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .ide-tab-icon {
@@ -975,7 +975,7 @@
   color: var(--muted);
   cursor: pointer;
   flex: 0 0 auto;
-  transition: background-color 120ms var(--ease), color 120ms var(--ease);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
 
 .ide-tab-close:hover {
@@ -1025,7 +1025,7 @@
   justify-content: center;
   width: 118px;
   height: 118px;
-  margin-bottom: 2px;
+  margin-bottom: var(--space-2xs);
 }
 
 .ide-welcome-halo {
@@ -1059,10 +1059,10 @@
 .ide-welcome-kicker {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   color: var(--text-dim);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
@@ -1081,9 +1081,9 @@
   margin: 0;
   color: var(--text);
   font-size: 22px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   letter-spacing: -0.01em;
-  line-height: 1.2;
+  line-height: var(--leading-tight);
 }
 
 .ide-welcome-subtitle {
@@ -1100,7 +1100,7 @@
   gap: 7px;
   max-width: 100%;
   padding: 5px 11px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background-color: color-mix(in srgb, var(--panel) 72%, transparent);
   color: var(--text);
@@ -1114,7 +1114,7 @@
 }
 
 .ide-welcome-workspace-name {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
 
@@ -1135,8 +1135,8 @@
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
 }
 
 .ide-welcome-action {
@@ -1150,9 +1150,9 @@
   color: var(--text);
   font-family: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   cursor: pointer;
-  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), transform 140ms var(--ease);
+  transition: background-color var(--duration-base) var(--ease), border-color var(--duration-base) var(--ease), transform var(--duration-base) var(--ease);
 }
 
 .ide-welcome-action:hover {
@@ -1185,7 +1185,7 @@
   align-items: center;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 12px;
+  gap: var(--space-md);
   color: var(--muted);
   font-size: 10.5px;
 }
@@ -1193,13 +1193,13 @@
 .ide-welcome-shortcut {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 
 .ide-welcome-suggested {
   width: 100%;
-  margin-top: 8px;
-  padding-top: 12px;
+  margin-top: var(--space-sm);
+  padding-top: var(--space-md);
   border-top: 1px solid var(--hairline);
   text-align: start;
 }
@@ -1208,7 +1208,7 @@
   margin-bottom: 7px;
   color: var(--text-dim);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
@@ -1233,7 +1233,7 @@
   font-size: 12px;
   text-align: start;
   cursor: pointer;
-  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), transform 140ms var(--ease);
+  transition: background-color var(--duration-base) var(--ease), border-color var(--duration-base) var(--ease), transform var(--duration-base) var(--ease);
 }
 
 .ide-welcome-suggestion:hover {
@@ -1255,7 +1255,7 @@
 }
 
 .ide-welcome-suggestion-name {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1304,7 +1304,7 @@
 .ide-breadcrumbs {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-2xs);
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -1316,21 +1316,21 @@
 .ide-crumb {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 0;
   padding: 3px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background-color: transparent;
   color: var(--muted);
   font-family: inherit;
   font-size: 11.5px;
-  line-height: 1.2;
+  line-height: var(--leading-tight);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: background-color 120ms var(--ease), color 120ms var(--ease);
+  transition: background-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
 }
 
 button.ide-crumb:hover {
@@ -1344,12 +1344,12 @@ button.ide-crumb:focus-visible {
 }
 
 .ide-crumb.is-dir {
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .ide-crumb.is-file {
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   cursor: default;
 }
 
@@ -1381,13 +1381,13 @@ button.ide-crumb:focus-visible {
 
 .ide-dirty-pill {
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: var(--soft-tint);
   color: var(--muted);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
-  transition: color 140ms var(--ease), background-color 140ms var(--ease);
+  transition: color var(--duration-base) var(--ease), background-color var(--duration-base) var(--ease);
 }
 
 .ide-dirty-pill.is-dirty {
@@ -1439,7 +1439,7 @@ button.ide-crumb:focus-visible {
   white-space: nowrap;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
-  transition: color 120ms var(--ease), background-color 120ms var(--ease);
+  transition: color var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease);
 }
 
 .ide-line-num:hover {
@@ -1486,7 +1486,7 @@ button.ide-crumb:focus-visible {
   background-color: color-mix(in srgb, var(--accent) 7%, transparent);
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 42%, transparent);
   pointer-events: none;
-  z-index: 0;
+  z-index: var(--z-base);
   will-change: transform;
 }
 
@@ -1507,7 +1507,7 @@ button.ide-crumb:focus-visible {
 .ide-highlight {
   position: absolute;
   inset: 0 var(--ide-scrollbar-w, 0px) var(--ide-scrollbar-h, 0px) 0;
-  z-index: 0;
+  z-index: var(--z-base);
   margin: 0;
   padding: var(--ide-editor-pad-y) var(--ide-editor-pad-x);
   box-sizing: border-box;
@@ -1519,7 +1519,7 @@ button.ide-crumb:focus-visible {
   color: var(--code-text);
   font-family: var(--font-mono);
   font-size: var(--ide-font-size, 13px);
-  font-weight: 400;
+  font-weight: var(--weight-normal);
   line-height: var(--ide-editor-line-height);
   letter-spacing: 0.01em;
   white-space: pre;
@@ -1626,7 +1626,7 @@ button.ide-crumb:focus-visible {
   font-style: italic;
 }
 .ide-highlight .hljs-strong {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .ide-highlight .hljs-link {
   text-decoration: underline;
@@ -1677,7 +1677,7 @@ button.ide-crumb:focus-visible {
   gap: 9px;
   color: var(--text-dim);
   font-size: 12px;
-  padding: 16px;
+  padding: var(--space-lg);
   text-align: center;
 }
 
@@ -1743,7 +1743,7 @@ button.ide-crumb:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 
@@ -1765,7 +1765,7 @@ button.ide-crumb:focus-visible {
   min-width: 0;
   max-width: 46%;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background-color: var(--soft-tint);
   color: var(--text-dim);
@@ -1796,13 +1796,13 @@ button.ide-crumb:focus-visible {
 
 .ide-inline-chip {
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background-color: transparent;
   color: var(--text-dim);
   font-family: inherit;
   font-size: 10.5px;
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   cursor: pointer;
   transition: background-color 130ms var(--ease), border-color 130ms var(--ease), color 130ms var(--ease);
 }
@@ -1826,7 +1826,7 @@ button.ide-crumb:focus-visible {
   border-radius: 10px;
   border: 1px solid var(--border);
   background-color: var(--input-bg);
-  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+  transition: border-color var(--duration-base) var(--ease), box-shadow var(--duration-base) var(--ease);
 }
 
 .ide-inline-composer:focus-within {
@@ -1842,7 +1842,7 @@ button.ide-crumb:focus-visible {
   resize: vertical;
   padding: 4px 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background-color: transparent;
   color: var(--text);
   font-family: inherit;
@@ -1865,7 +1865,7 @@ button.ide-crumb:focus-visible {
 .ide-inline-hint {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
   margin-inline-end: auto;
   color: var(--muted);
   font-size: 10px;
@@ -1882,7 +1882,7 @@ button.ide-crumb:focus-visible {
   font-size: 11px;
   color: var(--text-dim);
   line-height: 1.4;
-  padding-inline-start: 2px;
+  padding-inline-start: var(--space-2xs);
 }
 
 /* ---------- Right review panel ---------- */
@@ -1902,7 +1902,7 @@ button.ide-crumb:focus-visible {
 .ide-side-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
   padding: 7px 8px;
   flex: 0 0 auto;
   background-color: color-mix(in srgb, var(--panel-soft) 62%, var(--panel));
@@ -1917,13 +1917,13 @@ button.ide-crumb:focus-visible {
   justify-content: center;
   gap: 5px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background-color: transparent;
   color: var(--text-dim);
   font-family: inherit;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   cursor: pointer;
   transition: background-color 130ms var(--ease), color 130ms var(--ease), border-color 130ms var(--ease);
 }
@@ -1969,7 +1969,7 @@ button.ide-crumb:focus-visible {
 }
 
 .ide-panel-section {
-  padding: 12px;
+  padding: var(--space-md);
 }
 
 .ide-panel-section > .ide-panel-title {
@@ -1992,11 +1992,11 @@ button.ide-crumb:focus-visible {
   flex-direction: column;
   gap: 6px;
   padding: 10px;
-  border-radius: 12px;
+  border-radius: var(--radius);
   border: 1px solid var(--border);
   background-color: color-mix(in srgb, var(--panel-raised) 82%, var(--panel));
   box-shadow: var(--shadow-soft), var(--highlight-top);
-  transition: border-color 140ms var(--ease);
+  transition: border-color var(--duration-base) var(--ease);
 }
 
 .ide-proposal:hover {
@@ -2033,18 +2033,18 @@ button.ide-crumb:focus-visible {
 .ide-proposal-source {
   flex: 0 0 auto;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: var(--accent-tint);
   color: var(--accent);
   font-size: 9.5px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
 .ide-proposal-title {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--text);
   line-height: 1.35;
 }
@@ -2054,7 +2054,7 @@ button.ide-crumb:focus-visible {
   align-items: center;
   gap: 9px;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
   direction: ltr;
   unicode-bidi: isolate;
@@ -2077,7 +2077,7 @@ button.ide-crumb:focus-visible {
   color: var(--code-text);
   font-family: var(--font-mono);
   font-size: 10.5px;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   direction: ltr;
   text-align: left;
 }
@@ -2129,7 +2129,7 @@ button.ide-crumb:focus-visible {
 .ide-diff-sign {
   flex: 0 0 14px;
   text-align: center;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   color: inherit;
   user-select: none;
 }
@@ -2145,7 +2145,7 @@ button.ide-crumb:focus-visible {
 .ide-diff-text {
   flex: 1 1 auto;
   min-width: 0;
-  padding-inline-start: 2px;
+  padding-inline-start: var(--space-2xs);
 }
 
 .ide-diff-empty,
@@ -2160,7 +2160,7 @@ button.ide-crumb:focus-visible {
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  padding-top: 2px;
+  padding-top: var(--space-2xs);
 }
 
 .ide-proposal-accept {
@@ -2182,7 +2182,7 @@ button.ide-crumb:focus-visible {
 
 .ide-proposal-empty {
   border: 1px dashed var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   padding: 22px 12px;
 }
 
@@ -2197,7 +2197,7 @@ button.ide-crumb:focus-visible {
   border-radius: 11px;
   border: 1px solid var(--border);
   background-color: color-mix(in srgb, var(--panel-raised) 48%, transparent);
-  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+  transition: border-color var(--duration-base) var(--ease), box-shadow var(--duration-base) var(--ease);
 }
 
 .ide-comment-form:focus-within {
@@ -2209,18 +2209,18 @@ button.ide-crumb:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 
 .ide-comment-line-tag {
   display: inline-block;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: var(--accent-tint);
   color: var(--accent);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
 
@@ -2241,7 +2241,7 @@ button.ide-crumb:focus-visible {
   box-sizing: border-box;
   resize: vertical;
   padding: 7px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background-color: var(--input-bg);
   color: var(--text);
@@ -2249,7 +2249,7 @@ button.ide-crumb:focus-visible {
   font-size: 12px;
   line-height: 1.45;
   outline: none;
-  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+  transition: border-color var(--duration-base) var(--ease), box-shadow var(--duration-base) var(--ease);
 }
 
 .ide-comment-input:focus {
@@ -2268,7 +2268,7 @@ button.ide-crumb:focus-visible {
 .ide-comment-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .ide-comment {
@@ -2281,7 +2281,7 @@ button.ide-crumb:focus-visible {
   border-inline-start: 2px solid color-mix(in srgb, var(--teal) 55%, transparent);
   background-color: color-mix(in srgb, var(--panel-raised) 74%, var(--panel));
   box-shadow: var(--highlight-top);
-  transition: border-color 140ms var(--ease), opacity 140ms var(--ease);
+  transition: border-color var(--duration-base) var(--ease), opacity var(--duration-base) var(--ease);
 }
 
 .ide-comment.is-agent {
@@ -2301,11 +2301,11 @@ button.ide-crumb:focus-visible {
 
 .ide-comment-author {
   padding: 2px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: var(--soft-tint);
   color: var(--text-dim);
   font-size: 9.5px;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -2323,7 +2323,7 @@ button.ide-crumb:focus-visible {
   color: var(--accent);
   font-family: inherit;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   cursor: pointer;
 }
 
@@ -2339,7 +2339,7 @@ button.ide-crumb:focus-visible {
 .ide-comment-text {
   margin: 0;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2349,7 +2349,7 @@ button.ide-crumb:focus-visible {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: var(--space-xs);
   flex-wrap: wrap;
 }
 
@@ -2394,7 +2394,7 @@ button.ide-crumb:focus-visible {
 .ide-status-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
   white-space: nowrap;
   min-width: 0;
 }
@@ -2402,7 +2402,7 @@ button.ide-crumb:focus-visible {
 .ide-status-position {
   color: var(--text);
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .ide-status-sep {
@@ -2415,7 +2415,7 @@ button.ide-crumb:focus-visible {
 
 .ide-status-lang {
   color: var(--text-dim);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .ide-status-lang-dot {
@@ -2487,14 +2487,14 @@ button.ide-crumb:focus-visible {
 .ide-quickopen-overlay {
   position: absolute;
   inset: 0;
-  z-index: 70;
+  z-index: var(--z-popover);
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding: 7vh 16px 16px;
   box-sizing: border-box;
   background-color: color-mix(in srgb, var(--stage-deep) 64%, transparent);
-  animation: ide-fade-in 120ms var(--ease);
+  animation: ide-fade-in var(--duration-fast) var(--ease);
 }
 
 .ide-quickopen {
@@ -2572,11 +2572,11 @@ button.ide-crumb:focus-visible {
 .ide-quickopen-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   width: 100%;
   box-sizing: border-box;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: var(--text-dim);
   cursor: pointer;
   direction: ltr;
@@ -2608,7 +2608,7 @@ button.ide-crumb:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   color: inherit;
   direction: ltr;
   unicode-bidi: embed;
@@ -2617,7 +2617,7 @@ button.ide-crumb:focus-visible {
 .ide-quickopen-match {
   background-color: transparent;
   color: var(--accent);
-  font-weight: 700;
+  font-weight: var(--weight-bold);
 }
 
 .ide-quickopen-dir {
@@ -2640,7 +2640,7 @@ button.ide-crumb:focus-visible {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-sm);
   padding: 26px 16px;
   color: var(--muted);
   font-size: 12px;
@@ -2667,7 +2667,7 @@ button.ide-crumb:focus-visible {
 .ide-quickopen-foot span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 
 .ide-quickopen-foot kbd {
@@ -2745,7 +2745,7 @@ button.ide-crumb:focus-visible {
 .ide-editor-textarea::-webkit-scrollbar-thumb,
 .ide-welcome::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: color-mix(in srgb, var(--border-strong) 78%, transparent);
   background-clip: padding-box;
 }
@@ -2844,7 +2844,7 @@ button.ide-crumb:focus-visible {
     font-size: 19px;
   }
   .ide-status-bar {
-    padding-inline: 8px;
+    padding-inline: var(--space-sm);
     gap: 6px;
   }
   .ide-status-group {
@@ -2871,10 +2871,10 @@ button.ide-crumb:focus-visible {
   }
   .ide-editor-toolbar {
     min-height: 34px;
-    padding-block: 4px;
+    padding-block: var(--space-xs);
   }
   .ide-inline-ai {
-    gap: 4px;
+    gap: var(--space-xs);
     padding-block: 6px;
   }
   .ide-inline-input {
@@ -2896,7 +2896,7 @@ button.ide-crumb:focus-visible {
     display: none;
   }
   .ide-welcome-suggested {
-    margin-top: 4px;
+    margin-top: var(--space-xs);
     padding-top: 9px;
   }
   .ide-status-bar {

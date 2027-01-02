@@ -30,6 +30,7 @@ import type {
 } from "../types";
 import { formatDateTimeFull, formatTime } from "../lib/format";
 import { useI18n } from "../lib/i18n";
+import { isTopDialogLayer, useDialogFocus } from "./dialog-focus";
 
 const FLIGHT_RENDER_WINDOW = 80;
 
@@ -128,6 +129,7 @@ export function FlightRecorderModal() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [renderWindow, setRenderWindow] = useState(FLIGHT_RENDER_WINDOW);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   const loadSeq = useRef(0);
   const detailSeq = useRef(0);
   const loadRef = useRef<HTMLDivElement>(null);
@@ -138,6 +140,10 @@ export function FlightRecorderModal() {
   eventsRef.current = events;
 
   const close = useCallback(() => setModal(null), [setModal]);
+  const dialogLayerRef = useDialogFocus({
+    containerRef: dialogRef,
+    initialFocusRef: dialogRef,
+  });
 
   const loadTimeline = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -265,6 +271,7 @@ export function FlightRecorderModal() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (!isTopDialogLayer(dialogLayerRef.current)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -336,10 +343,12 @@ export function FlightRecorderModal() {
   return (
     <div className="modal-overlay flight-overlay" onClick={close}>
       <div
+        ref={dialogRef}
         className="modal-card modal-xlarge flight-modal"
         role="dialog"
         aria-modal="true"
         aria-label="Flight Recorder"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-head">

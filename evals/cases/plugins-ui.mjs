@@ -54,6 +54,29 @@ const configRoot = path.join(temp.xdg, "pi-nook");
 const pluginsRoot = path.join(configRoot, "plugins");
 const registryFile = path.join(configRoot, "plugins.json");
 
+// Static accessibility contract: plugin confirmation uses the shared dialog-focus hook.
+const pluginsSrc = readFileSync("src/components/PluginsSettings.tsx", "utf8");
+ok(
+  pluginsSrc.includes("useDialogFocus({") &&
+    pluginsSrc.includes("initialFocusRef: cancelRef") &&
+    pluginsSrc.includes("onEscape: cancelConfirm") &&
+    !pluginsSrc.includes("onConfirmKeyDown") &&
+    !pluginsSrc.includes('addEventListener("keydown"'),
+  "Plugins confirm uses shared dialog-focus instead of bespoke key handling",
+);
+ok(
+  pluginsSrc.includes('className="plugin-confirm-dialog"') &&
+    pluginsSrc.includes('role="alertdialog"') &&
+    pluginsSrc.includes('aria-modal="true"') &&
+    pluginsSrc.includes("data-confirm-mode={confirmState.mode}"),
+  "Plugins confirm keeps stable alertdialog classes and data hooks",
+);
+ok(
+  /if \(!confirmExtension\) captureConfirmReturnFocus\(\);\s*setBusy\(true\);/.test(pluginsSrc) &&
+    pluginsSrc.includes("restoreFocusTo: confirmReturnRef.current"),
+  "Plugins saveEditor captures the opener before busy/await and passes it to dialog-focus",
+);
+
 const modeOf = (target) => statSync(target).mode & 0o777;
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const readRegistry = () => (existsSync(registryFile) ? readJson(registryFile) : { enabled: [] });
@@ -447,10 +470,20 @@ try {
   }), "Escape preserves the plugin without entry and still enabled");
 
   await clearToasts();
-  await app.evaluate(`document.querySelector('.plugin-editor-save')?.click()`);
+  await app.evaluate(`(() => {
+    const btn = document.querySelector('.plugin-editor-save');
+    btn?.focus();
+    btn?.click();
+  })()`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugin-confirm-dialog'))`), 5000);
   await app.evaluate(`document.querySelector('.plugin-confirm-cancel')?.click()`);
   await waitFor(() => app.evaluate(`!document.querySelector('.plugin-confirm-dialog')`), 3000);
+  const saveCancelFocus = await waitFor(
+    () => app.evaluate(`Boolean(document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('plugin-editor-save'))`),
+    2000,
+    50,
+  ).catch(() => false);
+  ok(saveCancelFocus, "canceling save confirmation returns focus to the Save opener");
   ok(
     await app.evaluate(`Boolean(document.querySelector('.modal-settings')) && Boolean(document.querySelector('.plugin-editor')) && document.querySelector('.plugin-entry-path')?.value === 'index.ts' && document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"]')?.dataset.pluginEnabled === 'true'`),
     "Cancel preserves the editor draft, Settings and the enabled plugin",
@@ -461,13 +494,23 @@ try {
   }), "Cancel preserves the plugin without entry and still enabled");
 
   await clearToasts();
-  await app.evaluate(`document.querySelector('.plugin-editor-save')?.click()`);
+  await app.evaluate(`(() => {
+    const btn = document.querySelector('.plugin-editor-save');
+    btn?.focus();
+    btn?.click();
+  })()`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugin-confirm-dialog'))`), 5000);
   await app.evaluate(`document.querySelector('.plugin-confirm-save')?.click()`);
   await waitFor(
     () => app.evaluate(`!document.querySelector('.plugin-confirm-dialog') && document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"]')?.dataset.pluginEnabled === 'true'`),
     6000,
   );
+  const saveConfirmFocus = await waitFor(
+    () => app.evaluate(`Boolean(document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('plugin-editor-save'))`),
+    2000,
+    50,
+  ).catch(() => false);
+  ok(saveConfirmFocus, "confirmed save returns focus to the Save opener after the disable busy state");
   ok(await waitDisk(() => readJson(pluginFile("ui-test-pack")).entry === "index.ts"), "Confirm retries save with confirmExtension and persists the entry in plugin.json");
   ok(await waitDisk(() => existsSync(entryFile)), "entry source file persisted after Confirm");
   ok(modeOf(entryFile) === 0o600 && readFileSync(entryFile, "utf8").includes("pluginExtension"), "entry source content persisted with 0600 mode");

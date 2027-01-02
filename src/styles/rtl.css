@@ -208,3 +208,18 @@
 [dir="rtl"] .markdown blockquote::before {
   inset-inline-start: 0;
 }
+
+/* signature.css re-declares physical .menu-shortcut margin after app.css; restore the logical edge in RTL. */
+[dir="rtl"] .menu-shortcut {
+  margin-left: 0;
+  margin-inline-start: auto;
+}
+
+/* Bash preset switch mirrors the .toggle knob geometry in RTL (settings.css is physical-only). */
+[dir="rtl"] .perm-preset-toggle span {
+  left: auto;
+  inset-inline-start: 2px;
+}
+[dir="rtl"] .perm-preset-toggle.is-on span {
+  transform: translateX(-11px);
+}

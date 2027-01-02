@@ -267,7 +267,7 @@ export function HarnessSelect({
     }
   };
 
-  const triggerClassName = `harness-select-trigger ${open ? "is-open" : ""} ${className}`.trim();
+  const triggerClassName = `harness-select harness-select-trigger ${open ? "is-open" : ""} ${className}`.trim();
   const displayLabel = selectedOption?.label ?? placeholder ?? value;
 
   return (

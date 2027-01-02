@@ -3,8 +3,9 @@
  *
  * Theme tokens are the source of truth for semantic variables; the legacy
  * Nocturne variable names are mapped from them so existing stylesheets recolor
- * live without rewriting every rule. Nocturne itself keeps tokens.css defaults
- * untouched (no inline overrides) so the default look stays pixel-stable.
+ * live without rewriting every rule. Nocturne keeps tokens.css defaults
+ * (aligned with themeToCssVars(NOCTURNE_TOKEN_DEFAULTS)) and writes no inline
+ * overrides so the default look stays pixel-stable.
  */
 import {
   NOCTURNE_THEME_SPEC,
@@ -77,7 +78,13 @@ export function themeToCssVars(input: ThemeTokens, style?: Partial<ThemeSpecStyl
   const backdropMode = resolveBackdropMode(style);
   const onDanger = bestContrastInk(tokens.danger).ink;
   const onWarning = bestContrastInk(tokens.warning).ink;
+  const onSuccess = bestContrastInk(tokens.success).ink;
+  const onInfo = bestContrastInk(tokens.info).ink;
   const onAccentSoft = bestContrastInk(tokens.accentSoft).ink;
+  const errorTint = withAlpha(tokens.danger, 0.12);
+  const tealTint = withAlpha(tokens.success, 0.12);
+  const warningTint = withAlpha(tokens.warning, 0.12);
+  const infoTint = withAlpha(tokens.info, 0.12);
   const gradientBases = [tokens.accentSoft, tokens.accent, tokens.accentAlt];
   const onPrimaryGradient = bestContrastInk(gradientBases).ink;
   const gradientStops = gradientBases.map((stop) => ensureContrastWithInk(stop, onPrimaryGradient, 4.5));
@@ -111,6 +118,7 @@ export function themeToCssVars(input: ThemeTokens, style?: Partial<ThemeSpecStyl
     "--user-bubble-rgb": rgbTriplet(tokens.surface),
     "--text": tokens.text,
     "--muted": muted,
+    "--text-muted": muted,
     "--muted-rgb": rgbTriplet(muted),
     "--dim": tokens.textDim,
     "--dim-rgb": rgbTriplet(tokens.textDim),
@@ -134,6 +142,8 @@ export function themeToCssVars(input: ThemeTokens, style?: Partial<ThemeSpecStyl
     "--on-accent": tokens.accentContrast,
     "--on-danger": onDanger,
     "--on-warning": onWarning,
+    "--on-success": onSuccess,
+    "--on-info": onInfo,
     "--on-accent-soft": onAccentSoft,
     "--on-primary-gradient": onPrimaryGradient,
     "--border-rgb": rgbTriplet(tokens.border),
@@ -143,14 +153,19 @@ export function themeToCssVars(input: ThemeTokens, style?: Partial<ThemeSpecStyl
     "--hairline-strong": withAlpha(tokens.accent, 0.26),
     "--soft-tint": withAlpha(tokens.accent, 0.08),
     "--accent-tint": withAlpha(tokens.accent, 0.14),
-    "--error-tint": withAlpha(tokens.danger, 0.12),
-    "--teal-tint": withAlpha(tokens.success, 0.12),
+    "--error-tint": errorTint,
+    "--teal-tint": tealTint,
+    "--success-tint": tealTint,
+    "--warning-tint": warningTint,
+    "--danger-tint": errorTint,
+    "--info-tint": infoTint,
     "--stage-deep": stageDeep,
     "--stage-deep-rgb": rgbTriplet(stageDeep),
     "--modal-bg": `linear-gradient(180deg, ${tokens.surfaceActive} 0%, ${tokens.panel} 100%)`,
     "--toast-bg": `linear-gradient(160deg, ${tokens.surfaceActive}, ${tokens.panel})`,
     "--deep-input-bg": deepInputBg,
     "--deep-input-bg-rgb": rgbTriplet(deepInputBg),
+    "--shadow-ink": shadowInk,
     "--shadow": `0 24px 64px ${withAlpha(shadowInk, 0.48)}, 0 2px 12px ${withAlpha(shadowInk, 0.28)}`,
     "--shadow-soft": `0 8px 28px ${withAlpha(shadowInk, 0.28)}`,
     "--glass": glassValue(tokens.surface, backdropMode, 0.72, 0.86),

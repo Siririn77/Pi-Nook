@@ -21,6 +21,27 @@ const logs = [];
 let mock;
 let app;
 
+// Static accessibility contract: Recall focus trap/layer wiring and TopBar context trigger label.
+const recallSrc = readFileSync("src/components/RecallModal.tsx", "utf8");
+ok(
+  recallSrc.includes("useDialogFocus({") &&
+    recallSrc.includes("containerRef: dialogRef") &&
+    recallSrc.includes("initialFocusRef: inputRef") &&
+    recallSrc.includes("isTopDialogLayer(dialogLayerRef.current)"),
+  "Recall wires dialog-focus layer/trap/focus-restore while keeping its Escape handlers",
+);
+ok(
+  recallSrc.includes('role="dialog"') && recallSrc.includes('aria-modal="true"') && recallSrc.includes("tabIndex={-1}"),
+  "Recall dialog remains a modal dialog with a focusable container",
+);
+const topbarSrc = readFileSync("src/components/TopBar.tsx", "utf8");
+const contextRingBtnStart = topbarSrc.indexOf('className="context-ring-btn"');
+const contextRingBtn = contextRingBtnStart >= 0 ? topbarSrc.slice(contextRingBtnStart, contextRingBtnStart + 320) : "";
+ok(
+  contextRingBtn.includes("aria-label=") && contextRingBtn.includes('t("topbar.openContext")'),
+  "TopBar context ring trigger exposes an i18n aria-label",
+);
+
 async function typeRecallQuery(query) {
   await app.evaluate(`(() => {
     const input = document.querySelector('.recall-input');

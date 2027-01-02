@@ -16,6 +16,7 @@ import { HarnessSelect } from "./HarnessSelect";
 import type { MemorySearchResult, RecallProgress, RecallSearchResult, RecallStats } from "../types";
 import { formatNumber, formatTime, homeShorten } from "../lib/format";
 import { isComposingEvent } from "../lib/keyboard";
+import { isTopDialogLayer, useDialogFocus } from "./dialog-focus";
 
 const HIGHLIGHT_OPEN = "⟦";
 const HIGHLIGHT_CLOSE = "⟧";
@@ -164,6 +165,7 @@ export function RecallModal() {
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const requestSeq = useRef(0);
   const home = appInfo?.homeDir || "";
   const q = query.trim();
@@ -177,6 +179,10 @@ export function RecallModal() {
   const shouldSearch = Boolean(q) || hasFilters;
 
   const close = () => setModal(null);
+  const dialogLayerRef = useDialogFocus({
+    containerRef: dialogRef,
+    initialFocusRef: inputRef,
+  });
 
   useEffect(() => {
     saveStoredRecallState({
@@ -200,6 +206,7 @@ export function RecallModal() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (!isTopDialogLayer(dialogLayerRef.current)) return;
       if (event.key === "Escape") {
         event.stopPropagation();
         close();
@@ -481,10 +488,12 @@ export function RecallModal() {
   return (
     <div className="modal-overlay recall-overlay" onClick={close}>
       <div
+        ref={dialogRef}
         className="modal-card modal-xlarge recall-modal"
         role="dialog"
         aria-modal="true"
         aria-label="Recall"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-head">

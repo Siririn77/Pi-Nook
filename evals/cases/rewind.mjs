@@ -25,6 +25,35 @@ const logs = [];
 let mock;
 let app;
 
+// Static accessibility contract: modal Rewind + nested restore alertdialog focus layers.
+const rewindSrc = readFileSync("src/components/RewindModal.tsx", "utf8");
+const confirmIdx = rewindSrc.indexOf('className="rewind-confirm"');
+const confirmBlock = confirmIdx >= 0 ? rewindSrc.slice(confirmIdx, confirmIdx + 320) : "";
+ok(
+  rewindSrc.includes("useDialogFocus({") &&
+    rewindSrc.includes("active: confirming") &&
+    rewindSrc.includes("isTopDialogLayer(dialogLayerRef.current)"),
+  "Rewind wires dialog-focus layers/trap and gates its key handler for nested confirms",
+);
+ok(
+  confirmBlock.includes('role="alertdialog"') &&
+    confirmBlock.includes('aria-modal="true"') &&
+    rewindSrc.includes("initialFocusRef: confirmCancelRef"),
+  "Rewind inline restore confirm is a modal alertdialog that focuses Cancel",
+);
+ok(
+  /setRestoring\(false\);\s*setConfirming\(false\);/.test(rewindSrc),
+  "Rewind re-enables the restore opener before closing the confirm so focus can return to it",
+);
+const dialogFocusSrc = readFileSync("src/components/dialog-focus.ts", "utf8");
+ok(
+  dialogFocusSrc.includes("isBodyOrRoot") &&
+    dialogFocusSrc.includes("isDisabledElement") &&
+    dialogFocusSrc.includes("focusDialogFallback") &&
+    /RESTORE_RETRY_DELAYS\s*=\s*\[60,\s*160\]/.test(dialogFocusSrc),
+  "dialog-focus rejects body/root openers, retries temporarily disabled openers and falls back safely",
+);
+
 async function waitForFile(file, expected, timeout = 12000) {
   await waitFor(() => {
     try {
@@ -124,11 +153,60 @@ try {
   writeFileSync(path.join(workspace, "app.txt"), "three\n");
   await app.evaluate(`(() => {
     const btn = Array.from(document.querySelectorAll('.rewind-detail-actions .btn')).find((el) => /Restore files/i.test(el.innerText));
+    btn?.focus();
     btn?.click();
   })()`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.rewind-confirm'))`), 4000);
+  await sleep(80);
+  const confirmA11y = await app.evaluate(`(() => {
+    const confirm = document.querySelector('.rewind-confirm');
+    const buttons = Array.from(confirm?.querySelectorAll('.rewind-confirm-actions .btn') || []);
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    const cancelFocused = document.activeElement === first && Boolean(confirm?.contains(document.activeElement));
+    last?.focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    const wrapsForward = document.activeElement === first;
+    first?.focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    const wrapsBackward = document.activeElement === last;
+    return {
+      role: confirm?.getAttribute('role') || '',
+      modal: confirm?.getAttribute('aria-modal') || '',
+      cancelFocused,
+      wrapsForward,
+      wrapsBackward,
+    };
+  })()`);
+  ok(
+    confirmA11y.role === "alertdialog" && confirmA11y.modal === "true",
+    "restore confirmation is a modal alertdialog: " + JSON.stringify(confirmA11y),
+  );
+  ok(
+    confirmA11y.cancelFocused && confirmA11y.wrapsForward && confirmA11y.wrapsBackward,
+    "restore confirmation focuses Cancel and traps Tab/Shift+Tab: " + JSON.stringify(confirmA11y),
+  );
   const confirmText = await app.evaluate(`document.querySelector('.rewind-confirm')?.innerText || ''`);
   ok(/safety checkpoint/i.test(confirmText), "restore confirmation explains mandatory safety snapshot");
+  await app.evaluate(`document.querySelector('.rewind-confirm .rewind-confirm-actions .btn')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.rewind-confirm')`), 3000);
+  const cancelRestoreFocus = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const active = document.activeElement;
+        return Boolean(active && active.closest('.rewind-detail-actions') && /Restore files/i.test(active.innerText || ''));
+      })()`),
+    2000,
+    50,
+  ).catch(() => false);
+  ok(cancelRestoreFocus, "canceling restore confirmation returns focus to the Restore files opener");
+  await app.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('.rewind-detail-actions .btn')).find((el) => /Restore files/i.test(el.innerText));
+    btn?.focus();
+    btn?.click();
+  })()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.rewind-confirm'))`), 4000);
+  await sleep(80);
   await app.evaluate(`(() => {
     const btn = Array.from(document.querySelectorAll('.rewind-confirm .btn')).find((el) => /Restore files/i.test(el.innerText) && !el.disabled);
     btn?.click();
@@ -140,6 +218,16 @@ try {
   ok(readFileSync(path.join(workspace, "ignored.log"), "utf8") === "keep-me\n", "ignored files untouched by restore");
   const toastText = await waitFor(() => app.evaluate(`Array.from(document.querySelectorAll('.toast')).map((el) => el.innerText).join(' | ')`), 4000, 100).catch(() => "");
   ok(/Restored files/i.test(toastText), "restore toast shown");
+  const restoreSuccessFocus = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const active = document.activeElement;
+        return Boolean(active && active.closest('.rewind-detail-actions') && /Restore files/i.test(active.innerText || ''));
+      })()`),
+    2500,
+    50,
+  ).catch(() => false);
+  ok(restoreSuccessFocus, "successful restore returns focus to the Restore files opener after busy/disabled state");
 
   // Close, then restore-from-message association opens Rewind at that checkpoint.
   await app.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

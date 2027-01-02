@@ -107,4 +107,180 @@ for (const [file, expected, tokens] of selectSites) {
 }
 assert(totalSites === 14, "all 14 native select sites were replaced: " + totalSites);
 
+// Shared interaction primitives: accent buttons, HarnessSelect default skin, logical
+// RTL toggle/menu shortcuts and ConfirmDialog extension hooks stay present.
+const btnAccentRule = appCss.match(/\.btn-accent\s*\{([^}]*)\}/);
+assert(
+  btnAccentRule && /background\s*:\s*var\(--primary-gradient\)/.test(btnAccentRule[1]) && /color\s*:\s*var\(--on-primary-gradient/.test(btnAccentRule[1]),
+  ".btn-accent is defined in app.css with the accent gradient and contrast ink",
+);
+assert(/\.btn-accent:hover:not\(:disabled\)/.test(appCss), ".btn-accent has a hover state");
+assert(/\.btn-accent:disabled/.test(appCss), ".btn-accent has a disabled state");
+assert(/\.btn-accent:focus-visible/.test(appCss), ".btn-accent has a focus-visible state");
+assert(
+  /button:where\(\.harness-select-trigger\)\s*\{[^}]*background\s*:\s*var\(--input-bg\)/s.test(appCss),
+  "app.css gives .harness-select-trigger a low-specificity default token-based skin",
+);
+assert(
+  /button:where\(\.harness-select-trigger:hover:not\(:disabled\)\)/.test(appCss),
+  "HarnessSelect default trigger hover skin stays low-specificity so per-site classes override it",
+);
+assert(
+  /button:where\(\.harness-select-trigger:disabled\)/.test(appCss) &&
+    /button:where\(\.harness-select-trigger:focus-visible\)/.test(appCss),
+  "HarnessSelect disabled/focus-visible skin keeps the same low-specificity :where form",
+);
+assert(
+  !/\bbutton\.harness-select-trigger\b/.test(appCss),
+  "no higher-specificity button.harness-select-trigger skin selector remains in app.css",
+);
+assert(/harness-select harness-select-trigger/.test(harness), "HarnessSelect trigger carries the harness-select class alongside harness-select-trigger");
+const modelRouterCss = read(path.join(SRC, "styles", "model-router.css"));
+assert(
+  /\.model-router-settings\s+\.harness-select\s*\{/.test(modelRouterCss) && /harness-select harness-select-trigger/.test(harness),
+  "model-router .harness-select wrapper selector is backed by the HarnessSelect class",
+);
+const toggleRule = appCss.match(/\.toggle span\s*\{([^}]*)\}/);
+assert(
+  toggleRule && /inset-inline-start\s*:/.test(toggleRule[1]) && !/(?:^|[;{\s])left\s*:/.test(toggleRule[1]),
+  ".toggle knob uses logical inset-inline-start instead of physical left",
+);
+const toggleOnRule = appCss.match(/\.toggle\.is-on span\s*\{([^}]*)\}/);
+assert(
+  toggleOnRule && /inset-inline-start\s*:/.test(toggleOnRule[1]) && !/translateX\s*\(/.test(toggleOnRule[1]),
+  ".toggle on-state mirrors via logical inset instead of physical translateX",
+);
+const menuShortcutRule = appCss.match(/\.menu-shortcut\s*\{([^}]*)\}/);
+assert(
+  menuShortcutRule && /margin-inline-start\s*:\s*auto/.test(menuShortcutRule[1]) && /padding-inline-start\s*:\s*12px/.test(menuShortcutRule[1]),
+  ".menu-shortcut uses logical margin-inline-start/padding-inline-start",
+);
+assert(
+  !/\.menu-shortcut\s*\{[^}]*margin-left|\.menu-shortcut\s*\{[^}]*padding-left/s.test(appCss),
+  ".menu-shortcut has no physical left margin/padding",
+);
+
+// Static computed-specificity checks: the default trigger skin must stay below single-class site skins.
+const stripCssComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+const specificityOf = (selector) => {
+  let cleaned = "";
+  let index = 0;
+  while (index < selector.length) {
+    if (selector.startsWith(":where(", index)) {
+      let depth = 1;
+      index += ":where(".length;
+      while (index < selector.length && depth > 0) {
+        if (selector[index] === "(") depth += 1;
+        else if (selector[index] === ")") depth -= 1;
+        index += 1;
+      }
+      cleaned += " ";
+    } else {
+      cleaned += selector[index];
+      index += 1;
+    }
+  }
+  const ids = (cleaned.match(/#[\w-]+/g) || []).length;
+  const classes = (cleaned.match(/\.[\w-]+/g) || []).length + (cleaned.match(/\[[^\]]*\]/g) || []).length;
+  const pseudos = cleaned.match(/::?[a-zA-Z-]+/g) || [];
+  const pseudoClasses = pseudos.filter((token) => !token.startsWith("::")).length;
+  const pseudoElements = pseudos.filter((token) => token.startsWith("::")).length;
+  const elements = (cleaned.match(/(?:^|[\s>+~,(])([a-zA-Z][a-zA-Z0-9-]*)/g) || []).length;
+  return [ids, classes + pseudoClasses, elements + pseudoElements];
+};
+const appCssNoComments = stripCssComments(appCss);
+const harnessButtonRules = [...appCssNoComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .filter((match) => match[1].includes(".harness-select-trigger") && /(?:^|[\s,>+~])button(?=[.:\s,{])/.test(match[1]))
+  .map((match) => match[1].trim().replace(/\s+/g, " "));
+assert(harnessButtonRules.length >= 4, "HarnessSelect button skin defines base + hover/disabled/focus-visible rules");
+for (const selector of harnessButtonRules) {
+  const [ids, classes, elements] = specificityOf(selector);
+  assert(
+    ids === 0 && classes === 0 && elements <= 1,
+    `HarnessSelect skin selector must stay (0,0,1) or lower, got (${ids},${classes},${elements}): ${selector}`,
+  );
+}
+const skinSpecificity = specificityOf("button:where(.harness-select-trigger)");
+assert(skinSpecificity.join(",") === "0,0,1", "HarnessSelect base skin computed specificity is (0,0,1): " + skinSpecificity.join(","));
+for (const siteSelector of [".text-input", ".select-input", ".recall-filter-select", ".stage-label-input", ".perm-add-tool-decision"]) {
+  const siteSpecificity = specificityOf(siteSelector);
+  assert(
+    siteSpecificity[0] === 0 && siteSpecificity[1] >= 1 && siteSpecificity[2] >= 0,
+    `${siteSelector} computed specificity beats the HarnessSelect default skin (${siteSpecificity.join(",")} vs ${skinSpecificity.join(",")})`,
+  );
+}
+
+// All-stylesheet RTL check: later physical .menu-shortcut overrides must be reset by rtl.css.
+const mainTsx = read(path.join(SRC, "main.tsx"));
+const styleOrder = [...mainTsx.matchAll(/import "\.\/styles\/([^"]+)"/g)].map((match) => match[1]);
+const appSheetIndex = styleOrder.indexOf("app.css");
+const rtlSheetIndex = styleOrder.indexOf("rtl.css");
+assert(appSheetIndex >= 0 && rtlSheetIndex > appSheetIndex, "main.tsx loads rtl.css after app.css");
+const rtlCss = read(path.join(SRC, "styles", "rtl.css"));
+const physicalMenuProps = [];
+for (const sheet of styleOrder) {
+  const sheetIndex = styleOrder.indexOf(sheet);
+  const css = stripCssComments(read(path.join(SRC, "styles", sheet)));
+  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/\.menu-shortcut\b/.test(match[1])) continue;
+    for (const prop of ["margin-left", "padding-left", "margin-right", "padding-right"]) {
+      if (new RegExp(`(?:^|[;{\\s])${prop}\\s*:`).test(match[2])) physicalMenuProps.push({ sheet, sheetIndex, prop });
+    }
+  }
+}
+const rtlMenuRule = rtlCss.match(/\[dir="rtl"\]\s*\.menu-shortcut\s*\{([^}]*)\}/);
+assert(rtlMenuRule, "rtl.css defines a [dir=rtl] .menu-shortcut override");
+assert(/margin-inline-start\s*:\s*auto/.test(rtlMenuRule[1]), "rtl.css restores logical margin-inline-start:auto on .menu-shortcut");
+assert(
+  physicalMenuProps.some((entry) => entry.sheet === "signature.css" && entry.prop === "margin-left"),
+  "all-stylesheet scan finds the signature.css physical .menu-shortcut margin-left override",
+);
+for (const entry of physicalMenuProps) {
+  if (entry.sheetIndex === rtlSheetIndex) continue;
+  assert(
+    entry.sheetIndex <= rtlSheetIndex,
+    `${entry.sheet} loads after rtl.css and re-introduces physical .menu-shortcut ${entry.prop}`,
+  );
+  if (entry.sheetIndex > appSheetIndex) {
+    assert(
+      new RegExp(`(?:^|[;{\\s])${entry.prop}\\s*:\\s*0`).test(rtlMenuRule[1]),
+      `rtl.css resets physical ${entry.prop} from ${entry.sheet} on .menu-shortcut`,
+    );
+  }
+}
+const presetRtlRule = rtlCss.match(/\[dir="rtl"\]\s*\.perm-preset-toggle\s+span\s*\{([^}]*)\}/);
+assert(
+  presetRtlRule && /inset-inline-start\s*:\s*2px/.test(presetRtlRule[1]) && /left\s*:\s*auto/.test(presetRtlRule[1]),
+  "rtl.css mirrors the .perm-preset-toggle knob geometry",
+);
+const presetOnRtlRule = rtlCss.match(/\[dir="rtl"\]\s*\.perm-preset-toggle\.is-on\s+span\s*\{([^}]*)\}/);
+assert(
+  presetOnRtlRule && /translateX\(\s*-11px\s*\)/.test(presetOnRtlRule[1]),
+  "rtl.css reverses the .perm-preset-toggle on-state translation",
+);
+const confirmSrc = read(path.join(SRC, "components", "ConfirmDialog.tsx"));
+assert(/export interface ConfirmDialogProps\b/.test(confirmSrc), "ConfirmDialogProps is exported");
+assert(/dialogClassName\?:/.test(confirmSrc) && /overlayClassName\?:/.test(confirmSrc), "ConfirmDialog exposes class passthrough hooks");
+assert(/role="alertdialog"/.test(confirmSrc) && /aria-modal="true"/.test(confirmSrc), "ConfirmDialog keeps alertdialog semantics");
+assert(/initialFocusRef:\s*cancelRef/.test(confirmSrc), "ConfirmDialog keeps Cancel-first focus");
+
+const uiIndex = read(path.join(SRC, "components", "ui", "index.ts"));
+for (const name of ["EmptyState", "Field", "SearchInput", "Badge", "Checkbox", "ProgressBar", "ColorField", "RangeField"]) {
+  assert(new RegExp(`export \\{[^}]*\\b${name}\\b`).test(uiIndex), `src/components/ui exports ${name}`);
+}
+const uiDir = path.join(SRC, "components", "ui");
+const uiRawHex = [];
+for (const file of files) {
+  if (!file.startsWith(uiDir + path.sep) || !/\.tsx?$/i.test(file)) continue;
+  if (/#[0-9a-fA-F]{3,8}\b/.test(stripCssComments(read(file)))) uiRawHex.push(relative(file));
+}
+assert(uiRawHex.length === 0, "src/components/ui has no raw hex color literals: " + uiRawHex.join(", "));
+const colorFieldSrc = read(path.join(uiDir, "ColorField.tsx"));
+assert(colorFieldSrc.includes("Use a 6-digit hex color"), "ColorField uses the generic 6-digit hex validation message");
+assert(colorFieldSrc.includes("NOCTURNE_TOKEN_DEFAULTS.bg"), "ColorField invalid-color fallback uses NOCTURNE_TOKEN_DEFAULTS.bg");
+assert(/const errorId = shownError \?/.test(colorFieldSrc), "ColorField allocates errorId whenever shownError renders");
+const searchInputSrc = read(path.join(uiDir, "SearchInput.tsx"));
+assert(!/as unknown as React\.ChangeEvent/.test(searchInputSrc), "SearchInput clear path does not fabricate a partial ChangeEvent");
+assert(/dispatchEvent\(new Event\("input"/.test(searchInputSrc), "SearchInput clear dispatches a real bubbling input event");
+
 console.log("NATIVE_CONTROLS_OK");

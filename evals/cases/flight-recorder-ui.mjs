@@ -24,6 +24,16 @@ const logs = [];
 let mock;
 let app;
 
+// Static accessibility contract: Flight Recorder focus trap/layer wiring.
+const flightSrc = readFileSync("src/components/FlightRecorderModal.tsx", "utf8");
+ok(
+  flightSrc.includes("useDialogFocus({") &&
+    flightSrc.includes("containerRef: dialogRef") &&
+    flightSrc.includes("isTopDialogLayer(dialogLayerRef.current)") &&
+    flightSrc.includes("tabIndex={-1}"),
+  "Flight Recorder wires dialog-focus layer/trap/focus-restore and keeps Escape handling",
+);
+
 async function waitForFile(file, expected, timeout = 12000) {
   await waitFor(() => {
     try {

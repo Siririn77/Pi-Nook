@@ -23,7 +23,15 @@ try {
     outfile: path.join(tmp, "theme-spec.mjs"),
     platform: "node",
   });
+  await build({
+    entryPoints: ["src/lib/theme-css.ts"],
+    bundle: true,
+    format: "esm",
+    outfile: path.join(tmp, "theme-css.mjs"),
+    platform: "node",
+  });
   const mod = await import(pathToFileURL(path.join(tmp, "theme-spec.mjs")).href);
+  const themeCss = await import(pathToFileURL(path.join(tmp, "theme-css.mjs")).href);
 
   // 1. Nocturne defaults match tokens.css and derive exactly from canonical spec.
   const css = readFileSync("src/styles/tokens.css", "utf8");
@@ -46,6 +54,214 @@ try {
   ok(derivedNocturne && same(derivedNocturne, mod.NOCTURNE_TOKEN_DEFAULTS), "deriveThemeTokens(NOCTURNE_THEME_SPEC) equals NOCTURNE_TOKEN_DEFAULTS");
   const normalizedDefaults = mod.normalizeThemeTokens(mod.NOCTURNE_TOKEN_DEFAULTS);
   ok(normalizedDefaults && same(normalizedDefaults, mod.NOCTURNE_TOKEN_DEFAULTS), "normalizeThemeTokens round-trips Nocturne defaults");
+
+  // 1b. Full default/runtime parity: all 25 semantic keys + geometry + runtime extras.
+  const cssDefs = new Map();
+  for (const match of css.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    const name = match[1];
+    if (!cssDefs.has(name)) cssDefs.set(name, []);
+    cssDefs.get(name).push(match[2].trim());
+  }
+  const duplicateDefs = [...cssDefs.entries()].filter(([, values]) => values.length > 1).map(([name]) => name);
+  ok(duplicateDefs.length === 0, "tokens.css has no duplicate custom-property declarations: " + duplicateDefs.join(", "));
+  const resolveCssVar = (name, seen = new Set()) => {
+    if (seen.has(name)) throw new Error("CYCLE:" + name);
+    const values = cssDefs.get(name);
+    if (!values || values.length === 0) return null;
+    const raw = values[0];
+    const exact = raw.match(/^var\((--[a-z0-9-]+)\)$/);
+    if (exact) {
+      const nextSeen = new Set(seen);
+      nextSeen.add(name);
+      return resolveCssVar(exact[1], nextSeen);
+    }
+    return raw.toLowerCase();
+  };
+  let cycleDetected = null;
+  for (const name of cssDefs.keys()) {
+    try {
+      resolveCssVar(name);
+    } catch (error) {
+      if (/CYCLE:/.test(String(error.message))) {
+        cycleDetected = name;
+        break;
+      }
+      throw error;
+    }
+  }
+  ok(cycleDetected === null, "tokens.css has no alias cycles" + (cycleDetected ? ": " + cycleDetected : ""));
+  const tokenRefs = [...new Set([...css.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]))];
+  const missingRefs = tokenRefs.filter((name) => !cssDefs.has(name));
+  ok(missingRefs.length === 0, "tokens.css references only defined vars: " + missingRefs.join(", "));
+
+  const runtimeNocturne = themeCss.themeToCssVars(mod.NOCTURNE_TOKEN_DEFAULTS, mod.NOCTURNE_THEME_SPEC.style);
+  const semanticNocturne = mod.themeTokensToCssVars(mod.NOCTURNE_TOKEN_DEFAULTS);
+  const semanticColorKeys = [
+    "bg", "bgElevated", "surface", "surfaceHover", "surfaceActive", "panel", "overlay",
+    "border", "borderStrong", "text", "textDim", "textFaint", "accent", "accentAlt",
+    "accentSoft", "accentContrast", "success", "warning", "danger", "info", "selection",
+    "focusRing", "codeBg", "codeText", "inputBg",
+  ];
+  ok(semanticColorKeys.length === 25, "semantic parity covers all 25 stored color keys");
+  ok(mod.THEME_COLOR_KEYS.length === 25 && semanticColorKeys.every((key) => mod.THEME_COLOR_KEYS.includes(key)), "stored ThemeColorKeys remain exactly the 25 semantic keys");
+  const kebab = (key) => key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+  for (const key of semanticColorKeys) {
+    const cssName = "--" + kebab(key);
+    const expected = semanticNocturne[cssName];
+    const actual = resolveCssVar(cssName);
+    ok(typeof expected === "string" && expected.length > 0, `themeTokensToCssVars emits ${cssName}`);
+    ok(actual === String(expected).toLowerCase(), `tokens.css ${cssName} matches themeTokensToCssVars (${actual} vs ${expected})`);
+    ok(String(runtimeNocturne[cssName]).toLowerCase() === String(expected).toLowerCase(), `themeToCssVars ${cssName} matches semantic value`);
+  }
+  const geometryExpect = [
+    ["--radius-sm", mod.NOCTURNE_TOKEN_DEFAULTS.geometry.radiusSm],
+    ["--radius", mod.NOCTURNE_TOKEN_DEFAULTS.geometry.radius],
+    ["--radius-lg", mod.NOCTURNE_TOKEN_DEFAULTS.geometry.radiusLg],
+    ["--radius-xl", mod.NOCTURNE_TOKEN_DEFAULTS.geometry.radiusXl],
+  ];
+  for (const [name, px] of geometryExpect) {
+    ok(resolveCssVar(name) === `${px}px`, `tokens.css ${name} matches Nocturne geometry (${px}px)`);
+    ok(runtimeNocturne[name] === `${px}px`, `themeToCssVars ${name} matches Nocturne geometry`);
+  }
+  const skippedRgb = [];
+  for (const [name, runtimeValue] of Object.entries(runtimeNocturne)) {
+    const actual = resolveCssVar(name);
+    if (actual === null) {
+      if (/-rgb$/.test(name)) {
+        skippedRgb.push(name);
+        continue;
+      }
+      ok(false, `tokens.css defines runtime var ${name}`);
+      continue;
+    }
+    ok(actual === String(runtimeValue).toLowerCase(), `tokens.css ${name} matches themeToCssVars (${actual} vs ${runtimeValue})`);
+  }
+  const expectedSkippedRgb = [
+    "--accent-alt-rgb", "--accent-contrast-rgb", "--accent-rgb", "--accent-soft-rgb", "--amber-rgb",
+    "--bg-elevated-rgb", "--bg-rgb", "--border-rgb", "--border-strong-rgb", "--cobalt-rgb",
+    "--code-bg-rgb", "--code-text-rgb", "--danger-rgb", "--deep-input-bg-rgb", "--dim-rgb",
+    "--faint-rgb", "--focus-ring-rgb", "--hover-rgb", "--info-rgb", "--input-bg-rgb",
+    "--lavender-rgb", "--muted-rgb", "--overlay-rgb", "--panel-raised-rgb", "--panel-rgb",
+    "--panel-soft-rgb", "--rose-rgb", "--selected-rgb", "--selection-rgb", "--stage-deep-rgb",
+    "--stage-rgb", "--success-rgb", "--surface-active-rgb", "--surface-hover-rgb", "--surface-rgb",
+    "--teal-rgb", "--text-dim-rgb", "--text-faint-rgb", "--text-rgb", "--user-bubble-rgb",
+    "--warning-rgb",
+  ];
+  const actualSkippedRgb = [...skippedRgb].sort();
+  ok(
+    actualSkippedRgb.length === expectedSkippedRgb.length &&
+      expectedSkippedRgb.every((name, index) => actualSkippedRgb[index] === name),
+    "only the 41 runtime RGB triplets are absent from tokens.css defaults: " + actualSkippedRgb.join(", "),
+  );
+  const aliasPairs = [
+    ["--bg", "--stage"],
+    ["--bg-elevated", "--panel-soft"],
+    ["--surface", "--panel"],
+    ["--surface-hover", "--hover"],
+    ["--surface-active", "--panel-raised"],
+    ["--overlay", "--panel-raised"],
+    ["--text-dim", "--dim"],
+    ["--text-faint", "--faint"],
+    ["--text-muted", "--muted"],
+    ["--accent-alt", "--lavender"],
+    ["--accent-soft", "--accent-strong"],
+    ["--accent-contrast", "--on-accent"],
+    ["--danger", "--rose"],
+    ["--error", "--rose"],
+    ["--danger", "--error"],
+    ["--info", "--cobalt"],
+    ["--success", "--teal"],
+    ["--warning", "--amber"],
+    ["--selection", "--selected"],
+    ["--selected-bg", "--selected"],
+    ["--focus-ring", "--accent"],
+    ["--code-bg", "--panel-soft"],
+    ["--code-text", "--text"],
+    ["--input-bg", "--panel-soft"],
+    ["--success-tint", "--teal-tint"],
+    ["--danger-tint", "--error-tint"],
+  ];
+  for (const [left, right] of aliasPairs) {
+    const leftValue = resolveCssVar(left);
+    const rightValue = resolveCssVar(right);
+    ok(leftValue !== null && rightValue !== null && leftValue === rightValue, `tokens.css alias equivalence ${left} == ${right} (${leftValue} vs ${rightValue})`);
+  }
+  ok(runtimeNocturne["--text-muted"] === runtimeNocturne["--muted"], "runtime --text-muted aliases derived --muted");
+  ok(runtimeNocturne["--success-tint"] === runtimeNocturne["--teal-tint"], "runtime --success-tint aliases --teal-tint");
+  ok(runtimeNocturne["--danger-tint"] === runtimeNocturne["--error-tint"], "runtime --danger-tint aliases --error-tint");
+  ok(/^rgba\(/.test(resolveCssVar("--hairline")) && /^rgba\(/.test(resolveCssVar("--hairline-soft")) && /^rgba\(/.test(resolveCssVar("--hairline-strong")), "translucent --hairline* tokens stay first-class");
+  ok(resolveCssVar("--border") === mod.NOCTURNE_TOKEN_DEFAULTS.border && resolveCssVar("--border-strong") === mod.NOCTURNE_TOKEN_DEFAULTS.borderStrong, "opaque --border/--border-strong match Nocturne token defaults");
+  ok(resolveCssVar("--border") !== resolveCssVar("--hairline"), "--border is distinct from translucent --hairline");
+
+  // 1c. Static dimension scales and z-index layers (fixed primitives, not stored in theme schema).
+  const expectedScales = {
+    "--space-2xs": "2px",
+    "--space-xs": "4px",
+    "--space-sm": "8px",
+    "--space-md": "12px",
+    "--space-lg": "16px",
+    "--space-xl": "24px",
+    "--space-2xl": "32px",
+    "--text-2xs": "0.625rem",
+    "--text-xs": "0.6875rem",
+    "--text-sm": "0.75rem",
+    "--text-base": "0.8125rem",
+    "--text-md": "0.875rem",
+    "--text-lg": "1rem",
+    "--text-xl": "1.125rem",
+    "--text-2xl": "1.25rem",
+    "--text-3xl": "1.5rem",
+    "--leading-tight": "1.2",
+    "--leading-normal": "1.5",
+    "--leading-relaxed": "1.7",
+    "--weight-normal": "400",
+    "--weight-medium": "500",
+    "--weight-semibold": "600",
+    "--weight-bold": "700",
+    "--radius-xs": "6px",
+    "--radius-pill": "999px",
+    "--duration-fast": "120ms",
+    "--duration-base": "140ms",
+    "--duration-slow": "180ms",
+    "--duration-slower": "260ms",
+    "--ease-out": "ease-out",
+    "--ease-in-out": "ease-in-out",
+    "--z-base": "0",
+    "--z-dropdown": "30",
+    "--z-sticky": "40",
+    "--z-popover": "70",
+    "--z-topbar-popover": "90",
+    "--z-ide-overlay": "280",
+    "--z-modal": "300",
+    "--z-spotlight": "305",
+    "--z-spotlight-top": "306",
+    "--z-modal-top": "310",
+    "--z-routines": "315",
+    "--z-media-lightbox": "330",
+    "--z-toast": "340",
+    "--z-reader": "350",
+    "--z-select": "360",
+    "--z-visual-capture": "1200",
+    "--z-model-router": "1210",
+    "--z-preview": "9000",
+    "--z-confirm": "10050",
+    "--z-permission": "10100",
+  };
+  for (const [name, expected] of Object.entries(expectedScales)) {
+    const actual = resolveCssVar(name);
+    ok(actual === expected, `tokens.css scale ${name} = ${expected} (got ${actual})`);
+  }
+  const zOrder = [
+    "--z-permission", "--z-confirm", "--z-preview", "--z-model-router", "--z-visual-capture",
+    "--z-select", "--z-reader", "--z-toast", "--z-media-lightbox", "--z-routines",
+    "--z-modal-top", "--z-spotlight-top", "--z-spotlight", "--z-modal", "--z-ide-overlay",
+    "--z-topbar-popover", "--z-popover", "--z-sticky", "--z-dropdown", "--z-base",
+  ];
+  for (let i = 1; i < zOrder.length; i += 1) {
+    const higher = Number(resolveCssVar(zOrder[i - 1]));
+    const lower = Number(resolveCssVar(zOrder[i]));
+    ok(higher > lower, `z-index ordering ${zOrder[i - 1]} (${higher}) > ${zOrder[i]} (${lower})`);
+  }
 
   // 2. Strict spec validation.
   const spec = mod.NOCTURNE_THEME_SPEC;

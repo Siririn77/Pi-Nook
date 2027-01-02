@@ -24,7 +24,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 
@@ -108,21 +108,21 @@
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 
 .updates-release-copy {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 0;
   flex: 1 1 180px;
 }
 
 .updates-release-name {
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -139,7 +139,7 @@
 
 .updates-release-version {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--hairline-strong);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--accent-strong);
@@ -164,15 +164,15 @@
 .updates-notes {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 0;
-  padding-top: 8px;
+  padding-top: var(--space-sm);
   border-top: 1px solid var(--hairline);
 }
 
 .updates-notes-title {
   font-size: 0.66rem;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--dim);
@@ -184,9 +184,9 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 0.72rem;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   color: var(--muted);
-  padding-inline-end: 4px;
+  padding-inline-end: var(--space-xs);
 }
 
 .updates-progress {
@@ -219,7 +219,7 @@
   position: relative;
   height: 8px;
   width: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   background: color-mix(in srgb, var(--accent) 12%, var(--panel));
   border: 1px solid var(--hairline);
@@ -228,9 +228,9 @@
 .updates-progress-fill {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--accent), var(--teal));
-  transition: width 140ms ease;
+  transition: width var(--duration-base) ease;
 }
 
 .updates-progress-fill.is-verifying {
@@ -240,7 +240,7 @@
 .updates-action-copy {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 0;
   flex: 1 1 200px;
 }
@@ -308,7 +308,7 @@
   min-width: 0;
   padding: 0 8px;
   border: 1px solid var(--hairline);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--panel-soft) 64%, transparent);
   color: var(--dim);
   font-size: 0.64rem;
@@ -328,7 +328,7 @@
   width: 6px;
   height: 6px;
   flex: 0 0 auto;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--faint);
 }
 
@@ -380,7 +380,7 @@
   width: 34px;
   height: 3px;
   flex: 0 0 auto;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
@@ -388,9 +388,9 @@
 .titlebar-update-progress-fill {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--accent), var(--teal));
-  transition: width 140ms ease;
+  transition: width var(--duration-base) ease;
 }
 
 .titlebar-update-btn,
@@ -398,10 +398,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-xs);
   height: 22px;
   border: 1px solid var(--hairline);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--glass-soft);
   color: var(--text);
   font-size: 0.64rem;
@@ -409,7 +409,7 @@
   white-space: nowrap;
   cursor: pointer;
   -webkit-app-region: no-drag;
-  transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+  transition: background var(--duration-base) var(--ease), border-color var(--duration-base) var(--ease), color var(--duration-base) var(--ease);
 }
 
 .titlebar-update-btn {
@@ -417,7 +417,7 @@
   border-color: color-mix(in srgb, var(--accent) 38%, var(--hairline));
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent-strong);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .titlebar-update-check {

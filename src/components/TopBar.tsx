@@ -260,7 +260,12 @@ export function TopBar() {
         >
           <IconHelp size={17} />
         </button>
-        <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title={t("topbar.openContext")}>
+        <button
+          className="context-ring-btn"
+          onClick={() => setModal({ kind: "context" })}
+          title={t("topbar.openContext")}
+          aria-label={t("topbar.openContext")}
+        >
           <ContextRing />
         </button>
         <FocusHud />

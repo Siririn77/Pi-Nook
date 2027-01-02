@@ -104,6 +104,7 @@ export function TodoPanel() {
   const items = useApp((s) => s.todoItems);
   const done = items.filter((i) => i.status === "done").length;
   const percent = items.length ? Math.round((done / items.length) * 100) : 0;
+  const progressValue = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
   if (!items.length) {
     return (
       <div className="rail-empty">
@@ -124,8 +125,8 @@ export function TodoPanel() {
           </span>
           <span className="todo-progress-percent">{percent}%</span>
         </div>
-        <div className="progress-track">
-          <div className="progress-fill" style={{ width: `${percent}%` }} />
+        <div className="progress-track" role="progressbar" aria-label={t("panels.todo.doneCount", { done, total: items.length })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressValue}>
+          <div className="progress-fill" style={{ width: `${progressValue}%` }} />
         </div>
       </div>
       <div className="todo-list">
@@ -735,8 +736,9 @@ function CompactionSection() {
   const displayLimit = limitValid ? limitValue : compactionSettings.limit;
   const limitPct = window > 0 ? Math.max(0, Math.min(100, (Math.min(displayLimit, window) / window) * 100)) : 0;
   const tokens = stats?.contextUsage?.tokens ?? null;
-  const usagePct = tokens != null && window > 0 ? Math.max(0, Math.min(100, (tokens / window) * 100)) : 0;
-  const usageOfLimit = tokens != null && displayLimit > 0 ? (tokens / displayLimit) * 100 : null;
+  const usagePct = tokens != null && Number.isFinite(tokens) && window > 0 ? Math.max(0, Math.min(100, (tokens / window) * 100)) : 0;
+  const usageValue = Math.round(usagePct * 10) / 10;
+  const usageOfLimit = tokens != null && Number.isFinite(tokens) && displayLimit > 0 ? (tokens / displayLimit) * 100 : null;
   const highUsage = usageOfLimit != null && usageOfLimit >= 85;
   const applyDisabled = Boolean(validationError) || !dirty || compactionSaving || rpcStatus !== "ready";
 
@@ -774,12 +776,16 @@ function CompactionSection() {
       )}
 
       <div className="compaction-bar-wrap">
-        <div
-          className="compaction-bar"
-          role="img"
-          aria-label={t("panels.compaction.barAria", { tokens: tokens != null ? formatNumber(tokens) : "0", window: formatNumber(window), limit: formatNumber(displayLimit) })}
-        >
-          <div className={`compaction-bar-usage ${highUsage ? "is-high" : ""}`} style={{ width: `${usagePct}%` }} />
+        <div className="compaction-bar" role="group" aria-label={t("panels.compaction.title")}>
+          <div
+            className={`compaction-bar-usage ${highUsage ? "is-high" : ""}`}
+            role="progressbar"
+            aria-label={t("panels.compaction.barAria", { tokens: tokens != null ? formatNumber(tokens) : "0", window: formatNumber(window), limit: formatNumber(displayLimit) })}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={usageValue}
+            style={{ width: `${usagePct}%` }}
+          />
           <div className="compaction-bar-limit-zone" style={{ left: `${limitPct}%` }} />
           <input
             type="range"
@@ -923,6 +929,7 @@ export function ContextPanel() {
         ? usage.percent
         : null;
   const percent = rawPercent != null ? Math.max(0, Math.min(100, rawPercent)) : 0;
+  const progressValue = Number.isFinite(percent) ? Math.round(percent * 10) / 10 : 0;
   const remaining = tokens != null && limit > 0 ? Math.max(0, limit - tokens) : null;
   const home = appInfo?.homeDir || appInfo?.agentDir.replace(/\/\.pi\/agent\/?$/, "");
 
@@ -993,10 +1000,17 @@ export function ContextPanel() {
             </span>
             <span>{rawPercent != null ? `${rawPercent.toFixed(1)}%` : "—"}</span>
           </div>
-          <div className="progress-track">
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-label={t("panels.context.usage")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressValue}
+          >
             <div
               className={`progress-fill ${rawPercent != null && rawPercent >= 85 ? "is-high" : ""}`}
-              style={{ width: `${percent}%`, opacity: estimated ? 0.78 : 1 }}
+              style={{ width: `${progressValue}%`, opacity: estimated ? 0.78 : 1 }}
             />
           </div>
           <div className="context-usage-note">

@@ -14,6 +14,7 @@ import { useApp } from "../state/store";
 import { ModalShell } from "./ModalShell";
 import {
   NOCTURNE_THEME_SPEC,
+  NOCTURNE_TOKEN_DEFAULTS,
   auditThemeContrast,
   autoFixThemeContrast,
   deriveThemeTokens,
@@ -74,22 +75,11 @@ function newDraft(defaultName: string): Draft {
     source: "custom",
     name: defaultName,
     description: "",
-    spec: {
-      ...cloneSpec(NOCTURNE_THEME_SPEC),
-      seeds: {
-        ...NOCTURNE_THEME_SPEC.seeds,
-        nook: { ...NOCTURNE_THEME_SPEC.seeds.nook },
-        background: "#0b1930",
-        surface: "#142a4f",
-        accent: "#8fb4ff",
-        accentAlt: "#c4a7ff",
-      },
-      style: { ...NOCTURNE_THEME_SPEC.style },
-    },
+    spec: cloneSpec(NOCTURNE_THEME_SPEC),
   };
 }
 
-function safeColor(value: string, fallback = "#08152e"): string {
+function safeColor(value: string, fallback = NOCTURNE_TOKEN_DEFAULTS.bg): string {
   return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : fallback;
 }
 
@@ -581,13 +571,13 @@ export function ThemeStudio() {
           </div>
 
           <div className="theme-studio-scroll">
-            <div className="theme-studio-preview-card" style={{ background: effectiveTokens?.bg || "#08152e", borderColor: effectiveTokens?.border || "#223a63" }}>
+            <div className="theme-studio-preview-card" style={{ background: effectiveTokens?.bg || NOCTURNE_TOKEN_DEFAULTS.bg, borderColor: effectiveTokens?.border || NOCTURNE_TOKEN_DEFAULTS.border }}>
               <div className="theme-studio-preview-top">
                 <div>
-                  <div className="theme-studio-preview-eyebrow" style={{ color: effectiveTokens?.textDim || "#91aadc" }}>
+                  <div className="theme-studio-preview-eyebrow" style={{ color: effectiveTokens?.textDim || NOCTURNE_TOKEN_DEFAULTS.textDim }}>
                     {t("studio.livePreview")}
                   </div>
-                  <div className="theme-studio-preview-title" style={{ color: effectiveTokens?.text || "#eaf2ff" }}>
+                  <div className="theme-studio-preview-title" style={{ color: effectiveTokens?.text || NOCTURNE_TOKEN_DEFAULTS.text }}>
                     {draft?.name.trim() || t("studio.untitled")}
                   </div>
                 </div>
@@ -602,39 +592,39 @@ export function ThemeStudio() {
               <div
                 className="theme-studio-preview-panel"
                 style={{
-                  background: effectiveTokens?.surface || "#101f3d",
-                  borderColor: effectiveTokens?.border || "#223a63",
-                  color: effectiveTokens?.text || "#eaf2ff",
+                  background: effectiveTokens?.surface || NOCTURNE_TOKEN_DEFAULTS.surface,
+                  borderColor: effectiveTokens?.border || NOCTURNE_TOKEN_DEFAULTS.border,
+                  color: effectiveTokens?.text || NOCTURNE_TOKEN_DEFAULTS.text,
                 }}
               >
-                <div className="theme-studio-preview-panel-head" style={{ color: effectiveTokens?.textDim || "#91aadc" }}>
+                <div className="theme-studio-preview-panel-head" style={{ color: effectiveTokens?.textDim || NOCTURNE_TOKEN_DEFAULTS.textDim }}>
                   {t("studio.surfaceSample")}
                 </div>
-                <div style={{ color: effectiveTokens?.text || "#eaf2ff" }}>{t("studio.readablePrimary")}</div>
-                <div style={{ color: effectiveTokens?.textDim || "#91aadc" }}>{t("studio.secondaryText")}</div>
-                <div style={{ color: effectiveTokens?.textFaint || "#7b95c7" }}>{t("studio.faintLabels")}</div>
+                <div style={{ color: effectiveTokens?.text || NOCTURNE_TOKEN_DEFAULTS.text }}>{t("studio.readablePrimary")}</div>
+                <div style={{ color: effectiveTokens?.textDim || NOCTURNE_TOKEN_DEFAULTS.textDim }}>{t("studio.secondaryText")}</div>
+                <div style={{ color: effectiveTokens?.textFaint || NOCTURNE_TOKEN_DEFAULTS.textFaint }}>{t("studio.faintLabels")}</div>
                 <div className="theme-studio-preview-buttons">
                   <span
                     className="theme-studio-preview-btn"
-                    style={{ background: effectiveTokens?.accent || "#8fb4ff", color: effectiveTokens?.accentContrast || "#08152e" }}
+                    style={{ background: effectiveTokens?.accent || NOCTURNE_TOKEN_DEFAULTS.accent, color: effectiveTokens?.accentContrast || NOCTURNE_TOKEN_DEFAULTS.accentContrast }}
                   >
                     {t("studio.nookPrimary")}
                   </span>
                   <span
                     className="theme-studio-preview-btn is-ghost"
-                    style={{ color: effectiveTokens?.accent || "#8fb4ff", borderColor: effectiveTokens?.borderStrong || "#334f7c" }}
+                    style={{ color: effectiveTokens?.accent || NOCTURNE_TOKEN_DEFAULTS.accent, borderColor: effectiveTokens?.borderStrong || NOCTURNE_TOKEN_DEFAULTS.borderStrong }}
                   >
                     {t("studio.nookSecondary")}
                   </span>
                   <span
                     className="theme-studio-preview-btn is-alt"
-                    style={{ background: effectiveTokens?.accentAlt || "#c4a7ff", color: effectiveTokens?.accentContrast || "#08152e" }}
+                    style={{ background: effectiveTokens?.accentAlt || NOCTURNE_TOKEN_DEFAULTS.accentAlt, color: effectiveTokens?.accentContrast || NOCTURNE_TOKEN_DEFAULTS.accentContrast }}
                   >
                     {t("studio.accent")}
                   </span>
-                  <span style={{ color: effectiveTokens?.danger || "#ff96a9" }}>{t("studio.danger")}</span>
-                  <span style={{ color: effectiveTokens?.warning || "#e8c98a" }}>{t("studio.warning")}</span>
-                  <span style={{ color: effectiveTokens?.success || "#6fd3d0" }}>{t("studio.success")}</span>
+                  <span style={{ color: effectiveTokens?.danger || NOCTURNE_TOKEN_DEFAULTS.danger }}>{t("studio.danger")}</span>
+                  <span style={{ color: effectiveTokens?.warning || NOCTURNE_TOKEN_DEFAULTS.warning }}>{t("studio.warning")}</span>
+                  <span style={{ color: effectiveTokens?.success || NOCTURNE_TOKEN_DEFAULTS.success }}>{t("studio.success")}</span>
                 </div>
               </div>
             </div>

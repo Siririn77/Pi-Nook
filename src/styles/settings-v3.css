@@ -8,7 +8,7 @@
   gap: 8px;
   overflow-x: hidden;
   overflow-y: auto;
-  background: color-mix(in srgb, var(--deep-input-bg) 35%, var(--modal-bg));
+  background: color-mix(in srgb, var(--deep-input-bg) 35%, var(--panel));
 }
 .settings-search-wrap {
   position: sticky;
@@ -16,7 +16,7 @@
   z-index: 3;
   flex: 0 0 auto;
   padding: 2px 0 6px;
-  background: color-mix(in srgb, var(--deep-input-bg) 35%, var(--modal-bg));
+  background: color-mix(in srgb, var(--deep-input-bg) 35%, var(--panel));
 }
 .settings-search {
   display: flex;
@@ -390,6 +390,8 @@
 
 html[data-contrast="high"],
 .app[data-contrast="high"] {
+  --muted: color-mix(in srgb, var(--text) 86%, var(--accent) 14%) !important;
+  --text-muted: var(--muted) !important;
   --dim: color-mix(in srgb, var(--text) 88%, var(--muted)) !important;
   --faint: color-mix(in srgb, var(--text) 74%, var(--muted)) !important;
   --text-dim: var(--dim) !important;
@@ -399,6 +401,19 @@ html[data-contrast="high"],
   --hairline-strong: color-mix(in srgb, var(--text) 46%, transparent) !important;
   --border: color-mix(in srgb, var(--text) 38%, transparent) !important;
   --border-strong: color-mix(in srgb, var(--text) 52%, transparent) !important;
+  --accent-border: color-mix(in srgb, var(--accent) 72%, transparent) !important;
+  --soft-tint: color-mix(in srgb, var(--accent) 16%, transparent) !important;
+  --accent-tint: color-mix(in srgb, var(--accent) 24%, transparent) !important;
+  --error-tint: color-mix(in srgb, var(--danger) 22%, transparent) !important;
+  --danger-tint: var(--error-tint) !important;
+  --teal-tint: color-mix(in srgb, var(--success) 22%, transparent) !important;
+  --success-tint: var(--teal-tint) !important;
+  --warning-tint: color-mix(in srgb, var(--warning) 22%, transparent) !important;
+  --info-tint: color-mix(in srgb, var(--info) 22%, transparent) !important;
+  --modal-bg: linear-gradient(180deg, color-mix(in srgb, var(--surface-active) 92%, var(--text)) 0%, var(--panel) 100%) !important;
+  --toast-bg: linear-gradient(160deg, color-mix(in srgb, var(--surface-active) 92%, var(--text)), var(--panel)) !important;
+  --shadow: 0 24px 64px color-mix(in srgb, var(--shadow-ink) 72%, transparent), 0 2px 12px color-mix(in srgb, var(--shadow-ink) 48%, transparent) !important;
+  --shadow-soft: 0 8px 28px color-mix(in srgb, var(--shadow-ink) 48%, transparent) !important;
 }
 html[data-contrast="high"] :focus-visible,
 .app[data-contrast="high"] :focus-visible {

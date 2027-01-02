@@ -12,7 +12,7 @@
 
   /* Ink */
   --text: #eaf2ff;
-  --muted: #b3c9f3;
+  --muted: #bcceee;
   --dim: #91aadc;
   --faint: #7b95c7;
 
@@ -30,6 +30,8 @@
   --on-accent: #08152e;
   --on-danger: #081020;
   --on-warning: #081020;
+  --on-success: #081020;
+  --on-info: #081020;
   --on-accent-soft: #081020;
   --on-primary-gradient: #081020;
 
@@ -49,12 +51,13 @@
   --nook-secondary-deep: #445a86;
   --nook-secondary-darker: #21324f;
 
-  /* Lines */
+  /* Lines — opaque borders for theme parity; translucent hairlines for subtle lines */
   --hairline: rgba(143, 180, 255, 0.14);
   --hairline-strong: rgba(143, 180, 255, 0.26);
-  --border: var(--hairline);
-  --border-strong: var(--hairline-strong);
-  --accent-border: rgba(143, 180, 255, 0.35);
+  --hairline-soft: rgba(143, 180, 255, 0.09);
+  --border: #223a63;
+  --border-strong: #334f7c;
+  --accent-border: rgba(143, 180, 255, 0.45);
 
   /* Semantic theme aliases — overridden live by the theme engine */
   --bg: var(--stage);
@@ -65,6 +68,7 @@
   --overlay: var(--panel-raised);
   --text-dim: var(--dim);
   --text-faint: var(--faint);
+  --text-muted: var(--muted);
   --accent-alt: var(--lavender);
   --accent-soft: var(--accent-strong);
   --accent-contrast: var(--on-accent);
@@ -80,28 +84,94 @@
   --accent-tint: rgba(143, 180, 255, 0.14);
   --error-tint: rgba(255, 150, 169, 0.12);
   --teal-tint: rgba(111, 211, 208, 0.12);
+  --success-tint: var(--teal-tint);
+  --warning-tint: rgba(232, 201, 138, 0.12);
+  --danger-tint: var(--error-tint);
+  --info-tint: rgba(143, 180, 255, 0.12);
 
+  /* Radii — theme geometry drives sm/radius/lg/xl; xs and pill are fixed primitives */
+  --radius-xs: 6px;
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  /* Elevation & depth */
+  --shadow-ink: #000000;
   --shadow: 0 24px 64px rgba(0, 0, 0, 0.48), 0 2px 12px rgba(0, 0, 0, 0.28);
   --shadow-soft: 0 8px 28px rgba(0, 0, 0, 0.28);
 
   /* Signature Nocturne — derived surfaces, light and depth */
-  --stage-deep: #061123;
+  --stage-deep: #0a081b;
   --glass: rgba(16, 31, 61, 0.72);
-  --glass-strong: rgba(18, 36, 68, 0.9);
+  --glass-strong: rgba(20, 39, 74, 0.9);
   --glass-soft: rgba(12, 27, 53, 0.5);
-  --modal-bg: linear-gradient(180deg, #172c4f 0%, #101f3d 100%);
-  --toast-bg: linear-gradient(160deg, #172c4f, #101f3d);
-  --deep-input-bg: #061226;
-  --hairline-soft: rgba(143, 180, 255, 0.09);
+  --modal-bg: linear-gradient(180deg, #14274a 0%, #101f3d 100%);
+  --toast-bg: linear-gradient(160deg, #14274a, #101f3d);
+  --deep-input-bg: #0b0a1f;
   --highlight-top: inset 0 1px 0 rgba(234, 242, 255, 0.06);
   --glow-cobalt: 0 0 34px rgba(143, 180, 255, 0.16);
   --glow-lavender: 0 0 42px rgba(196, 167, 255, 0.12);
-  --primary-gradient: linear-gradient(135deg, #c8dbff 0%, #8fb4ff 58%, #9fb8ff 100%);
+  --primary-gradient: linear-gradient(135deg, #bcd3ff 0%, #8fb4ff 58%, #c4a7ff 100%);
   --accent-gradient: linear-gradient(135deg, rgba(143, 180, 255, 0.24), rgba(196, 167, 255, 0.14));
-  --radius-xl: 22px;
+
+  /* Static dimension scales — fixed primitives, not part of the stored theme schema */
+  --space-2xs: 2px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --space-2xl: 32px;
+
+  --text-2xs: 0.625rem;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.75rem;
+  --text-base: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.25rem;
+  --text-3xl: 1.5rem;
+
+  --leading-tight: 1.2;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.7;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --duration-fast: 120ms;
+  --duration-base: 140ms;
+  --duration-slow: 180ms;
+  --duration-slower: 260ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: ease-out;
+  --ease-in-out: ease-in-out;
+
+  /* Z-index layers — keep permission > confirm > preview > overlays > chrome */
+  --z-base: 0;
+  --z-dropdown: 30;
+  --z-sticky: 40;
+  --z-popover: 70;
+  --z-topbar-popover: 90;
+  --z-ide-overlay: 280;
+  --z-modal: 300;
+  --z-spotlight: 305;
+  --z-spotlight-top: 306;
+  --z-modal-top: 310;
+  --z-routines: 315;
+  --z-media-lightbox: 330;
+  --z-toast: 340;
+  --z-reader: 350;
+  --z-select: 360;
+  --z-visual-capture: 1200;
+  --z-model-router: 1210;
+  --z-preview: 9000;
+  --z-confirm: 10050;
+  --z-permission: 10100;
 
   --font-sans: "Golos Text", "Cantarell", "DejaVu Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", "DejaVu Sans Mono", monospace;
@@ -112,7 +182,6 @@
   --rail-w: 364px;
   --content-max: 780px;
   --thread-max: 780px;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html[data-theme-scheme="light"] {

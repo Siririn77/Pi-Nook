@@ -83,6 +83,28 @@ export interface DialogFocusOptions {
   trapTab?: boolean;
 }
 
+const RESTORE_RETRY_DELAYS = [60, 160] as const;
+
+function isBodyOrRoot(element: HTMLElement | null): boolean {
+  return !element || element === document.body || element === document.documentElement;
+}
+
+function isDisabledElement(element: HTMLElement): boolean {
+  if ("disabled" in element && (element as HTMLButtonElement).disabled) return true;
+  try {
+    return element.matches(":disabled");
+  } catch {
+    return false;
+  }
+}
+
+function focusDialogFallback(container: HTMLElement | null): void {
+  if (!container || !container.isConnected) return;
+  const first = queryFocusable(container)[0];
+  const target = first || container;
+  if (target.isConnected) target.focus({ preventScroll: true });
+}
+
 /**
  * Modal dialog keyboard contract: initial focus, Tab/Shift+Tab trap, Escape close,
  * focus restoration to the opener, and a stack layer so parent modals yield.
@@ -100,23 +122,31 @@ export function useDialogFocus(options: DialogFocusOptions) {
   } = options;
   const tokenRef = useDialogLayer(active);
   const openerRef = useRef<HTMLElement | null>(null);
+  const restoreTimerRef = useRef<number | null>(null);
   const onEscapeRef = useRef(options.onEscape);
   onEscapeRef.current = options.onEscape;
   const restoreFocusToRef = useRef<HTMLElement | null>(restoreFocusTo);
   restoreFocusToRef.current = restoreFocusTo;
 
+  const clearRestoreTimer = () => {
+    if (restoreTimerRef.current !== null) {
+      window.clearTimeout(restoreTimerRef.current);
+      restoreTimerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     if (!active) return;
+    clearRestoreTimer();
     const container = containerRef.current;
     const explicit = restoreFocusToRef.current;
-    if (explicit && explicit.isConnected) {
+    if (explicit && explicit.isConnected && !isBodyOrRoot(explicit)) {
       openerRef.current = explicit;
     } else {
       const previous = document.activeElement;
       if (
         previous instanceof HTMLElement &&
-        previous !== document.body &&
-        previous !== document.documentElement &&
+        !isBodyOrRoot(previous) &&
         (!container || !container.contains(previous))
       ) {
         openerRef.current = previous;
@@ -126,22 +156,44 @@ export function useDialogFocus(options: DialogFocusOptions) {
       if (!restoreFocus) return;
       const opener = openerRef.current;
       openerRef.current = null;
-      if (!opener) return;
-      window.requestAnimationFrame(() => {
-        if (!opener.isConnected) return;
+      const fallbackContainer = containerRef.current || container;
+      const attemptRestore = (attempt: number) => {
+        if (!opener) return;
+        if (!opener.isConnected) {
+          focusDialogFallback(fallbackContainer);
+          return;
+        }
+        if (isDisabledElement(opener)) {
+          const delay = RESTORE_RETRY_DELAYS[attempt];
+          if (delay === undefined) {
+            focusDialogFallback(fallbackContainer);
+            return;
+          }
+          restoreTimerRef.current = window.setTimeout(() => {
+            restoreTimerRef.current = null;
+            attemptRestore(attempt + 1);
+          }, delay);
+          return;
+        }
         const current = document.activeElement;
         if (
           current instanceof HTMLElement &&
           current !== opener &&
-          current !== document.body &&
+          !isBodyOrRoot(current) &&
           current.closest('[role="dialog"],[role="alertdialog"]')
         ) {
           return;
         }
         opener.focus();
-      });
+      };
+      attemptRestore(0);
     };
   }, [active]);
+
+  useEffect(() => {
+    return () => clearRestoreTimer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -200,4 +252,5 @@ export function useDialogFocus(options: DialogFocusOptions) {
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [active, trapTab]);
+  return tokenRef;
 }

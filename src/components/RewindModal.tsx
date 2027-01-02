@@ -21,6 +21,7 @@ import type { CheckpointDiff, CheckpointInfo, CheckpointPairDiff } from "../type
 import { formatDateTimeFull, formatTime } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { DiffViewer } from "./GitPanel";
+import { isTopDialogLayer, useDialogFocus } from "./dialog-focus";
 
 const REWIND_RENDER_WINDOW = 80;
 
@@ -125,6 +126,9 @@ export function RewindModal() {
   const [windowStart, setWindowStart] = useState(0);
 
   const listRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement>(null);
   const loadSeq = useRef(0);
   const diffSeq = useRef(0);
   const pairSeq = useRef(0);
@@ -138,6 +142,16 @@ export function RewindModal() {
   compareModeRef.current = compareMode;
 
   const close = useCallback(() => setModal(null), [setModal]);
+  const dialogLayerRef = useDialogFocus({
+    containerRef: dialogRef,
+    initialFocusRef: dialogRef,
+  });
+  useDialogFocus({
+    active: confirming,
+    containerRef: confirmRef,
+    onEscape: () => setConfirming(false),
+    initialFocusRef: confirmCancelRef,
+  });
 
   const loadCheckpoints = useCallback(
     async (preferred?: string | null) => {
@@ -280,6 +294,7 @@ export function RewindModal() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (!isTopDialogLayer(dialogLayerRef.current)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -393,6 +408,7 @@ export function RewindModal() {
     try {
       const result = await restoreCheckpoint(selected.id, files);
       if (result) {
+        setRestoring(false);
         setConfirming(false);
         setSelectedFiles(new Set());
         preferredRef.current = selected.id;
@@ -424,10 +440,12 @@ export function RewindModal() {
   return (
     <div className="modal-overlay rewind-overlay" onClick={close}>
       <div
+        ref={dialogRef}
         className="modal-card modal-xlarge rewind-modal"
         role="dialog"
         aria-modal="true"
         aria-label="File checkpoints"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-head">
@@ -627,7 +645,14 @@ export function RewindModal() {
                   </div>
                 )}
                 {confirming && (
-                  <div className="rewind-confirm" role="alertdialog" aria-label="Confirm restore">
+                  <div
+                    ref={confirmRef}
+                    className="rewind-confirm"
+                    role="alertdialog"
+                    aria-modal="true"
+                    aria-label="Confirm restore"
+                    tabIndex={-1}
+                  >
                     <div className="rewind-confirm-text">
                       {selectedFileCount > 0 ? (
                         <>
@@ -650,7 +675,13 @@ export function RewindModal() {
                       )}
                     </div>
                     <div className="rewind-confirm-actions">
-                      <button type="button" className="btn btn-ghost btn-small" onClick={() => setConfirming(false)} disabled={restoring}>
+                      <button
+                        ref={confirmCancelRef}
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => setConfirming(false)}
+                        disabled={restoring}
+                      >
                         Cancel
                       </button>
                       <button

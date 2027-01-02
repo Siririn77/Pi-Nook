@@ -90,6 +90,17 @@ try {
   await waitFor(() => app.evaluate(`!document.getElementById('boot-splash')`), 6000).catch(() => {});
   await sleep(200);
 
+  // Static accessibility/token contract: ThemeStudio fallbacks come from Nocturne token defaults.
+  const studioSrc = readFileSync("src/components/ThemeStudio.tsx", "utf8");
+  ok(!/#[0-9a-f]{3,8}\b/i.test(studioSrc), "ThemeStudio uses token defaults instead of hardcoded hex fallbacks");
+  ok(
+    studioSrc.includes("NOCTURNE_TOKEN_DEFAULTS.bg") &&
+      studioSrc.includes("NOCTURNE_TOKEN_DEFAULTS.surface") &&
+      studioSrc.includes("NOCTURNE_TOKEN_DEFAULTS.accent") &&
+      studioSrc.includes("cloneSpec(NOCTURNE_THEME_SPEC)"),
+    "ThemeStudio derives new drafts and preview fallbacks from Nocturne token constants",
+  );
+
   // 1. Appearance settings live theme switching.
   await app.evaluate(
     `window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', ctrlKey: true, bubbles: true, cancelable: true }))`,

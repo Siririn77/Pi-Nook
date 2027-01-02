@@ -291,6 +291,28 @@ try {
   ok(entrySrc.includes("updatesApi?.onChanged?.(") && entrySrc.includes("refreshUpdates()"), "renderer subscribes to updates:changed and refreshes initial state");
   ok(settingsSrc.includes("import { UpdatesSettings }") && settingsSrc.includes("<UpdatesSettings fallbackVersion="), "SettingsModal renders UpdatesSettings inside General Updates");
   ok(componentSrc.includes('data-updates-status') && componentSrc.includes('aria-live="polite"') && componentSrc.includes('role="progressbar"'), "UpdatesSettings exposes status/progress semantics");
+  ok(
+    componentSrc.includes("aria-valuemin={0}") &&
+      componentSrc.includes("aria-valuemax={100}") &&
+      componentSrc.includes("aria-valuenow={progress}"),
+    "UpdatesSettings progressbar exposes numeric min/max/now values",
+  );
+  for (const progressFile of [
+    "src/components/ContextBreakdown.tsx",
+    "src/components/Panels.tsx",
+    "src/components/SwarmPanel.tsx",
+    "src/components/chat/ToolCard.tsx",
+  ]) {
+    const progressSrc = readFileSync(progressFile, "utf8");
+    ok(
+      progressSrc.includes('role="progressbar"') &&
+        progressSrc.includes("aria-valuemin") &&
+        progressSrc.includes("aria-valuemax") &&
+        progressSrc.includes("aria-valuenow") &&
+        progressSrc.includes("aria-label="),
+      `${progressFile} exposes progressbar role and ARIA values`,
+    );
+  }
   ok(!/<select\b/i.test(componentSrc), "UpdatesSettings uses no native select");
   ok(
     componentSrc.includes("handleInstallClick") &&

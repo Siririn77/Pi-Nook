@@ -18,10 +18,11 @@ process.env.XDG_CONFIG_HOME = tmp;
 
 try {
   await build({ entryPoints: ["electron/themes.ts"], bundle: true, format: "esm", outfile: path.join(tmp, "themes.mjs"), platform: "node" });
+  await build({ entryPoints: ["src/lib/theme-spec.ts"], bundle: true, format: "esm", outfile: path.join(tmp, "theme-spec.mjs"), platform: "node" });
   await build({ entryPoints: ["src/lib/theme-css.ts"], bundle: true, format: "esm", outfile: path.join(tmp, "theme-css.mjs"), platform: "node" });
   const themes = await import(pathToFileURL(path.join(tmp, "themes.mjs")).href);
   const css = await import(pathToFileURL(path.join(tmp, "theme-css.mjs")).href);
-  const specMod = await import(pathToFileURL(path.join(tmp, "theme-css.mjs")).href); // same bundle includes spec? use backend for tokens
+  const specMod = await import(pathToFileURL(path.join(tmp, "theme-spec.mjs")).href);
   const baseDir = path.join(tmp, "pi-nook", "agent");
   mkdirSync(baseDir, { recursive: true });
 
@@ -205,19 +206,26 @@ try {
   for (const key of [
     "--bg", "--surface", "--text", "--accent", "--accent-alt", "--danger", "--warning", "--info",
     "--stage", "--panel", "--panel-soft", "--panel-raised", "--selected", "--hover", "--user-bubble",
-    "--text", "--muted", "--dim", "--faint", "--cobalt", "--accent-strong", "--lavender", "--teal", "--rose",
-    "--amber", "--on-accent", "--hairline", "--hairline-strong", "--soft-tint", "--accent-tint",
-    "--error-tint", "--teal-tint", "--stage-deep", "--glass", "--glass-strong", "--glass-soft",
+    "--text", "--muted", "--text-muted", "--dim", "--faint", "--cobalt", "--accent-strong", "--lavender", "--teal", "--rose",
+    "--amber", "--on-accent", "--on-danger", "--on-warning", "--on-success", "--on-info", "--hairline", "--hairline-strong", "--soft-tint", "--accent-tint",
+    "--error-tint", "--teal-tint", "--success-tint", "--warning-tint", "--danger-tint", "--info-tint", "--stage-deep", "--glass", "--glass-strong", "--glass-soft",
     "--highlight-top", "--glow-cobalt", "--glow-lavender", "--primary-gradient", "--accent-gradient",
     "--border", "--accent-border", "--surface-rgb", "--accent-rgb", "--text-rgb", "--bg-rgb",
+    "--shadow-ink", "--shadow", "--shadow-soft",
     "--nook-primary", "--nook-primary-rgb", "--radius", "--radius-sm",
   ]) {
     ok(typeof vars[key] === "string" && vars[key].length > 0, "css var present: " + key);
   }
   ok(vars["--stage"] === updated.theme.tokens.bg && vars["--panel"] === updated.theme.tokens.surface, "legacy surface vars map");
   ok(vars["--border"] === updated.theme.tokens.border, "border maps to semantic token");
+  ok(vars["--text-muted"] === vars["--muted"], "text-muted aliases derived muted");
+  ok(vars["--success-tint"] === vars["--teal-tint"] && vars["--danger-tint"] === vars["--error-tint"], "tint aliases match legacy tints");
+  ok(/^rgba\(/.test(vars["--warning-tint"]) && /^rgba\(/.test(vars["--info-tint"]), "new tint vars format rgba");
+  ok(/^#[0-9a-f]{6}$/.test(vars["--shadow-ink"]), "shadow-ink emitted as derived hex");
   ok(/^rgba\(/.test(vars["--accent-border"]) && /^rgba\(/.test(vars["--hairline"]), "alpha vars format rgba");
-  ok(vars["--accent-rgb"] === (() => { const [r, g, b] = css.themeToCssVars(updated.theme.tokens)["--accent-rgb"].split(", ").map(Number); return `${r}, ${g}, ${b}`; })(), "accent-rgb triple");
+  ok(vars["--accent-rgb"] === "127, 227, 255", "Ocean accent-rgb triple matches #7fe3ff");
+  const nocturneVars = css.themeToCssVars(specMod.NOCTURNE_TOKEN_DEFAULTS, specMod.NOCTURNE_THEME_SPEC.style);
+  ok(nocturneVars["--accent-rgb"] === "143, 180, 255", "Nocturne accent-rgb triple matches #8fb4ff");
   ok(vars["--radius"] === "12px" && vars["--nook-primary"] === "#c3b5ff", "geometry/nook vars map");
   // Derived contrast inks keep CTA/danger/warning surfaces at >= 4.5:1 even for mixed light/dark seeds.
   const contrastSpec = {
@@ -248,6 +256,8 @@ try {
   const hexIn = (value) => (value.match(/#[0-9a-f]{6}/g) || []);
   ok(ratio(contrastVars["--on-danger"], contrastTokens.danger) >= 4.5, "derived on-danger meets 4.5:1");
   ok(ratio(contrastVars["--on-warning"], contrastTokens.warning) >= 4.5, "derived on-warning meets 4.5:1");
+  ok(ratio(contrastVars["--on-success"], contrastTokens.success) >= 4.5, "derived on-success meets 4.5:1");
+  ok(ratio(contrastVars["--on-info"], contrastTokens.info) >= 4.5, "derived on-info meets 4.5:1");
   ok(ratio(contrastVars["--on-accent-soft"], contrastTokens.accentSoft) >= 4.5, "derived on-accent-soft meets 4.5:1");
   const gradientStops = hexIn(contrastVars["--primary-gradient"]);
   ok(gradientStops.length === 3 && gradientStops.every((stop) => ratio(contrastVars["--on-primary-gradient"], stop) >= 4.5), "primary gradient stops meet 4.5:1 with derived ink");

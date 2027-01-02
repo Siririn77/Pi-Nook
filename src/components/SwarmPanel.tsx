@@ -861,8 +861,11 @@ function SwarmGroupCard({
   const running = group.agents.filter((agent) => agent.status === "running").length;
   const queued = group.agents.filter((agent) => agent.status === "queued").length;
   const failed = group.agents.filter((agent) => ["failed", "aborted", "skipped"].includes(agent.status)).length;
+  const cancelled = group.agents.filter((agent) => agent.status === "cancelled").length;
+  const resolved = done + recalled + failed + cancelled;
   const workspaceShort = basenameOf(group.cwd);
-  const progressPct = total > 0 ? Math.round(((done + recalled + failed + group.agents.filter((a) => ["cancelled"].includes(a.status)).length) / total) * 100) : 0;
+  const progressPct = total > 0 ? Math.round((resolved / total) * 100) : 0;
+  const progressValue = Number.isFinite(progressPct) ? Math.max(0, Math.min(100, progressPct)) : 0;
 
   const copyGroupSummary = async () => {
     const lines = [
@@ -1020,8 +1023,16 @@ function SwarmGroupCard({
         </div>
       </div>
 
-      <div className="swarm-progress-track" aria-hidden="true">
-        <span style={{ width: `${progressPct}%` }} />
+      <div
+        className="swarm-progress-track"
+        role="progressbar"
+        aria-label={`${group.title}: ${resolved} of ${total} resolved`}
+        aria-valuetext={`${done} done, ${recalled} recalled, ${failed} failed, ${cancelled} cancelled, ${running} running, ${queued} queued`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progressValue}
+      >
+        <span style={{ width: `${progressValue}%` }} />
       </div>
 
       {group.error && (

@@ -46,6 +46,7 @@ try {
   const settingsV3Css = readFileSync("src/styles/settings-v3.css", "utf8");
   const contextBreakdownCss = readFileSync("src/styles/context-breakdown.css", "utf8");
   const pluginsCss = readFileSync("src/styles/plugins.css", "utf8");
+  const routinesCss = readFileSync("src/styles/routines.css", "utf8");
   const remoteCss = readFileSync("src/styles/remote.css", "utf8");
   const focusCss = readFileSync("src/styles/focus.css", "utf8");
   const visualCss = readFileSync("src/styles/visual-capture.css", "utf8");
@@ -125,12 +126,17 @@ try {
     "--accent-tint",
     "--error-tint",
     "--teal-tint",
+    "--success-tint",
+    "--warning-tint",
+    "--danger-tint",
+    "--info-tint",
     "--input-bg",
     "--code-bg",
     "--code-text",
     "--text",
     "--text-dim",
     "--text-faint",
+    "--text-muted",
     "--muted",
     "--muted-rgb",
     "--dim",
@@ -150,6 +156,8 @@ try {
     "--on-accent",
     "--on-danger",
     "--on-warning",
+    "--on-success",
+    "--on-info",
     "--on-accent-soft",
     "--on-primary-gradient",
     "--accent-rgb",
@@ -169,6 +177,7 @@ try {
     "--deep-input-bg-rgb",
     "--shadow",
     "--shadow-soft",
+    "--shadow-ink",
     "--glass",
     "--glass-strong",
     "--glass-soft",
@@ -198,9 +207,20 @@ try {
   ok(vars["--border-strong"] === spec.NOCTURNE_TOKEN_DEFAULTS.borderStrong, "Nocturne border-strong maps to borderStrong");
   ok(vars["--overlay"] === spec.NOCTURNE_TOKEN_DEFAULTS.overlay, "overlay maps to the overlay token");
   ok(vars["--input-bg"] === spec.NOCTURNE_TOKEN_DEFAULTS.inputBg, "input-bg maps to inputBg");
+  ok(vars["--text-muted"] === vars["--muted"], "text-muted aliases derived muted");
+  ok(/^rgba\(/.test(vars["--success-tint"]) && vars["--success-tint"] === vars["--teal-tint"], "success-tint aliases teal-tint");
+  ok(/^rgba\(/.test(vars["--warning-tint"]), "warning-tint is rgba");
+  ok(/^rgba\(/.test(vars["--danger-tint"]) && vars["--danger-tint"] === vars["--error-tint"], "danger-tint aliases error-tint");
+  ok(/^rgba\(/.test(vars["--info-tint"]), "info-tint is rgba");
+  ok(vars["--on-success"] === spec.bestContrastInk(spec.NOCTURNE_TOKEN_DEFAULTS.success).ink, "on-success derived contrast ink matches bestContrastInk");
+  ok(vars["--on-info"] === spec.bestContrastInk(spec.NOCTURNE_TOKEN_DEFAULTS.info).ink, "on-info derived contrast ink matches bestContrastInk");
+  ok(/^#[0-9a-f]{6}$/.test(vars["--shadow-ink"]), "shadow-ink emitted as derived hex");
 
   // 3. No undefined variable holes in the coverage layer.
   const tokenDefs = new Set([...tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+  for (const name of ["--text-muted", "--success-tint", "--warning-tint", "--danger-tint", "--info-tint", "--on-success", "--on-info", "--shadow-ink"]) {
+    ok(tokenDefs.has(name), `tokens.css defines ${name}`);
+  }
   const mappedDefs = new Set(Object.keys(vars));
   const referenced = [...new Set([...coverageCss.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]))];
   ok(referenced.length >= 20, `coverage layer references theme variables (${referenced.length})`);
@@ -236,7 +256,41 @@ try {
   for (const snippet of navySnippets) {
     ok(!coverageCss.toLowerCase().includes(snippet), `no hardcoded Nocturne literal ${snippet} in coverage layer`);
   }
-  ok(!/#[0-9a-fA-F]{3,8}\b/.test(tokensCss) === false || tokensCss.includes("--stage: #08152e"), "tokens.css still owns the Nocturne defaults");
+  const cssDecl = (name) => {
+    const match = tokensCss.match(new RegExp(`(?:^|\\s)${name}:\\s*([^;]+);`));
+    return match ? match[1].trim() : null;
+  };
+  for (const [name, expected] of [
+    ["--stage", "#08152e"],
+    ["--panel", "#101f3d"],
+    ["--border", "#223a63"],
+    ["--border-strong", "#334f7c"],
+    ["--muted", "#bcceee"],
+    ["--stage-deep", "#0a081b"],
+    ["--deep-input-bg", "#0b0a1f"],
+    ["--shadow-ink", "#000000"],
+    ["--on-success", "#081020"],
+    ["--on-info", "#081020"],
+    ["--warning-tint", "rgba(232, 201, 138, 0.12)"],
+    ["--info-tint", "rgba(143, 180, 255, 0.12)"],
+  ]) {
+    ok(cssDecl(name) === expected, `tokens.css concrete Nocturne default ${name} = ${expected} (got ${cssDecl(name)})`);
+  }
+  ok(
+    cssDecl("--text-muted") === "var(--muted)" &&
+      cssDecl("--success-tint") === "var(--teal-tint)" &&
+      cssDecl("--danger-tint") === "var(--error-tint)",
+    "tokens.css aliases new text/tint tokens to their canonical defaults",
+  );
+  ok(
+    vars["--muted"] === "#bcceee" &&
+      vars["--border"] === "#223a63" &&
+      vars["--on-success"] === "#081020" &&
+      vars["--on-info"] === "#081020" &&
+      vars["--warning-tint"] === "rgba(232, 201, 138, 0.12)" &&
+      vars["--info-tint"] === "rgba(143, 180, 255, 0.12)",
+    "Nocturne runtime non-RGB derived tokens match concrete defaults",
+  );
   ok(tokensCss.includes("--shadow-soft:") && tokensCss.includes("--modal-bg:"), "tokens.css keeps Nocturne shadow/modal defaults");
   ok(tokensCss.includes("--on-danger:") && tokensCss.includes("--on-primary-gradient:"), "tokens.css defines derived contrast ink defaults");
   // Theme style controls and RTL overrides are wired to real consumers.
@@ -245,13 +299,73 @@ try {
   }
   ok(rtlCss.includes('[dir="rtl"] .sidebar') && rtlCss.includes('[dir="rtl"] .right-rail') && rtlCss.includes('[dir="rtl"] .markdown blockquote'), "rtl.css mirrors sidebar, right rail and markdown");
   ok(spotlightCss.includes("background: var(--primary-gradient)") && /--on-primary-gradient/.test(spotlightCss), "quick capture CTA uses contrast-adjusted primary gradient");
-  const zIndex = (css, selector) => {
+  const zTokenDefs = new Map();
+  for (const match of tokensCss.matchAll(/(--z-[a-z0-9-]+)\s*:\s*(\d+)\s*;/g)) zTokenDefs.set(match[1], Number(match[2]));
+  ok(
+    zTokenDefs.get("--z-reader") === 350 &&
+      zTokenDefs.get("--z-confirm") === 10050 &&
+      zTokenDefs.get("--z-model-router") === 1210 &&
+      zTokenDefs.get("--z-visual-capture") === 1200,
+    "tokens.css defines concrete z-index layer tokens",
+  );
+  const zDeclaration = (css, selector) => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const match = css.match(new RegExp(escaped + "\\s*\\{[^}]*z-index:\\s*(\\d+)"));
-    return match ? Number(match[1]) : 0;
+    const match = css.match(new RegExp(`(?:^|[}\\s])${escaped}\\s*\\{([^}]*)\\}`));
+    if (!match) throw new Error(`z-index rule not found: ${selector}`);
+    const decl = match[1].match(/z-index\s*:\s*([^;]+);/);
+    if (!decl) throw new Error(`z-index declaration not found: ${selector}`);
+    return decl[1].trim();
   };
-  const permissionZ = zIndex(settingsCss, ".permission-overlay");
-  ok(permissionZ > 10050 && permissionZ > zIndex(appCss, ".toasts") && permissionZ > zIndex(accessibilityCss, ".reader-overlay") && permissionZ > zIndex(appCss, ".media-lightbox"), "permission prompt stacks above all app overlays");
+  const resolveZ = (css, selector) => {
+    const raw = zDeclaration(css, selector);
+    const numeric = raw.match(/^(\d+)$/);
+    if (numeric) return Number(numeric[1]);
+    const varMatch = raw.match(/^var\((--[a-z0-9-]+)\)$/);
+    if (!varMatch) throw new Error(`Unsupported z-index value for ${selector}: ${raw}`);
+    if (!zTokenDefs.has(varMatch[1])) throw new Error(`Unknown z-index token ${varMatch[1]} for ${selector}`);
+    return zTokenDefs.get(varMatch[1]);
+  };
+  const zReader = resolveZ(accessibilityCss, ".reader-overlay");
+  ok(zReader === 350, "reader overlay resolves to --z-reader (350): " + zReader);
+  const zPermission = resolveZ(settingsCss, ".permission-overlay");
+  const zConfirm = resolveZ(remoteCss, ".remote-confirm-backdrop");
+  ok(zConfirm === 10050, "remote confirm overlay resolves to --z-confirm (10050): " + zConfirm);
+  for (const [label, css, selector] of [
+    ["model-router.css", modelRouterCss, ".router-confirm-overlay"],
+    ["plugins.css", pluginsCss, ".plugin-confirm-overlay"],
+    ["secrets-vault.css", secretsCss, ".vault-confirm-backdrop"],
+    ["access-vault.css", accessCss, ".access-vault-confirm-backdrop"],
+    ["routines.css", routinesCss, ".routine-confirm-overlay"],
+    ["remote.css", remoteCss, ".remote-confirm-backdrop"],
+  ]) {
+    ok(zDeclaration(css, selector) === "var(--z-confirm)", `${label} ${selector} uses var(--z-confirm)`);
+    ok(resolveZ(css, selector) === zTokenDefs.get("--z-confirm"), `${label} ${selector} resolves to --z-confirm`);
+  }
+  ok(
+    zDeclaration(modelRouterCss, ".router-confirm-overlay") === "var(--z-confirm)" && !/z-index\s*:\s*\d+/.test(modelRouterCss),
+    "model-router.css has no raw z-index; its only overlay (confirm) uses --z-confirm",
+  );
+  const zPreview = resolveZ(appCss, ".theme-preview-bar");
+  const zVisual = resolveZ(visualCss, ".visual-overlay");
+  const zToast = resolveZ(appCss, ".toasts");
+  const zMedia = resolveZ(appCss, ".media-lightbox");
+  const zModelRouterToken = zTokenDefs.get("--z-model-router");
+  const zSelectToken = zTokenDefs.get("--z-select");
+  ok(
+    zPermission > zConfirm &&
+      zConfirm > zPreview &&
+      zPreview > zModelRouterToken &&
+      zModelRouterToken > zVisual &&
+      zVisual > zSelectToken &&
+      zSelectToken > zReader &&
+      zReader > zToast &&
+      zToast > zMedia,
+    `resolved overlay stack permission (${zPermission}) > confirm (${zConfirm}) > preview (${zPreview}) > model-router token (${zModelRouterToken}) > visual-capture (${zVisual}) > select token (${zSelectToken}) > reader (${zReader}) > toast (${zToast}) > media (${zMedia})`,
+  );
+  ok(
+    zPermission > 10050 && zPermission > zToast && zPermission > zReader && zPermission > zMedia,
+    "permission prompt stacks above all app overlays",
+  );
 
   // 5. Rewritten source stylesheets have no hardcoded numeric palette colors left (black/white overlays allowed).
   for (const [label, css] of [
@@ -281,6 +395,23 @@ try {
   ok(!/scrollbar-width\s*:\s*thin|scrollbar-color\s*:/i.test(settingsV3Css), "settings-v3.css has no native thin scrollbar overrides");
   ok(settingsV3Css.includes('data-density="compact"') && settingsV3Css.includes('data-density="spacious"'), "settings-v3.css applies density data attributes");
   ok(settingsV3Css.includes('data-contrast="high"') && settingsV3Css.includes('data-focus-mode="outline"') && settingsV3Css.includes('data-focus-mode="dim"'), "settings-v3.css applies contrast and focus-mode data attributes");
+  const contrastStart = settingsV3Css.indexOf('html[data-contrast="high"],');
+  const contrastEnd = settingsV3Css.indexOf("}", contrastStart);
+  const highContrastBlock = contrastStart >= 0 && contrastEnd > contrastStart ? settingsV3Css.slice(contrastStart, contrastEnd) : "";
+  for (const token of [
+    "--muted", "--text-muted", "--dim", "--faint", "--text-dim", "--text-faint",
+    "--hairline", "--hairline-soft", "--hairline-strong", "--border", "--border-strong", "--accent-border",
+    "--soft-tint", "--accent-tint", "--error-tint", "--danger-tint", "--teal-tint", "--success-tint",
+    "--warning-tint", "--info-tint", "--modal-bg", "--toast-bg", "--shadow", "--shadow-soft",
+  ]) {
+    const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    ok(new RegExp(escapedToken + "\\s*:").test(highContrastBlock), `high contrast overrides ${token}`);
+  }
+  ok(!/--muted:\s*[^;]*var\(--muted\)/.test(highContrastBlock), "high contrast --muted override has no self-reference cycle");
+  ok(/--text-muted:\s*var\(--muted\)/.test(highContrastBlock), "high contrast --text-muted aliases --muted");
+  ok(/--danger-tint:\s*var\(--error-tint\)/.test(highContrastBlock), "high contrast --danger-tint aliases --error-tint");
+  ok(/--success-tint:\s*var\(--teal-tint\)/.test(highContrastBlock), "high contrast --success-tint aliases --teal-tint");
+  ok(highContrastBlock.includes("var(--shadow-ink)"), "high contrast shadows use --shadow-ink");
   for (const selector of [".plugins-section", ".plugin-card", ".plugin-confirm-dialog", ".new-chat-sections", ".launchpad-tile"]) {
     ok(pluginsCss.includes(selector), `plugins.css covers ${selector}`);
   }

@@ -235,6 +235,7 @@ function TodoGroupCardInner({ blocks, message, toolResults, toolExec, liveTurn =
   const fallbackText = [...calls].reverse().find((call) => call.resultText)?.resultText || "";
   const doneCount = todoItems.filter((item: any) => item.status === "done").length;
   const progressPct = todoItems.length > 0 ? Math.round((doneCount / todoItems.length) * 100) : 0;
+  const progressValue = Number.isFinite(progressPct) ? Math.max(0, Math.min(100, progressPct)) : 0;
 
   const collapseKey = String(blocks[0]?.id || "");
   const [override, setOverride] = useState<boolean | null>(() => getToolCollapseOverride(collapseKey));
@@ -297,8 +298,15 @@ function TodoGroupCardInner({ blocks, message, toolResults, toolExec, liveTurn =
       </div>
 
       {todoItems.length > 0 && (
-        <div className="todo-progress-mini" aria-hidden="true">
-          <span style={{ width: `${progressPct}%` }} />
+        <div
+          className="todo-progress-mini"
+          role="progressbar"
+          aria-label={`Todo progress: ${doneCount} of ${todoItems.length} done`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progressValue}
+        >
+          <span style={{ width: `${progressValue}%` }} />
         </div>
       )}
 
@@ -427,6 +435,7 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan, live
   const todoItems = Array.isArray(details?.items) ? details.items : [];
   const todoDone = todoItems.filter((item: any) => item.status === "done").length;
   const todoProgressPct = todoItems.length > 0 ? Math.round((todoDone / todoItems.length) * 100) : 0;
+  const todoProgressValue = Number.isFinite(todoProgressPct) ? Math.max(0, Math.min(100, todoProgressPct)) : 0;
   const bashOutput = status === "running" ? partialText || resultText : resultText;
   const editParts: { oldText: string; newText: string }[] = [];
   if (name === "edit") {
@@ -527,8 +536,15 @@ function ToolCardInner({ block, message, toolResult, execution, onOpenPlan, live
       </div>
 
       {isTodo && todoItems.length > 0 && (
-        <div className="todo-progress-mini" aria-hidden="true">
-          <span style={{ width: `${todoProgressPct}%` }} />
+        <div
+          className="todo-progress-mini"
+          role="progressbar"
+          aria-label={`Todo progress: ${todoDone} of ${todoItems.length} done`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={todoProgressValue}
+        >
+          <span style={{ width: `${todoProgressValue}%` }} />
         </div>
       )}
 

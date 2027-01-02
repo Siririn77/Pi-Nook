@@ -159,6 +159,9 @@ function CompositionBar({ breakdown }: { breakdown: ContextBreakdownResult }) {
   const positiveBuckets = breakdown.buckets.filter((bucket) => bucket.tokens > 0);
   const freePercent = window > 0 ? (breakdown.freeTokens / window) * 100 : 0;
   const bufferPercent = window > 0 ? (breakdown.autocompactBuffer / window) * 100 : 0;
+  const usedPercentValue = Number.isFinite(breakdown.usedPercent)
+    ? Math.max(0, Math.min(100, breakdown.usedPercent))
+    : 0;
 
   return (
     <section className="context-breakdown-bar-card" aria-label={t("context.windowCompositionAria")}>
@@ -174,7 +177,7 @@ function CompositionBar({ breakdown }: { breakdown: ContextBreakdownResult }) {
       </div>
       <div
         className="context-breakdown-bar"
-        role="img"
+        role="progressbar"
         aria-label={t("context.barAria", {
           used: formatTokenCount(breakdown.usedTokens),
           window: formatTokenCount(window),
@@ -182,6 +185,9 @@ function CompositionBar({ breakdown }: { breakdown: ContextBreakdownResult }) {
           free: formatTokenCount(breakdown.freeTokens),
           buffer: formatTokenCount(breakdown.autocompactBuffer),
         })}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(usedPercentValue * 10) / 10}
       >
         <div
           className="context-breakdown-bar-free"
@@ -281,6 +287,7 @@ function BucketCard({
   const color = bucketColor(bucket);
   const label = bucketLabel(bucket, t);
   const barWidth = bucket.tokens > 0 && maxBucketTokens > 0 ? Math.max(1.5, (bucket.tokens / maxBucketTokens) * 100) : 0;
+  const percentValue = Number.isFinite(bucket.percent) ? Math.max(0, Math.min(100, bucket.percent)) : 0;
   const items = bucket.items || [];
   const itemsId = `context-breakdown-items-${bucket.id}`;
   return (
@@ -306,7 +313,18 @@ function BucketCard({
           <span className="context-breakdown-bucket-percent">{formatPercent(bucket.percent, 1)}</span>
         </div>
       </div>
-      <div className="context-breakdown-bucket-bar" aria-hidden="true">
+      <div
+        className="context-breakdown-bucket-bar"
+        role="progressbar"
+        aria-label={t("context.segmentTitle", {
+          label,
+          tokens: formatTokenCount(bucket.tokens),
+          percent: formatPercent(bucket.percent, 1),
+        })}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(percentValue * 10) / 10}
+      >
         <span style={{ width: `${barWidth}%`, background: color }} />
       </div>
       {items.length > 0 && (

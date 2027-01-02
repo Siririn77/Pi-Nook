@@ -20,6 +20,7 @@ import type {
   PluginTemplate,
 } from "../types";
 import { PLUGIN_WARNING_TEXT } from "../lib/plugin-spec";
+import { useDialogFocus } from "./dialog-focus";
 
 interface SkillDraft {
   path: string;
@@ -203,6 +204,29 @@ export function PluginsSettings() {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const confirmReturnRef = useRef<HTMLElement | null>(null);
 
+  const captureConfirmReturnFocus = () => {
+    const active = document.activeElement;
+    confirmReturnRef.current =
+      active instanceof HTMLElement && active !== document.body && active !== document.documentElement
+        ? active
+        : null;
+  };
+
+  const cancelConfirm = () => {
+    setConfirmState(null);
+    const target = confirmReturnRef.current;
+    if (target && target.isConnected && !target.matches(":disabled")) target.focus();
+  };
+
+  useDialogFocus({
+    active: Boolean(confirmState),
+    containerRef: dialogRef,
+    onEscape: cancelConfirm,
+    initialFocusRef: cancelRef,
+    restoreFocusTo: confirmReturnRef.current,
+    focusKey: confirmState ? confirmState.mode : null,
+  });
+
   const templates = useMemo(() => pluginTemplates || [], [pluginTemplates]);
   const warningFor = (warning?: string) =>
     warning && warning !== PLUGIN_WARNING_TEXT ? warning : t("plugins.warningText");
@@ -219,24 +243,6 @@ export function PluginsSettings() {
     if (templates.length === 0) void loadPluginTemplates();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (!confirmState) return;
-    const timer = window.setTimeout(() => cancelRef.current?.focus(), 0);
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setConfirmState(null);
-      const target = confirmReturnRef.current;
-      if (target && target.isConnected) target.focus();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [confirmState]);
 
   const enabledCount = useMemo(
     () => plugins.filter((plugin) => plugin.enabled || enabledPlugins.includes(plugin.id)).length,
@@ -360,6 +366,7 @@ export function PluginsSettings() {
       setEditorError(t("plugins.errNameRequired"));
       return;
     }
+    if (!confirmExtension) captureConfirmReturnFocus();
     setBusy(true);
     setEditorError("");
     const skills = draft.skills.filter((skill) => skill.path.trim() || skill.content.trim());
@@ -393,7 +400,7 @@ export function PluginsSettings() {
     if (!result) {
       const message = useApp.getState().pluginError || t("plugins.errSave");
       if (!confirmExtension && isPluginSaveConfirmationRequired(message)) {
-        confirmReturnRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (!confirmReturnRef.current || !confirmReturnRef.current.isConnected) captureConfirmReturnFocus();
         setEditorError("");
         setConfirmState({ mode: "save", name: draft.name.trim() || draft.id || t("plugins.defaultName") });
         return;
@@ -439,7 +446,7 @@ export function PluginsSettings() {
       return;
     }
     if (plugin.runsCode || plugin.hasEntry) {
-      confirmReturnRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      captureConfirmReturnFocus();
       setConfirmState({ mode: "enable", plugin });
       return;
     }
@@ -452,12 +459,6 @@ export function PluginsSettings() {
     }
     if (result.restartRequired) setRestartNotice(true);
     pushToast(t("plugins.toastEnabled", { name: plugin.name }), "info");
-  };
-
-  const cancelConfirm = () => {
-    setConfirmState(null);
-    const target = confirmReturnRef.current;
-    if (target && target.isConnected) target.focus();
   };
 
   const confirmCodeAction = async () => {
@@ -480,33 +481,6 @@ export function PluginsSettings() {
     }
     if (result.restartRequired) setRestartNotice(true);
     pushToast(t("plugins.toastCodeEnabled", { name: plugin.name }), "info");
-  };
-
-  const onConfirmKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const nodes = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    ).filter((el) => el.getClientRects().length > 0);
-    if (nodes.length === 0) {
-      event.preventDefault();
-      return;
-    }
-    const first = nodes[0];
-    const last = nodes[nodes.length - 1];
-    const active = document.activeElement;
-    if (event.shiftKey) {
-      if (active === first || !dialog.contains(active)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (active === last || !dialog.contains(active)) {
-      event.preventDefault();
-      first.focus();
-    }
   };
 
   const removePlugin = async (plugin: PluginRecord) => {
@@ -1128,7 +1102,7 @@ export function PluginsSettings() {
                 aria-labelledby="plugin-confirm-title"
                 aria-describedby="plugin-confirm-desc"
                 data-confirm-mode={confirmState.mode}
-                onKeyDown={onConfirmKeyDown}
+                tabIndex={-1}
               >
                 <div className="plugin-confirm-head">
                   <IconShieldExclamation size={20} />

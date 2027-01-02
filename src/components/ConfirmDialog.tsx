@@ -3,15 +3,25 @@ import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useI18n } from "../lib/i18n";
 
-interface ConfirmDialogProps {
-  title: string;
-  message: string;
+export interface ConfirmDialogProps {
+  title: React.ReactNode;
+  message: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
   returnFocusTo?: HTMLElement | null;
   onConfirm: () => void;
   onCancel: () => void;
+  className?: string;
+  dialogClassName?: string;
+  overlayClassName?: string;
+  titleClassName?: string;
+  messageClassName?: string;
+  actionsClassName?: string;
+  cancelClassName?: string;
+  confirmClassName?: string;
+  children?: React.ReactNode;
+  [dataAttr: `data-${string}`]: string | undefined;
 }
 
 export function ConfirmDialog({
@@ -23,6 +33,16 @@ export function ConfirmDialog({
   returnFocusTo = null,
   onConfirm,
   onCancel,
+  className = "",
+  dialogClassName = "",
+  overlayClassName = "",
+  titleClassName = "",
+  messageClassName = "",
+  actionsClassName = "",
+  cancelClassName = "",
+  confirmClassName = "",
+  children,
+  ...rest
 }: ConfirmDialogProps) {
   const { t } = useI18n();
   const confirmText = confirmLabel || t("common.confirm");
@@ -41,29 +61,43 @@ export function ConfirmDialog({
 
   if (typeof document === "undefined") return null;
 
+  const dataAttributes: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(rest)) {
+    if (key.startsWith("data-") && typeof entry === "string") dataAttributes[key] = entry;
+  }
+  const cardClassName = ["modal-card modal-small", className, dialogClassName].filter(Boolean).join(" ");
+  const overlayClass = ["modal-overlay", overlayClassName].filter(Boolean).join(" ");
+  const titleClass = ["modal-title", titleClassName].filter(Boolean).join(" ");
+  const messageClass = ["modal-message", messageClassName].filter(Boolean).join(" ");
+  const actionsClass = ["modal-actions", actionsClassName].filter(Boolean).join(" ");
+  const cancelClass = ["btn btn-ghost", cancelClassName].filter(Boolean).join(" ");
+  const confirmClass = ["btn", danger ? "btn-danger" : "btn-primary", confirmClassName].filter(Boolean).join(" ");
+
   return createPortal(
-    <div className="modal-overlay" onClick={onCancel}>
+    <div className={overlayClass} onClick={onCancel}>
       <div
         ref={cardRef}
-        className="modal-card modal-small"
+        className={cardClassName}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
         tabIndex={-1}
+        {...dataAttributes}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-title" id={titleId}>
+        <div className={titleClass} id={titleId}>
           {title}
         </div>
-        <div className="modal-message" id={descId}>
+        <div className={messageClass} id={descId}>
           {message}
         </div>
-        <div className="modal-actions">
-          <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel}>
+        {children}
+        <div className={actionsClass}>
+          <button ref={cancelRef} type="button" className={cancelClass} onClick={onCancel}>
             {cancelText}
           </button>
-          <button type="button" className={`btn ${danger ? "btn-danger" : "btn-primary"}`} onClick={onConfirm}>
+          <button type="button" className={confirmClass} onClick={onConfirm}>
             {confirmText}
           </button>
         </div>
