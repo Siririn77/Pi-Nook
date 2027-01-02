@@ -341,9 +341,16 @@ try {
   const moreHasBrowser = await app.evaluate(`Array.from(document.querySelectorAll('.menu-item')).some((el) => el.textContent.includes('Browser'))`);
   ok(moreHasBrowser, "More menu exposes Browser toggle");
   await app.key("Escape", "Escape", 27);
-  await sleep(80);
-  await app.evaluate(`document.querySelector('.browser-omnibox-input').focus()`);
-  await waitFor(() => app.evaluate(`document.querySelectorAll('.browser-history-item').length > 0`), 4000);
+  // Wait for the More menu to finish closing (and restore its own focus)
+  // before focusing the omnibox; otherwise a slower CI renderer can steal
+  // focus back after our focus() call and suppress the history dropdown.
+  await waitFor(() => app.evaluate(`!document.querySelector('.menu-item')`), 4000);
+  await app.evaluate(`document.querySelector('.browser-omnibox-input')?.focus()`);
+  await waitFor(
+    () => app.evaluate(`document.activeElement === document.querySelector('.browser-omnibox-input')`),
+    2000,
+  );
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.browser-history-item').length > 0`), 6000);
   ok(true, "omnibox focus shows history dropdown");
   await app.evaluate(`document.querySelector('.browser-omnibox-input').blur()`);
   await waitFor(() => app.evaluate(`!document.querySelector('.browser-history-menu')`), 2000);
