@@ -53,7 +53,7 @@ function combinedTail(result) {
   const seen = new Set();
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (/^(?:FAIL\b|BROWSER_?FAIL|BROWSER_UI_FAIL|EVAL_FAILED|SCREENSHOT_DIAGNOSTIC)|\bwaitFor timeout\b|\bTypeError\b|\bAssertionError\b|\bError:\s|\[eval\] ✘/i.test(line)) {
+    if (/^(?:FAIL\b|BROWSER_?FAIL|BROWSER_UI_FAIL|EVAL_FAILED|SCREENSHOT_DIAGNOSTIC|\[onboarding\] launching)|\bwaitFor timeout\b|\bTypeError\b|\bAssertionError\b|\bError:\s|\[eval\] ✘/i.test(line)) {
       const start = Math.max(0, i - 1);
       const end = Math.min(lines.length, i + 3);
       for (let j = start; j < end; j += 1) {

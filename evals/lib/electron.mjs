@@ -394,11 +394,15 @@ export async function launchElectron({ env, cdpPort, root = ROOT, extraArgs = []
       } catch {}
       if (!isExited()) {
         killProcessGroup(child, "SIGTERM");
-        if (!(await waitChildExit(1500))) {
+        if (!(await waitChildExit(3000))) {
           killProcessGroup(child, "SIGKILL");
-          await waitChildExit(750);
+          await waitChildExit(1000);
         }
       }
+      // Always sweep the process group after the main process exits so GPU/utility
+      // helpers cannot linger and hold profile singleton sockets across relaunches.
+      killProcessGroup(child, "SIGKILL");
+      await sleep(60);
       removePidRegistry();
       try {
         child.stdout?.removeAllListeners?.("data");

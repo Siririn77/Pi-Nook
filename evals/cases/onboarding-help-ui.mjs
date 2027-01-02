@@ -13,7 +13,7 @@
  * onboarding-workflow-1440.png, whats-new-1440.png, help-center-1440.png,
  * help-center-1024.png.
  */
-import { chmodSync, readFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
   artifactPath,
@@ -149,9 +149,17 @@ async function shot(name) {
   return file;
 }
 
-async function launch(extraEnv = {}) {
+async function launch(extraEnv = {}, label = "launch") {
   const env = { ...temp.env, ...extraEnv };
   const port = await findFreePort();
+  // This eval intentionally reuses one temp profile across relaunches; clear
+  // only stale Chromium singleton files from that temp profile before starting.
+  for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+    try {
+      rmSync(path.join(temp.profile, name), { force: true });
+    } catch {}
+  }
+  console.log(`[onboarding] launching ${label}`);
   const instance = await launchElectron({
     env,
     cdpPort: port,
@@ -160,9 +168,13 @@ async function launch(extraEnv = {}) {
   });
   apps.push(instance);
   app = instance;
-  await app.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 920, deviceScaleFactor: 1, mobile: false });
-  await app.send("Page.bringToFront");
-  await waitReady(app, 30000);
+  try {
+    await app.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 920, deviceScaleFactor: 1, mobile: false });
+    await app.send("Page.bringToFront");
+    await waitReady(app, 45000);
+  } catch (error) {
+    throw new Error(`launch ${label} not ready: ${error instanceof Error ? error.message : String(error)}`);
+  }
   await sleep(260);
   return instance;
 }
@@ -194,7 +206,7 @@ try {
   writePrefs(temp.xdg, { sessionPath: fixture.file, workspace: temp.workspace });
 
   // 1. Fresh temp config + default headless launch: auto-open is suppressed.
-  await launch({});
+  await launch({}, "fresh-headless");
   await sleep(600);
   const headless = await evaluate(`(async () => {
     const info = await window.piDesktop.help.get();
@@ -215,7 +227,7 @@ try {
   await stopCurrent();
 
   // 2. Force onboarding overrides the headless gate; full six-step flow.
-  await launch({ PI_NOOK_ONBOARDING: "force" });
+  await launch({ PI_NOOK_ONBOARDING: "force" }, "force-onboarding");
   await waitFor(() => evaluate(`Boolean(document.querySelector('.onboarding-wizard'))`), 8000);
   await sleep(180);
   const forced = await evaluate(`(async () => {
@@ -332,7 +344,7 @@ try {
   await stopCurrent();
 
   // 3. Force What's New auto-open overrides headless; both releases + Try Spotlight.
-  await launch({ PI_NOOK_WHATS_NEW: "force" });
+  await launch({ PI_NOOK_WHATS_NEW: "force" }, "force-whats-new");
   await waitFor(() => evaluate(`Boolean(document.querySelector('.whats-new-modal'))`), 8000);
   await sleep(220);
   const wn0 = await evaluate(`(async () => {
@@ -385,7 +397,7 @@ try {
   await stopCurrent();
 
   // 4. Default headless launch with completed/seen state: no auto-open.
-  await launch({});
+  await launch({}, "settled-headless");
   await sleep(650);
   const settled = await evaluate(`(async () => {
     const info = await window.piDesktop.help.get();
