@@ -67,6 +67,7 @@ export const cases = [
   { name: "doctor", file: "cases/doctor.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "permissions", file: "cases/permissions.mjs", suite: "unit", timeoutMs: 90_000 },
   { name: "secrets-vault", file: "cases/secrets-vault.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "credentials-vault", file: "cases/credentials-vault.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "access-vault", file: "cases/access-vault.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "backup", file: "cases/backup.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "reading", file: "cases/reading.mjs", suite: "unit", timeoutMs: 60_000 },
