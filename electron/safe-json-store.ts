@@ -343,12 +343,16 @@ function lockOwnerIsDead(lockDir: string): boolean {
   }
 }
 
+const OWNERLESS_LOCK_GRACE_MS = 2_000;
+
 function tryBreakStaleLock(lockDir: string, staleMs: number): boolean {
   try {
     const first = lstatSync(lockDir);
+    const ageMs = Date.now() - first.mtimeMs;
     const ownerPid = lockOwnerPid(lockDir);
     const ownerDead = lockOwnerIsDead(lockDir);
-    const expired = Date.now() - first.mtimeMs > staleMs;
+    const ownerlessExpired = ownerPid === null && !existsSync(path.join(lockDir, "owner")) && ageMs > OWNERLESS_LOCK_GRACE_MS;
+    const expired = ageMs > staleMs || ownerlessExpired;
     if (!expired && !ownerDead) return false;
     if (!expired && ownerDead) {
       // Confirm the owning PID is still the same dead process before removing
@@ -385,7 +389,11 @@ function acquireLockDir(lockDir: string, options: Required<Pick<FileLockOptions,
       if (error?.code !== "EEXIST") throw error;
       tryBreakStaleLock(lockDir, options.staleMs);
       if (Date.now() - started >= options.timeoutMs) {
-        throw new Error(`Timed out waiting for store lock: ${path.basename(lockDir)}`);
+        let owner = "missing";
+        try {
+          owner = readFileSync(path.join(lockDir, "owner"), "utf8").trim().slice(0, 80) || "empty";
+        } catch {}
+        throw new Error(`Timed out waiting for store lock: ${path.basename(lockDir)} (owner=${owner})`);
       }
       sleepSync(options.retryMs);
     }

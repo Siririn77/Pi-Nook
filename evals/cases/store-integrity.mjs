@@ -16,6 +16,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -106,6 +107,25 @@ try {
     }
     ok(liveLockThrew && existsSync(staleLockDir), "safe-json-store does not steal a lock held by a live owner PID");
     rmSync(staleLockDir, { recursive: true, force: true });
+    const ownerlessTarget = path.join(dir, "ownerless-lock.json");
+    const ownerlessLockDir = `${ownerlessTarget}.lock`;
+    mkdirSync(ownerlessLockDir);
+    const oldTime = new Date(Date.now() - 5000);
+    utimesSync(ownerlessLockDir, oldTime, oldTime);
+    const brokeOwnerless = safe.withFileLockSync(ownerlessTarget, () => 9, { timeoutMs: 900, retryMs: 20 });
+    ok(brokeOwnerless === 9 && !existsSync(ownerlessLockDir), "safe-json-store breaks an aged ownerless lock");
+    mkdirSync(ownerlessLockDir);
+    let freshOwnerlessThrew = false;
+    try {
+      safe.withFileLockSync(ownerlessTarget, () => 10, { timeoutMs: 150, retryMs: 20 });
+    } catch (error) {
+      freshOwnerlessThrew = /Timed out waiting for store lock/.test(String(error?.message || error));
+    }
+    ok(
+      freshOwnerlessThrew && existsSync(ownerlessLockDir),
+      "safe-json-store respects the ownerless grace window for fresh locks",
+    );
+    rmSync(ownerlessLockDir, { recursive: true, force: true });
   }
 
   // 2. Prefs: corrupt backup, unknown top-level preservation, write failure throws.

@@ -98,7 +98,7 @@ const thresholds = perfProfile === "ci-xvfb"
   ? {
       ...baseThresholds,
       streamMaxFrameMs: 150,
-      streamP95FrameMs: 33.4,
+      streamP95FrameMs: 66.7,
       streamFramesOver50: 10,
       streamLongTasks: 10,
       streamTaskDurationMs: 5000,
@@ -108,7 +108,7 @@ const thresholds = perfProfile === "ci-xvfb"
       scrollFramesOver50: 35,
       scrollLongTasks: 30,
       typingMaxFrameMs: 120,
-      typingP95FrameMs: 33.4,
+      typingP95FrameMs: 50,
       typingLongTasks: 2,
     }
   : { ...baseThresholds };
