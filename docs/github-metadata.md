@@ -2,7 +2,7 @@
 
 Copy-paste values for the GitHub repository page, updated for **Pi Nook 1.0.0 «Glee» (2027-01-02)**.
 
-Remote metadata was **not** changed from this environment because neither the `gh` CLI nor a writable GitHub token is available here. Apply the values below in the GitHub web UI (or with an authenticated `gh` client) after publishing the release.
+**Applied 2027-01-02 via the GitHub REST API** (`PATCH /repos/Siririn77/Pi-Nook` + `PUT …/topics`): description (138 chars), homepage and all 20 topics below are live. **Still manual:** the Social preview upload (GitHub offers it only in the repository settings UI).
 
 ## About
 
