@@ -5,7 +5,7 @@
  * flows for SSH password, SFTP private key + passphrase and FTP (default
  * ports, protocol/auth HarnessSelects, zero native selects/reveal controls),
  * validation errors without writes, presence badges/metadata-only rows,
- * main-process copy + connection hint with no secret in DOM/IPC/logs,
+ * strict write-only API (no copy/reveal) with no secret in DOM/IPC/logs,
  * metadata-only edit preserving ciphertext, key replacement clearing the
  * stored passphrase, filter/empty state, delete alertdialog (cancel/confirm),
  * encrypted backup export/preview + import with explicit overwrite + store
@@ -13,7 +13,7 @@
  * recolor, Arabic RTL with LTR hosts, 1440×920 + 1024×600 fit, screenshots.
  *
  * Fail-closed branch (fresh Electron with --password-store=basic): unavailable
- * banner, disabled add/backup-secret actions, direct save/copy IPC returning
+ * banner, disabled add/backup-secret actions, preload copy absent, direct save IPC returning
  * VAULT_UNAVAILABLE without echoing values and no access-vault directory or
  * plaintext fallback.
  */
@@ -204,8 +204,9 @@ async function paneState() {
         authBadge: el.querySelector('.access-vault-auth-badge')?.textContent?.trim() || '',
         badges: [...el.querySelectorAll('.access-vault-secret-badge')].map((b) => b.dataset.secretKind),
         notes: el.querySelector('.access-vault-notes')?.textContent?.trim() || '',
-        copyFields: [...el.querySelectorAll('.access-vault-copy-secret')].map((b) => b.dataset.copyField),
+        copyButtons: [...el.querySelectorAll('button')].filter((b) => /copy|копир|نسخ|コピー|复制/i.test((b.textContent || '') + ' ' + (b.className || '') + ' ' + (b.dataset.copyField || ''))).length,
       })),
+      copyButtons: [...(section?.querySelectorAll('button') || [])].filter((b) => /copy|копир|نسخ|コピー|复制/i.test((b.textContent || '') + ' ' + (b.className || '') + ' ' + (b.dataset.copyField || ''))).length,
       addDisabled: section?.querySelector('.access-vault-add')?.disabled === true,
       emptyAddExists: Boolean(section?.querySelector('.access-vault-empty-add')),
       emptyAddDisabled: section?.querySelector('.access-vault-empty-add')?.disabled === true,
@@ -303,6 +304,7 @@ try {
   ok(/SSH & FTP credentials stay in the main process/i.test(initial.heroTitle) && /safeStorage/.test(initial.heroDesc) && /write-only/i.test(initial.heroDesc) && /never shown again/.test(initial.heroDesc) && /no plaintext fallback/i.test(initial.heroDesc), "Hero pins main-process, safeStorage, write-only, never-shown-again and no plaintext fallback");
   ok(initial.sections.join(",") === "vault,env,backup,access-vault" && initial.planned === 0 && initial.backupCard, "Secrets pane renders real vault/env/backup/access-vault sections");
   ok(initial.nativeSelects === 0 && initial.revealButtons === 0 && initial.rows.length === 0, "Zero native selects, zero reveal buttons, empty list");
+  ok(initial.copyButtons === 0, "No copy buttons render in the access vault pane");
   ok(initial.emptyAddExists && !initial.emptyAddDisabled && !initial.addDisabled, "Empty state offers enabled Add connection");
   ok(/SSH\/FTP access profiles/.test(initial.backupIncludeCopy) && !initial.backupIncludeDisabled, "Backup include-secrets checkbox mentions SSH/FTP profiles and is enabled: " + initial.backupIncludeCopy);
   const apiProbe = await app.evaluate(`(async () => {
@@ -311,15 +313,15 @@ try {
     const status = await api.status();
     return {
       keys: Object.keys(api).sort().join(','),
-      hasGetter: Object.keys(api).some((k) => /get|reveal|value|resolve/i.test(k)),
-      hasRevealProp: 'reveal' in api || 'getSecret' in api || 'get' in api,
+      hasGetter: Object.keys(api).some((k) => /get|reveal|value|resolve|copy/i.test(k)),
+      hasRevealProp: 'reveal' in api || 'getSecret' in api || 'get' in api || 'copy' in api || 'copySecret' in api,
       listOk: list.ok === true,
       listCount: Array.isArray(list.connections) ? list.connections.length : -1,
       statusAvailable: status.available === true,
       statusCount: status.count,
     };
   })()`);
-  ok(apiProbe.keys === "copy,delete,list,onChanged,save,status" && !apiProbe.hasGetter && !apiProbe.hasRevealProp, "Preload accessVault API is write-only: " + apiProbe.keys);
+  ok(apiProbe.keys === "delete,list,onChanged,save,status" && !apiProbe.hasGetter && !apiProbe.hasRevealProp, "Preload accessVault API is strictly write-only (no copy/reveal/getter): " + apiProbe.keys);
   ok(apiProbe.listOk && apiProbe.listCount === 0 && apiProbe.statusAvailable && apiProbe.statusCount === 0, "access-vault list/status hydrate empty state");
 
   // 2. Add SSH password connection: validation errors first, then save write-only.
@@ -356,7 +358,7 @@ try {
   const sshRow = afterSsh.rows[0];
   ok(afterSsh.rows.length === 1 && sshRow.protocol === "ssh" && sshRow.auth === "password" && sshRow.hasPassword === "true" && sshRow.hasKey === "false" && sshRow.hasPassphrase === "false", "SSH row shows metadata + stored password flag only");
   ok(sshRow.targetDir === "ltr" && sshRow.target.includes("deploy") && sshRow.target.includes("@") && sshRow.target.includes("prod.example.com") && sshRow.target.includes("2222"), "Row target renders LTR user@host:port: " + sshRow.target);
-  ok(sshRow.protocolBadge === "SSH" && sshRow.authBadge === "Password auth" && sshRow.badges.join(",") === "password" && sshRow.copyFields.join(",") === "password" && sshRow.notes === "Production web" && /Updated /.test(sshRow.text), "Row badges/copy/notes/timestamp render");
+  ok(sshRow.protocolBadge === "SSH" && sshRow.authBadge === "Password auth" && sshRow.badges.join(",") === "password" && sshRow.copyButtons === 0 && sshRow.notes === "Production web" && /Updated /.test(sshRow.text), "Row badges/no-copy/notes/timestamp render");
   ok(/3 connections/.test(afterSsh.stats.join(" ")) === false && /1 connection\b/.test(afterSsh.stats.join(" ")) && /SSH\/SFTP: 1/.test(afterSsh.stats.join(" ")) && /FTP\/FTPS: 0/.test(afterSsh.stats.join(" ")), "Hero stats reflect 1 SSH connection: " + JSON.stringify(afterSsh.stats));
   ok(!(await app.evaluate(`Boolean(document.querySelector('.access-vault-password-input'))`)), "Editor closes and clears password input after save");
   ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_PW)})`)), "Password never appears in DOM after save");
@@ -372,15 +374,11 @@ try {
   const status1 = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await window.piDesktop.accessVault.status()))()`));
   ok(status1.available === true && status1.count === 1 && !SENTINELS.some((value) => JSON.stringify(status1).includes(value)), "Status reports count 1 with no secret values");
 
-  // 3. Copy password + connection hint in main; only {ok:true} returns, DOM stays clean.
-  await click(`.access-vault-row[data-connection-id="${sshRow.id}"] .access-vault-copy-password`);
-  await waitFor(() => app.evaluate(`document.body.innerText.includes('Secret copied to clipboard')`), 4000);
-  ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_PW)})`)), "Copy password toast appears without secret in DOM");
-  const directCopy = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await window.piDesktop.accessVault.copy(${JSON.stringify(sshRow.id)}, "password")))()`));
-  ok(directCopy.ok === true && Object.keys(directCopy).join(",") === "ok" && !JSON.stringify(directCopy).includes(SECRET_PW), "access-vault:copy returns only {ok:true}");
-  await click(`.access-vault-row[data-connection-id="${sshRow.id}"] .access-vault-copy-hint`);
-  await waitFor(() => app.evaluate(`document.body.innerText.includes('Connection hint copied to clipboard')`), 4000);
-  ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_PW)})`)), "Copy connection hint uses non-secret user@host:port only");
+  // 3. Strict write-only: preload/UI expose no copy/reveal/getter/resolve; DOM stays clean.
+  const copyAbsent = await app.evaluate(`typeof window.piDesktop.accessVault.copy === "undefined" && typeof window.piDesktop.accessVault.copySecret === "undefined"`);
+  ok(copyAbsent, "accessVault preload API exposes no copy method");
+  ok((await app.evaluate(`document.querySelectorAll('.access-vault-copy-secret, .access-vault-copy-hint, [data-copy-field]').length`)) === 0, "No access vault copy buttons exist in DOM");
+  ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_PW)})`)), "Stored password never appears in DOM after save");
 
   // 4. Metadata-only edit: stored badge, blank keeps ciphertext, row updates.
   const cipherBeforeEdit = readJson(secretsFile).entries[sshRow.id].password.ciphertext;
@@ -397,7 +395,7 @@ try {
   await waitFor(() => app.evaluate(`document.body.innerText.includes('Updated notes')`), 4000);
   const afterEdit = await paneState();
   const sshEdited = afterEdit.rows.find((row) => row.id === sshRow.id);
-  ok(sshEdited && sshEdited.target.includes("prod2.example.com") && sshEdited.target.includes("2200") && sshEdited.badges.join(",") === "password" && sshEdited.copyFields.join(",") === "password", "Metadata-only edit updates row, keeps password badge/copy");
+  ok(sshEdited && sshEdited.target.includes("prod2.example.com") && sshEdited.target.includes("2200") && sshEdited.badges.join(",") === "password" && sshEdited.copyButtons === 0, "Metadata-only edit updates row, keeps password badge without copy controls");
   const cipherAfterEdit = readJson(secretsFile).entries[sshRow.id].password.ciphertext;
   ok(cipherAfterEdit === cipherBeforeEdit && readJson(metadataFile).connections[0].host === "prod2.example.com" && readJson(metadataFile).connections[0].port === 2200, "Metadata-only edit preserves password ciphertext");
 
@@ -423,13 +421,11 @@ try {
   const afterSftp = await paneState();
   const sftpRow = afterSftp.rows.find((row) => row.protocol === "sftp");
   ok(sftpRow.auth === "privateKey" && sftpRow.hasKey === "true" && sftpRow.hasPassphrase === "true" && sftpRow.hasPassword === "false" && sftpRow.protocolBadge === "SFTP" && sftpRow.authBadge === "Private key auth", "SFTP row shows private-key auth + stored key/passphrase flags");
-  ok(sftpRow.badges.join(",") === "privateKey,passphrase" && sftpRow.copyFields.join(",") === "privateKey,passphrase" && sftpRow.target.includes("files") && sftpRow.target.includes("sftp.example.com") && sftpRow.target.includes("2222"), "SFTP row badges/copy buttons/target render");
+  ok(sftpRow.badges.join(",") === "privateKey,passphrase" && sftpRow.copyButtons === 0 && sftpRow.target.includes("files") && sftpRow.target.includes("sftp.example.com") && sftpRow.target.includes("2222"), "SFTP row badges/no-copy controls/target render");
   ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_KEY)}) || document.body.innerText.includes(${JSON.stringify(SECRET_PASS)})`)), "Private key + passphrase never appear in DOM after save");
   const sftpDisk = readJson(secretsFile).entries[sftpRow.id];
   ok(Object.keys(sftpDisk).sort().join(",") === "passphrase,privateKey" && !diskHasSentinel(metadataFile) && !diskHasSentinel(secretsFile), "SFTP secrets stored as ciphertext-only key+passphrase entries");
-  await click(`.access-vault-row[data-connection-id="${sftpRow.id}"] .access-vault-copy-privatekey`);
-  await waitFor(() => app.evaluate(`document.body.innerText.includes('Secret copied to clipboard')`), 4000);
-  ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_KEY)})`)), "Copy private key toast appears with key absent from DOM");
+  ok((await app.evaluate(`document.querySelectorAll('.access-vault-copy-secret, .access-vault-copy-hint').length`)) === 0 && !(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_KEY)})`)), "No copy buttons render after SFTP save and key stays absent from DOM");
   await click(`.access-vault-row[data-connection-id="${sftpRow.id}"] .access-vault-edit`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.access-vault-form'))`), 3000);
   const sftpEdit = await formState();
@@ -439,7 +435,7 @@ try {
   await waitFor(() => app.evaluate(`!document.querySelector('.access-vault-form')`), 5000);
   const afterKeyReplace = await paneState();
   const sftpReplaced = afterKeyReplace.rows.find((row) => row.id === sftpRow.id);
-  ok(sftpReplaced.badges.join(",") === "privateKey" && sftpReplaced.copyFields.join(",") === "privateKey" && sftpReplaced.hasPassphrase === "false", "Replacing private key with blank passphrase clears stored passphrase in UI");
+  ok(sftpReplaced.badges.join(",") === "privateKey" && sftpReplaced.copyButtons === 0 && sftpReplaced.hasPassphrase === "false", "Replacing private key with blank passphrase clears stored passphrase in UI and keeps rows copy-free");
   const sftpDisk2 = readJson(secretsFile).entries[sftpRow.id];
   ok(Object.keys(sftpDisk2).sort().join(",") === "privateKey" && !diskHasSentinel(secretsFile), "Replaced key ciphertext retained, passphrase entry removed, no plaintext");
 
@@ -548,11 +544,9 @@ try {
   await waitFor(() => app.evaluate(`document.querySelectorAll('.access-vault-row').length === 3`), 6000);
   const restored = await paneState();
   const restoredFtp = restored.rows.find((row) => row.protocol === "ftp");
-  ok(restoredFtp && restoredFtp.hasPassword === "true" && restoredFtp.badges.join(",") === "password", "Restored FTP row appears via access-vault:changed broadcast with stored badge");
+  ok(restoredFtp && restoredFtp.hasPassword === "true" && restoredFtp.badges.join(",") === "password" && restoredFtp.copyButtons === 0, "Restored FTP row appears via access-vault:changed broadcast with stored badge and no copy controls");
   ok(!diskHasSentinel(metadataFile) && !diskHasSentinel(secretsFile), "Restored access vault files remain plaintext-free");
-  await click(`.access-vault-row[data-connection-id="${restoredFtp.id}"] .access-vault-copy-password`);
-  await waitFor(() => app.evaluate(`document.body.innerText.includes('Secret copied to clipboard')`), 4000);
-  ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_FTP)})`)), "Restored secret copies in main without appearing in DOM");
+  ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_FTP)})`)), "Restored secret stays absent from DOM with no copy path");
   // Leave deleted FTP removed for final state.
   await click(`.access-vault-row[data-connection-id="${restoredFtp.id}"] .access-vault-delete`);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.access-vault-confirm-dialog'))`), 3000);
@@ -705,7 +699,7 @@ try {
   ok(failInitial.available === "false" && failInitial.status === "unavailable" && failInitial.failClosed, "Fail-closed banner + unavailable pill render");
   ok(/Access vault is unavailable/i.test(failInitial.failClosedText) && /no plaintext fallback/i.test(failInitial.failClosedText), "Fail-closed banner explains no plaintext fallback: " + failInitial.failClosedText.slice(0, 140));
   ok(failInitial.addDisabled && failInitial.emptyAddDisabled && failInitial.backupIncludeDisabled, "Unavailable vault disables Add connection and secret backup");
-  ok(failInitial.revealButtons === 0 && failInitial.nativeSelects === 0, "Fail-closed pane has no reveal buttons or native selects");
+  ok(failInitial.revealButtons === 0 && failInitial.copyButtons === 0 && failInitial.nativeSelects === 0, "Fail-closed pane has no reveal/copy buttons or native selects");
   ok(/Vault unavailable — secret backup disabled/.test(failInitial.backupIncludeCopy), "Backup include-secrets explains vault unavailable: " + failInitial.backupIncludeCopy);
   const failSave = JSON.parse(
     await app.evaluate(`(async () => JSON.stringify(await window.piDesktop.accessVault.save({
@@ -720,8 +714,7 @@ try {
   ok(failSave.ok === false && failSave.errorCode === "VAULT_UNAVAILABLE" && !JSON.stringify(failSave).includes(FAIL_SECRET), "Direct access-vault:save fails closed with VAULT_UNAVAILABLE and no value echo: " + JSON.stringify(failSave));
   const failList = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await window.piDesktop.accessVault.list()))()`));
   ok(failList.ok === true && failList.connections.length === 0 && failList.status.available === false, "access-vault:list returns empty unavailable state");
-  const failCopy = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await window.piDesktop.accessVault.copy("conn-0000000000000000", "password")))()`));
-  ok(failCopy.ok === false && failCopy.errorCode === "VAULT_UNAVAILABLE" && !JSON.stringify(failCopy).includes(FAIL_SECRET), "Direct access-vault:copy fails closed with VAULT_UNAVAILABLE");
+  ok(await app.evaluate(`typeof window.piDesktop.accessVault.copy === "undefined"`), "Fail-closed preload exposes no access-vault copy method");
   ok(!existsSync(path.join(failConfigRoot, "access-vault")), "Fail-closed branch never creates access-vault directory or plaintext fallback files");
   await shot("access-vault-fail-closed-1440.png");
   const failConsoleLeak = [...failLogs, ...app.consoleEvents].some((entry) => {

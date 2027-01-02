@@ -5,9 +5,9 @@
  * Security invariants:
  *  - secret values are never returned by the main process; the UI never shows,
  *    logs or re-renders them after save (password inputs are cleared on save);
- *  - copy-to-clipboard runs in the main process (no value crosses back);
+ *  - values are strictly write-only: there is no copy, get or resolve path;
  *  - metadata-only list with stored-secret badges, never values;
- *  - vault unavailable fails closed (add/edit/copy/delete disabled, no
+ *  - vault unavailable fails closed (add/edit/delete disabled, no
  *    plaintext fallback);
  *  - connection hints and notes never contain credentials.
  */
@@ -15,7 +15,6 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconAlertTriangle,
   IconCheck,
-  IconCopy,
   IconEdit,
   IconKey,
   IconLock,
@@ -35,7 +34,6 @@ import type {
   AccessAuthMethod,
   AccessConnectionMetadata,
   AccessProtocol,
-  AccessSecretField,
   AccessVaultSaveInput,
 } from "../types";
 import { formatDateTimeFull } from "../lib/format";
@@ -126,13 +124,6 @@ function formatTimestamp(ms: number, language: string): string {
   }
 }
 
-function connectionHint(connection: AccessConnectionMetadata): string {
-  if (connection.protocol === "ssh") return `ssh ${connection.username}@${connection.host} -p ${connection.port}`;
-  if (connection.protocol === "sftp") return `sftp -P ${connection.port} ${connection.username}@${connection.host}`;
-  if (connection.protocol === "ftps") return `ftps://${connection.username}@${connection.host}:${connection.port}`;
-  return `ftp://${connection.username}@${connection.host}:${connection.port}`;
-}
-
 function connectionTarget(connection: Pick<AccessConnectionMetadata, "host" | "port" | "username">): string {
   return `${connection.username}@${connection.host}:${connection.port}`;
 }
@@ -147,7 +138,6 @@ export function AccessVaultSettings() {
   const loadAccessVault = useApp((s) => s.loadAccessVault);
   const saveAccessConnection = useApp((s) => s.saveAccessConnection);
   const deleteAccessConnection = useApp((s) => s.deleteAccessConnection);
-  const copyAccessSecret = useApp((s) => s.copyAccessSecret);
   const pushToast = useApp((s) => s.pushToast);
 
   const available = accessVaultStatus?.available === true;
@@ -326,30 +316,6 @@ export function AccessVaultSettings() {
       pushToast(draft.mode === "edit" ? t("accessVault.updated") : t("accessVault.saved"), "info");
     } else {
       setEditor({ ...draft, error: accessErrorText(result, "accessVault.saveFailed"), errorField: undefined });
-    }
-  };
-
-  const handleCopySecret = async (connection: AccessConnectionMetadata, field: AccessSecretField) => {
-    setListError("");
-    const result = await copyAccessSecret(connection.id, field);
-    if (result?.ok) {
-      pushToast(t("accessVault.copied"), "info");
-    } else {
-      const message = accessErrorText(result, "accessVault.copyFailed");
-      setListError(message);
-      pushToast(message, "error");
-    }
-  };
-
-  const handleCopyHint = async (connection: AccessConnectionMetadata) => {
-    const hint = connectionHint(connection);
-    try {
-      const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
-      if (!clip || typeof clip.writeText !== "function") throw new Error("clipboard unavailable");
-      await clip.writeText(hint);
-      pushToast(t("accessVault.hintCopied"), "info");
-    } catch {
-      pushToast(t("accessVault.hintCopyFailed"), "error");
     }
   };
 
@@ -806,48 +772,6 @@ export function AccessVaultSettings() {
                     </div>
                   </div>
                   <div className="access-vault-row-actions">
-                    {connection.hasPassword ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-small access-vault-copy-secret access-vault-copy-password"
-                        data-copy-field="password"
-                        disabled={!available || accessVaultSaving}
-                        onClick={() => void handleCopySecret(connection, "password")}
-                      >
-                        <IconCopy size={13} /> {t("accessVault.copyPassword")}
-                      </button>
-                    ) : null}
-                    {connection.hasPrivateKey ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-small access-vault-copy-secret access-vault-copy-privatekey"
-                        data-copy-field="privateKey"
-                        disabled={!available || accessVaultSaving}
-                        onClick={() => void handleCopySecret(connection, "privateKey")}
-                      >
-                        <IconCopy size={13} /> {t("accessVault.copyPrivateKey")}
-                      </button>
-                    ) : null}
-                    {connection.hasPassphrase ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-small access-vault-copy-secret access-vault-copy-passphrase"
-                        data-copy-field="passphrase"
-                        disabled={!available || accessVaultSaving}
-                        onClick={() => void handleCopySecret(connection, "passphrase")}
-                      >
-                        <IconCopy size={13} /> {t("accessVault.copyPassphrase")}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-small access-vault-copy-hint"
-                      title={t("accessVault.copyHint")}
-                      disabled={!available}
-                      onClick={() => void handleCopyHint(connection)}
-                    >
-                      <IconCopy size={13} /> {t("accessVault.copyHint")}
-                    </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-small access-vault-edit"

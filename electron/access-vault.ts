@@ -13,8 +13,7 @@
  *     fails closed with `VAULT_UNAVAILABLE` — there is NO plaintext fallback.
  *   - Stored passwords, private keys and passphrases never appear in metadata,
  *     list/status results, errors or logs, and never leave the main process
- *     except main-only clipboard writes and explicit passphrase-encrypted
- *     backups. There is no get/reveal/resolve API.
+ *     except explicit passphrase-encrypted backups. There is no copy/reveal/resolve API.
  *   - The vault directory is 0700; files are written atomically at 0600 using
  *     same-dir temp + fsync + rename + dir fsync (temp only ever holds
  *     ciphertext/metadata).
@@ -137,14 +136,6 @@ export interface AccessConnectionInput {
 export interface AccessDeleteResult {
   deleted: boolean;
   id: string;
-}
-
-export interface AccessCopyResult {
-  ok: boolean;
-}
-
-export interface AccessVaultClipboardLike {
-  writeText(text: string): void;
 }
 
 export interface AccessBackupConnectionEntry {
@@ -478,11 +469,6 @@ function secretFieldLabel(field: AccessSecretField): string {
   if (field === "privateKey") return "Private key";
   if (field === "passphrase") return "Passphrase";
   return "Password";
-}
-
-function normalizeSecretField(value: unknown): AccessSecretField {
-  if (!isSecretField(value)) throw new AccessVaultError("Invalid secret field", "EINVAL");
-  return value;
 }
 
 function normalizeTimestamp(value: unknown, fallback: number): number {
@@ -859,57 +845,6 @@ export class AccessVault {
     return { deleted: true, id: connectionId };
   }
 
-  copySecretToClipboard(
-    id: unknown,
-    fieldOrClipboard: unknown,
-    maybeClipboard?: AccessVaultClipboardLike,
-  ): AccessCopyResult {
-    const connectionId = normalizeId(id);
-    let field: AccessSecretField | "auto" = "auto";
-    let clipboard: AccessVaultClipboardLike | null = null;
-    if (typeof fieldOrClipboard === "string") {
-      field = normalizeSecretField(fieldOrClipboard);
-      clipboard = (maybeClipboard || null) as AccessVaultClipboardLike | null;
-    } else {
-      clipboard = (fieldOrClipboard || null) as AccessVaultClipboardLike | null;
-    }
-    if (!this.available()) {
-      throw new AccessVaultError("Access vault is unavailable (safeStorage not ready); credentials cannot be copied", "VAULT_UNAVAILABLE");
-    }
-    if (!clipboard || typeof clipboard.writeText !== "function") {
-      throw new AccessVaultError("Clipboard is unavailable", "VAULT_ERROR");
-    }
-    const state = this.readState();
-    if (!state.metadata.some((entry) => entry.id === connectionId)) {
-      throw new AccessVaultError("Connection not found", "ENOENT");
-    }
-    const cipherEntry = state.ciphertexts[connectionId];
-    if (!cipherEntry) throw new AccessVaultError("Stored credential not found", "ENOENT");
-    let resolvedField: AccessSecretField;
-    if (field === "auto") {
-      if (cipherEntry.password) resolvedField = "password";
-      else if (cipherEntry.privateKey) resolvedField = "privateKey";
-      else if (cipherEntry.passphrase) resolvedField = "passphrase";
-      else throw new AccessVaultError("Stored credential not found", "ENOENT");
-    } else {
-      resolvedField = field;
-    }
-    const secret = cipherEntry[resolvedField];
-    if (!secret) throw new AccessVaultError("Stored credential not found", "ENOENT");
-    const plain = this.decryptValue(secret.ciphertext);
-    try {
-      clipboard.writeText(plain);
-    } catch {
-      throw new AccessVaultError("Failed to copy credential to clipboard", "VAULT_ERROR");
-    }
-    return { ok: true };
-  }
-
-  /** Alias for `copySecretToClipboard`; copy runs in the main process only. */
-  copySecret(id: unknown, fieldOrClipboard: unknown, maybeClipboard?: AccessVaultClipboardLike): AccessCopyResult {
-    return this.copySecretToClipboard(id, fieldOrClipboard, maybeClipboard);
-  }
-
   /** Short alias for `saveConnection` (create or update; blank secrets keep stored values). */
   save(input: AccessConnectionInput): AccessConnectionMetadata {
     return this.saveConnection(input);
@@ -923,11 +858,6 @@ export class AccessVault {
   /** Short alias for `deleteConnection` (removes metadata and stored ciphertext). */
   delete(id: unknown): AccessDeleteResult {
     return this.deleteConnection(id);
-  }
-
-  /** Short alias for `copySecretToClipboard`. */
-  copy(id: unknown, fieldOrClipboard?: unknown, maybeClipboard?: AccessVaultClipboardLike): AccessCopyResult {
-    return this.copySecretToClipboard(id, fieldOrClipboard, maybeClipboard);
   }
 
   /**

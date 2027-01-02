@@ -2,8 +2,8 @@
  * secrets-vault — v0.5.0 step 22 backend contract:
  * encrypted vault under <configRoot>/vault (0700 dir / 0600 atomic metadata +
  * ciphertext files), injected secret box fail-closed (VAULT_UNAVAILABLE, no
- * plaintext fallback), write-only metadata API, validation/limits, copy in
- * main only, resolveEnvForRuntime env:true only, backup export/import
+ * plaintext fallback), strictly write-only metadata API (no copy/reveal/get),
+ * validation/limits, resolveEnvForRuntime env:true only, backup export/import
  * re-encryption, corrupt fallback, main/preload/types/store/UI static wiring.
  */
 import { build } from "../../node_modules/esbuild/lib/main.js";
@@ -145,7 +145,7 @@ try {
   const secretInput = { name: "OPENAI_API_KEY", value: SENTINEL, description: "OpenAI production key", category: "api_key", env: false };
   expectThrow(() => vault.setSecret(secretInput), "VAULT_UNAVAILABLE", "set fails closed when unavailable");
   ok(!existsSync(vaultDir(configRoot)), "unavailable set writes no vault directory");
-  expectThrow(() => vault.copySecretToClipboard("sec_12345678", { writeText() {} }), "VAULT_UNAVAILABLE", "copy fails closed when unavailable");
+  ok(typeof vault.copySecretToClipboard === "undefined" && typeof vault.copySecret === "undefined" && typeof vault.getSecret === "undefined", "unavailable vault exposes no copy/get/reveal API");
   ok(Object.keys(vault.resolveEnvForRuntime()).length === 0, "resolveEnvForRuntime returns {} when unavailable");
   expectThrow(() => vault.exportSecretsForBackup(), "VAULT_UNAVAILABLE", "export for backup fails closed when unavailable");
   expectThrow(() => vault.importSecretsFromBackup([], { overwrite: true }), "VAULT_UNAVAILABLE", "import fails closed when unavailable");
@@ -208,13 +208,10 @@ try {
   expectThrow(() => vault.setSecret({ id: "bad-id", value: "x" }), "EINVAL", "invalid id rejected");
   expectThrow(() => vault.deleteSecret("bad-id"), "EINVAL", "delete invalid id rejected");
 
-  // 6. Copy: main-only clipboard write, result never contains value.
-  const copied = [];
-  const copyResult = vault.copySecretToClipboard(meta.id, { writeText: (text) => copied.push(text) });
-  ok(copyResult.ok === true && copied[0] === SENTINEL_2, "copy writes decrypted value to injected clipboard");
-  ok(!JSON.stringify(copyResult).includes(SENTINEL_2), "copy result never contains value");
-  expectThrow(() => vault.copySecretToClipboard("sec_0000000000000000", { writeText() {} }), "ENOENT", "copy unknown secret rejected");
-  expectThrow(() => vault.copySecretToClipboard(meta.id, {}), "VAULT_ERROR", "copy without clipboard rejected");
+  // 6. Strict write-only: no copy/reveal/get/resolve methods on the backend.
+  ok(typeof vault.copySecretToClipboard === "undefined" && typeof vault.copySecret === "undefined", "SecretsVault has no copy API");
+  ok(typeof vault.getSecret === "undefined" && typeof vault.revealSecret === "undefined" && typeof vault.resolveSecret === "undefined", "SecretsVault has no get/reveal/resolve API");
+  ok(!("value" in vault.getMetadata(meta.id)) && !JSON.stringify(vault.list()).includes(SENTINEL_2), "metadata/list never contain the updated value");
 
   // 7. resolveEnvForRuntime only env:true + fail closed + skip undecryptable.
   const apiSecret = vault.setSecret({ name: "PLAIN_API", value: "plain-value-1", category: "api_key", env: false });
@@ -233,7 +230,7 @@ try {
   writeFileSync(vaultSecretsPath(configRoot), JSON.stringify(stateFile, null, 2));
   const afterCorrupt = vault.resolveEnvForRuntime();
   ok(afterCorrupt.MY_AGENT_TOKEN === "env-value-secret", "undecryptable entry skipped while valid env entries resolve");
-  expectThrow(() => vault.copySecretToClipboard(apiSecret.id, { writeText() {} }), "VAULT_ERROR", "copy undecryptable entry fails without leaking");
+  ok(!JSON.stringify(vault.list()).includes("env-value-secret") && !JSON.stringify(afterCorrupt).includes("garbage-not-prefixed"), "corrupt entry never leaks plaintext through list/env results");
   // Restore.
   stateFile.entries[apiSecret.id].ciphertext = Buffer.from("MOCKENC:plain-value-1", "utf8").toString("base64");
   writeFileSync(vaultSecretsPath(configRoot), JSON.stringify(stateFile, null, 2));
@@ -299,9 +296,9 @@ try {
   const nearList = nearVault.list();
   ok(nearList.length === nearAccepted, "old entries survive rejected overflow write: " + nearList.length + "/" + nearAccepted);
   ok(nearList.some((entry) => entry.name === "NEAR_00") && nearList.some((entry) => entry.name === `NEAR_${String(nearAccepted - 1).padStart(2, "0")}`), "list() works after rejected overflow");
-  const nearCopy = [];
-  nearVault.copySecretToClipboard(nearList.find((entry) => entry.name === "NEAR_00").id, { writeText: (t) => nearCopy.push(t) });
-  ok(nearCopy[0] === MAX_VAL, "existing near-cap entry still decrypts/copies after rejected overflow");
+  const nearEntry = nearList.find((entry) => entry.name === "NEAR_00");
+  const nearCipher = JSON.parse(readFileSync(vaultSecretsPath(nearRoot), "utf8")).entries[nearEntry.id].ciphertext;
+  ok(box.decrypt(nearCipher) === MAX_VAL, "existing near-cap entry remains decryptable after rejected overflow");
   // Import path also projects before writing.
   const importNearRoot = path.join(tmp, "import-near-cap", "pi-nook");
   const importNearVault = new SecretsVault({ configRoot: importNearRoot, box, now: () => now });
@@ -426,9 +423,10 @@ try {
     ui: read("src/components/SecretsVaultSettings.tsx"),
     css: read("src/styles/secrets-vault.css"),
     agents: read("AGENTS.md"),
+    backend: read("electron/secrets-vault.ts"),
     backup: read("electron/backup.ts"),
   };
-  for (const channel of ["vault:status", "vault:list", "vault:set", "vault:delete", "vault:copy", "backup:export", "backup:preview", "backup:import"]) {
+  for (const channel of ["vault:status", "vault:list", "vault:set", "vault:delete", "backup:export", "backup:preview", "backup:import"]) {
     ok(files.main.includes(`ipcMain.handle("${channel}"`) && files.preload.includes(`ipcRenderer.invoke("${channel}"`), `IPC wired main+preload: ${channel}`);
   }
   ok(/createVaultSecretBox\(safeStorage\)/.test(files.main) && /new SecretsVault\(/.test(files.main), "main wires Electron safeStorage + SecretsVault");
@@ -438,13 +436,16 @@ try {
   ok(/vault:\s*\{/.test(files.preload) && /backup:\s*\{/.test(files.preload), "preload exposes vault + backup APIs");
   ok(/onChanged:\s*\(callback/.test(files.preload) && /"vault:changed"/.test(files.preload), "preload subscribes to vault:changed");
   ok(/vault\?:\s*\{/.test(files.types) && /backup\?:\s*\{/.test(files.types) && /VaultSecretMetadata/.test(files.types) && /BackupPreview/.test(files.types), "types declare vault + backup APIs");
-  for (const action of ["loadVault", "saveVaultSecret", "deleteVaultSecret", "copyVaultSecret", "exportBackup", "previewBackup", "importBackup"]) {
+  for (const action of ["loadVault", "saveVaultSecret", "deleteVaultSecret", "exportBackup", "previewBackup", "importBackup"]) {
     ok(files.store.includes(`${action}:`), `store implements ${action}`);
   }
+  ok(!files.main.includes("vault:copy") && !files.preload.includes("vault:copy") && !files.store.includes("copyVaultSecret"), "no vault copy IPC/preload/store surface (strict write-only)");
+  ok(!files.types.includes("VaultCopyResult") && !files.types.includes("copy: (id: string) => Promise<Vault"), "types expose no vault copy method");
+  ok(!files.backend.includes("copySecretToClipboard") && !files.backend.includes("VaultCopyResult") && !files.backend.includes("VaultClipboardLike"), "SecretsVault backend has no clipboard copy API");
   ok(/vaultStatus/.test(files.store) && /vaultSecrets/.test(files.store) && /backupPreview/.test(files.store), "store state includes vault/backup");
   ok(/window\.piDesktop\?\.vault\?\.onChanged/.test(files.entry) && /loadVault\(\)/.test(files.entry), "renderer listens for vault:changed");
-  ok(!/getSecret\b|revealSecret|decryptSecret/i.test(files.preload) && !/getSecret\b|revealSecret/i.test(files.types) && !/getSecret\b|revealSecret/i.test(files.store), "no secret getter/reveal exposed to preload/types/store");
-  ok(!/ipcMain\.handle\("vault:[^"]*(get|reveal|value)/.test(files.main), "no IPC channel returns secret values");
+  ok(!/getSecret\b|revealSecret|decryptSecret|copySecret/i.test(files.preload) && !/getSecret\b|revealSecret|VaultCopyResult/i.test(files.types) && !/getSecret\b|revealSecret|copyVaultSecret/i.test(files.store), "no secret getter/reveal/copy exposed to preload/types/store");
+  ok(!/ipcMain\.handle\("vault:[^"]*(get|reveal|value|copy)/.test(files.main), "no IPC channel returns or copies secret values");
   ok(!/console\.(log|info|warn|error)\([^)]*(value|passphrase)/i.test(files.main) && !/console\.(log|info|warn|error)\(/i.test(read("electron/secrets-vault.ts")) && !/console\.(log|info|warn|error)\(/i.test(files.backup), "vault/backup modules do not log values or passphrases");
   ok(!/vlog\([^)]*(passphrase|secretValue)/i.test(files.main), "main verbose log never records secrets/passphrases");
   const uiCode = files.ui;

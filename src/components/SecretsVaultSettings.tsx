@@ -5,16 +5,15 @@
  * Security invariants:
  *  - secret values are never returned by the main process; the UI never shows,
  *    logs or re-renders them after save (password inputs are cleared on save);
- *  - copy-to-clipboard runs in the main process (no value crosses back);
+ *  - values are strictly write-only: there is no copy, get or resolve path;
  *  - env injection is explicit opt-in per secret with a warning + confirmation;
- *  - vault unavailable fails closed (add/edit/copy/env/secret backup disabled);
+ *  - vault unavailable fails closed (add/edit/env/secret backup disabled);
  *  - backup passphrases are local state only, never persisted or logged.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconAlertTriangle,
   IconCheck,
-  IconCopy,
   IconDownload,
   IconEdit,
   IconKey,
@@ -147,7 +146,6 @@ export function SecretsVaultSettings() {
   const loadVault = useApp((s) => s.loadVault);
   const saveVaultSecret = useApp((s) => s.saveVaultSecret);
   const deleteVaultSecret = useApp((s) => s.deleteVaultSecret);
-  const copyVaultSecret = useApp((s) => s.copyVaultSecret);
   const exportBackup = useApp((s) => s.exportBackup);
   const previewBackup = useApp((s) => s.previewBackup);
   const importBackup = useApp((s) => s.importBackup);
@@ -297,17 +295,6 @@ export function SecretsVaultSettings() {
       return;
     }
     void persistDraft(editor);
-  };
-
-  const handleCopy = async (secret: VaultSecretMetadata) => {
-    setListError("");
-    const result = await copyVaultSecret(secret.id);
-    if (result?.ok) pushToast(t("vault.copied"), "info");
-    else {
-      const message = vaultErrorText(result, "vault.copyFailed");
-      setListError(message);
-      pushToast(message, "error");
-    }
   };
 
   const handleConfirmDelete = async (secret: VaultSecretMetadata) => {
@@ -745,14 +732,6 @@ export function SecretsVaultSettings() {
                     onClick={() => openEdit(secret)}
                   >
                     <IconEdit size={13} /> {t("vault.edit")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-small vault-secret-copy"
-                    disabled={!vaultAvailable || vaultSaving}
-                    onClick={() => void handleCopy(secret)}
-                  >
-                    <IconCopy size={13} /> {t("vault.copy")}
                   </button>
                   <button
                     type="button"

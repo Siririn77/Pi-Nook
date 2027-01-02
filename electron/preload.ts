@@ -585,7 +585,6 @@ const api = {
     list: () => ipcRenderer.invoke("vault:list"),
     set: (input: Record<string, unknown>) => ipcRenderer.invoke("vault:set", input || {}),
     delete: (id: string) => ipcRenderer.invoke("vault:delete", { id }),
-    copy: (id: string) => ipcRenderer.invoke("vault:copy", { id }),
     onChanged: (callback: (payload: any) => void) => {
       const listener = (_event: unknown, payload: any) => callback(payload);
       ipcRenderer.on("vault:changed", listener);
@@ -597,7 +596,6 @@ const api = {
     list: () => ipcRenderer.invoke("access-vault:list"),
     save: (input: Record<string, unknown>) => ipcRenderer.invoke("access-vault:save", input || {}),
     delete: (id: string) => ipcRenderer.invoke("access-vault:delete", { id }),
-    copy: (id: string, field?: string) => ipcRenderer.invoke("access-vault:copy", field === undefined ? { id } : { id, field }),
     onChanged: (callback: (payload: any) => void) => {
       const listener = (_event: unknown, payload: any) => callback(payload);
       ipcRenderer.on("access-vault:changed", listener);

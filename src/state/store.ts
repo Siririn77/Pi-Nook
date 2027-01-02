@@ -116,14 +116,11 @@ import type {
   VaultSetInput,
   VaultSetResult,
   VaultDeleteResult,
-  VaultCopyResult,
   AccessConnectionMetadata,
   AccessVaultStatus,
   AccessVaultSaveInput,
   AccessVaultSaveResult,
   AccessVaultDeleteResult,
-  AccessVaultCopyResult,
-  AccessSecretField,
   BackupPreview,
   BackupExportOptions,
   BackupExportResult,
@@ -839,11 +836,9 @@ export interface AppState {
   loadVault: () => Promise<void>;
   saveVaultSecret: (input: VaultSetInput) => Promise<VaultSetResult>;
   deleteVaultSecret: (id: string) => Promise<VaultDeleteResult>;
-  copyVaultSecret: (id: string) => Promise<VaultCopyResult>;
   loadAccessVault: () => Promise<void>;
   saveAccessConnection: (input: AccessVaultSaveInput) => Promise<AccessVaultSaveResult>;
   deleteAccessConnection: (id: string) => Promise<AccessVaultDeleteResult>;
-  copyAccessSecret: (id: string, field: AccessSecretField) => Promise<AccessVaultCopyResult>;
   exportBackup: (options: BackupExportOptions) => Promise<BackupExportResult>;
   previewBackup: (options: { filePath: string; passphrase: string }) => Promise<BackupPreviewResult>;
   importBackup: (options: BackupImportOptions) => Promise<BackupImportResult>;
@@ -4635,20 +4630,6 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  copyVaultSecret: async (id) => {
-    const api = window.piDesktop?.vault;
-    if (!api?.copy) return { ok: false, errorCode: "VAULT_UNAVAILABLE", error: "Secrets vault is unavailable in this build." };
-    try {
-      const result = await api.copy(id);
-      if (!result?.ok) set({ vaultError: result?.error || "Could not copy secret" });
-      return result;
-    } catch (error) {
-      const message = ipcErrorText(error);
-      set({ vaultError: message });
-      return { ok: false, errorCode: "VAULT_ERROR", error: message };
-    }
-  },
-
   loadAccessVault: async () => {
     const api = window.piDesktop?.accessVault;
     if (!api?.status) return;
@@ -4713,20 +4694,6 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (error) {
       const message = ipcErrorText(error);
       set({ accessVaultSaving: false, accessVaultError: message });
-      return { ok: false, errorCode: "VAULT_ERROR", error: message };
-    }
-  },
-
-  copyAccessSecret: async (id, field) => {
-    const api = window.piDesktop?.accessVault;
-    if (!api?.copy) return { ok: false, errorCode: "VAULT_UNAVAILABLE", error: "Access vault is unavailable in this build." };
-    try {
-      const result = await api.copy(id, field);
-      if (!result?.ok) set({ accessVaultError: result?.error || "Could not copy secret" });
-      return result;
-    } catch (error) {
-      const message = ipcErrorText(error);
-      set({ accessVaultError: message });
       return { ok: false, errorCode: "VAULT_ERROR", error: message };
     }
   },

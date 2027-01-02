@@ -4,7 +4,7 @@
  * metadata + ciphertext files), injected secret box fail-closed
  * (VAULT_UNAVAILABLE, no plaintext fallback), write-only metadata API,
  * protocol/auth/port validation, secret rotation/replacement, metadata-only
- * updates keep ciphertext, main-only clipboard copy, corrupt/oversized
+ * updates keep ciphertext, strictly write-only API (no copy/reveal/get), corrupt/oversized
  * fallback, limits, backup integration (includeSecrets opt-in, overwrite
  * confirmation, wrong passphrase/tamper fail closed) and static wiring across
  * main/preload/types/store/UI/CSS/registry/help/i18n/docs.
@@ -202,7 +202,7 @@ try {
   };
   expectThrow(() => vault.saveConnection(validInput), "VAULT_UNAVAILABLE", "save fails closed when unavailable");
   ok(!existsSync(accessVaultDir(configRoot)), "unavailable save writes no access vault directory");
-  expectThrow(() => vault.copySecretToClipboard("conn-12345678", "password", { writeText() {} }), "VAULT_UNAVAILABLE", "copy fails closed when unavailable");
+  ok(typeof vault.copySecretToClipboard === "undefined" && typeof vault.copySecret === "undefined" && typeof vault.copy === "undefined" && typeof vault.getSecret === "undefined", "unavailable vault exposes no copy/get/reveal API");
   expectThrow(() => vault.exportConnectionsForBackup(), "VAULT_UNAVAILABLE", "export for backup fails closed when unavailable");
   expectThrow(() => vault.importConnectionsFromBackup([], { overwrite: true }), "VAULT_UNAVAILABLE", "import fails closed when unavailable");
 
@@ -300,7 +300,6 @@ try {
   expectThrow(() => vault.saveConnection({ id: "conn-0000000000000000", password: SECRET_PW }), "ENOENT", "update unknown id rejected");
   expectThrow(() => vault.saveConnection({ ...validInput, id: "bad-id" }), "EINVAL", "invalid id rejected");
   expectThrow(() => vault.deleteConnection("bad-id"), "EINVAL", "delete invalid id rejected");
-  expectThrow(() => vault.copySecretToClipboard("bad-id", "password", { writeText() {} }), "EINVAL", "copy invalid id rejected");
   ok(vault.list().length === beforeCount, "failed validations do not add or remove connections");
 
   // 6. Update: metadata-only keeps ciphertext; new secret replaces; empty string keeps; auth switch prunes.
@@ -354,25 +353,15 @@ try {
   ok(ftpDefault.protocol === "ssh" && ftpDefault.port === 22, "protocol switch without port uses new default port");
   now += 1000;
 
-  // 7. Copy: main-only clipboard write; returns only ok; supports password/privateKey/passphrase.
-  const copied = [];
-  const copyResult = vault.copySecretToClipboard(meta.id, "password", { writeText: (text) => copied.push(text) });
-  ok(copyResult.ok === true && Object.keys(copyResult).join(",") === "ok", "copy result is only {ok:true}");
-  ok(copied[0] === SECRET_PW && !JSON.stringify(copyResult).includes(SECRET_PW), "copy writes decrypted password to injected clipboard, not result");
-  const autoCopy = [];
-  vault.copySecret(meta.id, { writeText: (text) => autoCopy.push(text) });
-  ok(autoCopy[0] === SECRET_PW, "copySecret alias supports auto field/clipboard signature");
+  // 7. Strict write-only: no copy/reveal/get/resolve methods; main-only backup export still sees values.
+  ok(typeof vault.copySecretToClipboard === "undefined" && typeof vault.copySecret === "undefined" && typeof vault.copy === "undefined", "AccessVault has no copy API");
+  ok(typeof vault.getSecret === "undefined" && typeof vault.revealSecret === "undefined" && typeof vault.resolveSecret === "undefined", "AccessVault has no get/reveal/resolve API");
   vault.saveConnection({ id: sftp.id, host: "sftp2.example.com" });
-  const copiedKey = [];
-  const copiedPass = [];
-  vault.copySecretToClipboard(sftp.id, "privateKey", { writeText: (text) => copiedKey.push(text) });
-  vault.copySecretToClipboard(sftp.id, "passphrase", { writeText: (text) => copiedPass.push(text) });
-  ok(copiedKey[0] === SECRET_KEY && copiedPass[0] === SECRET_PASS, "copy supports privateKey and passphrase fields");
-  expectThrow(() => vault.copySecretToClipboard(meta.id, "passphrase", { writeText() {} }), "ENOENT", "copy missing secret field rejected");
-  expectThrow(() => vault.copySecretToClipboard("conn-0000000000000000", "password", { writeText() {} }), "ENOENT", "copy unknown connection rejected");
-  expectThrow(() => vault.copySecretToClipboard(meta.id, "password", {}), "VAULT_ERROR", "copy without clipboard rejected");
-  expectThrow(() => vault.copySecretToClipboard(meta.id, "bogus", { writeText() {} }), "EINVAL", "copy invalid secret field rejected");
-  expectThrow(() => vault.copySecretToClipboard(agent.id, "password", { writeText() {} }), "ENOENT", "copy agent connection (no secret) rejected");
+  const exportedForVerify = vault.exportConnectionsForBackup().entries;
+  const exportedSsh = exportedForVerify.find((entry) => entry.id === meta.id);
+  const exportedSftp = exportedForVerify.find((entry) => entry.id === sftp.id);
+  ok(exportedSsh?.password === SECRET_PW && exportedSftp?.privateKey === SECRET_KEY && exportedSftp?.passphrase === SECRET_PASS, "main-only backup export still decrypts password/privateKey/passphrase");
+  ok(!JSON.stringify(vault.list()).includes(SECRET_PW) && !JSON.stringify(vault.list()).includes(SECRET_KEY) && !JSON.stringify(vault.list()).includes(SECRET_PASS), "list never exposes stored credentials");
 
   // 8. Delete + corrupt/oversized fallback.
   const del = vault.deleteConnection(agent.id);
@@ -394,7 +383,7 @@ try {
   chmodSync(accessVaultSecretsPath(corruptRoot), 0o600);
   const afterCorruptSecrets = corruptVault.list();
   ok(afterCorruptSecrets.length === 1 && afterCorruptSecrets[0].hasPassword === false, "corrupt secrets leaves metadata with false flags");
-  expectThrow(() => corruptVault.copySecretToClipboard(c1.id, "password", { writeText() {} }), "ENOENT", "copy with corrupt secrets fails closed");
+  ok(typeof corruptVault.copySecretToClipboard === "undefined", "corrupt vault exposes no copy method");
   writeFileSync(accessVaultSecretsPath(corruptRoot), "y".repeat(ACCESS_MAX_FILE_BYTES + 10), "utf8");
   ok(corruptVault.list().length === 1 && corruptVault.list()[0].hasPassword === false, "oversized secrets ignored safely");
 
@@ -436,9 +425,8 @@ try {
   ok(statSync(accessVaultMetadataPath(nearRoot)).size <= ACCESS_MAX_FILE_BYTES, "access metadata file stays within 2 MiB cap");
   const nearList = nearVault.list();
   ok(nearList.length === nearAccepted && nearList.every((connection) => connection.hasPrivateKey === true), "access connections survive rejected overflow write with secret flags intact");
-  const nearCopy = [];
-  nearVault.copySecretToClipboard(nearList[0].id, "privateKey", { writeText: (t) => nearCopy.push(t) });
-  ok(nearCopy[0] === MAX_KEY, "existing near-cap connection key still decrypts/copies after rejected overflow");
+  const nearCipher = JSON.parse(readFileSync(accessVaultSecretsPath(nearRoot), "utf8")).entries[nearList[0].id].privateKey.ciphertext;
+  ok(box.decrypt(nearCipher) === MAX_KEY, "existing near-cap connection key remains decryptable after rejected overflow");
   const importNearRoot = path.join(tmp, "import-near-cap", "pi-nook");
   const importNearVault = new AccessVault({ configRoot: importNearRoot, box, now: () => now });
   const keepConn = importNearVault.saveConnection({ protocol: "ssh", label: "Keep", host: "keep.example.com", username: "ops", authMethod: "password", password: SECRET_PW });
@@ -590,11 +578,10 @@ try {
   ok(!dstSecretsRaw.includes(SECRET_PW) && !dstSecretsRaw.includes("SENTINEL_KEY_MATERIAL") && !dstSecretsRaw.includes(SECRET_PASS), "imported secrets stored ciphertext-only");
   const dstMetaRaw = readFileSync(accessVaultMetadataPath(dstRoot), "utf8");
   ok(!dstMetaRaw.includes(SECRET_PW) && !dstMetaRaw.includes("SENTINEL_KEY_MATERIAL") && !dstMetaRaw.includes("SENTINEL"), "imported metadata contains no secrets");
-  const dstCopied = [];
-  dstVault.copySecretToClipboard(srcConn1.id, "password", { writeText: (t) => dstCopied.push(t) });
-  dstVault.copySecretToClipboard(srcConn2.id, "privateKey", { writeText: (t) => dstCopied.push(t) });
-  dstVault.copySecretToClipboard(srcConn2.id, "passphrase", { writeText: (t) => dstCopied.push(t) });
-  ok(dstCopied[0] === SECRET_PW && dstCopied[1] === SECRET_KEY && dstCopied[2] === SECRET_PASS, "imported ciphertext decrypts to original credentials");
+  const dstExported = dstVault.exportConnectionsForBackup().entries;
+  const dstExportedSsh = dstExported.find((entry) => entry.id === srcConn1.id);
+  const dstExportedSftp = dstExported.find((entry) => entry.id === srcConn2.id);
+  ok(dstExportedSsh?.password === SECRET_PW && dstExportedSftp?.privateKey === SECRET_KEY && dstExportedSftp?.passphrase === SECRET_PASS, "imported ciphertext decrypts to original credentials via main-only backup export");
   // Direct import skip/overwrite semantics.
   const directRoot = path.join(tmp, "direct-import", "pi-nook");
   const directVault = new AccessVault({ configRoot: directRoot, box, now: () => nowMs });
@@ -608,10 +595,9 @@ try {
   const overwriteImport = directVault.importConnectionsFromBackup(exportedEntries, { overwrite: true });
   ok(overwriteImport.imported === 3 && overwriteImport.skipped === 0, "import with overwrite replaces existing");
   ok(directVault.list().length === 3, "overwrite does not duplicate existing connection");
-  const directCopied = [];
+  const directExported = directVault.exportConnectionsForBackup().entries;
   const directSsh = directVault.list().find((connection) => connection.label === "Backup SSH");
-  directVault.copySecretToClipboard(directSsh.id, "password", { writeText: (t) => directCopied.push(t) });
-  ok(directCopied[0] === SECRET_PW, "overwrite replaced existing password with backup value");
+  ok(directExported.find((entry) => entry.id === directSsh.id)?.password === SECRET_PW, "overwrite replaced existing password with backup value");
 
   // P1-3: duplicate natural keys with distinct ids/secrets survive import + backup apply.
   const dupSrcRoot = path.join(tmp, "dup-natural-src", "pi-nook");
@@ -632,10 +618,8 @@ try {
       dupList.some((connection) => connection.id === dupConn2.id && connection.label === "Dup Two"),
     "both duplicate-natural-key connections survive with distinct ids",
   );
-  const dupCopied = [];
-  dupDstVault.copySecretToClipboard(dupConn1.id, "password", { writeText: (t) => dupCopied.push(t) });
-  dupDstVault.copySecretToClipboard(dupConn2.id, "password", { writeText: (t) => dupCopied.push(t) });
-  ok(dupCopied[0] === SECRET_PW && dupCopied[1] === SECRET_PW_2, "both duplicate-natural-key secrets survive import");
+  const dupExported = dupDstVault.exportConnectionsForBackup().entries;
+  ok(dupExported.find((entry) => entry.id === dupConn1.id)?.password === SECRET_PW && dupExported.find((entry) => entry.id === dupConn2.id)?.password === SECRET_PW_2, "both duplicate-natural-key secrets survive import");
   // Same via encrypted backup apply roundtrip.
   const dupBackupFile = path.join(backupsDir, "dup-natural.nookbackup");
   exportBackup(
@@ -651,10 +635,8 @@ try {
     { now: () => nowMs + 600, vault: fakeVault(true), accessVault: dupBackupDstVault },
   );
   ok(dupApplied.ok === true && dupApplied.accessVaultImported === true && dupBackupDstVault.list().length === 2, "encrypted backup apply restores both duplicate-natural-key connections");
-  const dupBackupCopied = [];
-  dupBackupDstVault.copySecretToClipboard(dupConn1.id, "password", { writeText: (t) => dupBackupCopied.push(t) });
-  dupBackupDstVault.copySecretToClipboard(dupConn2.id, "password", { writeText: (t) => dupBackupCopied.push(t) });
-  ok(dupBackupCopied[0] === SECRET_PW && dupBackupCopied[1] === SECRET_PW_2, "backup-restored duplicate-natural-key secrets both intact");
+  const dupBackupExported = dupBackupDstVault.exportConnectionsForBackup().entries;
+  ok(dupBackupExported.find((entry) => entry.id === dupConn1.id)?.password === SECRET_PW && dupBackupExported.find((entry) => entry.id === dupConn2.id)?.password === SECRET_PW_2, "backup-restored duplicate-natural-key secrets both intact");
   // Id-less fallback only matches pre-existing untouched destination entries.
   const idlessVaultRoot = path.join(tmp, "idless-natural", "pi-nook");
   const idlessVault = new AccessVault({ configRoot: idlessVaultRoot, box, now: () => now });
@@ -725,7 +707,7 @@ try {
     en: read("src/locales/en.ts"),
     ru: read("src/locales/ru.ts"),
   };
-  for (const channel of ["access-vault:status", "access-vault:list", "access-vault:save", "access-vault:delete", "access-vault:copy"]) {
+  for (const channel of ["access-vault:status", "access-vault:list", "access-vault:save", "access-vault:delete"]) {
     ok(files.main.includes(`ipcMain.handle("${channel}"`), `main IPC handler: ${channel}`);
     ok(files.preload.includes(`ipcRenderer.invoke("${channel}"`), `preload invoke: ${channel}`);
   }
@@ -735,14 +717,17 @@ try {
   ok(/accessVault:\s*\{/.test(files.preload) && /onChanged:\s*\(callback/.test(files.preload), "preload exposes accessVault API + onChanged");
   ok(/accessVault\?:\s*\{/.test(files.types) && /AccessConnectionMetadata/.test(files.types) && /AccessVaultSaveInput/.test(files.types), "types declare access vault API + metadata");
   ok(/BackupSectionId[\s\S]*"access-vault"/.test(files.types), "types include access-vault backup section");
-  for (const action of ["loadAccessVault", "saveAccessConnection", "deleteAccessConnection", "copyAccessSecret"]) {
+  for (const action of ["loadAccessVault", "saveAccessConnection", "deleteAccessConnection"]) {
     ok(files.store.includes(`${action}:`), `store implements ${action}`);
   }
+  ok(!files.main.includes("access-vault:copy") && !files.preload.includes("access-vault:copy") && !files.store.includes("copyAccessSecret"), "no access-vault copy IPC/preload/store surface (strict write-only)");
+  ok(!files.types.includes("AccessVaultCopyResult") && !files.types.includes("AccessSecretField"), "types expose no access vault copy method");
+  ok(!files.backend.includes("copySecretToClipboard") && !files.backend.includes("AccessCopyResult") && !files.backend.includes("AccessVaultClipboardLike"), "AccessVault backend has no clipboard copy API");
   ok(/accessVaultStatus/.test(files.store) && /accessConnections/.test(files.store) && /accessVaultError/.test(files.store), "store state includes access vault");
   ok(/window\.piDesktop\?\.accessVault\?\.onChanged/.test(files.entry) && /loadAccessVault\(\)/.test(files.entry), "renderer listens for access-vault:changed");
   ok(files.entry.indexOf("access-vault.css") > files.entry.indexOf("secrets-vault.css") && files.entry.indexOf("access-vault.css") < files.entry.indexOf("theme-coverage.css"), "main.tsx imports access-vault.css before theme-coverage.css");
-  ok(!/ipcMain\.handle\("access-vault:[^"]*(get|reveal|value|resolve)/.test(files.main), "no access-vault IPC channel returns secret values");
-  ok(!/getSecret\b|revealSecret|decryptSecret/i.test(files.preload) && !/getSecret\b|revealSecret/i.test(files.types) && !/getSecret\b|revealSecret/i.test(files.store), "no access vault getter/reveal exposed to preload/types/store");
+  ok(!/ipcMain\.handle\("access-vault:[^"]*(get|reveal|value|resolve|copy)/.test(files.main), "no access-vault IPC channel returns or copies secret values");
+  ok(!/getSecret\b|revealSecret|decryptSecret|copyAccessSecret/i.test(files.preload) && !/getSecret\b|revealSecret|AccessVaultCopyResult/i.test(files.types) && !/getSecret\b|revealSecret|copyAccessSecret/i.test(files.store), "no access vault getter/reveal/copy exposed to preload/types/store");
   ok(!/console\.(log|info|warn|error)\(/i.test(files.backend) && !/console\.(log|info|warn|error)\(/i.test(files.backup), "access-vault/backup modules never log secrets");
   ok(!/console\.(log|info|warn|error)\([^)]*(password|privateKey|passphrase|secret)/i.test(files.main), "main verbose logging never records credentials");
   // UI invariants.

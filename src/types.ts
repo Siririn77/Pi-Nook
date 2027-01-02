@@ -983,15 +983,8 @@ export interface VaultDeleteResult {
   error?: string;
 }
 
-export interface VaultCopyResult {
-  ok: boolean;
-  errorCode?: string;
-  error?: string;
-}
-
 export type AccessProtocol = "ssh" | "sftp" | "ftp" | "ftps";
 export type AccessAuthMethod = "password" | "privateKey" | "agent";
-export type AccessSecretField = "password" | "privateKey" | "passphrase";
 
 export interface AccessConnectionMetadata {
   id: string;
@@ -1052,12 +1045,6 @@ export interface AccessVaultDeleteResult {
   deleted?: boolean;
   id?: string;
   status?: AccessVaultStatus;
-  errorCode?: string;
-  error?: string;
-}
-
-export interface AccessVaultCopyResult {
-  ok: boolean;
   errorCode?: string;
   error?: string;
 }
@@ -3082,7 +3069,6 @@ declare global {
         list: () => Promise<VaultListResult>;
         set: (input: VaultSetInput) => Promise<VaultSetResult>;
         delete: (id: string) => Promise<VaultDeleteResult>;
-        copy: (id: string) => Promise<VaultCopyResult>;
         onChanged: (callback: (payload: { reason?: string; id?: string } | undefined) => void) => () => void;
       };
       accessVault?: {
@@ -3090,7 +3076,6 @@ declare global {
         list: () => Promise<AccessVaultListResult>;
         save: (input: AccessVaultSaveInput) => Promise<AccessVaultSaveResult>;
         delete: (id: string) => Promise<AccessVaultDeleteResult>;
-        copy: (id: string, field?: AccessSecretField) => Promise<AccessVaultCopyResult>;
         onChanged: (callback: (payload: { reason?: string; id?: string } | undefined) => void) => () => void;
       };
       backup?: {

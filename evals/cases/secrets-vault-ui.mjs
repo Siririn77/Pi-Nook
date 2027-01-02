@@ -3,15 +3,15 @@
  *
  * Available flow (real OS safeStorage): security hero copy, write-only editor
  * validation + save (password input cleared, ciphertext-only on disk, 0600/0700
- * modes), copy in main (value never in DOM), edit keeps blank value placeholder,
+ * modes), strict write-only API (no copy/reveal), edit keeps blank value placeholder,
  * env opt-in warning + confirm + badge/env list, delete alertdialog, encrypted
  * backup export (path/passphrase validation, section selection, includeSecrets
  * warning, overwrite confirm), preview with wrong passphrase + tampered file
  * errors, import with explicit vault overwrite confirm, passphrase clearing,
  * screenshots at 1440x920 / 1024x600, zero native selects / reveal buttons.
  *
- * Fail-closed branch (fresh Electron with --password-store=basic): unavailable
- * banner, disabled add/copy/env/secret-backup, direct IPC vault:set rejected
+ * fail-closed branch (fresh Electron with --password-store=basic): unavailable
+ * banner, disabled add/env/secret-backup, no copy API/button, direct IPC vault:set rejected
  * with VAULT_UNAVAILABLE and no vault directory created; non-secret export
  * still works.
  */
@@ -201,6 +201,7 @@ async function paneState() {
       revealButtons: [...(pane?.querySelectorAll('button') || [])].filter((el) =>
         /reveal|show (?:value|secret)|показать/i.test((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '')),
       ).length,
+      copyButtons: pane?.querySelectorAll('.vault-secret-copy, [data-copy-field]').length || 0,
       rowPasswordInputs: pane?.querySelectorAll('.vault-secret-row input').length || 0,
       envPills: [...(pane?.querySelectorAll('[data-env-secret-name]') || [])].map((el) => el.dataset.envSecretName),
       errorText: pane?.querySelector('.vault-inline-error')?.textContent?.trim() || '',
@@ -274,7 +275,7 @@ try {
   ok(initial.available === "true" && initial.status === "available" && initial.hero && !initial.failClosed, "Vault available hero/pill render without fail-closed banner");
   ok(/secrets stay in the main process/i.test(initial.heroText) && /safeStorage/i.test(initial.heroNote) && /write-only/i.test(initial.heroNote) && /never shown again/i.test(initial.heroNote), "Security hero copy pins main-process, safeStorage, write-only and never-shown-again");
   ok(initial.sections.join(",") === "vault,env,backup,access-vault" && initial.planned === 0 && initial.backupCard, "Secrets renders real vault/env/backup/access-vault sections (no planned shells)");
-  ok(initial.nativeSelects === 0 && initial.revealButtons === 0 && initial.rowPasswordInputs === 0, "No native selects, no reveal buttons and no row inputs");
+  ok(initial.nativeSelects === 0 && initial.revealButtons === 0 && initial.copyButtons === 0 && initial.rowPasswordInputs === 0, "No native selects, no reveal/copy buttons and no row inputs");
   ok(initial.rows.length === 0, "Vault starts empty");
 
   // 2. Add form validation: invalid name rejected, then saved write-only.
@@ -330,15 +331,15 @@ try {
   ok(status1.count === 1 && status1.envEnabledCount === 0 && status1.available === true, "vault:status reports count 1 / env 0 without secrets: " + JSON.stringify(status1));
   ok(!JSON.stringify(status1).includes(SECRET_ONE), "vault:status exposes no values");
 
-  // 3. Copy writes clipboard in main; value never returns to renderer/DOM.
-  await click(".vault-secret-copy");
-  await waitFor(() => app.evaluate(`document.body.innerText.includes('Secret copied to clipboard')`), 4000);
-  ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_ONE)})`)), "Copy toast appears without exposing the secret in DOM");
-  const copyProbe = await app.evaluate(`(async () => {
+  // 3. Strict write-only: preload/UI expose no copy/reveal/getter/resolve.
+  const apiProbe = await app.evaluate(`(async () => {
     const api = window.piDesktop.vault;
-    return { keys: Object.keys(api).sort().join(','), hasReveal: Object.keys(api).some((k) => /get|reveal|value|resolve/i.test(k)) };
+    return { keys: Object.keys(api).sort().join(','), hasReveal: Object.keys(api).some((k) => /get|reveal|value|resolve|copy/i.test(k)), hasCopy: 'copy' in api };
   })()`);
-  ok(copyProbe.keys === "copy,delete,list,onChanged,set,status" && copyProbe.hasReveal === false, "Preload vault API is write-only with no reveal/getter/resolve: " + copyProbe.keys);
+  ok(apiProbe.keys === "delete,list,onChanged,set,status" && apiProbe.hasReveal === false && apiProbe.hasCopy === false, "Preload vault API is strictly write-only with no copy/reveal/getter/resolve: " + apiProbe.keys);
+  const copyAbsent = await app.evaluate(`typeof window.piDesktop.vault.copy === "undefined" && typeof window.piDesktop.vault.copySecret === "undefined"`);
+  ok(copyAbsent && (await app.evaluate(`document.querySelectorAll('.vault-secret-copy').length`)) === 0, "No vault copy method or Copy button exists");
+  ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_ONE)})`)), "Stored secret never appears in DOM after save");
 
   // 4. Edit: blank value placeholder, description update preserves value, replacement clears input.
   await click(`.vault-secret-row[data-secret-name="OPENAI_API_KEY"] .vault-secret-edit`);
@@ -356,9 +357,7 @@ try {
   const metaAfterEdit = readJson(metadataFile);
   const cipherAfterEdit = readJson(secretsFile);
   ok(JSON.stringify(metaAfterEdit).includes("OpenAI key (edit kept value)") && Object.keys(cipherAfterEdit.entries).length === 1 && !readFileSync(secretsFile, "utf8").includes(SECRET_ONE), "Editing metadata without a new value keeps one ciphertext-only entry and updates metadata");
-  await click(`.vault-secret-row[data-secret-name="OPENAI_API_KEY"] .vault-secret-copy`);
-  await waitFor(() => app.evaluate(`document.body.innerText.includes('Secret copied to clipboard')`), 4000);
-  ok(true, "Copy still succeeds after metadata-only edit");
+  ok((await app.evaluate(`document.querySelectorAll('.vault-secret-copy').length`)) === 0 && !(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_ONE)})`)), "Metadata-only edit keeps rows copy-free and secret absent from DOM");
 
   // 5. Add env secret: category via HarnessSelect, warning + confirm, badge/env list/status.
   await click(".vault-add-secret");
@@ -710,7 +709,8 @@ try {
   ok(failInitial.available === "false" && failInitial.status === "unavailable" && failInitial.failClosed, "Fail-closed banner + unavailable pill render");
   ok(/Secrets vault is unavailable/i.test(failInitial.failClosedText) && /no plaintext fallback/i.test(failInitial.failClosedText), "Fail-closed banner explains no plaintext fallback: " + failInitial.failClosedText.slice(0, 140));
   ok(failInitial.addDisabled && failInitial.emptyAddDisabled && failInitial.includeSecretsDisabled, "Vault unavailable disables add and include-secrets backup");
-  ok(failInitial.revealButtons === 0 && failInitial.nativeSelects === 0, "Fail-closed pane has no reveal buttons or native selects");
+  ok(failInitial.revealButtons === 0 && failInitial.copyButtons === 0 && failInitial.nativeSelects === 0, "Fail-closed pane has no reveal/copy buttons or native selects");
+  ok(await app.evaluate(`typeof window.piDesktop.vault.copy === "undefined"`), "Fail-closed preload still exposes no vault copy method");
   const failIpc = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await window.piDesktop.vault.set({ name: "SHOULD_FAIL", value: "SENTINEL_FAIL_VALUE_123", category: "api_key", env: true })))()`));
   ok(failIpc.ok === false && failIpc.errorCode === "VAULT_UNAVAILABLE" && !JSON.stringify(failIpc).includes("SENTINEL_FAIL_VALUE_123"), "Direct vault:set IPC fails closed with VAULT_UNAVAILABLE and no value echo: " + JSON.stringify(failIpc));
   const failList = JSON.parse(await app.evaluate(`(async () => JSON.stringify(await window.piDesktop.vault.list()))()`));

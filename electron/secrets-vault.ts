@@ -11,8 +11,8 @@
  *     `encrypt`, `decrypt`). Main wires Electron `safeStorage`; unavailable
  *     fails closed with `VAULT_UNAVAILABLE` — there is NO plaintext fallback.
  *   - Secret values never appear in metadata, list/status results, errors or
- *     logs, and never leave the main process except main-only clipboard writes
- *     and explicit passphrase-encrypted backups.
+ *     logs, and never leave the main process except explicit passphrase-encrypted
+ *     backups. There is no copy/reveal/resolve API.
  *   - The vault directory is 0700; files are written atomically at 0600 using
  *     same-dir temp + fsync + rename (temp only ever holds ciphertext/metadata).
  *   - Corrupt files fall back safely (never crash the app).
@@ -119,10 +119,6 @@ export interface VaultDeleteResult {
   id: string;
 }
 
-export interface VaultCopyResult {
-  ok: boolean;
-}
-
 export interface VaultBackupSecretEntry {
   name: string;
   value: string;
@@ -137,10 +133,6 @@ export interface VaultImportResult {
   imported: number;
   skipped: number;
   total: number;
-}
-
-export interface VaultClipboardLike {
-  writeText(text: string): void;
 }
 
 interface StoredMetadataFile {
@@ -631,28 +623,6 @@ export class SecretsVault {
     delete nextCiphertexts[secretId];
     this.writeState({ metadata: nextMetadata, ciphertexts: nextCiphertexts });
     return { deleted: true, id: secretId };
-  }
-
-  copySecretToClipboard(id: unknown, clipboard: VaultClipboardLike): VaultCopyResult {
-    const secretId = normalizeId(id);
-    if (!this.available()) {
-      throw new VaultError("Secret storage is unavailable (safeStorage not ready); secrets cannot be copied", "VAULT_UNAVAILABLE");
-    }
-    if (!clipboard || typeof clipboard.writeText !== "function") {
-      throw new VaultError("Clipboard is unavailable", "VAULT_ERROR");
-    }
-    const state = this.readState();
-    const cipherEntry = state.ciphertexts[secretId];
-    if (!cipherEntry || !state.metadata.some((entry) => entry.id === secretId)) {
-      throw new VaultError("Secret not found", "ENOENT");
-    }
-    const plain = this.decryptValue(cipherEntry.ciphertext);
-    try {
-      clipboard.writeText(plain);
-    } catch {
-      throw new VaultError("Failed to copy secret to clipboard", "VAULT_ERROR");
-    }
-    return { ok: true };
   }
 
   /**

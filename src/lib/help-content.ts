@@ -893,10 +893,10 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     summary: "Store provider keys and env vars write-only with OS encryption; export passphrase-protected backups.",
     keywords: ["vault", "secrets", "backup", "passphrase", "encryption", "env", "api key", "safeStorage"],
     body: [
-      "Secrets & Env Vault stores values encrypted by the OS safeStorage key in the main process. The renderer sees metadata only: there is no reveal button. Copying a secret uses the main-process clipboard and values are never logged or sent to prompts automatically.",
+      "Secrets & Env Vault stores values encrypted by the OS safeStorage key in the main process. The renderer sees metadata only — values are strictly write-only with no reveal, get, resolve or copy control, and values are never logged or sent to prompts automatically.",
       "Environment variables are opt-in per secret and are injected only into embedded Pi spawns; reserved runtime keys always win. If the OS vault is unavailable Pi Nook fails closed and disables secret actions instead of writing plaintext.",
       "Encrypted Backup exports selected local sections (preferences, themes, locales, inbox, routines, router, focus, comments, plugins and optionally vault secrets plus SSH/FTP access profiles) into a passphrase-protected .nookbackup file. Preview first, then import with explicit confirmation; secrets and SSH/FTP accesses require an explicit overwrite opt-in.",
-      "SSH and FTP access profiles live in a separate write-only Access Vault under Settings → Secrets & Vault → SSH & FTP Access Vault. Passwords, private keys and passphrases are ciphertext-only and can only be copied in the main process; there is no reveal control.",
+      "SSH and FTP access profiles live in a separate write-only Access Vault under Settings → Secrets & Vault → SSH & FTP Access Vault. Passwords, private keys and passphrases are ciphertext-only with no copy or reveal control; stored values never return to the UI.",
     ],
     steps: [
       "Open Settings → Secrets & Vault.",
@@ -924,13 +924,13 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     keywords: ["ssh", "sftp", "ftp", "ftps", "access vault", "connections", "private key", "passphrase", "password", "write-only"],
     body: [
       "The SSH & FTP Access Vault keeps connection metadata (label, protocol, host, port, username, auth method and optional notes) in plain text but stores every password, private key and passphrase as safeStorage ciphertext in the main process. The renderer only receives metadata and stored-secret badges — never values.",
-      "Editing a connection with blank secret fields keeps the existing stored credentials; typing a new value replaces it. Copying a secret or passphrase decrypts in the main process and writes straight to the OS clipboard, so the value never enters the renderer, DOM or logs. There is no reveal or export-to-UI control.",
-      "If OS safeStorage is unavailable the access vault fails closed with VAULT_UNAVAILABLE and disables adding, editing, copying, deleting and secret backups; there is no plaintext fallback. Encrypted backups include access profiles only when you explicitly opt into secrets and confirm overwrite on import.",
+      "Editing a connection with blank secret fields keeps the existing stored credentials; typing a new value replaces it. Stored passwords, private keys and passphrases stay in the main process with no copy, reveal, get or resolve API, so values never enter the renderer, DOM, clipboard or logs.",
+      "If OS safeStorage is unavailable the access vault fails closed with VAULT_UNAVAILABLE and disables adding, editing, deleting and secret backups; there is no plaintext fallback. Encrypted backups include access profiles only when you explicitly opt into secrets and confirm overwrite on import.",
     ],
     steps: [
       "Open Settings → Secrets & Vault → SSH & FTP Access Vault.",
       "Add a connection: choose SSH, SFTP, FTP or FTPS, set host/port/username and authentication, enter the write-only credential and save.",
-      "Use Copy password, Copy private key, Copy passphrase or Copy connection hint — stored values never return to the UI.",
+      "Use Edit to rotate a stored credential at any time — stored values are write-only and never return to the UI or clipboard.",
     ],
     tips: [
       "Only put non-secret metadata (label, host, username, notes) in metadata fields; secret-looking values are rejected.",

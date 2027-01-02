@@ -3519,18 +3519,6 @@ function registerIpc(): void {
       return vaultErrorResponse(error);
     }
   });
-  ipcMain.handle("vault:copy", (_event, payload: { id?: string } | string = {}) => {
-    const id = typeof payload === "string" ? payload : payload?.id;
-    try {
-      const vault = getSecretsVault();
-      vault.copySecretToClipboard(id, {
-        writeText: (text: string) => clipboard.writeText(text),
-      });
-      return { ok: true };
-    } catch (error) {
-      return vaultErrorResponse(error);
-    }
-  });
   const accessVaultErrorResponse = (error: unknown) => ({
     ok: false,
     errorCode: error instanceof AccessVaultError ? error.code : "EINVAL",
@@ -3575,19 +3563,6 @@ function registerIpc(): void {
       const result = vault.deleteConnection(id);
       if (result.deleted) broadcastToWindows("access-vault:changed", { reason: "delete", id: result.id });
       return { ok: true, ...result, status: vault.status() };
-    } catch (error) {
-      return accessVaultErrorResponse(error);
-    }
-  });
-  ipcMain.handle("access-vault:copy", (_event, payload: { id?: string; field?: string } | string = {}) => {
-    const id = typeof payload === "string" ? payload : payload?.id;
-    const field = typeof payload === "string" ? undefined : payload?.field;
-    try {
-      const vault = getAccessVault();
-      vault.copySecretToClipboard(id, field, {
-        writeText: (text: string) => clipboard.writeText(text),
-      });
-      return { ok: true };
     } catch (error) {
       return accessVaultErrorResponse(error);
     }
