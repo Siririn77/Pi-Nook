@@ -168,7 +168,7 @@
   border-left: 0;
   border-inline-start: 1px solid var(--hairline);
   border-inline-start-color: color-mix(in srgb, var(--accent) 13%, transparent);
-  box-shadow: inset -1px 0 0 color-mix(in srgb, black 22%, transparent);
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--shadow-ink) 22%, transparent);
 }
 [dir="rtl"] .assistant-model {
   padding-left: 0;

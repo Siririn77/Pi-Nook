@@ -35,6 +35,8 @@ export const cases = [
   { name: "theme-spec", file: "cases/theme-spec.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "theme-tool", file: "cases/theme-tool.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "theme-coverage", file: "cases/theme-coverage.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "design-tokens", file: "cases/design-tokens.mjs", suite: "unit", timeoutMs: 120_000 },
+  { name: "ui-consistency", file: "cases/ui-consistency.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "themes-backend", file: "cases/themes-backend.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "locales-backend", file: "cases/locales-backend.mjs", suite: "unit", timeoutMs: 120_000 },
   { name: "plugins-backend", file: "cases/plugins-backend.mjs", suite: "unit", timeoutMs: 120_000 },

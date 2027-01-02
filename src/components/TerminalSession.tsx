@@ -61,9 +61,9 @@ function withAlpha(color: string, alpha: number): string {
 }
 
 function buildTerminalTheme() {
-  const stageDeep = cssToken("--stage-deep", "#061123");
+  const stageDeep = cssToken("--stage-deep", "#0a081b");
   const text = cssToken("--text", "#eaf2ff");
-  const muted = cssToken("--muted", "#b3c9f3");
+  const muted = cssToken("--muted", "#bcceee");
   const dim = cssToken("--dim", "#91aadc");
   const faint = cssToken("--faint", "#7b95c7");
   const cobalt = cssToken("--cobalt", "#8fb4ff");
