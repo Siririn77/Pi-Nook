@@ -137,6 +137,7 @@ import { MatrixAdapter } from "./remote-matrix.ts";
 import { MattermostAdapter } from "./remote-mattermost.ts";
 import { WeComAdapter } from "./remote-wecom.ts";
 import { RemoteError, redactSecretString } from "../src/lib/remote-spec.ts";
+import { launchAutoCheckEnabled } from "../src/lib/updater-spec.ts";
 import {
   addInboxItem,
   archiveInboxItem,
@@ -1334,17 +1335,22 @@ function getUpdaterService(): UpdaterService {
 }
 
 /**
- * Check GitHub Releases once shortly after launch so the header can show
- * "Up to date" / "update available" immediately. Metadata only: never
- * downloads or installs anything without an explicit user click. Headless
- * evals skip the network unless a loopback mock is configured.
+ * Check GitHub Releases shortly after launch — opt-in only: the user enables
+ * "Check for updates at launch" (prefs.updates.autoCheck) or sets
+ * PI_NOOK_UPDATER_AUTOCHECK=1. Metadata only: never downloads or installs
+ * anything without an explicit user click. Headless evals skip the network
+ * unless a loopback mock is configured.
  */
 function scheduleUpdaterAutoCheck(): void {
   if (updaterAutoCheckStarted) return;
   updaterAutoCheckStarted = true;
   const mockBase = headlessUpdaterMockBaseUrl();
-  const enabled =
-    process.env.PI_NOOK_UPDATER_AUTOCHECK !== "0" && (!HEADLESS_EVAL || Boolean(mockBase));
+  const enabled = launchAutoCheckEnabled({
+    prefsAutoCheck: loadPrefs().updates?.autoCheck === true,
+    envValue: process.env.PI_NOOK_UPDATER_AUTOCHECK,
+    headlessEval: HEADLESS_EVAL,
+    mockBase: mockBase ? String(mockBase) : null,
+  });
   if (!enabled) return;
   const timer = setTimeout(
     () => {

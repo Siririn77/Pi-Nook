@@ -1335,25 +1335,45 @@ try {
     ok(!existsSync(`${appImagePath}.backup-777`) && !existsSync(`${appImagePath}.update-777`), "stale swap siblings removed when target exists");
   }
 
-  // 17. Static: launch auto-check is metadata-only and headless/mock gated; docs match.
+  // 17. Static: launch auto-check is opt-in, metadata-only and headless/mock gated; docs match.
   {
     const mainSrc = readFileSync("electron/main.ts", "utf8");
     const start = mainSrc.indexOf("function scheduleUpdaterAutoCheck");
     ok(start >= 0, "main defines scheduleUpdaterAutoCheck");
-    const block = mainSrc.slice(start, start + 1400);
+    const block = mainSrc.slice(start, start + 1600);
     ok(block.includes("PI_NOOK_UPDATER_AUTOCHECK"), "launch auto-check honors PI_NOOK_UPDATER_AUTOCHECK");
-    ok(block.includes('PI_NOOK_UPDATER_AUTOCHECK !== "0"'), "launch auto-check defaults on and opts out with =0");
-    ok(block.includes("!HEADLESS_EVAL || Boolean(mockBase)"), "launch auto-check is skipped in headless evals unless loopback mock configured");
+    ok(
+      block.includes("launchAutoCheckEnabled(") && block.includes("loadPrefs().updates?.autoCheck === true"),
+      "launch auto-check is opt-in via prefs.updates.autoCheck",
+    );
+    ok(!block.includes('PI_NOOK_UPDATER_AUTOCHECK !== "0"'), "launch auto-check no longer defaults on");
     ok(block.includes("headlessUpdaterMockBaseUrl()"), "launch auto-check uses eval-only loopback mock helper");
     ok(
       block.includes(".check()") && !block.includes(".download()") && !block.includes(".install()"),
       "launch auto-check calls only check(), never download()/install()",
     );
     ok(mainSrc.includes("scheduleUpdaterAutoCheck();"), "main invokes launch auto-check at startup");
+    ok(
+      spec.launchAutoCheckEnabled({ prefsAutoCheck: false, envValue: undefined, headlessEval: false, mockBase: null }) === false,
+      "launch auto-check is off by default",
+    );
+    ok(spec.launchAutoCheckEnabled({ prefsAutoCheck: true }) === true, "prefs.updates.autoCheck opts in");
+    ok(spec.launchAutoCheckEnabled({ envValue: "1" }) === true, "PI_NOOK_UPDATER_AUTOCHECK=1 opts in");
+    ok(spec.launchAutoCheckEnabled({ prefsAutoCheck: true, envValue: "0" }) === false, "PI_NOOK_UPDATER_AUTOCHECK=0 is a hard off");
+    ok(
+      spec.launchAutoCheckEnabled({ headlessEval: true, mockBase: null, prefsAutoCheck: true }) === false,
+      "headless eval never checks without a loopback mock",
+    );
+    ok(
+      spec.launchAutoCheckEnabled({ headlessEval: true, mockBase: "http://127.0.0.1:1" }) === true,
+      "headless eval with a loopback mock auto-checks",
+    );
     const docsSrc = readFileSync("docs/security.md", "utf8");
     ok(
-      docsSrc.includes("metadata-only launch check") && docsSrc.includes("PI_NOOK_UPDATER_AUTOCHECK=0"),
-      "security docs describe metadata-only launch check + opt-out env",
+      docsSrc.includes("metadata-only launch check") &&
+        docsSrc.includes("PI_NOOK_UPDATER_AUTOCHECK=1") &&
+        /off by default/i.test(docsSrc),
+      "security docs describe the opt-in metadata-only launch check (off by default, =1 to force)",
     );
     const updaterSrc = readFileSync("electron/updater.ts", "utf8");
     ok(updaterSrc.includes("export function isQuittingForUpdate") && updaterSrc.includes("will-prevent-unload"), "updater exports quitting-for-update signal and documents main will-prevent-unload wiring");

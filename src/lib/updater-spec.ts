@@ -551,3 +551,24 @@ export function createInitialUpdateState(overrides: Partial<UpdateState> = {}): 
   };
   return { ...base, ...overrides };
 }
+
+/**
+ * Launch updater auto-check is opt-in: the Settings toggle
+ * (`prefs.updates.autoCheck === true`) or `PI_NOOK_UPDATER_AUTOCHECK=1`.
+ * `PI_NOOK_UPDATER_AUTOCHECK=0` is a hard off; headless evals never hit the
+ * network unless a loopback mock URL is configured (then they behave like a
+ * normal user-enabled check).
+ */
+export function launchAutoCheckEnabled(input: {
+  prefsAutoCheck?: boolean | null;
+  envValue?: string | null;
+  headlessEval?: boolean;
+  mockBase?: string | null;
+}): boolean {
+  if (input.envValue === "0") return false;
+  const headless = input.headlessEval === true;
+  const mock = Boolean(input.mockBase);
+  if (headless && !mock) return false;
+  if (input.prefsAutoCheck === true || input.envValue === "1") return true;
+  return headless && mock;
+}

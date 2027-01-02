@@ -2063,6 +2063,8 @@ const strings = {
   "help.topic.ssh-ftp-vault.summary": "Store SSH, SFTP, FTP and FTPS connection profiles write-only with encrypted passwords, keys and passphrases.",
   "help.quick.accessVault": "SSH & FTP Access Vault",
   "updates.currentVersion": "Current version",
+  "updates.autoCheck": "Check for updates at launch",
+  "updates.autoCheckHint": "Off by default: Pi Nook makes no network request on startup unless you enable this or press Check for updates.",
   "updates.statusLabel": "Update status",
   "updates.idle": "Not checked yet",
   "updates.checking": "Checking GitHub releases…",
