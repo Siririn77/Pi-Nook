@@ -526,6 +526,23 @@ export function isRetryableDownloadError(code: unknown): boolean {
   return typeof code === "string" && RETRYABLE_DOWNLOAD_ERROR_CODES.has(code);
 }
 
+/** True when an install failure kept the verified staged artifact for an explicit retry. */
+export function isRetryableInstallError(code: unknown): boolean {
+  return code === UPDATE_ERROR_CODES.INSTALL_FAILED;
+}
+
+const TRANSIENT_CHECK_ERROR_CODES = new Set<string>([
+  UPDATE_ERROR_CODES.NETWORK,
+  UPDATE_ERROR_CODES.TIMEOUT,
+  UPDATE_ERROR_CODES.RATE_LIMIT,
+  UPDATE_ERROR_CODES.HTTP,
+]);
+
+/** True when a failed release check should keep the last known release metadata. */
+export function isTransientCheckError(code: unknown): boolean {
+  return typeof code === "string" && TRANSIENT_CHECK_ERROR_CODES.has(code);
+}
+
 export function createInitialUpdateState(overrides: Partial<UpdateState> = {}): UpdateState {
   const base: UpdateState = {
     status: "idle",

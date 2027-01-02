@@ -274,11 +274,18 @@ try {
   );
   const autoCheckBlock = mainSrc.slice(
     mainSrc.indexOf("function scheduleUpdaterAutoCheck"),
-    mainSrc.indexOf("function scheduleUpdaterAutoCheck") + 1200,
+    mainSrc.indexOf("function scheduleUpdaterAutoCheck") + 1600,
   );
   ok(
     autoCheckBlock.includes(".check()") && !autoCheckBlock.includes(".download()") && !autoCheckBlock.includes(".install()"),
     "launch auto-check is metadata-only (never downloads or installs)",
+  );
+  ok(
+    autoCheckBlock.includes("setInterval(") &&
+      autoCheckBlock.includes("browser-window-focus") &&
+      autoCheckBlock.includes("UPDATER_AUTO_CHECK_INTERVAL_MS") &&
+      autoCheckBlock.includes("UPDATER_AUTO_CHECK_FOCUS_MIN_MS"),
+    "launch auto-check schedules throttled periodic and focus metadata checks",
   );
   for (const channel of ["updates:state", "updates:check", "updates:download", "updates:cancel", "updates:install", "updates:open-release", "updates:changed"]) {
     ok(preloadSrc.includes(`"${channel}"`), `preload wires ${channel}`);
@@ -329,6 +336,29 @@ try {
       updaterSrc.includes("export function isQuittingForUpdate") &&
       updaterSrc.includes("recoverStrayAppImageFiles"),
     "updater service exposes single-flight lock, quit-for-update signal and AppImage recovery",
+  );
+  ok(
+    updaterSrc.includes("releaseCache") &&
+      updaterSrc.includes("If-None-Match") &&
+      updaterSrc.includes("recordRateLimitCooldown") &&
+      updaterSrc.includes("transientCheckError"),
+    "updater service implements ETag/304 caching, rate-limit cooldown and transient metadata preservation",
+  );
+  ok(
+    updaterSrc.includes("const downloadAbort = new AbortController()") &&
+      updaterSrc.includes("signal: downloadAbort.signal"),
+    "checksum fetch shares the early AbortController so cancel aborts without waiting for the timeout",
+  );
+  ok(
+    updaterSrc.includes("isWritable(path.dirname(appImagePath))") &&
+      updaterSrc.includes("app.relaunch({ execPath: appImage, args: [...this.relaunchArgs] })"),
+    "AppImage capability checks parent-directory writability and relaunch targets the APPIMAGE path with argv",
+  );
+  ok(
+    componentSrc.includes("setStoredAutoCheck") &&
+      componentSrc.includes("prefsApi.get()") &&
+      componentSrc.includes("prefs.update({ updates: { autoCheck: next } })"),
+    "UpdatesSettings persists the auto-check toggle and re-syncs it from prefs/store",
   );
   ok(
     titlebarSrc.includes('className="titlebar-version"') &&
@@ -621,6 +651,17 @@ try {
     }
   }, 4000).then(() => true).catch(() => false);
   ok(autoCheckOn, "auto-check toggle persists prefs.updates.autoCheck=true");
+  await waitFor(
+    () => app.evaluate(`document.querySelector('[data-updates-autocheck]')?.getAttribute('aria-checked') === 'true'`),
+    2000,
+  ).catch(() => {});
+  const immediateOn = await app.evaluate(`document.querySelector('[data-updates-autocheck]')?.getAttribute('aria-checked')`);
+  ok(immediateOn === "true", "auto-check toggle updates the live UI/store immediately");
+  await closeSettings();
+  await openSettings();
+  await openGeneral();
+  const reopenedOn = await app.evaluate(`document.querySelector('[data-updates-autocheck]')?.getAttribute('aria-checked')`);
+  ok(reopenedOn === "true", "auto-check toggle stays checked after Settings reopen (persistence sync)");
   await app.evaluate(`document.querySelector('[data-updates-autocheck]')?.click()`);
   const autoCheckOff = await waitFor(() => {
     try {
@@ -630,6 +671,8 @@ try {
     }
   }, 4000).then(() => true).catch(() => false);
   ok(autoCheckOff, "auto-check toggle persists prefs.updates.autoCheck=false");
+  const immediateOff = await app.evaluate(`document.querySelector('[data-updates-autocheck]')?.getAttribute('aria-checked')`);
+  ok(immediateOff === "false", "auto-check toggle off updates the live UI/store immediately");
   await closeSettings();
 
   await app.evaluate(`document.querySelector('[data-titlebar-update-btn]')?.click()`);

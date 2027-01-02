@@ -147,7 +147,7 @@ function UserMessage({
             ))}
           </div>
         )}
-        <div className="user-actions">
+        <div className="user-actions" role="group" aria-label="Message actions" data-message-actions="user">
           {ordinal > 0 && onEditMessage && (
             <button
               type="button"
@@ -366,7 +366,7 @@ function AssistantMessage({
         {message.stopReason === "aborted" && <div className="notice-card">Stopped by user.</div>}
       </div>
       {!message.streaming && (hasFinalContent || overlayActions || stoppedOrError) && (
-        <div className={`assistant-actions ${overlayActions ? "is-overlay" : ""}`}>
+        <div className={`assistant-actions ${overlayActions ? "is-overlay" : ""}`.trim()} role="group" aria-label="Message actions" data-message-actions="assistant">
           {ordinal > 0 && onRetryMessage && (
             <button
               type="button"

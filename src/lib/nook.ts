@@ -80,11 +80,57 @@ function stateForTool(name: string): NookState {
   return "think";
 }
 
+export interface NookSessionIdentity {
+  sessionPath?: string | null;
+  sessionId?: string | null;
+}
+
+function normalizeSessionPath(value: unknown): string {
+  let text = String(value ?? "").trim();
+  if (!text) return "";
+  text = text.replace(/\\/g, "/").replace(/\/+/g, "/");
+  if (text.length > 1) text = text.replace(/\/+$/, "");
+  return text;
+}
+
+/**
+ * True when a swarm group belongs to the given chat session. Groups carry the
+ * parent session's path/id (`SwarmGroupState.sessionPath` / `sessionId`); legacy
+ * groups without attribution stay visible rather than hiding active work.
+ */
+export function swarmGroupMatchesSession(
+  group: SwarmGroupState | null | undefined,
+  identity?: NookSessionIdentity | null,
+): boolean {
+  if (!group) return false;
+  const activePath = normalizeSessionPath(identity?.sessionPath);
+  const activeId = String(identity?.sessionId ?? "").trim();
+  const groupPath = normalizeSessionPath(group.sessionPath);
+  const groupId = String(group.sessionId ?? "").trim();
+  if (activePath && groupPath && activePath === groupPath) return true;
+  if (activeId && groupId && activeId === groupId) return true;
+  if (!groupPath && !groupId) return true;
+  return false;
+}
+
+/** Filter swarm groups to the active chat session (undefined identity keeps all). */
+export function swarmGroupsForSession(
+  groups: SwarmGroupState[] | null | undefined,
+  identity?: NookSessionIdentity | null,
+): SwarmGroupState[] {
+  const list = Array.isArray(groups) ? groups : [];
+  if (!identity) return list;
+  return list.filter((group) => swarmGroupMatchesSession(group, identity));
+}
+
 export interface NookSessionSnapshot {
   busy: boolean;
   compacting: boolean;
   toolExec: Record<string, ToolExecution>;
   swarmGroups: SwarmGroupState[];
+  /** Active chat identity: swarm visual state is scoped to this session. */
+  sessionPath?: string | null;
+  sessionId?: string | null;
   /** Open extension UI dialogs (select/confirm/input/editor) or permission waits. */
   dialogs?: unknown[];
   /** Embedded browser panel is visible. */
@@ -108,8 +154,15 @@ export function nookStateFromSession(snapshot: NookSessionSnapshot): NookState {
   for (const entry of Object.values(snapshot.toolExec || {})) {
     if (entry && entry.status === "running") runningTools.push(entry.name || "tool");
   }
+  const scopedGroups =
+    snapshot.sessionPath !== undefined || snapshot.sessionId !== undefined
+      ? swarmGroupsForSession(snapshot.swarmGroups, {
+          sessionPath: snapshot.sessionPath,
+          sessionId: snapshot.sessionId,
+        })
+      : snapshot.swarmGroups;
   const swarmRunning =
-    snapshot.swarmGroups.some((group) => group?.status === "running") || runningTools.some((name) => SWARM_TOOLS.has(name));
+    scopedGroups.some((group) => group?.status === "running") || runningTools.some((name) => SWARM_TOOLS.has(name));
   if (swarmRunning) return "swarm";
   if (snapshot.compacting) return "compact";
   if ((snapshot.dialogs?.length ?? 0) > 0) return "ask";

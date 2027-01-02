@@ -1,4 +1,5 @@
-import type { UIMessage } from "../types";
+import type { QueueState, UIMessage } from "../types";
+import { composerDraftKey } from "./composer-drafts";
 import { isSensitiveKey, redactSecretText } from "../../agent/extensions/ui/secret-redaction";
 
 let keyCounter = 1;
@@ -68,6 +69,57 @@ export function uiMessageFromRaw(raw: any, keyPrefix = "m"): UIMessage {
     tokensBefore: raw?.tokensBefore,
     nestedCalls: raw?.nestedCalls,
   };
+}
+
+export const EMPTY_QUEUE_STATE: QueueState = { steering: [], followUp: [] };
+
+/**
+ * Stable per-session runtime key matching the composer draft/pool scheme:
+ * existing chats are keyed by `session:<path>`, unsent new chats by
+ * `new:<normalized workspace>`.
+ */
+export function sessionRuntimeKey(sessionPath: string | null | undefined, cwd?: string | null): string {
+  return composerDraftKey(sessionPath, cwd);
+}
+
+export function cloneQueueState(queues: Partial<QueueState> | null | undefined): QueueState {
+  const texts = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.map((item) => String(item ?? "")).filter((item) => item.trim().length > 0)
+      : [];
+  return {
+    steering: texts(queues?.steering),
+    followUp: texts(queues?.followUp),
+  };
+}
+
+/**
+ * Reconcile a restored/current queue snapshot with Pi's live
+ * `pendingMessageCount` from `get_state`. When the session ran in the
+ * background, queued messages may have been consumed while it was inactive;
+ * drop the oldest entries (steering drains before follow-up) so the visible
+ * queue stays truthful. Unknown counts leave the snapshot untouched.
+ */
+export function reconcileSessionQueues(
+  queues: Partial<QueueState> | null | undefined,
+  pendingMessageCount: unknown,
+): QueueState {
+  const next = cloneQueueState(queues);
+  const pending =
+    typeof pendingMessageCount === "number" && Number.isFinite(pendingMessageCount) && pendingMessageCount >= 0
+      ? Math.floor(pendingMessageCount)
+      : null;
+  if (pending === null) return next;
+  let excess = next.steering.length + next.followUp.length - pending;
+  while (excess > 0 && next.steering.length > 0) {
+    next.steering.shift();
+    excess -= 1;
+  }
+  while (excess > 0 && next.followUp.length > 0) {
+    next.followUp.shift();
+    excess -= 1;
+  }
+  return next;
 }
 
 export function queueToTexts(value: unknown): string[] {

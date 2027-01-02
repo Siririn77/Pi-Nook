@@ -17,6 +17,9 @@ export const NookCompanion = React.memo(function NookCompanion() {
   const compacting = useApp((s) => s.compacting);
   const toolExec = useApp((s) => s.toolExec);
   const swarmGroups = useApp((s) => s.swarmGroups);
+  const activeSessionPath = useApp((s) => s.activeSessionPath);
+  const activeSessionId = useApp((s) => s.activeSessionId);
+  const sessionNavSeq = useApp((s) => s.sessionNavSeq);
   const dialogs = useApp((s) => s.dialogs);
   const browserOpen = useApp((s) => s.browserOpen);
   const terminalOpen = useApp((s) => s.terminalOpen);
@@ -37,7 +40,16 @@ export const NookCompanion = React.memo(function NookCompanion() {
 
   const [done, setDone] = useState(false);
   const prevBusy = useRef(busy);
+  const prevSessionNav = useRef(sessionNavSeq);
   useEffect(() => {
+    if (prevSessionNav.current !== sessionNavSeq) {
+      // Session navigation swaps the whole runtime snapshot: never celebrate a
+      // background run's busy→idle transition as a "done" on another chat.
+      prevSessionNav.current = sessionNavSeq;
+      prevBusy.current = busy;
+      setDone(false);
+      return;
+    }
     if (busy) {
       setDone(false);
       prevBusy.current = true;
@@ -51,7 +63,7 @@ export const NookCompanion = React.memo(function NookCompanion() {
         return () => clearTimeout(timer);
       }
     }
-  }, [busy, lastOutcome]);
+  }, [busy, lastOutcome, sessionNavSeq]);
 
   const [idle, setIdle] = useState(false);
   const lastActivity = useRef(Date.now());
@@ -60,7 +72,7 @@ export const NookCompanion = React.memo(function NookCompanion() {
     .map((entry) => `${entry?.id}:${entry?.name}`)
     .sort()
     .join(",");
-  const activityKey = `${busy}|${compacting}|${runningNames}|${dialogs.length}|${browserOpen}|${terminalOpen}`;
+  const activityKey = `${sessionNavSeq}|${busy}|${compacting}|${runningNames}|${dialogs.length}|${browserOpen}|${terminalOpen}`;
   useEffect(() => {
     lastActivity.current = Date.now();
     setIdle(false);
@@ -79,6 +91,8 @@ export const NookCompanion = React.memo(function NookCompanion() {
         compacting,
         toolExec,
         swarmGroups,
+        sessionPath: activeSessionPath,
+        sessionId: activeSessionId,
         dialogs,
         browserOpen,
         terminalOpen,
@@ -86,7 +100,7 @@ export const NookCompanion = React.memo(function NookCompanion() {
         done,
         idle,
       }),
-    [busy, compacting, toolExec, swarmGroups, dialogs, browserOpen, terminalOpen, lastOutcome, done, idle],
+    [busy, compacting, toolExec, swarmGroups, activeSessionPath, activeSessionId, dialogs, browserOpen, terminalOpen, lastOutcome, done, idle],
   );
   const label = NOOK_LABELS[state];
 

@@ -11,6 +11,7 @@ import { useI18n } from "../lib/i18n";
 import {
   formatBytes,
   isRetryableDownloadError,
+  isRetryableInstallError,
   isUpdateInProgress,
   type UpdateStatus,
 } from "../lib/updater-spec";
@@ -34,6 +35,15 @@ function formatPublishedDate(value: string | null | undefined, language: string)
   }
 }
 
+function setStoredAutoCheck(value: boolean): void {
+  useApp.setState((state) => ({
+    prefs: {
+      ...(state.prefs || {}),
+      updates: { ...(state.prefs?.updates || {}), autoCheck: value },
+    },
+  }));
+}
+
 export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: string }) {
   const { t, language } = useI18n();
   const updateState = useApp((s) => s.updateState);
@@ -48,15 +58,44 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
   const installPendingRef = useRef(false);
   const storedAutoCheck = useApp((s) => Boolean(s.prefs?.updates?.autoCheck));
   const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
+  const autoCheckTouchedRef = useRef(false);
   const autoCheckOn = autoCheck ?? storedAutoCheck;
   const toggleAutoCheck = async (next: boolean) => {
+    const previous = autoCheckOn;
+    autoCheckTouchedRef.current = true;
     setAutoCheck(next);
+    setStoredAutoCheck(next);
     try {
-      await window.piDesktop.prefs.update({ updates: { autoCheck: next } });
+      const saved = await window.piDesktop.prefs.update({ updates: { autoCheck: next } });
+      const persisted = typeof saved?.updates?.autoCheck === "boolean" ? saved.updates.autoCheck : next;
+      setAutoCheck(persisted);
+      setStoredAutoCheck(persisted);
     } catch {
-      setAutoCheck(null);
+      setAutoCheck(previous);
+      setStoredAutoCheck(previous);
     }
   };
+
+  // Rehydrate the toggle from prefs.json when the modal reopens so the UI
+  // stays in sync even if the store boot snapshot predates a persisted change.
+  useEffect(() => {
+    let cancelled = false;
+    const prefsApi = window.piDesktop?.prefs;
+    if (!prefsApi?.get) return () => { cancelled = true; };
+    Promise.resolve(prefsApi.get())
+      .then((saved) => {
+        if (cancelled || autoCheckTouchedRef.current) return;
+        const persisted = saved?.updates?.autoCheck;
+        if (typeof persisted === "boolean") {
+          setAutoCheck(persisted);
+          setStoredAutoCheck(persisted);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleInstallClick = async () => {
     if (installPendingRef.current) return;
@@ -94,19 +133,21 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
   const showDownload = status === "available" || retryableError;
   const showInstall = status === "ready" && Boolean(updateState?.canAutoInstall);
   const showManualNote =
-    Boolean(updateState?.manualRequired) &&
-    !busy &&
-    (status === "available" || status === "ready" || status === "error" || status === "up_to_date");
+    Boolean(updateState?.manualRequired) && !busy && (status === "available" || status === "ready");
   const showReleaseButton = Boolean(updateState) && (hasRelease || status === "error");
-  const errorText = actionError
-    ? actionError
-    : status === "error"
+  const statusErrorText =
+    status === "error"
       ? updateState?.errorCode === "ENO_RELEASE"
         ? t("updates.errorNoRelease")
         : updateState?.errorCode === "E_DEV_BUILD"
           ? t("updates.devBuild")
           : updateState?.errorMessage || t("updates.errorGeneric", { error: updateState?.errorCode || "unknown" })
       : "";
+  const readyErrorText =
+    status === "ready" && isRetryableInstallError(updateState?.errorCode)
+      ? updateState.errorMessage || t("updates.errorGeneric", { error: updateState.errorCode || "unknown" })
+      : "";
+  const errorText = actionError ? actionError : statusErrorText || readyErrorText;
   const macCaveat = (updateState?.platform || "") === "darwin" && (status === "ready" || status === "available");
 
   const progressText = useMemo(() => {
@@ -264,7 +305,7 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
         </div>
       ) : null}
 
-      {(showDownload || showInstall || showCancel || showReleaseButton || showManualNote || showInstall || macCaveat) && (
+      {(showDownload || showInstall || showCancel || showReleaseButton || showManualNote || macCaveat) && (
         <div className="settings-row updates-action-row">
           <div className="updates-action-copy">
             {status === "ready" && showInstall ? (
@@ -273,7 +314,7 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
                 <div className="settings-desc">{t("updates.installHint")}</div>
               </>
             ) : null}
-            {showManualNote && status !== "error" ? (
+            {showManualNote ? (
               <div className="updates-manual-note">
                 <IconAlertTriangle size={14} />
                 <span>{t("updates.manualRequired")}</span>

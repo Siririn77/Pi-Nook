@@ -19,6 +19,15 @@ import {
 import path from "node:path";
 import { applyPiSettings, getPiSettings, mutatePiSettingsRaw } from "./pi-settings.ts";
 import { isPlainRecord, readJsonStore, withFileLockAsync } from "./safe-json-store.ts";
+import {
+  detectModelModalities,
+  readModalityOverrides,
+  readPiInput,
+  type ModelModalities,
+  type ModelModalityOverrides,
+  type ModelModalitiesResolution,
+  type ModelModalitySource,
+} from "../src/lib/model-modalities.ts";
 
 export type ProviderKind = "builtin" | "gateway" | "local" | "custom";
 export type ProviderAuthMode = "api_key" | "env" | "custom" | "local";
@@ -44,7 +53,14 @@ export interface ProviderModelDef {
   reasoning?: boolean;
   contextWindow?: number;
   maxTokens?: number;
+  /**
+   * Explicit Pi Nook input-modality override `{ image?, audio?, video? }`.
+   * Pass null to clear the override and return to automatic detection.
+   */
+  modalities?: ModelModalityOverrides | null;
 }
+
+export type ProviderModelModalitiesSource = ModelModalitySource | "mixed";
 
 export interface ProviderModelInfo {
   id: string;
@@ -52,6 +68,21 @@ export interface ProviderModelInfo {
   reasoning?: boolean;
   contextWindow?: number;
   maxTokens?: number;
+  /** Effective input modalities (text is always true). */
+  modalities?: ModelModalities;
+  /** Explicit override vs Pi models.json metadata vs heuristic auto-detection. */
+  modalitiesSource?: ProviderModelModalitiesSource;
+  /** Stored explicit Nook override when present (all three keys materialized). */
+  modalityOverrides?: Required<ModelModalityOverrides>;
+}
+
+interface StoredProviderModelDef extends ProviderModelDef {
+  /** Pi-compatible `input` array read from models.json (not a Nook override). */
+  piInput?: Array<"text" | "image"> | null;
+  /** Marker written when stored `input` was auto-derived and may be re-detected. */
+  modalitiesAuto?: boolean;
+  /** Legacy Pi Nook models.json entry with hardcoded `input: ["text"]`. */
+  legacyInput?: boolean;
 }
 
 export interface ProviderInfo {
@@ -618,45 +649,87 @@ function resolvePreset(providerId: string): ProviderPreset | undefined {
   return PROVIDER_PRESETS.find((item) => item.id === providerId);
 }
 
-function normalizeModels(input: any): ProviderModelDef[] {
+function normalizeModels(input: any, options: { storedInput?: boolean } = {}): StoredProviderModelDef[] {
   if (!Array.isArray(input)) return [];
   const seen = new Set<string>();
-  const out: ProviderModelDef[] = [];
+  const out: StoredProviderModelDef[] = [];
   for (const item of input.slice(0, 120)) {
     const id = String(typeof item === "string" ? item : item?.id || "").trim();
     if (!id || id.length > 200 || seen.has(id)) continue;
     seen.add(id);
-    const def: ProviderModelDef = { id };
+    const def: StoredProviderModelDef = { id };
     if (item && typeof item === "object") {
       if (typeof item.name === "string" && item.name.trim()) def.name = item.name.trim().slice(0, 120);
       if (item.reasoning === true) def.reasoning = true;
       if (typeof item.contextWindow === "number" && item.contextWindow >= 1024) def.contextWindow = Math.floor(item.contextWindow);
       if (typeof item.maxTokens === "number" && item.maxTokens >= 128) def.maxTokens = Math.floor(item.maxTokens);
+      if (options.storedInput) {
+        // Stored models.json entries carry Pi `input`/Nook `modalities` metadata;
+        // parse them through modelDefFromConfigItem instead of treating them as
+        // an incoming explicit override.
+      } else if ("modalities" in item) {
+        if (item.modalities === null) {
+          def.modalities = null;
+        } else {
+          const overrides = readModalityOverrides(item.modalities);
+          if (overrides) def.modalities = overrides;
+        }
+      } else if (Array.isArray(item.input)) {
+        // Pi-compatible `input: ["text", "image"]` alias on save; audio/video stay auto-detected.
+        const piInput = readPiInput(item.input);
+        if (piInput) def.modalities = { image: piInput.includes("image") };
+      }
     }
     out.push(def);
   }
   return out;
 }
 
-function modelDefFromConfigItem(item: any): ProviderModelDef | null {
+const LEGACY_NOOK_MODEL_KEYS = new Set(["type", "id", "name", "reasoning", "input", "cost", "contextWindow", "maxTokens"]);
+
+/**
+ * Older Pi Nook versions always wrote `input: ["text"]` plus a zero cost table
+ * regardless of the model. Treat that exact legacy shape as "modalities not
+ * defined" so auto-detection can upgrade it; hand-authored `input` entries are
+ * honored as explicit metadata instead.
+ */
+function isLegacyNookModelEntry(item: any): boolean {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  if ("modalities" in item || item.modalitiesAuto === true) return false;
+  if (item.type !== undefined && item.type !== "chat") return false;
+  if (!Array.isArray(item.input) || item.input.length !== 1 || item.input[0] !== "text") return false;
+  for (const key of Object.keys(item)) if (!LEGACY_NOOK_MODEL_KEYS.has(key)) return false;
+  const cost = item.cost;
+  if (!cost || typeof cost !== "object" || Array.isArray(cost)) return false;
+  return [cost.input, cost.output, cost.cacheRead, cost.cacheWrite].every((value) => value === 0);
+}
+
+function modelDefFromConfigItem(item: any): StoredProviderModelDef | null {
   if (!item || typeof item !== "object" || typeof item.id !== "string") return null;
   const id = item.id.trim();
   if (!id) return null;
-  const def: ProviderModelDef = { id };
+  const def: StoredProviderModelDef = { id };
   if (typeof item.name === "string" && item.name.trim() && item.name.trim() !== id) def.name = item.name.trim().slice(0, 120);
   if (item.reasoning === true) def.reasoning = true;
   if (typeof item.contextWindow === "number" && item.contextWindow >= 1024) def.contextWindow = Math.floor(item.contextWindow);
   if (typeof item.maxTokens === "number" && item.maxTokens >= 128) def.maxTokens = Math.floor(item.maxTokens);
+  const piInput = readPiInput(item.input);
+  if (piInput) def.piInput = piInput;
+  const overrides = readModalityOverrides(item.modalities);
+  if (overrides) def.modalities = overrides;
+  if (item.modalitiesAuto === true) def.modalitiesAuto = true;
+  if (isLegacyNookModelEntry(item)) def.legacyInput = true;
   return def;
 }
 
 /**
  * Merge incoming model defs with metadata already stored for the same ids so
- * omitted fields (name/reasoning/contextWindow/maxTokens) are preserved.
- * Explicit incoming fields always win, including reasoning:false.
+ * omitted fields (name/reasoning/contextWindow/maxTokens/modalities) are
+ * preserved. Explicit incoming fields always win, including reasoning:false
+ * and modalities:null (clear explicit modality override).
  */
-function mergeModelDefs(rawInput: any, existingEntry: any): ProviderModelDef[] {
-  const normalized = normalizeModels(rawInput);
+function mergeModelDefs(rawInput: any, existingEntry: any, options: { storedInput?: boolean } = {}): StoredProviderModelDef[] {
+  const normalized = normalizeModels(rawInput, options);
   const rawById = new Map<string, any>();
   if (Array.isArray(rawInput)) {
     for (const item of rawInput) {
@@ -665,7 +738,7 @@ function mergeModelDefs(rawInput: any, existingEntry: any): ProviderModelDef[] {
       if (id) rawById.set(id, item);
     }
   }
-  const oldById = new Map<string, ProviderModelDef>();
+  const oldById = new Map<string, StoredProviderModelDef>();
   if (Array.isArray(existingEntry?.models)) {
     for (const item of existingEntry.models) {
       const def = modelDefFromConfigItem(item);
@@ -676,7 +749,7 @@ function mergeModelDefs(rawInput: any, existingEntry: any): ProviderModelDef[] {
     const raw = rawById.get(def.id);
     const old = oldById.get(def.id);
     if (!old) return def;
-    const out: ProviderModelDef = { ...def };
+    const out: StoredProviderModelDef = { ...def };
     if ((!raw || typeof raw.name !== "string" || !raw.name.trim()) && !out.name && old.name) out.name = old.name;
     if (!raw || typeof raw.reasoning !== "boolean") {
       if (old.reasoning) out.reasoning = true;
@@ -685,8 +758,38 @@ function mergeModelDefs(rawInput: any, existingEntry: any): ProviderModelDef[] {
     }
     if ((!raw || typeof raw.contextWindow !== "number") && typeof old.contextWindow === "number") out.contextWindow = old.contextWindow;
     if ((!raw || typeof raw.maxTokens !== "number") && typeof old.maxTokens === "number") out.maxTokens = old.maxTokens;
+    if (out.modalities === undefined && old.modalities !== undefined) out.modalities = old.modalities;
+    if (old.piInput !== undefined) out.piInput = old.piInput;
+    if (old.modalitiesAuto === true) out.modalitiesAuto = true;
+    if (old.legacyInput === true) out.legacyInput = true;
     return out;
   });
+}
+
+function resolveStoredModelDef(def: StoredProviderModelDef, providerId?: string): ModelModalitiesResolution {
+  const explicit = def.modalities && typeof def.modalities === "object" ? def.modalities : undefined;
+  const cleared = def.modalities === null;
+  return detectModelModalities(def.id, {
+    name: def.name,
+    providerId,
+    modalities: explicit,
+    input: cleared ? undefined : def.piInput,
+    modalitiesAuto: cleared ? true : def.modalitiesAuto,
+    legacyInput: def.legacyInput,
+  });
+}
+
+function providerModelInfoFromDef(def: StoredProviderModelDef, providerId?: string): ProviderModelInfo {
+  const resolution = resolveStoredModelDef(def, providerId);
+  const info: ProviderModelInfo = { id: def.id };
+  if (def.name) info.name = def.name;
+  if (def.reasoning) info.reasoning = true;
+  if (typeof def.contextWindow === "number") info.contextWindow = def.contextWindow;
+  if (typeof def.maxTokens === "number") info.maxTokens = def.maxTokens;
+  info.modalities = resolution.modalities;
+  info.modalitiesSource = resolution.source;
+  if (resolution.overrides) info.modalityOverrides = resolution.overrides;
+  return info;
 }
 
 function isEnvReferenceValue(value: unknown): boolean {
@@ -695,17 +798,35 @@ function isEnvReferenceValue(value: unknown): boolean {
   return trimmed.startsWith("$") && !trimmed.startsWith("$$") && !trimmed.startsWith("$!");
 }
 
-function modelDefToConfig(def: ProviderModelDef): Record<string, any> {
-  return {
+function modelDefToConfig(def: StoredProviderModelDef, providerId?: string): Record<string, any> {
+  const resolution = resolveStoredModelDef(def, providerId);
+  const explicit = Boolean(def.modalities && typeof def.modalities === "object" && resolution.overrides);
+  const autoDerived =
+    !explicit &&
+    (def.modalities === null ||
+      def.modalitiesAuto === true ||
+      def.legacyInput === true ||
+      !def.piInput);
+  const config: Record<string, any> = {
     type: "chat",
     id: def.id,
     name: def.name || def.id,
     reasoning: Boolean(def.reasoning),
-    input: ["text"],
+    input: resolution.piInput,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: def.contextWindow || 128000,
     maxTokens: def.maxTokens || 16384,
   };
+  if (explicit && resolution.overrides) {
+    config.modalities = {
+      image: resolution.overrides.image,
+      audio: resolution.overrides.audio,
+      video: resolution.overrides.video,
+    };
+  } else if (autoDerived) {
+    config.modalitiesAuto = true;
+  }
+  return config;
 }
 
 function envConfiguredFor(preset: ProviderPreset | undefined, env: Record<string, string | undefined>): string[] {
@@ -713,17 +834,14 @@ function envConfiguredFor(preset: ProviderPreset | undefined, env: Record<string
   return preset.envVars.filter((name) => Boolean(env[name]));
 }
 
-function providerModelsFromConfig(entry: any): ProviderModelInfo[] {
+function providerModelsFromConfig(providerId: string, entry: any): ProviderModelInfo[] {
   if (!Array.isArray(entry?.models)) return [];
-  return entry.models
-    .filter((item: any) => item && typeof item.id === "string")
-    .map((item: any) => ({
-      id: item.id,
-      ...(item.name ? { name: item.name } : {}),
-      ...(item.reasoning ? { reasoning: true } : {}),
-      ...(typeof item.contextWindow === "number" ? { contextWindow: item.contextWindow } : {}),
-      ...(typeof item.maxTokens === "number" ? { maxTokens: item.maxTokens } : {}),
-    }));
+  const out: ProviderModelInfo[] = [];
+  for (const item of entry.models) {
+    const def = modelDefFromConfigItem(item);
+    if (def) out.push(providerModelInfoFromDef(def, providerId));
+  }
+  return out;
 }
 
 function configEnvVarName(entry: any): string {
@@ -785,7 +903,7 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
     }
     const baseUrl = typeof config?.baseUrl === "string" && config.baseUrl ? config.baseUrl : preset.baseUrl;
     const api = typeof config?.api === "string" && config.api ? config.api : preset.api;
-    const models = providerModelsFromConfig(config);
+    const models = providerModelsFromConfig(preset.id, config);
     const localConfigPresent = Boolean(preset.local && config && typeof config === "object" && (config.baseUrl || models.length > 0));
     if (source === "none" && localConfigPresent && !hasConfigEnvRef) source = "config";
     const configured = source !== "none";
@@ -835,7 +953,7 @@ export function listProviders(options: ProviderRuntimeOptions): ProviderListResu
     const rawConfigKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
     const explicitEnvRef = isEnvReferenceValue(rawConfigKey);
     const envConfigured = envVar && env[envVar] ? [envVar] : [];
-    const models = providerModelsFromConfig(config);
+    const models = providerModelsFromConfig(id, config);
     const configPresent = Boolean(config && typeof config === "object" && (config.baseUrl || models.length > 0));
     let source: ProviderSource;
     if (hasStoredKey) source = "stored";
@@ -945,7 +1063,13 @@ function extractModelIds(payload: any): ProviderModelInfo[] {
     if (value.startsWith("models/")) value = value.slice("models/".length);
     if (!value || value.length > 200 || seen.has(value)) return;
     seen.add(value);
-    out.push({ id: value, ...(name && typeof name === "string" ? { name: name.slice(0, 120) } : {}) });
+    const resolution = detectModelModalities(value, name && typeof name === "string" ? { name } : undefined);
+    out.push({
+      id: value,
+      ...(name && typeof name === "string" ? { name: name.slice(0, 120) } : {}),
+      modalities: resolution.modalities,
+      modalitiesSource: resolution.source,
+    });
   };
   if (Array.isArray(payload)) {
     for (const item of payload) {
@@ -1075,7 +1199,7 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
   const explicitApiValue = hasExplicitApi ? String(input.api).trim() : undefined;
   const api = explicitApiValue || preset?.api || "openai-completions";
   const rawModelsInput = input.models !== undefined ? input.models : preEntry?.models;
-  const models = mergeModelDefs(rawModelsInput, preEntry);
+  const models = mergeModelDefs(rawModelsInput, preEntry, { storedInput: input.models === undefined });
   if (customish && models.length === 0) {
     throw new Error("At least one model id is required for custom and local providers");
   }
@@ -1113,12 +1237,12 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
     else if (!next.name && preset) next.name = preset.name;
     if (customish) {
       const lockedRawModels = input.models !== undefined ? input.models : existing.models;
-      const lockedModels = mergeModelDefs(lockedRawModels, existing);
+      const lockedModels = mergeModelDefs(lockedRawModels, existing, { storedInput: input.models === undefined });
       if (lockedModels.length === 0) throw new Error("At least one model id is required for custom and local providers");
       effectiveModels = lockedModels;
       next.baseUrl = baseUrl;
       next.api = api;
-      next.models = lockedModels.map(modelDefToConfig);
+      next.models = lockedModels.map((model) => modelDefToConfig(model, providerId));
       if (mode === "env" && envVar) next.apiKey = `$${envVar}`;
       else delete next.apiKey;
       modelsJson.providers[providerId] = next;
@@ -1163,7 +1287,7 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
   let defaultProvider: string | null = null;
   let defaultModel: string | null = null;
   if (input.setDefault) {
-    const knownModelIds = customish ? effectiveModels.map((model) => model.id) : providerModelsFromConfig(preEntry).map((model) => model.id);
+    const knownModelIds = customish ? effectiveModels.map((model) => model.id) : providerModelsFromConfig(providerId, preEntry).map((model) => model.id);
     let resolvedModel: string | null = null;
     if (requestedModel) resolvedModel = requestedModel;
     else if (piSettingsPre.defaultProvider === providerId && piSettingsPre.defaultModel && (knownModelIds.length === 0 || knownModelIds.includes(piSettingsPre.defaultModel))) {
@@ -1199,13 +1323,7 @@ export async function saveProviderConfig(options: ProviderRuntimeOptions, input:
     defaultModel,
     models: listed?.models?.length
       ? listed.models
-      : effectiveModels.map((model) => ({
-          id: model.id,
-          ...(model.name ? { name: model.name } : {}),
-          ...(model.reasoning ? { reasoning: true } : {}),
-          ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
-          ...(model.maxTokens ? { maxTokens: model.maxTokens } : {}),
-        })),
+      : effectiveModels.map((model) => providerModelInfoFromDef(model, providerId)),
     restartRequired: true,
   };
 }
@@ -1234,22 +1352,15 @@ export async function refreshProviderModels(
   if (!result.models.length) {
     return { ok: false, providerId, models: [], persisted: false, latencyMs: result.latencyMs, error: "Provider returned no models", hint: "Check that the endpoint exposes a /models listing or add model ids manually." };
   }
-  const existingById = new Map(info.models.map((model) => [model.id, model]));
-  const merged: ProviderModelInfo[] = result.models.map((model) => {
-    const old = existingById.get(model.id);
-    return {
-      id: model.id,
-      ...(model.name || old?.name ? { name: model.name || old?.name } : {}),
-      ...(model.reasoning || old?.reasoning ? { reasoning: true } : {}),
-      ...(model.contextWindow || old?.contextWindow ? { contextWindow: model.contextWindow || old?.contextWindow } : {}),
-      ...(model.maxTokens || old?.maxTokens ? { maxTokens: model.maxTokens || old?.maxTokens } : {}),
-    };
-  });
+  const modelsFile = modelsPath(options.agentDir);
+  const modelsJsonPre = readModelsObject(modelsFile);
+  const preEntry = isPlainRecord(modelsJsonPre.providers) ? modelsJsonPre.providers[providerId] : undefined;
+  const discovered = result.models.map((model) => ({ id: model.id, ...(model.name ? { name: model.name } : {}) }));
+  let merged = mergeModelDefs(discovered, preEntry).map((def) => providerModelInfoFromDef(def, providerId));
   const preset = resolvePreset(providerId);
   const customish = !preset || preset.kind === "custom" || preset.kind === "local" || preset.local;
   let persisted = false;
   if (customish) {
-    const modelsFile = modelsPath(options.agentDir);
     await withFileLock(modelsFile, async () => {
       const modelsJson = readModelsObject(modelsFile);
       if (!isPlainRecord(modelsJson.providers)) modelsJson.providers = {};
@@ -1260,7 +1371,9 @@ export async function refreshProviderModels(
       if (!next.name) next.name = info.name || providerId;
       if (!next.baseUrl && (info.baseUrl || overrides.baseUrl)) next.baseUrl = info.baseUrl || overrides.baseUrl;
       if (!next.api) next.api = info.api || "openai-completions";
-      next.models = normalizeModels(merged).map(modelDefToConfig);
+      const lockedModels = mergeModelDefs(discovered, existing);
+      next.models = lockedModels.map((def) => modelDefToConfig(def, providerId));
+      merged = lockedModels.map((def) => providerModelInfoFromDef(def, providerId));
       modelsJson.providers[providerId] = next;
       writeJsonAtomic(modelsFile, modelsJson, 0o600);
     });

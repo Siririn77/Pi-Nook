@@ -1245,13 +1245,13 @@ button:where(.btn:not(.btn-primary):not(.btn-ghost):not(.btn-danger):not(.btn-ac
 }
 .user-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px 4px;
   margin-top: 6px;
-  height: 18px;
-  opacity: 0;
-  transition: opacity 140ms var(--ease);
-}
-.user-bubble:hover .user-actions {
+  padding-top: 5px;
+  border-top: 1px solid var(--hairline-soft);
   opacity: 1;
 }
 
@@ -1303,12 +1303,9 @@ button:where(.btn:not(.btn-primary):not(.btn-ghost):not(.btn-danger):not(.btn-ac
 .assistant-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 22px;
-  opacity: 0;
-  transition: opacity 140ms var(--ease);
-}
-.message-assistant:hover .assistant-actions {
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 2px;
   opacity: 1;
 }
 .message-action-btn {
@@ -1324,6 +1321,38 @@ button:where(.btn:not(.btn-primary):not(.btn-ghost):not(.btn-danger):not(.btn-ac
 .message-action-btn:hover {
   background: var(--hover);
   color: var(--text);
+}
+
+/* Message actions are always-visible footers inside the message surface.
+   signature.css loads later and re-styles them as hover-only absolute pills;
+   these selectors out-rank those overlay rules so actions stay in flow. */
+.message-row.message-user .user-bubble .user-actions,
+.thread .message-row.message-assistant .assistant-actions {
+  position: static;
+  inset: auto;
+  z-index: var(--z-base);
+  height: auto;
+  min-height: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  opacity: 1;
+  pointer-events: auto;
+}
+.message-row.message-user .user-bubble .user-actions {
+  justify-content: flex-end;
+  margin: 6px 0 0;
+  padding: 5px 0 0;
+  border-top: 1px solid var(--hairline-soft);
+}
+.thread .message-row.message-assistant .assistant-actions {
+  justify-content: flex-start;
+  margin: 2px 0 0;
+  padding: 0;
+  border-top: 0;
 }
 .assistant-typing {
   display: inline-flex;
@@ -2152,6 +2181,10 @@ button:where(.btn:not(.btn-primary):not(.btn-ghost):not(.btn-danger):not(.btn-ac
   margin-top: 2px;
 }
 
+.todo-inline-title,
+.todo-card-title {
+  --todo-ordinal-gap: calc(var(--space-xs) + var(--space-2xs));
+}
 .todo-inline {
   display: flex;
   flex-direction: column;
@@ -2192,7 +2225,7 @@ button:where(.btn:not(.btn-primary):not(.btn-ghost):not(.btn-danger):not(.btn-ac
 .todo-inline-title {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: var(--todo-ordinal-gap);
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -2718,6 +2751,9 @@ button:where(.btn:not(.btn-primary):not(.btn-ghost):not(.btn-danger):not(.btn-ac
   color: var(--text);
   line-height: 1.4;
   word-break: break-word;
+}
+.todo-card-title > .todo-id {
+  margin-inline-end: var(--todo-ordinal-gap);
 }
 .todo-card-status {
   margin-top: 2px;

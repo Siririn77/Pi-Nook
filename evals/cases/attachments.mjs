@@ -360,22 +360,149 @@ try {
   const mentionMeta = rawText.match(/name="README\.md"[^>]*relative|name="README\.md"/);
   ok(Boolean(mentionMeta), "README mention resolved into attachment block");
 
+  // Two colliding attached photos (both named image.png) must both appear in the @ menu,
+  // insert distinct tokens, and be sent together in one prompt.
+  await setComposerText("");
+  const photoInputs = [];
+  for (let i = 0; i < 2; i++) {
+    const res = await evaluate(`(() => {
+      const input = document.querySelector('input[type=file]:not([accept])');
+      const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
+      const dt = new DataTransfer();
+      dt.items.add(new File([png], "image.png", { type: "image/png", lastModified: ${i + 1} }));
+      const count = dt.files.length;
+      const names = Array.from(dt.files).map((f) => f.name);
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      return { count, names };
+    })()`);
+    photoInputs.push(res);
+    await sleep(200);
+  }
+  const photoInput = {
+    count: photoInputs.reduce((sum, r) => sum + r.count, 0),
+    names: photoInputs.flatMap((r) => r.names),
+  };
+  console.log("PHOTO_INPUT", JSON.stringify({ photoInput, perInput: photoInputs }));
+  ok(photoInput.count === 2 && photoInput.names.length === 2 && photoInput.names.every((name) => name === "image.png"), "two colliding photos selected in file input");
+  await waitFor(() => evaluate(`document.querySelectorAll('.attachment-chip img').length === 2 && document.querySelectorAll('.attachment-chip-file').length === 0`), 6000);
+  const usersBeforePhotoMentions = await evaluate(`document.querySelectorAll('.message-user').length`);
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await send("Input.insertText", { text: "@" });
+  await waitFor(() => evaluate(`document.querySelectorAll('.mention-item.is-attached').length === 2 && document.querySelector('.mention-item.is-active .mention-item-name')?.textContent === "image.png"`), 5000);
+  const photoMenu = await evaluate(`(() => {
+    const items = [...document.querySelectorAll('.mention-item')];
+    const attached = items.filter((el) => el.classList.contains('is-attached'));
+    return {
+      attachedCount: attached.length,
+      titles: attached.map((el) => el.getAttribute('title')),
+      names: attached.map((el) => el.querySelector('.mention-item-name')?.textContent || ""),
+      images: attached.filter((el) => el.classList.contains('is-image')).map((el) => el.getAttribute('title')),
+      chipImages: document.querySelectorAll('.attachment-chip img').length,
+      chipFiles: document.querySelectorAll('.attachment-chip-file').length,
+      activeName: items.find((el) => el.classList.contains('is-active'))?.querySelector('.mention-item-name')?.textContent || "",
+      popover: !!document.querySelector('.mention-popover'),
+    };
+  })()`);
+  console.log("MENTION_COLLIDING_PHOTOS", JSON.stringify(photoMenu));
+  ok(photoMenu.attachedCount === 2, "both colliding attached photos appear in @ menu");
+  ok(photoMenu.titles.includes("image.png") && photoMenu.titles.includes("image-2.png"), "colliding photo titles carry distinct mention tokens");
+  ok(photoMenu.names.includes("image.png") && photoMenu.names.includes("image-2.png"), "colliding photo labels are distinct");
+  ok(photoMenu.images.length === 2 && photoMenu.images.includes("image.png") && photoMenu.images.includes("image-2.png"), "both colliding photo entries keep is-image affordance");
+  ok(photoMenu.chipImages === 2 && photoMenu.chipFiles === 0, "both attached photos keep their chips");
+  ok(!photoMenu.titles.some((title) => String(title).startsWith("/")), "colliding photo tokens never expose absolute paths");
+  ok(photoMenu.activeName === "image.png" && photoMenu.popover, "first colliding photo is active by default");
+
+  // Pick the first token with Enter, then pick the disambiguated second token via ArrowDown + Enter.
+  await key("Enter", "Enter", 13);
+  await waitFor(() => evaluate(`document.querySelector('.composer-input').value === "@image.png "`), 4000);
+  await evaluate(`(() => { const el = document.querySelector('.composer-input'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); })()`);
+  await send("Input.insertText", { text: "@" });
+  await waitFor(() => evaluate(`document.querySelector('.mention-popover') && document.querySelector('.mention-item.is-active .mention-item-name')?.textContent === "image.png"`), 5000);
+  await key("ArrowDown", "ArrowDown", 40);
+  await waitFor(() => evaluate(`document.querySelector('.mention-item.is-active .mention-item-name')?.textContent === "image-2.png"`), 3000);
+  await key("Enter", "Enter", 13);
+  await waitFor(() => evaluate(`document.querySelector('.composer-input').value === "@image.png @image-2.png " && !document.querySelector('.mention-popover')`), 4000);
+  const photoDraft = await evaluate(`({ value: document.querySelector('.composer-input').value, chips: document.querySelectorAll('.attachment-chip img').length, users: document.querySelectorAll('.message-user').length })`);
+  console.log("PHOTO_DRAFT", JSON.stringify(photoDraft));
+  ok(photoDraft.value === "@image.png @image-2.png ", "selecting both colliding photos inserts distinct mention tokens");
+  ok(photoDraft.chips === 2 && photoDraft.users === usersBeforePhotoMentions, "mentioning colliding photos keeps both chips and does not send or duplicate");
+
+  await evaluate(`(() => { const el = document.querySelector('.composer-input'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); })()`);
+  await send("Input.insertText", { text: "compare both photos" });
+  await waitFor(() => evaluate(`document.querySelector('.composer-input').value === "@image.png @image-2.png compare both photos"`), 3000);
+  const usersBeforePhotoSend = await evaluate(`document.querySelectorAll('.message-user').length`);
+  const beforePhotoRequests = mockRequests.length;
+  await key("Enter", "Enter", 13);
+  await waitFor(
+    () => evaluate(`document.querySelectorAll('.message-user').length > ${usersBeforePhotoSend}`),
+    12000,
+  );
+  const photoSendStart = Date.now();
+  while (Date.now() - photoSendStart < 15000) {
+    if (mockRequests.length > beforePhotoRequests) {
+      const busy = await evaluate(`document.querySelector('.titlebar-status')?.textContent || ''`);
+      if (busy.includes("Ready")) break;
+    }
+    await sleep(150);
+  }
+  const photoBubble = await evaluate(`(() => {
+    const user = [...document.querySelectorAll('.message-user')].pop();
+    return {
+      text: user?.querySelector('.user-text')?.textContent || "",
+      mentions: [...(user?.querySelectorAll('.user-mention-link') || [])].map((el) => el.textContent),
+      mentionImages: [...(user?.querySelectorAll('.user-mention-link.is-image') || [])].length,
+      images: user?.querySelectorAll('.user-images img').length || 0,
+      files: user?.querySelectorAll('.user-file-chip').length || 0,
+      bodyHasMarker: (user?.textContent || "").includes("pi_nook_attachments"),
+    };
+  })()`);
+  console.log("PHOTO_BUBBLE", JSON.stringify(photoBubble));
+  ok(photoBubble.text === "@image.png @image-2.png compare both photos", "user bubble keeps both colliding mention tokens");
+  ok(photoBubble.mentions.length === 2 && photoBubble.mentions[0] === "@image.png" && photoBubble.mentions[1] === "@image-2.png", "both colliding mentions render as inline links");
+  ok(photoBubble.mentionImages === 2, "both colliding mention links keep image affordance");
+  ok(photoBubble.images === 2, "user bubble renders both colliding attached photos");
+  ok(photoBubble.files === 0 && !photoBubble.bodyHasMarker, "image-only prompt adds no file chips or attachment marker");
+
+  const photoReq = mockRequests[mockRequests.length - 1];
+  const photoUserMessages = (photoReq.messages || []).filter((m) => m.role === "user");
+  const photoLastUser =
+    [...photoUserMessages].reverse().find((m) => textOf(m).includes("@image.png @image-2.png compare both photos")) ||
+    photoUserMessages[photoUserMessages.length - 1];
+  const photoRawText = textOf(photoLastUser);
+  const photoRawJson = JSON.stringify(photoLastUser?.content || "");
+  const photoImageUrls = (photoRawJson.match(/image_url/g) || []).length;
+  const photoDataUrls = (photoRawJson.match(/data:image\/png/g) || []).length;
+  console.log("PHOTO_MOCK_HEAD", photoRawText.slice(0, 400));
+  ok(photoRawText.startsWith("@image.png @image-2.png compare both photos"), "prompt sent to model references both colliding mention tokens");
+  ok(photoRawText.includes("@image.png") && photoRawText.includes("@image-2.png"), "both colliding tokens present in model prompt");
+  ok(Math.max(photoImageUrls, photoDataUrls) >= 2, `both colliding photos sent as native image content (image_url=${photoImageUrls}, data=${photoDataUrls})`);
+
   // Verify state crossfade transition in CSS (simulate a state swap).
   const trans = await evaluate(`(async () => {
     const root = document.querySelector('.nook-companion');
     const layers = [...document.querySelectorAll('.nook-pose-wrap')];
     const rest = layers.find((el) => el.querySelector('.nook-pose-rest'));
     const study = layers.find((el) => el.querySelector('.nook-pose-work-study'));
-    rest.classList.remove('is-active'); study.classList.add('is-active'); root.dataset.state = 'work-study';
-    await new Promise((r) => setTimeout(r, 120));
+    let active = layers.find((el) => el.classList.contains('is-active'));
+    if (!active) {
+      rest.classList.add('is-active');
+      await new Promise((r) => setTimeout(r, 520));
+      active = rest;
+    }
+    const target = active === rest ? study : rest;
+    active.classList.remove('is-active'); target.classList.add('is-active'); root.dataset.state = 'work-study';
+    await new Promise((r) => setTimeout(r, 150));
     const mid = { rest: Number(getComputedStyle(rest).opacity), study: Number(getComputedStyle(study).opacity) };
+    const midActive = Number(getComputedStyle(active).opacity);
+    const midTarget = Number(getComputedStyle(target).opacity);
     await new Promise((r) => setTimeout(r, 560));
     const end = { rest: Number(getComputedStyle(rest).opacity), study: Number(getComputedStyle(study).opacity) };
-    return { mid, end, activeAnimations: root.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length };
+    return { mid, midActive, midTarget, end, activeIsRest: active === rest, activeAnimations: root.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length };
   })()`);
   console.log("TRANSITION", JSON.stringify(trans));
-  ok(trans.mid.rest > 0 && trans.mid.rest < 1 && trans.mid.study > 0 && trans.mid.study < 1, "crossfade mid-transition has both layers visible");
-  ok(trans.end.rest === 0 && trans.end.study === 1, "crossfade completes cleanly");
+  ok(trans.midActive > 0 && trans.midActive < 1 && trans.midTarget > 0 && trans.midTarget < 1, "crossfade mid-transition has both layers visible");
+  ok(trans.end.rest === (trans.activeIsRest ? 0 : 1) && trans.end.study === (trans.activeIsRest ? 1 : 0), "crossfade completes cleanly");
   ok(trans.activeAnimations > 0, "active pose runs stepped animations");
 
   await metrics(1470, 928);

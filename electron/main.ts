@@ -24,6 +24,7 @@ import { PiRpc } from "./pi-rpc.ts";
 import { resolveAgentDir, resolveConfigRoot, parseLaunchOpenRequest, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, getSessionBranchState, listSessions, renameSession, watchSessions } from "./sessions.ts";
+import { getSessionHistory } from "./session-history.ts";
 import { loadHelpState, loadPrefs, loadProfilePrefs, loadUiPrefs, deleteProfilePrefs, updateHelpState, updatePrefs, updateProfilePrefs, updateUiPrefs, clampWindowBoundsToDisplays, type Prefs, type WindowBounds } from "./prefs.ts";
 import { LATEST_ONBOARDING_VERSION, LATEST_WHATS_NEW_VERSION, resolveHelpAutoOpen } from "../src/lib/help-content.ts";
 import { applyPiSettings, getPiSettings } from "./pi-settings.ts";
@@ -1261,6 +1262,12 @@ function getSttService(): ReturnType<typeof createSttService> {
 
 let updaterService: UpdaterService | null = null;
 let updaterAutoCheckStarted = false;
+let updaterAutoCheckInitialTimer: NodeJS.Timeout | null = null;
+let updaterAutoCheckInterval: NodeJS.Timeout | null = null;
+let updaterAutoCheckFocusHandler: (() => void) | null = null;
+let updaterAutoCheckLastRunAt = 0;
+const UPDATER_AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const UPDATER_AUTO_CHECK_FOCUS_MIN_MS = 15 * 60 * 1000;
 
 /**
  * Eval-only local mock transport for the updater. The real updater still
@@ -1298,6 +1305,7 @@ function getUpdaterService(): UpdaterService {
       currentVersion: app.getVersion(),
       isPackaged: app.isPackaged,
       env: process.env,
+      argv: process.argv.slice(1),
       configDir: () => inboxConfigRoot(),
       appPath: app.getAppPath(),
       ...(fetchImpl ? { fetchImpl } : {}),
@@ -1305,7 +1313,14 @@ function getUpdaterService(): UpdaterService {
         getVersion: () => app.getVersion(),
         isPackaged: app.isPackaged,
         getAppPath: () => app.getAppPath(),
-        relaunch: () => app.relaunch(),
+        relaunch: (options?: { execPath?: string; args?: string[] }) => {
+          const appImage = process.env.APPIMAGE;
+          if (!options?.execPath && appImage && existsSync(appImage)) {
+            app.relaunch({ ...(options || {}), execPath: appImage });
+            return;
+          }
+          app.relaunch(options);
+        },
         exit: (code?: number) => {
           quittingForUpdate = true;
           app.exit(code ?? 0);
@@ -1335,15 +1350,14 @@ function getUpdaterService(): UpdaterService {
 }
 
 /**
- * Check GitHub Releases shortly after launch — opt-in only: the user enables
- * "Check for updates at launch" (prefs.updates.autoCheck) or sets
- * PI_NOOK_UPDATER_AUTOCHECK=1. Metadata only: never downloads or installs
- * anything without an explicit user click. Headless evals skip the network
- * unless a loopback mock is configured.
+ * Check GitHub Releases shortly after launch and periodically/throttled on
+ * window focus — opt-in only: the user enables "Check for updates at launch"
+ * (prefs.updates.autoCheck) or sets PI_NOOK_UPDATER_AUTOCHECK=1. Metadata only:
+ * never downloads or installs anything without an explicit user click. Headless
+ * evals skip the network unless a loopback mock is configured.
  */
-function scheduleUpdaterAutoCheck(): void {
+function scheduleUpdaterAutoCheck(initial = true): void {
   if (updaterAutoCheckStarted) return;
-  updaterAutoCheckStarted = true;
   const mockBase = headlessUpdaterMockBaseUrl();
   const enabled = launchAutoCheckEnabled({
     prefsAutoCheck: loadPrefs().updates?.autoCheck === true,
@@ -1352,17 +1366,67 @@ function scheduleUpdaterAutoCheck(): void {
     mockBase: mockBase ? String(mockBase) : null,
   });
   if (!enabled) return;
-  const timer = setTimeout(
-    () => {
-      try {
-        void getUpdaterService().check().catch(() => {});
-      } catch {
-        // Updater checks must never break startup.
-      }
-    },
-    mockBase ? 300 : 350,
-  );
-  timer.unref?.();
+  updaterAutoCheckStarted = true;
+  updaterAutoCheckLastRunAt = Date.now();
+  const runCheck = () => {
+    updaterAutoCheckLastRunAt = Date.now();
+    try {
+      void getUpdaterService().check().catch(() => {});
+    } catch {
+      // Updater checks must never break startup.
+    }
+  };
+  if (initial) {
+    updaterAutoCheckInitialTimer = setTimeout(() => {
+      updaterAutoCheckInitialTimer = null;
+      runCheck();
+    }, mockBase ? 300 : 350);
+    updaterAutoCheckInitialTimer.unref?.();
+  }
+  updaterAutoCheckInterval = setInterval(runCheck, UPDATER_AUTO_CHECK_INTERVAL_MS);
+  updaterAutoCheckInterval.unref?.();
+  updaterAutoCheckFocusHandler = () => {
+    if (!updaterAutoCheckStarted) return;
+    if (Date.now() - updaterAutoCheckLastRunAt < UPDATER_AUTO_CHECK_FOCUS_MIN_MS) return;
+    runCheck();
+  };
+  app.on("browser-window-focus", updaterAutoCheckFocusHandler);
+}
+
+function stopUpdaterAutoCheck(): void {
+  if (updaterAutoCheckInitialTimer) {
+    clearTimeout(updaterAutoCheckInitialTimer);
+    updaterAutoCheckInitialTimer = null;
+  }
+  if (updaterAutoCheckInterval) {
+    clearInterval(updaterAutoCheckInterval);
+    updaterAutoCheckInterval = null;
+  }
+  if (updaterAutoCheckFocusHandler) {
+    try {
+      app.removeListener("browser-window-focus", updaterAutoCheckFocusHandler);
+    } catch {
+      // ignore listener cleanup failure
+    }
+    updaterAutoCheckFocusHandler = null;
+  }
+  updaterAutoCheckStarted = false;
+}
+
+/** Re-evaluate the opt-in auto-check when Settings persists prefs.updates. */
+function syncUpdaterAutoCheckFromPrefs(): void {
+  const mockBase = headlessUpdaterMockBaseUrl();
+  const enabled = launchAutoCheckEnabled({
+    prefsAutoCheck: loadPrefs().updates?.autoCheck === true,
+    envValue: process.env.PI_NOOK_UPDATER_AUTOCHECK,
+    headlessEval: HEADLESS_EVAL,
+    mockBase: mockBase ? String(mockBase) : null,
+  });
+  if (enabled) {
+    if (!updaterAutoCheckStarted) scheduleUpdaterAutoCheck(false);
+  } else {
+    stopUpdaterAutoCheck();
+  }
 }
 
 /**
@@ -2817,6 +2881,9 @@ function registerIpc(): void {
   ipcMain.handle("sessions:branch-state", (_event, sessionPath: string) =>
     getSessionBranchState(getAgentDir(), String(sessionPath || "")),
   );
+  ipcMain.handle("sessions:history", (_event, sessionPath: string) =>
+    getSessionHistory(resolveSessionRoot(getAgentDir()), String(sessionPath || "")),
+  );
 
   ipcMain.handle("sessions:rename", async (_event, payload: { sessionPath?: string; name?: string }) => {
     const result = renameSession(getAgentDir(), String(payload?.sessionPath || ""), String(payload?.name || ""));
@@ -3285,7 +3352,10 @@ function registerIpc(): void {
       delete globalPatch.recentWorkspaces;
     }
     if (Object.keys(profilePatch).length > 0) updateProfilePrefs(activeId, profilePatch);
-    if (Object.keys(globalPatch).length > 0) updatePrefs(globalPatch as Partial<Prefs>);
+    if (Object.keys(globalPatch).length > 0) {
+      updatePrefs(globalPatch as Partial<Prefs>);
+      if ("updates" in globalPatch) syncUpdaterAutoCheckFromPrefs();
+    }
     return loadProfilePrefs(activeId);
   });
 
@@ -4092,6 +4162,7 @@ function collectQuitCleanupTasks(tasks: Promise<unknown>[]): void {
     tasks.push(lspService.shutdown());
     lspService = null;
   }
+  stopUpdaterAutoCheck();
   if (updaterService) {
     try {
       if (updaterService.getState().status === "installing") quittingForUpdate = true;

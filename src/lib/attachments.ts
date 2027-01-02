@@ -407,6 +407,7 @@ function isSubsequence(haystack: string, needle: string): boolean {
 }
 
 export interface MentionAttachmentInput {
+  id?: string;
   name: string;
   relativePath?: string;
   path?: string;
@@ -424,6 +425,9 @@ export interface MentionCandidate {
   size?: number;
   mimeType?: string;
   kind?: string;
+  attachmentIndex?: number;
+  attachmentId?: string;
+  attachmentName?: string;
 }
 
 function normalizeSlashPath(value: unknown): string {
@@ -444,13 +448,29 @@ function normalizeMentionToken(token: string): string {
   return normalizeSlashPath(clean);
 }
 
-export function attachmentMatchesMention(attachment: MentionAttachmentInput, token: string): boolean {
+export function attachmentMatchesMention(
+  attachment: MentionAttachmentInput,
+  token: string,
+  assignedToken?: string,
+): boolean {
   const clean = normalizeMentionToken(token);
   if (!clean) return false;
   const base = clean.split("/").pop() || clean;
   const relativePath = normalizeSlashPath(attachment.relativePath);
   const filePath = normalizeSlashPath(attachment.path);
   const name = normalizeSlashPath(attachment.name);
+  if (assignedToken !== undefined) {
+    const assigned = normalizeMentionToken(assignedToken);
+    if (!assigned) return false;
+    if (clean === assigned) return true;
+    const ownBase = attachedMentionPath(attachment);
+    // A disambiguated attachment (e.g. image-2.png) only answers to its own token
+    // so it can never steal the base token owned by the first colliding attachment.
+    if (assigned !== ownBase) {
+      const assignedBase = assigned.split("/").pop() || assigned;
+      return base === assignedBase;
+    }
+  }
   if (relativePath && relativePath === clean) return true;
   if (filePath && filePath === clean) return true;
   if (name && name === clean) return true;
@@ -473,6 +493,87 @@ function attachedMentionPath(attachment: MentionAttachmentInput): string {
   return normalizeSlashPath(attachment.name);
 }
 
+function splitTokenStem(name: string): { stem: string; ext: string } {
+  const dot = name.lastIndexOf(".");
+  if (dot > 0 && dot < name.length - 1) return { stem: name.slice(0, dot), ext: name.slice(dot) };
+  return { stem: name, ext: "" };
+}
+
+/**
+ * Assign deterministic, collision-free mention tokens for a list of attachments.
+ * Non-colliding attachments keep their existing relativePath/name token; colliding
+ * names get a numeric suffix before the extension (image.png, image-2.png). Base
+ * tokens of every attachment are reserved so a collision never renames a later
+ * non-colliding file.
+ */
+export function assignAttachmentMentionTokens(attachments: MentionAttachmentInput[]): string[] {
+  const list = Array.isArray(attachments) ? attachments : [];
+  const basePaths = list.map((attachment) =>
+    attachment && attachment.name ? attachedMentionPath(attachment) : "",
+  );
+  const reserved = new Set<string>();
+  for (const base of basePaths) {
+    if (base) reserved.add(base.toLowerCase());
+  }
+  const used = new Set<string>();
+  const tokens: string[] = [];
+  for (let index = 0; index < list.length; index++) {
+    const base = basePaths[index];
+    if (!base) {
+      tokens.push("");
+      continue;
+    }
+    const key = base.toLowerCase();
+    if (!used.has(key)) {
+      used.add(key);
+      tokens.push(base);
+      continue;
+    }
+    const { dir, name } = splitMentionPath(base);
+    const { stem, ext } = splitTokenStem(name);
+    let suffix = 2;
+    let candidate = "";
+    do {
+      candidate = `${dir}${stem}-${suffix}${ext}`;
+      suffix++;
+    } while (used.has(candidate.toLowerCase()) || reserved.has(candidate.toLowerCase()));
+    used.add(candidate.toLowerCase());
+    tokens.push(candidate);
+  }
+  return tokens;
+}
+
+export interface MentionedAttachmentMatch<T extends MentionAttachmentInput = MentionAttachmentInput> {
+  attachment: T;
+  index: number;
+  token: string;
+}
+
+/** Resolve a mention token against an attachment list, honoring disambiguated tokens. */
+export function findMentionedAttachment<T extends MentionAttachmentInput>(
+  attachments: T[],
+  token: string,
+): MentionedAttachmentMatch<T> | null {
+  const list = Array.isArray(attachments) ? attachments : [];
+  const tokens = assignAttachmentMentionTokens(list);
+  const clean = normalizeMentionToken(token);
+  if (!clean) return null;
+  for (let index = 0; index < list.length; index++) {
+    const assigned = tokens[index];
+    if (!assigned) continue;
+    if (normalizeMentionToken(assigned) === clean) {
+      return { attachment: list[index], index, token: assigned };
+    }
+  }
+  for (let index = 0; index < list.length; index++) {
+    if (!tokens[index]) continue;
+    if (attachmentMatchesMention(list[index], token, tokens[index])) {
+      return { attachment: list[index], index, token: tokens[index] };
+    }
+  }
+  return null;
+}
+
 function attachmentMatchesQuery(candidatePath: string, name: string, query: string): boolean {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return true;
@@ -489,16 +590,14 @@ export function buildMentionCandidates(
   const cap = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 12;
   if (cap === 0) return [];
   const attachmentList = Array.isArray(attachments) ? attachments : [];
+  const attachmentTokens = assignAttachmentMentionTokens(attachmentList);
   const attached: MentionCandidate[] = [];
-  const seenAttached = new Set<string>();
-  for (const attachment of attachmentList) {
+  for (let index = 0; index < attachmentList.length; index++) {
+    const attachment = attachmentList[index];
     if (!attachment || !attachment.name) continue;
-    const candidatePath = attachedMentionPath(attachment);
+    const candidatePath = attachmentTokens[index];
     if (!candidatePath) continue;
     if (!attachmentMatchesQuery(candidatePath, attachment.name, query)) continue;
-    const key = candidatePath.toLowerCase();
-    if (seenAttached.has(key)) continue;
-    seenAttached.add(key);
     const { name, dir } = splitMentionPath(candidatePath);
     const isImage =
       attachment.kind === "image" || isImagePath(candidatePath) || isImagePath(attachment.name);
@@ -511,6 +610,9 @@ export function buildMentionCandidates(
       size: attachment.size,
       mimeType: attachment.mimeType,
       kind: attachment.kind,
+      attachmentIndex: index,
+      ...(attachment.id !== undefined ? { attachmentId: attachment.id } : {}),
+      attachmentName: attachment.name,
     });
   }
   if (attached.length >= cap) return attached.slice(0, cap);
@@ -522,7 +624,13 @@ export function buildMentionCandidates(
   const seenWorkspace = new Set<string>();
   for (const file of matchedWorkspace) {
     if (!file || seenWorkspace.has(file)) continue;
-    if (attachmentList.some((attachment) => attachmentMatchesMention(attachment, file))) continue;
+    if (
+      attachmentList.some((attachment, index) =>
+        attachmentMatchesMention(attachment, file, attachmentTokens[index] || undefined),
+      )
+    ) {
+      continue;
+    }
     seenWorkspace.add(file);
     const { name, dir } = splitMentionPath(file);
     const isImage = isImagePath(file);

@@ -40,5 +40,65 @@ for (const [expected, snapshot] of cases) {
     console.log("FAIL", expected, actual, snapshot);
   }
 }
-console.log(fail ? `FAILED ${fail}` : `NOOK_LIB_OK ${cases.length}`);
+
+// --- Session-scoped swarm visual state -------------------------------------
+const swarmGroup = (overrides = {}) => ({
+  id: "g1",
+  title: "Group",
+  cwd: "/repo",
+  createdAt: 1,
+  updatedAt: 1,
+  status: "running",
+  concurrency: 2,
+  maxDepth: 2,
+  depth: 0,
+  tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  cost: 0,
+  agents: [],
+  ...overrides,
+});
+const groupA = swarmGroup({ id: "ga", sessionId: "session-a", sessionPath: "/sessions/a.jsonl" });
+const groupB = swarmGroup({ id: "gb", sessionId: "session-b", sessionPath: "/sessions/b.jsonl", status: "completed" });
+const legacyGroup = swarmGroup({ id: "legacy" });
+const sessionCases = [
+  ["rest", { busy: false, swarmGroups: [groupA], sessionPath: "/sessions/b.jsonl", sessionId: "session-b" }],
+  ["think", { busy: true, swarmGroups: [groupA], sessionPath: "/sessions/b.jsonl", sessionId: "session-b" }],
+  ["swarm", { busy: true, swarmGroups: [groupA], sessionPath: "/sessions/a.jsonl", sessionId: "session-a" }],
+  ["swarm", { busy: true, swarmGroups: [groupA], sessionPath: null, sessionId: "session-a" }],
+  ["swarm", { busy: true, swarmGroups: [groupA], sessionPath: "/sessions/a.jsonl", sessionId: null }],
+  ["rest", { busy: false, swarmGroups: [groupA, groupB], sessionPath: "/sessions/b.jsonl", sessionId: "session-b" }],
+  ["swarm", { busy: false, swarmGroups: [groupA, swarmGroup({ id: "gb2", sessionId: "session-b", sessionPath: "/sessions/b.jsonl" })], sessionPath: "/sessions/b.jsonl", sessionId: "session-b" }],
+  ["swarm", { busy: true, swarmGroups: [legacyGroup], sessionPath: "/sessions/b.jsonl", sessionId: "session-b" }],
+  ["rest", { busy: false, swarmGroups: [groupA], sessionPath: null, sessionId: null }],
+];
+for (const [expected, snapshot] of sessionCases) {
+  const actual = run(snapshot);
+  if (actual !== expected) {
+    fail++;
+    console.log("FAIL session", expected, actual, JSON.stringify(snapshot));
+  }
+}
+if (typeof mod.swarmGroupsForSession !== "function" || typeof mod.swarmGroupMatchesSession !== "function") {
+  fail++;
+  console.log("FAIL session helpers missing");
+} else {
+  const onlyB = mod.swarmGroupsForSession([groupA, groupB, legacyGroup], {
+    sessionPath: "/sessions/b.jsonl/",
+    sessionId: "session-b",
+  });
+  const onlyBIds = onlyB.map((group) => group.id).sort().join(",");
+  if (onlyBIds !== "gb,legacy") {
+    fail++;
+    console.log("FAIL session filter", onlyBIds);
+  }
+  const winPath = mod.swarmGroupsForSession(
+    [swarmGroup({ id: "win", sessionPath: "C:\\Work\\B.jsonl" })],
+    { sessionPath: "C:/Work/B.jsonl/" },
+  );
+  if (winPath.length !== 1 || winPath[0].id !== "win") {
+    fail++;
+    console.log("FAIL normalized path match", JSON.stringify(winPath));
+  }
+}
+console.log(fail ? `FAILED ${fail}` : `NOOK_LIB_OK ${cases.length + sessionCases.length}`);
 process.exit(fail ? 1 : 0);

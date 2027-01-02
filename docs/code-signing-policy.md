@@ -20,7 +20,7 @@ macOS artifacts (`dmg`, `zip`) are not signed or notarized, and Linux artifacts 
 
 - Sources: this repository, `main` branch, tag `vX.Y.Z`.
 - Build: `.github/workflows/release.yml` — `build-linux`, `build-windows`, `build-macos`, `publish`; GitHub-hosted runners only.
-- Signing (Windows, after approval): the unsigned installer is uploaded as the workflow artifact `pi-nook-windows-x64`, submitted to SignPath with `signpath/github-action-submit-signing-request`, approved by the maintainer in SignPath, and the signed installer is what the release publishes. `SHA256SUMS.txt` is regenerated after signing.
+- Signing (Windows, after approval): the unsigned x64/arm64 installers are uploaded as the workflow artifact `pi-nook-windows`, submitted to SignPath with `signpath/github-action-submit-signing-request`, approved by the maintainer in SignPath, and the signed installer is what the release publishes. `SHA256SUMS.txt` is regenerated after signing.
 
 ## Team roles (single-maintainer project)
 

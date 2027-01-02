@@ -166,7 +166,7 @@ try {
       apiKey: SECRET,
       baseUrl: "https://api.example.test/v1/",
       api: "openai-completions",
-      models: [{ id: "test-model", name: "Test Model", reasoning: true, contextWindow: 64000, maxTokens: 4096 }],
+      models: [{ id: "test-model", name: "Test Model", reasoning: true, contextWindow: 64000, maxTokens: 4096, modalities: { image: true, audio: false, video: false } }],
       setDefault: true,
       defaultModel: "test-model",
     },
@@ -178,6 +178,7 @@ try {
   ok(saved.payload.defaultProvider === "custom-test-endpoint" && saved.payload.defaultModel === "test-model", "setDefault updates settings default provider/model");
   const savedModel = saved.payload.provider?.models?.find((m) => m.id === "test-model");
   ok(savedModel?.name === "Test Model" && savedModel?.reasoning === true && savedModel?.contextWindow === 64000 && savedModel?.maxTokens === 4096, "saved provider exposes full model metadata incl maxTokens");
+  ok(savedModel?.modalities?.image === true && savedModel?.modalities?.audio === false && savedModel?.modalities?.video === false && savedModel?.modalitiesSource === "explicit", "saved provider exposes explicit input modalities");
   const authFile = path.join(agentDir, "auth.json");
   ok(existsSync(authFile) && (statSync(authFile).mode & 0o777) === 0o600, "auth.json stored 0600");
   ok(readFileSync(authFile, "utf8").includes(SECRET), "main process persisted the key");
@@ -197,6 +198,7 @@ try {
   ok(updated.status === 200 && updated.payload.keyStored === true && updated.payload.models.length === 2, "update without apiKey keeps stored key and updates models");
   const updatedTestModel = updated.payload.provider?.models?.find((m) => m.id === "test-model");
   ok(updatedTestModel?.name === "Test Model" && updatedTestModel?.reasoning === true && updatedTestModel?.contextWindow === 64000 && updatedTestModel?.maxTokens === 4096, "id-only models update preserves name/reasoning/contextWindow/maxTokens");
+  ok(updatedTestModel?.modalities?.image === true && updatedTestModel?.modalityOverrides?.image === true, "id-only models update preserves explicit modalities");
   const noModelsUpdate = await request("/providers/save", { body: { providerId: "custom-test-endpoint", baseUrl: "https://api.example.test/v2" } });
   const noModelsTest = noModelsUpdate.payload?.provider?.models?.find((m) => m.id === "test-model");
   ok(noModelsUpdate.status === 200 && noModelsUpdate.payload?.provider?.models?.length === 2 && noModelsTest?.maxTokens === 4096 && noModelsTest?.name === "Test Model" && noModelsUpdate.payload.provider.models.some((m) => m.id === "test-model-2"), "providers.save without models preserves model metadata and maxTokens");
@@ -210,6 +212,8 @@ try {
   ok(badMode.status === 400 && /mode must be one of/.test(badMode.payload.error), "invalid provider mode rejected");
   const badCustom = await request("/providers/save", { body: { providerId: "custom-x", mode: "custom", baseUrl: "https://api.example.test/v1", models: [] } });
   ok(badCustom.status === 400, "custom provider requires models");
+  const badModalities = await request("/providers/save", { body: { providerId: "custom-x", mode: "custom", baseUrl: "https://api.example.test/v1", models: [{ id: "m", modalities: { image: "yes" } }] } });
+  ok(badModalities.status === 400 && /modality image must be a boolean/.test(badModalities.payload?.error || ""), "invalid modality value rejected by nook_config validation");
   const envMode = await request("/providers/save", { body: { providerId: "custom-test-endpoint", mode: "env", envVar: "TEST_ENDPOINT_KEY" } });
   ok(envMode.status === 200 && envMode.payload.keyStored === false, "env mode removes stored key reference: " + JSON.stringify(envMode.payload));
   ok(!readFileSync(authFile, "utf8").includes(SECRET), "env mode deletes stored key from auth.json");
@@ -597,11 +601,12 @@ try {
     mode: "api_key",
     apiKey: SECRET,
     baseUrl: "https://tool.example.test/v1",
-    models: [{ id: "tool-model" }],
+    models: [{ id: "tool-model", modalities: { image: true, audio: false, video: false } }],
     setDefault: true,
     defaultModel: "tool-model",
   });
   ok(toolSave.details?.providerId === "custom-tool-endpoint" && toolSave.details?.keyStored === true, "tool providers.save succeeds");
+  ok(toolSave.details?.provider?.models?.[0]?.modalities?.image === true && toolSave.details?.provider?.models?.[0]?.modalitiesSource === "explicit", "tool providers.save persists explicit model modalities");
   ok(!toolSave.text.includes(SECRET) && !JSON.stringify(toolSave.details).includes(SECRET), "tool result never contains secret");
   ok(/Key stored: yes \(write-only, never displayed\)/.test(toolSave.text), "tool text reports write-only key state");
 

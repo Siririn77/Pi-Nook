@@ -11,6 +11,10 @@ Open **Providers & Models** from the model picker or Command Deck (`providers`).
 
 **Test connection** calls the provider's models listing (or compatible probe), reports latency/models and never echoes secrets. **Models** (Provider Hub v2) re-discovers models for an already configured provider without re-entering credentials; custom/local providers persist discovered models merged with saved metadata, while built-in presets return the live list without rewriting `models.json`.
 
+## Model input modalities
+
+Provider Hub models carry effective input modalities: text (always), image, audio and video. For custom/local provider models, the edit form shows per-model **Input modalities** cards with Images/Audio/Video switches and a source badge (`Auto-detected`, `Model metadata`, `Manual`, `Mixed`); the provider list shows compact modality badges. Explicit overrides are saved on the model entry in `models.json` as `modalities: { image, audio, video }` (press **Auto** / send `modalities: null` to clear the override), while Pi's `input` array stays schema-compatible (`["text"]` or `["text", "image"]`). When metadata is missing, Pi Nook auto-detects conservatively from the model id/name for known multimodal families (GPT-4o/4.1/5, Claude 3+, Gemini 1.5+/2+, Llama vision/4, Qwen-VL/Omni, Pixtral, Grok vision, audio/realtime models, etc.); unknown models stay text-only. Auto-derived entries are marked `modalitiesAuto: true` and re-detected on read, legacy Pi Nook hardcoded `input: ["text"]` defaults are upgraded automatically, and hand-authored `input` metadata in `models.json` is honored over heuristics.
+
 ## Defaults and reload
 
 Defaults live in `settings.json` (`defaultProvider`, `defaultModel`). Saving/removing a provider stops idle RPC pool sessions; an idle active chat reloads via `reloadAfterProviderChange()`, while busy/compacting chats show a deferred warning.

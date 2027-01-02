@@ -152,8 +152,8 @@
 
 | Platform | Artifacts |
 | --- | --- |
-| Linux | `Pi-Nook-*-x86_64.AppImage` · `Pi-Nook-*-amd64.deb` |
-| Windows | `Pi-Nook-*-x64.exe` (NSIS installer) · `Pi-Nook-*-x64.zip` (portable) |
+| Linux | `Pi-Nook-*-x86_64.AppImage` · `Pi-Nook-*-amd64.deb` · `Pi-Nook-*-x86_64.rpm` |
+| Windows | `Pi-Nook-*-x64.exe` / `Pi-Nook-*-arm64.exe` (NSIS installer) · `Pi-Nook-*-x64.zip` / `Pi-Nook-*-arm64.zip` (portable) |
 | macOS | `Pi-Nook-*-arm64.dmg` / `Pi-Nook-*-x64.dmg` · `Pi-Nook-*-mac-arm64.zip` / `Pi-Nook-*-mac-x64.zip` |
 
 ```bash
@@ -230,7 +230,7 @@ The embedded Pi runtime ships inside the app, so a separate `pi` installation is
 - **Accessibility & Reading Mode** — dyslexia-friendly local font stack (no external fonts or network), comfortable Reading Mode, full-screen Reader (`Ctrl/Cmd+Shift+M`), Bionic reading, reading ruler, width/line-height/letter-spacing/font-size controls, persisted in `prefs.json` and `localStorage`. Code stays monospace and LTR in RTL locales.
 - **Onboarding, What's New & Help Center** — a six-step first-run onboarding, versioned What's New highlights (v1.0.0 “Glee”, v0.5.0 and v0.4.0), and a searchable local Help Center with 22 topics, keyboard shortcut reference, quick actions and Settings deep links (`Ctrl/Cmd+Shift+H`). External links are http(s)-only; headless evals never auto-open modals.
 - **Settings 3.0** — 18 categories / 63 sections with a 240px rail, live search, keyboard results and deep links, plus comfort controls: density, high contrast, focus mode, launchpad visibility, quiet notifications, Calm defaults, font scale and reduced motion. Future backlog areas stay honest `Planned` shells without fake controls.
-- **In-app updates from GitHub** — the title bar shows the installed version (`v1.0.0`) with a `Glee` codename badge, a `Version 1.0.0 · Glee` tooltip and a live latest-status indicator (`Checking…`, `Up to date`, `vX.Y.Z available`, error/retry, download progress, ready) plus an explicit Update button; Settings → General → Updates checks GitHub Releases, verifies the downloaded artifact against `SHA256SUMS.txt` and installs in place: Linux AppImage self-replace, Windows NSIS installer with `/S --updated --force-run`, macOS zip swap via a detached helper with backup/rollback. A metadata-only check runs once at launch so the header reports status immediately; nothing downloads or installs without an explicit click. Debian/RPM, Windows zip, macOS `.dmg` and non-writable/translocated apps fall back to opening the GitHub release page. Checksum or download errors fail closed, and requests are restricted to GitHub hosts with redirect, size and timeout limits.
+- **In-app updates from GitHub** — the title bar shows the installed version (`v1.0.0`) with a `Glee` codename badge, a `Version 1.0.0 · Glee` tooltip and a live latest-status indicator (`Checking…`, `Up to date`, `vX.Y.Z available`, error/retry, download progress, ready) plus an explicit Update button; Settings → General → Updates checks GitHub Releases, verifies the downloaded artifact against `SHA256SUMS.txt` and installs in place: Linux AppImage self-replace, Windows NSIS installer with `/S --updated --force-run`, macOS zip swap via a detached helper with backup/rollback. An opt-in metadata-only check (Settings → General → Updates, off by default) runs at launch and periodically/focus-throttled so the header reports status without downloading; nothing downloads or installs without an explicit click. Debian/RPM, Windows zip, macOS `.dmg` and non-writable/translocated apps fall back to opening the GitHub release page. Checksum or download errors fail closed, install failures stay retryable from the verified staged file, and requests are restricted to GitHub hosts with redirect, size, ETag/rate-limit and timeout limits.
 - **A calm desktop** — 13-pose Nook companion, Command Deck, Workbench, streaming block reveal, rich Markdown with Mermaid diagrams, agent file cards, native inline audio, image lightboxes and a keyboard-first modal system.
 
 ### Integrations and extensibility
@@ -412,7 +412,7 @@ No. Dictation is fully local-only: Telegram TinyASR (primary, on-device, Apache-
 Pi Nook is model-agnostic: 30+ presets, local Ollama/LM Studio/vLLM, and custom endpoints, with API-key or env-var credentials, model discovery and Pi-compatible models. The Provider Hub keeps secrets in the main process, and Doctor can run a read-only health check with an optional live ping.
 
 **Does Pi Nook run on Linux, Windows and macOS?**
-Yes. Releases ship Linux AppImage/deb, Windows NSIS/zip and macOS dmg/zip builds. Builds are unsigned unless you configure signing secrets, so OS warnings are expected; verify downloads against `SHA256SUMS.txt`. Linux AppImage notes are in [Quick start](#quick-start) and [Release ops](docs/release-ops.md).
+Yes. Releases ship Linux AppImage/deb/rpm, Windows NSIS/zip (x64/arm64) and macOS dmg/zip builds. Builds are unsigned unless you configure signing secrets, so OS warnings are expected; verify downloads against `SHA256SUMS.txt`. Linux AppImage notes are in [Quick start](#quick-start) and [Release ops](docs/release-ops.md).
 
 **Is Pi Nook free and open source?**
 Yes, Pi Nook is MIT licensed and developed in the open. The embedded Pi runtime is MIT; optional local TinyASR (`Apache-2.0`) and whisper.cpp (`MIT`) binaries/models are not bundled and are installed by you. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

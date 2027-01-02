@@ -187,6 +187,124 @@ async function sendPrompt(text, waitDone = true) {
   await sleep(180);
 }
 
+const readActionLayout = () => evaluate(`(() => {
+  const eps = 1;
+  const rows = [...document.querySelectorAll('.message-row')];
+  const sc = document.querySelector('.chat-scroll');
+  const readRole = (row, actionsSelector, surfaceSelector) => {
+    if (!row) return { present: false, buttons: [] };
+    const actions = row.querySelector(actionsSelector);
+    const surface = row.querySelector(surfaceSelector) || row;
+    const nextRow = rows[rows.indexOf(row) + 1] || null;
+    const ar = actions ? actions.getBoundingClientRect() : null;
+    const sr = surface.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const nr = nextRow ? nextRow.getBoundingClientRect() : null;
+    const contentEls = actions ? [...surface.children].filter((el) => el !== actions) : [...surface.children];
+    const contentBottom = contentEls.length ? Math.max(...contentEls.map((el) => el.getBoundingClientRect().bottom)) : sr.top;
+    const cs = actions ? getComputedStyle(actions) : null;
+    const buttons = actions ? [...actions.querySelectorAll('.message-action-btn')] : [];
+    return {
+      present: Boolean(actions && buttons.length),
+      buttonCount: buttons.length,
+      buttonTitles: buttons.map((btn) => btn.getAttribute('aria-label') || btn.getAttribute('title') || (btn.textContent || '').trim()),
+      opacity: cs ? cs.opacity : null,
+      visibility: cs ? cs.visibility : null,
+      pointerEvents: cs ? cs.pointerEvents : null,
+      position: cs ? cs.position : null,
+      display: cs ? cs.display : null,
+      containerInSurface: Boolean(ar) && ar.left >= sr.left - eps && ar.right <= sr.right + eps && ar.top >= sr.top - eps && ar.bottom <= sr.bottom + eps,
+      containerBelowContent: Boolean(ar) && ar.top >= contentBottom - eps,
+      containerBeforeNext: !nr || (Boolean(ar) && ar.bottom <= nr.top + eps),
+      rowBeforeNext: !nr || rr.bottom <= nr.top + eps,
+      hovered: row.matches(':hover'),
+      dir: getComputedStyle(actions || row).direction,
+      overflowX: document.documentElement.scrollWidth - window.innerWidth,
+      chatOverflowX: sc ? sc.scrollWidth - sc.clientWidth : 0,
+      buttons: buttons.map((btn) => {
+        const br = btn.getBoundingClientRect();
+        const bs = getComputedStyle(btn);
+        return {
+          w: br.width,
+          h: br.height,
+          tag: btn.tagName,
+          tabIndex: btn.tabIndex,
+          disabled: Boolean(btn.disabled),
+          opacity: bs.opacity,
+          visibility: bs.visibility,
+          display: bs.display,
+          pointerEvents: bs.pointerEvents,
+          inSurface: br.left >= sr.left - eps && br.right <= sr.right + eps && br.top >= sr.top - eps && br.bottom <= sr.bottom + eps,
+          inViewport: br.left >= -eps && br.right <= window.innerWidth + eps && br.top >= -eps && br.bottom <= window.innerHeight + eps,
+        };
+      }),
+    };
+  };
+  const userRow = rows.find((row) => row.classList.contains('message-user'));
+  const assistantRow = rows.find((row) => row.classList.contains('message-assistant'));
+  return {
+    viewport: { w: window.innerWidth, h: window.innerHeight },
+    user: readRole(userRow, '.user-actions', '.user-bubble'),
+    assistant: readRole(assistantRow, '.assistant-actions', '.message-assistant'),
+  };
+})()`);
+
+function checkActionLayout(layout, label, expectedDir) {
+  console.log("ACTION_LAYOUT", label, JSON.stringify(layout));
+  const { user, assistant } = layout;
+  ok(
+    user.present &&
+      user.buttonCount === 3 &&
+      ["Edit message", "Retract message", "Copy message"].every((title) => user.buttonTitles.includes(title)),
+    label + ": user actions keep Edit/Retract/Copy",
+  );
+  ok(
+    assistant.present &&
+      assistant.buttonCount === 3 &&
+      ["Retry response", "Roll back turn", "Copy message"].every((title) => assistant.buttonTitles.includes(title)),
+    label + ": assistant actions keep Retry/Rollback/Copy",
+  );
+  for (const [role, state] of [
+    ["user", user],
+    ["assistant", assistant],
+  ]) {
+    ok(
+      state.opacity === "1" && state.visibility === "visible" && state.pointerEvents !== "none" && state.display !== "none",
+      label + `: ${role} actions always visible without hover (opacity=${state.opacity}, visibility=${state.visibility}, pointerEvents=${state.pointerEvents})`,
+    );
+    ok(state.position !== "absolute" && state.position !== "fixed", label + `: ${role} actions stay in flow (position=${state.position})`);
+    ok(!state.hovered, label + `: ${role} actions are not hover-gated`);
+    ok(
+      state.containerInSurface && state.containerBelowContent,
+      label + `: ${role} actions are a footer inside the message surface directly under content`,
+    );
+    ok(state.containerBeforeNext && state.rowBeforeNext, label + `: ${role} actions do not overlap the next message`);
+    ok(
+      state.buttons.length > 0 &&
+        state.buttons.every(
+          (b) =>
+            b.w > 0 &&
+            b.h > 0 &&
+            b.tag === "BUTTON" &&
+            b.tabIndex >= 0 &&
+            !b.disabled &&
+            b.opacity === "1" &&
+            b.visibility === "visible" &&
+            b.display !== "none" &&
+            b.pointerEvents !== "none" &&
+            b.inSurface &&
+            b.inViewport,
+        ),
+      label + `: ${role} action buttons are clickable, contained and on-screen`,
+    );
+    ok(state.dir === expectedDir, label + `: ${role} actions follow ${expectedDir} direction (got ${state.dir})`);
+    ok(
+      state.overflowX <= 1 && state.chatOverflowX <= 1,
+      label + `: ${role} actions do not cause horizontal overflow (doc=${state.overflowX}, chat=${state.chatOverflowX})`,
+    );
+  }
+}
+
 try {
   await connect();
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 920, deviceScaleFactor: 1, mobile: false });
@@ -196,6 +314,24 @@ try {
 
   ok((await threadText()).includes("prвы"), "fixture user message visible");
   ok((await threadText()).includes("old reply"), "fixture assistant message visible");
+
+  // Message actions are always-visible footers inside each message surface,
+  // not detached hover-only overlays. Check 1440x920, 1024x600 and RTL.
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 4 });
+  await sleep(80);
+  checkActionLayout(await readActionLayout(), "1440x920", "ltr");
+
+  await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  checkActionLayout(await readActionLayout(), "1024x600", "ltr");
+
+  await evaluate(`(() => { document.documentElement.dir = "rtl"; document.documentElement.lang = "ar"; })()`);
+  await sleep(250);
+  checkActionLayout(await readActionLayout(), "1024x600-rtl", "rtl");
+
+  await evaluate(`(() => { document.documentElement.dir = "ltr"; document.documentElement.lang = "en"; })()`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 920, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
 
   // Edit latest user message
   ok(await clickAction('.message-user .message-action-btn[aria-label="Edit message"]'), "Edit button present on user message");

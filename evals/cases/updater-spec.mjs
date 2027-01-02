@@ -115,10 +115,12 @@ function makeFixture(version, specs, opts = {}) {
 function makeApp() {
   return {
     relaunchCalls: 0,
+    relaunchOptions: [],
     exitCalls: [],
     quitCalls: 0,
-    relaunch() {
+    relaunch(options) {
       this.relaunchCalls += 1;
+      this.relaunchOptions.push(options);
     },
     exit(code) {
       this.exitCalls.push(code);
@@ -298,6 +300,45 @@ try {
     const missing = spec.selectReleaseAsset(spec.parseReleasePayload(makeRawPayload("0.6.0", ["Pi-Nook-0.6.0-x64.AppImage"])), { platform: "win32", arch: "x64" });
     ok(missing.asset === null && missing.manualRequired, "missing platform asset returns manual with no asset");
   }
+  {
+    // Real v1.0.0 published asset names/format must stay compatible.
+    const v100Names = [
+      "Pi-Nook-1.0.0-amd64.deb",
+      "Pi-Nook-1.0.0-arm64.dmg",
+      "Pi-Nook-1.0.0-mac-arm64.zip",
+      "Pi-Nook-1.0.0-mac-x64.zip",
+      "Pi-Nook-1.0.0-x64.dmg",
+      "Pi-Nook-1.0.0-x64.exe",
+      "Pi-Nook-1.0.0-x64.zip",
+      "Pi-Nook-1.0.0-x86_64.AppImage",
+      "SHA256SUMS.txt",
+    ];
+    const v100 = spec.parseReleasePayload(makeRawPayload("1.0.0", v100Names));
+    ok(v100 && v100.version === "1.0.0", "real v1.0.0 release payload parses");
+    const v100App = spec.selectReleaseAsset(v100, { platform: "linux", arch: "x64", appImagePath: "/opt/Pi-Nook.AppImage" });
+    ok(v100App.asset?.name === "Pi-Nook-1.0.0-x86_64.AppImage" && v100App.canAutoInstall, "real v1.0.0 x86_64 AppImage matches x64");
+    const v100Deb = spec.selectReleaseAsset(v100, { platform: "linux", arch: "x64" });
+    ok(v100Deb.asset?.name === "Pi-Nook-1.0.0-amd64.deb" && v100Deb.manualRequired, "real v1.0.0 amd64 deb matches x64 manual fallback");
+    const v100Win = spec.selectReleaseAsset(v100, { platform: "win32", arch: "x64" });
+    ok(v100Win.asset?.name === "Pi-Nook-1.0.0-x64.exe" && v100Win.canAutoInstall, "real v1.0.0 Windows exe matches NSIS");
+    const v100MacArm = spec.selectReleaseAsset(v100, { platform: "darwin", arch: "arm64" });
+    const v100MacX64 = spec.selectReleaseAsset(v100, { platform: "darwin", arch: "x64" });
+    ok(v100MacArm.asset?.name === "Pi-Nook-1.0.0-mac-arm64.zip" && v100MacX64.asset?.name === "Pi-Nook-1.0.0-mac-x64.zip", "real v1.0.0 macOS zips select by arch");
+    const realSums = [
+      "bb2b753184fd978d1ac104141ece8a3e5ae7d43c5ea20527a66942dc05277af3  Pi-Nook-1.0.0-amd64.deb",
+      "8b71ed7bef8a9d6828c509139ca153731abeeccd604ef1d806fa23de1515358a  Pi-Nook-1.0.0-arm64.dmg",
+      "335dd4417ee27341deb61314bce3b01b2d4891aab1d596615636c4542ce48c22  Pi-Nook-1.0.0-mac-arm64.zip",
+      "a3019d98db5dd08200dd167f4823327441f8e8c7146ce35ddec8c62cb46e1296  Pi-Nook-1.0.0-mac-x64.zip",
+      "32a340d0dc6be6447151b4440d4da34aa63eab823b7a22e91a74d3a609717d4a  Pi-Nook-1.0.0-x64.dmg",
+      "034b697f9e8f4a3561c08621d1c793c997edb8b0d87429e10431b05ece6bb7e9  Pi-Nook-1.0.0-x64.exe",
+      "b55fdb6002951618414da4ac1210544e19a3eb05b18c03c9b1d55cb07501be23  Pi-Nook-1.0.0-x64.zip",
+      "cdd23017ca9b11aa0dd11f735a991a023393fa0babbdff076dcf92e16b5c15e1  Pi-Nook-1.0.0-x86_64.AppImage",
+    ].join("\n") + "\n";
+    const sums = spec.parseSha256Sums(realSums);
+    eq(Object.keys(sums).length, 8, "real v1.0.0 SHA256SUMS.txt parses all 8 artifacts");
+    eq(sums["Pi-Nook-1.0.0-x86_64.AppImage"], "cdd23017ca9b11aa0dd11f735a991a023393fa0babbdff076dcf92e16b5c15e1", "real v1.0.0 AppImage checksum parsed");
+    eq(sums["Pi-Nook-1.0.0-amd64.deb"], "bb2b753184fd978d1ac104141ece8a3e5ae7d43c5ea20527a66942dc05277af3", "real v1.0.0 deb checksum parsed");
+  }
 
   // 5. Service: 404 draft release -> structured ENO_RELEASE (not up-to-date).
   {
@@ -352,6 +393,179 @@ try {
     eq(state.errorCode, "E_INVALID_URL", "redirect to non-allowlisted host rejected");
   }
 
+  // 6b. Service: ETag/If-None-Match conditional check reuses cached release metadata on 304.
+  {
+    const dir = path.join(tmp, "etag-cache");
+    mkdirSync(dir, { recursive: true });
+    const appImagePath = path.join(dir, "Pi-Nook.AppImage");
+    writeFileSync(appImagePath, "old");
+    const bytes = Buffer.from("etag-appimage");
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }]);
+    let apiRequests = 0;
+    const routes = new Map(fixture.routes);
+    routes.set(API_URL, (_url, init) => {
+      apiRequests += 1;
+      if (apiRequests === 1) {
+        return new Response(JSON.stringify(fixture.payload), {
+          status: 200,
+          headers: { "content-type": "application/json", etag: '"release-etag-1"' },
+        });
+      }
+      ok(init?.headers?.["If-None-Match"] === '"release-etag-1"', "conditional check sends stored ETag");
+      return new Response(null, { status: 304, headers: { etag: '"release-etag-1"' } });
+    });
+    const fetchImpl = makeFetch(routes);
+    const svc = new UpdaterService({
+      fetchImpl,
+      platform: "linux",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      env: { APPIMAGE: appImagePath },
+      configDir: path.join(dir, "config"),
+      app: makeApp(),
+      shell: makeShell(),
+      pid: 5592,
+    });
+    const first = await svc.check();
+    eq(first.status, "available", "first ETag check available");
+    const second = await svc.check();
+    eq(apiRequests, 2, "second check used one conditional request");
+    eq(fetchImpl.calls[1].init.headers["If-None-Match"], '"release-etag-1"', "second check sends If-None-Match");
+    eq(second.status, "available", "304 reuses cached release state");
+    eq(second.latestVersion, "0.6.0", "304 keeps cached latestVersion");
+    eq(second.releaseName, first.releaseName, "304 keeps cached releaseName");
+    eq(second.notes, first.notes, "304 keeps cached release notes");
+    eq(second.htmlUrl, first.htmlUrl, "304 keeps cached htmlUrl");
+    eq(second.assetName, first.assetName, "304 keeps cached asset selection");
+    ok(!second.errorCode, "304 is not an error");
+    const bareFetch = makeFetch(new Map([[API_URL, () => new Response(null, { status: 304 })]]));
+    const bareSvc = new UpdaterService({
+      fetchImpl: bareFetch,
+      platform: "linux",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      configDir: path.join(dir, "bare-config"),
+      app: makeApp(),
+      pid: 5592,
+    });
+    const bare = await bareSvc.check();
+    eq(bare.errorCode, "E_INVALID_RELEASE", "304 without cached metadata fails closed");
+    eq(bareFetch.calls.length, 1, "bare 304 used one request");
+  }
+
+  // 6c. Service: 403 rate-limit cooldown uses x-ratelimit-reset, preserves metadata and skips repeat fetches.
+  {
+    const dir = path.join(tmp, "rate-cooldown");
+    mkdirSync(dir, { recursive: true });
+    const appImagePath = path.join(dir, "Pi-Nook.AppImage");
+    writeFileSync(appImagePath, "old");
+    const bytes = Buffer.from("rate-appimage");
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }]);
+    let clock = 1_800_000_000_000;
+    let apiRequests = 0;
+    let rateLimited = false;
+    const routes = new Map(fixture.routes);
+    routes.set(API_URL, () => {
+      apiRequests += 1;
+      if (rateLimited) {
+        return new Response("API rate limit exceeded", {
+          status: 403,
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": String(Math.floor(clock / 1000) + 120),
+          },
+        });
+      }
+      return jsonResponse(fixture.payload);
+    });
+    const fetchImpl = makeFetch(routes);
+    const svc = new UpdaterService({
+      fetchImpl,
+      platform: "linux",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      env: { APPIMAGE: appImagePath },
+      configDir: path.join(dir, "config"),
+      app: makeApp(),
+      shell: makeShell(),
+      now: () => clock,
+      pid: 5593,
+    });
+    const first = await svc.check();
+    eq(first.status, "available", "initial check succeeds before 403");
+    rateLimited = true;
+    const limited = await svc.check();
+    eq(limited.errorCode, "E_RATE_LIMIT", "403 rate limit maps to E_RATE_LIMIT");
+    eq(apiRequests, 2, "403 consumed one request");
+    eq(limited.latestVersion, "0.6.0", "rate-limit error preserves last known latestVersion");
+    eq(limited.assetName, "Pi-Nook-0.6.0-x64.AppImage", "rate-limit error preserves selected asset");
+    ok(limited.canAutoInstall && !limited.manualRequired, "rate-limit error preserves capability state");
+    const immediate = await svc.check();
+    eq(immediate.errorCode, "E_RATE_LIMIT", "repeat check inside cooldown stays rate-limited");
+    eq(apiRequests, 2, "cooldown prevents an immediate repeat GitHub request");
+    eq(fetchImpl.calls.length, 2, "no extra fetch while rate-limit cooldown is active");
+    clock += 121_000;
+    rateLimited = false;
+    const recovered = await svc.check();
+    eq(recovered.status, "available", "check resumes after rate-limit reset time");
+    eq(apiRequests, 3, "request made after cooldown expiry");
+  }
+
+  // 6d. Service: transient network errors preserve metadata; 404 still clears to ENO_RELEASE.
+  {
+    const dir = path.join(tmp, "transient-metadata");
+    mkdirSync(dir, { recursive: true });
+    const appImagePath = path.join(dir, "Pi-Nook.AppImage");
+    writeFileSync(appImagePath, "old");
+    const bytes = Buffer.from("transient-appimage");
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }], { body: "Preserved notes" });
+    let mode = "ok";
+    const routes = new Map(fixture.routes);
+    routes.set(API_URL, () => {
+      if (mode === "network") throw new TypeError("fetch failed");
+      if (mode === "404") return new Response("{}", { status: 404 });
+      return jsonResponse(fixture.payload);
+    });
+    const svc = new UpdaterService({
+      fetchImpl: makeFetch(routes),
+      platform: "linux",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      env: { APPIMAGE: appImagePath },
+      configDir: path.join(dir, "config"),
+      app: makeApp(),
+      shell: makeShell(),
+      pid: 5594,
+    });
+    const okState = await svc.check();
+    eq(okState.status, "available", "initial release metadata check succeeds");
+    mode = "network";
+    const failed = await svc.check();
+    eq(failed.status, "error", "network error maps to error state");
+    eq(failed.errorCode, "E_NETWORK", "network error code");
+    ok(/Could not reach GitHub|fetch failed/.test(failed.errorMessage || ""), "network error message kept");
+    eq(failed.latestVersion, "0.6.0", "transient error preserves latestVersion");
+    eq(failed.releaseName, okState.releaseName, "transient error preserves releaseName");
+    eq(failed.notes, "Preserved notes", "transient error preserves release notes");
+    eq(failed.publishedAt, okState.publishedAt, "transient error preserves publishedAt");
+    eq(failed.htmlUrl, okState.htmlUrl, "transient error preserves htmlUrl");
+    eq(failed.assetName, "Pi-Nook-0.6.0-x64.AppImage", "transient error preserves selected asset");
+    ok(failed.canAutoInstall && !failed.manualRequired, "transient error preserves capability flags");
+    const ready = await svc.download();
+    eq(ready.status, "ready", "download still works from preserved pending release after transient error");
+    mode = "404";
+    const gone = await svc.check();
+    eq(gone.status, "error", "404 after release clears state to error");
+    eq(gone.errorCode, "ENO_RELEASE", "404 stays ENO_RELEASE");
+    eq(gone.latestVersion, null, "404 clears last known latestVersion");
+    eq(gone.assetName, null, "404 clears selected asset");
+    ok(!gone.canAutoInstall && gone.manualRequired, "404 resets capability/manual state");
+  }
+
   // 7. Service: Linux AppImage happy path (redirects, SHA-256, atomic swap, relaunch).
   {
     const dir = path.join(tmp, "linux-ok");
@@ -376,13 +590,15 @@ try {
     const shell = makeShell();
     const fetchImpl = makeFetch(fixture.routes);
     const statuses = [];
+    const relaunchEnv = { APPIMAGE: appImagePath, PI_NOOK_EXTRA_ENV: "preserved" };
     const svc = new UpdaterService({
       fetchImpl,
       platform: "linux",
       arch: "x64",
       currentVersion: "0.5.0",
       isPackaged: true,
-      env: { APPIMAGE: appImagePath },
+      env: relaunchEnv,
+      argv: ["--open", "/tmp/note.md"],
       configDir,
       app,
       shell,
@@ -418,6 +634,9 @@ try {
     ok(modeOf(appImagePath) === 0o755, "AppImage chmod 0755");
     ok(!existsSync(`${appImagePath}.backup-5555`) && !existsSync(`${appImagePath}.update-5555`), "backup and temp sibling cleaned");
     eq(app.relaunchCalls, 1, "app.relaunch called");
+    ok(app.relaunchOptions[0]?.execPath === appImagePath, "AppImage relaunch targets the APPIMAGE path, not process.execPath");
+    eq(app.relaunchOptions[0]?.args, ["--open", "/tmp/note.md"], "AppImage relaunch preserves user argv");
+    ok(relaunchEnv.APPIMAGE === appImagePath && relaunchEnv.PI_NOOK_EXTRA_ENV === "preserved", "AppImage relaunch keeps the process environment intact");
     eq(app.quitCalls, 1, "Linux install prefers graceful app.quit()");
     eq(app.exitCalls.length, 0, "Linux install does not call app.exit(0)");
     await svc.cleanupStaging();
@@ -425,6 +644,44 @@ try {
     await svc.cleanupStaging({ force: true });
     ok(!existsSync(stagedPath), "forced cleanup removes staged asset");
     ok((await svc.openReleasePage()) && shell.opened[0] === available.htmlUrl, "openReleasePage opens release htmlUrl");
+  }
+
+  // 7b. Service: Linux AppImage capability requires a writable parent directory.
+  {
+    const dir = path.join(tmp, "linux-parent-readonly");
+    mkdirSync(dir, { recursive: true });
+    const appImagePath = path.join(dir, "Pi-Nook.AppImage");
+    writeFileSync(appImagePath, "old");
+    const bytes = Buffer.from("new-appimage-parent-check");
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }]);
+    const fs = {
+      ...fsPromises,
+      async access(target, mode) {
+        if (target === path.dirname(appImagePath)) {
+          const error = new Error("EACCES: permission denied");
+          error.code = "EACCES";
+          throw error;
+        }
+        return fsPromises.access(target, mode);
+      },
+    };
+    const svc = new UpdaterService({
+      fetchImpl: makeFetch(fixture.routes),
+      platform: "linux",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      env: { APPIMAGE: appImagePath },
+      configDir: path.join(dir, "config"),
+      app: makeApp(),
+      shell: makeShell(),
+      fs,
+      pid: 5590,
+    });
+    const state = await svc.check();
+    eq(state.status, "available", "parent-dir readonly still sees available release");
+    eq(state.assetName, "Pi-Nook-0.6.0-x64.AppImage", "AppImage still selected for manual download");
+    ok(!state.canAutoInstall && state.manualRequired && state.installKind === "appimage", "unwritable AppImage parent dir disables auto-install");
   }
 
   // 8. Service: checksum mismatch fails closed (asset never downloaded, install impossible).
@@ -463,6 +720,7 @@ try {
     eq(failed.errorCode, "E_CHECKSUM_MISMATCH", "checksum mismatch code");
     ok(/checksum mismatch/i.test(failed.errorMessage || ""), "checksum mismatch message");
     eq(failed.downloadedBytes, 0, "mismatch resets downloaded bytes");
+    ok(failed.canAutoInstall && !failed.manualRequired && failed.installKind === "appimage", "download failure keeps auto-install capability for retry");
     ok(checksumRequested, "SHA256SUMS.txt is fetched before streaming the asset");
     const updatesDir = path.join(dir, "config", "updates");
     const leftovers = existsSync(updatesDir) ? readdirSync(updatesDir) : [];
@@ -507,6 +765,7 @@ try {
     eq(tampered.status, "error", "tampered staged artifact install error");
     eq(tampered.errorCode, "E_CHECKSUM_MISMATCH", "tampered staged artifact code");
     ok(/pre-install/i.test(tampered.errorMessage || ""), "tamper message mentions pre-install verification");
+    ok(tampered.canAutoInstall && !tampered.manualRequired && tampered.installKind === "appimage", "pre-install mismatch keeps capability for retry download");
     ok(!existsSync(stagedPath), "tampered staged artifact deleted");
     const leftovers = existsSync(path.join(configDir, "updates")) ? readdirSync(path.join(configDir, "updates")) : [];
     ok(leftovers.length === 0, "no staging leftovers after tampered install: " + JSON.stringify(leftovers));
@@ -749,6 +1008,70 @@ try {
     } finally {
       if (trickleTimer) clearInterval(trickleTimer);
     }
+  }
+
+  // 10d. Service: cancel during SHA256SUMS fetch aborts immediately and allows an immediate retry.
+  {
+    const dir = path.join(tmp, "linux-cancel-checksum");
+    mkdirSync(dir, { recursive: true });
+    const appImagePath = path.join(dir, "Pi-Nook.AppImage");
+    writeFileSync(appImagePath, "old");
+    const bytes = Buffer.from("checksum-cancel-appimage");
+    const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }]);
+    const originalChecksumRoute = fixture.routes.get(fixture.checksumUrl);
+    let checksumRequests = 0;
+    let checksumSignalAborted = false;
+    let checksumStarted = false;
+    const routes = new Map(fixture.routes);
+    routes.set(fixture.checksumUrl, (url, init) => {
+      checksumRequests += 1;
+      if (checksumRequests === 1) {
+        checksumStarted = true;
+        return new Promise((_resolve, reject) => {
+          const abort = () => {
+            checksumSignalAborted = true;
+            const error = new Error("Aborted");
+            error.name = "AbortError";
+            reject(error);
+          };
+          if (init?.signal?.aborted) abort();
+          else init?.signal?.addEventListener("abort", abort, { once: true });
+        });
+      }
+      return originalChecksumRoute(url, init);
+    });
+    const app = makeApp();
+    const svc = new UpdaterService({
+      fetchImpl: makeFetch(routes),
+      platform: "linux",
+      arch: "x64",
+      currentVersion: "0.5.0",
+      isPackaged: true,
+      env: { APPIMAGE: appImagePath },
+      configDir: path.join(dir, "config"),
+      app,
+      shell: makeShell(),
+      pid: 5591,
+    });
+    await svc.check();
+    const pending = svc.download();
+    const waitStart = Date.now();
+    while (!checksumStarted && Date.now() - waitStart < 2000) await new Promise((r) => setTimeout(r, 5));
+    ok(checksumStarted, "checksum fetch started before cancel");
+    const cancelAt = Date.now();
+    const cancelled = svc.cancel();
+    eq(cancelled.status, "available", "cancel during checksum fetch returns available");
+    const first = await pending;
+    ok(Date.now() - cancelAt < 500, "cancel during checksum fetch settles promptly (no 15s timeout wait)");
+    eq(first.status, "available", "cancelled checksum fetch settles to available");
+    ok(checksumSignalAborted, "checksum fetch AbortSignal was aborted");
+    const retryStart = Date.now();
+    const ready = await svc.download();
+    ok(Date.now() - retryStart < 1000, "next download starts immediately after cancelled checksum fetch");
+    eq(ready.status, "ready", "retry after cancelled checksum fetch reaches ready");
+    eq(checksumRequests, 2, "retry fetched SHA256SUMS.txt again");
+    eq(readFileSync(appImagePath).toString(), "old", "cancelled checksum fetch never touched AppImage");
+    eq(app.relaunchCalls + app.quitCalls + app.exitCalls.length, 0, "cancelled checksum fetch never restarts");
   }
 
   // 11. Service: Linux non-AppImage (deb) manual fallback + release-page open.
@@ -1208,7 +1531,7 @@ try {
     eq(leftovers, ["Pi-Nook-0.6.0-x64.AppImage"], "only verified asset remains after cancel→retry");
   }
 
-  // 8f. Service: AppImage swap failure leaves the target intact and cleans siblings.
+  // 8f. Service: AppImage swap failure keeps ready state/staged artifact and retries without re-download.
   {
     const dir = path.join(tmp, "linux-atomic-fail");
     mkdirSync(dir, { recursive: true });
@@ -1217,23 +1540,35 @@ try {
     const configDir = path.join(dir, "config");
     const bytes = Buffer.from("new-atomic-appimage-".repeat(50));
     const fixture = makeFixture("0.6.0", [{ name: "Pi-Nook-0.6.0-x64.AppImage", bytes }]);
+    const stagedPath = path.join(configDir, "updates", "Pi-Nook-0.6.0-x64.AppImage");
     const app = makeApp();
     const tempPath = `${appImagePath}.update-5583`;
     const backupPath = `${appImagePath}.backup-5583`;
+    let failedSwap = false;
+    let rehashCount = 0;
+    const fetchImpl = makeFetch(fixture.routes);
     const fs = {
       ...fsPromises,
       async rename(oldPath, newPath) {
-        if (oldPath === tempPath && newPath === appImagePath) throw new Error("simulated atomic rename failure");
+        if (!failedSwap && oldPath === tempPath && newPath === appImagePath) {
+          failedSwap = true;
+          throw new Error("simulated atomic rename failure");
+        }
         return fsPromises.rename(oldPath, newPath);
+      },
+      async open(target, flags, mode) {
+        if (flags === "r" && target === stagedPath) rehashCount += 1;
+        return fsPromises.open(target, flags, mode);
       },
     };
     const svc = new UpdaterService({
-      fetchImpl: makeFetch(fixture.routes),
+      fetchImpl,
       platform: "linux",
       arch: "x64",
       currentVersion: "0.5.0",
       isPackaged: true,
       env: { APPIMAGE: appImagePath },
+      argv: ["--recheck"],
       configDir,
       app,
       shell: makeShell(),
@@ -1243,14 +1578,31 @@ try {
     await svc.check();
     await svc.download();
     const result = await svc.install();
-    eq(result.status, "error", "atomic swap failure returns error state");
+    eq(result.status, "ready", "atomic swap failure returns install-retryable ready state");
     eq(result.errorCode, "E_INSTALL_FAILED", "atomic swap failure code");
+    ok(/simulated atomic rename failure/.test(result.errorMessage || ""), "install failure message is surfaced");
+    ok(result.canAutoInstall && !result.manualRequired && result.installKind === "appimage", "install failure keeps capability state");
+    eq(result.downloadedBytes, bytes.length, "install failure retains downloaded bytes");
+    eq(rehashCount, 1, "first install ran pre-install SHA-256 recheck");
+    ok(existsSync(stagedPath) && readFileSync(stagedPath).toString() === bytes.toString(), "failed install retains the verified staged artifact");
     eq(readFileSync(appImagePath).toString(), "old-appimage", "target AppImage intact after failed atomic swap");
     ok(!existsSync(tempPath) && !existsSync(backupPath), "failed swap cleans temp and backup siblings");
     eq(app.relaunchCalls + app.quitCalls + app.exitCalls.length, 0, "failed swap never relaunches/quits");
+    const fetchCallsAfterFailure = fetchImpl.calls.length;
+    const retry = await svc.install();
+    eq(retry.status, "installing", "retry install from ready failure succeeds");
+    eq(rehashCount, 2, "retry install re-runs the pre-install SHA-256 recheck");
+    eq(fetchImpl.calls.length, fetchCallsAfterFailure, "retry install performs no network re-download");
+    eq(readFileSync(appImagePath).toString(), bytes.toString(), "retry install replaces the AppImage");
+    ok(!existsSync(tempPath) && !existsSync(backupPath), "retry install cleans swap siblings");
+    eq(app.relaunchCalls, 1, "retry install relaunches once");
+    eq(app.relaunchOptions[0]?.execPath, appImagePath, "retry relaunch targets the AppImage path");
+    eq(app.relaunchOptions[0]?.args, ["--recheck"], "retry relaunch preserves argv");
+    eq(app.quitCalls, 1, "retry install quits once");
+    eq(app.exitCalls.length, 0, "retry install uses graceful quit");
   }
 
-  // 8g. Service: chmod failure after atomic rename rolls back from backup.
+  // 8g. Service: chmod failure after atomic rename rolls back from backup and remains retryable.
   {
     const dir = path.join(tmp, "linux-swap-rollback");
     mkdirSync(dir, { recursive: true });
@@ -1262,6 +1614,7 @@ try {
     const app = makeApp();
     const tempPath = `${appImagePath}.update-5585`;
     const backupPath = `${appImagePath}.backup-5585`;
+    const stagedPath = path.join(configDir, "updates", "Pi-Nook-0.6.0-x64.AppImage");
     let replaced = false;
     let failedChmod = false;
     const fs = {
@@ -1295,11 +1648,17 @@ try {
     await svc.check();
     await svc.download();
     const result = await svc.install();
-    eq(result.status, "error", "chmod failure after swap returns error");
+    eq(result.status, "ready", "chmod failure after swap returns retryable ready state");
     eq(result.errorCode, "E_INSTALL_FAILED", "chmod failure code");
+    ok(result.canAutoInstall && !result.manualRequired, "chmod failure keeps capability state");
+    ok(existsSync(stagedPath), "chmod failure retains staged artifact for retry");
     eq(readFileSync(appImagePath).toString(), "old-appimage", "backup restored after post-rename failure");
     ok(!existsSync(tempPath) && !existsSync(backupPath), "rollback leaves no swap siblings");
     eq(app.relaunchCalls + app.quitCalls + app.exitCalls.length, 0, "rollback never relaunches/quits");
+    const retry = await svc.install();
+    eq(retry.status, "installing", "retry after rollback succeeds");
+    eq(readFileSync(appImagePath).toString(), bytes.toString(), "retry after rollback replaces AppImage");
+    eq(app.relaunchCalls, 1, "retry after rollback relaunches once");
   }
 
   // 8h. Service: cleanup recovers a stray AppImage backup when the target is missing.
@@ -1352,6 +1711,44 @@ try {
       block.includes(".check()") && !block.includes(".download()") && !block.includes(".install()"),
       "launch auto-check calls only check(), never download()/install()",
     );
+    ok(
+      block.includes("setInterval(") &&
+        block.includes("UPDATER_AUTO_CHECK_INTERVAL_MS") &&
+        block.includes("browser-window-focus") &&
+        block.includes("UPDATER_AUTO_CHECK_FOCUS_MIN_MS"),
+      "launch auto-check adds throttled periodic and focus metadata checks",
+    );
+    ok(
+      mainSrc.includes("syncUpdaterAutoCheckFromPrefs();") && mainSrc.includes('if ("updates" in globalPatch)'),
+      "Settings autoCheck persistence re-evaluates the auto-check scheduler",
+    );
+    const serviceStart = mainSrc.indexOf("function getUpdaterService");
+    const serviceBlock = mainSrc.slice(serviceStart, mainSrc.indexOf("function scheduleUpdaterAutoCheck", serviceStart));
+    ok(
+      serviceBlock.includes("argv: process.argv.slice(1)") &&
+        serviceBlock.includes("relaunch: (options?: { execPath?: string; args?: string[] }) =>") &&
+        serviceBlock.includes("app.relaunch(options)"),
+      "main updater wiring forwards relaunch execPath/argv and preserves the APPIMAGE fallback",
+    );
+    const releaseYml = readFileSync(".github/workflows/release.yml", "utf8");
+    ok(
+      releaseYml.includes("electron-builder --linux AppImage deb rpm --x64 --publish never"),
+      "release workflow builds Linux AppImage/deb/rpm x64",
+    );
+    ok(
+      releaseYml.includes("electron-builder --win nsis zip --x64 --arm64 --publish never"),
+      "release workflow builds Windows NSIS/zip x64 and arm64",
+    );
+    ok(
+      releaseYml.includes('sha256sum "${files[@]}" | sort -k2 > SHA256SUMS.txt'),
+      "release workflow writes the two-space sha256sum checksum format",
+    );
+    const builderYml = readFileSync("electron-builder.yml", "utf8");
+    const linuxBlock = builderYml.slice(builderYml.indexOf("linux:"), builderYml.indexOf("\nwin:"));
+    ok(
+      /AppImage/.test(linuxBlock) && /\bdeb\b/.test(linuxBlock) && /\brpm\b/.test(linuxBlock),
+      "electron-builder Linux targets include AppImage, deb and rpm",
+    );
     ok(mainSrc.includes("scheduleUpdaterAutoCheck();"), "main invokes launch auto-check at startup");
     ok(
       spec.launchAutoCheckEnabled({ prefsAutoCheck: false, envValue: undefined, headlessEval: false, mockBase: null }) === false,
@@ -1400,6 +1797,16 @@ try {
     "resolveMacAppBundlePath climbs from executable",
   );
   ok(updater.resolveMacAppBundlePath("/usr/bin/pi-nook") === null, "resolveMacAppBundlePath returns null outside .app");
+  ok(spec.isRetryableInstallError("E_INSTALL_FAILED") && !spec.isRetryableInstallError("E_CHECKSUM_MISMATCH"), "isRetryableInstallError recognizes E_INSTALL_FAILED only");
+  ok(
+    spec.isTransientCheckError("E_NETWORK") &&
+      spec.isTransientCheckError("E_TIMEOUT") &&
+      spec.isTransientCheckError("E_RATE_LIMIT") &&
+      spec.isTransientCheckError("E_HTTP") &&
+      !spec.isTransientCheckError("ENO_RELEASE") &&
+      !spec.isTransientCheckError("E_INVALID_RELEASE"),
+    "isTransientCheckError covers network/timeout/rate-limit/HTTP but not 404/invalid payload",
+  );
   ok(updater.isTranslocatedPath("/private/var/folders/x/AppTranslocation/abc/d/Pi Nook.app") === true, "isTranslocatedPath detects AppTranslocation");
   ok(updater.isTranslocatedPath("/Applications/Pi Nook.app") === false, "isTranslocatedPath false for Applications");
 } catch (error) {

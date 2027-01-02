@@ -138,6 +138,44 @@ try {
     if (models) set(models, 'custom-model');
   })()`);
   await sleep(100);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.provider-modality-card[data-modality-model="custom-model"]'))`), 4000);
+  const modalityCard = await app.evaluate(`(() => {
+    const card = document.querySelector('.provider-modality-card[data-modality-model="custom-model"]');
+    if (!card) return null;
+    return {
+      source: card.dataset.modalitySource,
+      sourceText: card.querySelector('.provider-modality-source')?.textContent?.trim(),
+      controls: [...card.querySelectorAll('.provider-modality-control')].map((el) => ({
+        label: el.querySelector('.provider-modality-control-label')?.textContent?.trim(),
+        role: el.querySelector('button')?.getAttribute('role'),
+        checked: el.querySelector('button')?.getAttribute('aria-checked'),
+        aria: el.querySelector('button')?.getAttribute('aria-label'),
+        modality: el.querySelector('button')?.getAttribute('data-modality'),
+      })),
+    };
+  })()`);
+  ok(modalityCard && modalityCard.source === "detected" && /Auto-detected/.test(modalityCard.sourceText || ""), "custom model shows auto-detected modality state: " + JSON.stringify(modalityCard));
+  ok(
+    modalityCard?.controls?.length === 3 &&
+      ["Images", "Audio", "Video"].every((label, index) => modalityCard.controls[index].label === label) &&
+      modalityCard.controls.every((control) => control.role === "switch" && control.checked === "false" && /input for custom-model/.test(control.aria || "")),
+    "modality switches are accessible and conservative text-only by default: " + JSON.stringify(modalityCard?.controls),
+  );
+  await app.evaluate(`document.querySelector('.provider-modality-card[data-modality-model="custom-model"] button[data-modality="image"]')?.click()`);
+  await waitFor(() => app.evaluate(`document.querySelector('.provider-modality-card[data-modality-model="custom-model"]')?.dataset.modalitySource === 'explicit'`), 3000);
+  const toggledCard = await app.evaluate(`(() => {
+    const card = document.querySelector('.provider-modality-card[data-modality-model="custom-model"]');
+    return card ? {
+      sourceText: card.querySelector('.provider-modality-source')?.textContent?.trim(),
+      imageChecked: card.querySelector('button[data-modality="image"]')?.getAttribute('aria-checked'),
+      audioChecked: card.querySelector('button[data-modality="audio"]')?.getAttribute('aria-checked'),
+      hasReset: Boolean(card.querySelector('.provider-modality-reset')),
+    } : null;
+  })()`);
+  ok(
+    toggledCard && toggledCard.sourceText === "Manual" && toggledCard.imageChecked === "true" && toggledCard.audioChecked === "false" && toggledCard.hasReset,
+    "toggling Images marks explicit override with Auto reset: " + JSON.stringify(toggledCard),
+  );
   await app.evaluate(`[...document.querySelectorAll('.provider-form button')].find((b) => b.textContent.includes('Save & use'))?.click()`);
   await waitFor(() => app.evaluate(`!document.querySelector('.modal-overlay')`), 12000);
   await waitFor(() => app.evaluate(`(document.querySelector('.titlebar-status')?.textContent || '').includes('Ready')`), 20000).catch(() => {});
@@ -150,6 +188,13 @@ try {
   ok(customIds.length === 1, "custom provider saved in models.json");
   ok(modelsJson.providers[customIds[0]]?.baseUrl === customBase, "custom base URL saved: " + modelsJson.providers[customIds[0]]?.baseUrl);
   ok(modelsJson.providers[customIds[0]]?.models?.[0]?.id === "custom-model", "custom model saved");
+  ok(
+    modelsJson.providers[customIds[0]]?.models?.[0]?.input?.join(",") === "text,image" &&
+      modelsJson.providers[customIds[0]]?.models?.[0]?.modalities?.image === true &&
+      modelsJson.providers[customIds[0]]?.models?.[0]?.modalities?.audio === false &&
+      modelsJson.providers[customIds[0]]?.models?.[0]?.modalities?.video === false,
+    "explicit modality override persisted with Pi-compatible input + Nook modalities: " + JSON.stringify(modelsJson.providers[customIds[0]]?.models?.[0]),
+  );
   ok(settingsJson.defaultProvider === customIds[0] && settingsJson.defaultModel === "custom-model", "default provider/model set");
   ok(authJson[customIds[0]]?.key === customToken, "custom endpoint token persisted in main-process auth.json");
   ok((statSync(path.join(temp.agentDir, "auth.json")).mode & 0o777) === 0o600, "auth.json keeps 0600 permissions");
@@ -165,6 +210,51 @@ try {
   }))`);
   ok(connectedRows.some((row) => row.badges.includes("default") && /custom-/.test(row.text || "")), "custom provider marked default: " + JSON.stringify(connectedRows));
   ok(!JSON.stringify(connectedRows).includes(customToken), "provider list masks the custom token");
+  const listModality = await app.evaluate(`(() => {
+    const chip = document.querySelector('.provider-model-modality[data-model="custom-model"]');
+    return chip ? {
+      badges: [...chip.querySelectorAll('.provider-modality-badge')].map((el) => el.textContent.trim()),
+      source: chip.dataset.modalitySource,
+    } : null;
+  })()`);
+  ok(
+    listModality && listModality.badges.includes("Images") && !listModality.badges.includes("Audio") && listModality.source === "explicit",
+    "provider list shows modality badges for saved model: " + JSON.stringify(listModality),
+  );
+  await app.evaluate(`(() => {
+    const row = [...document.querySelectorAll('.provider-row:not(.is-available)')].find((el) => /custom-/.test(el.textContent || ''));
+    [...(row?.querySelectorAll('.provider-row-actions button') || [])].find((button) => button.textContent.trim() === 'Edit')?.click();
+  })()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.provider-modality-card[data-modality-model="custom-model"]'))`), 4000);
+  const editCard = await app.evaluate(`(() => {
+    const card = document.querySelector('.provider-modality-card[data-modality-model="custom-model"]');
+    return card ? {
+      source: card.dataset.modalitySource,
+      imageChecked: card.querySelector('button[data-modality="image"]')?.getAttribute('aria-checked'),
+      hasReset: Boolean(card.querySelector('.provider-modality-reset')),
+    } : null;
+  })()`);
+  ok(
+    editCard && editCard.source === "explicit" && editCard.imageChecked === "true" && editCard.hasReset,
+    "editing saved provider restores explicit modality state: " + JSON.stringify(editCard),
+  );
+  await app.evaluate(`document.querySelector('.provider-modality-card[data-modality-model="custom-model"] .provider-modality-reset')?.click()`);
+  await waitFor(() => app.evaluate(`document.querySelector('.provider-modality-card[data-modality-model="custom-model"]')?.dataset.modalitySource === 'detected'`), 3000);
+  const resetCard = await app.evaluate(`(() => {
+    const card = document.querySelector('.provider-modality-card[data-modality-model="custom-model"]');
+    return card ? {
+      sourceText: card.querySelector('.provider-modality-source')?.textContent?.trim(),
+      imageChecked: card.querySelector('button[data-modality="image"]')?.getAttribute('aria-checked'),
+      hasReset: Boolean(card.querySelector('.provider-modality-reset')),
+    } : null;
+  })()`);
+  ok(
+    resetCard && resetCard.sourceText === "Auto-detected" && resetCard.imageChecked === "false" && !resetCard.hasReset,
+    "Auto resets modality override to heuristic detection: " + JSON.stringify(resetCard),
+  );
+  await app.evaluate(`[...document.querySelectorAll('.provider-form-actions button')].find((b) => b.textContent.includes('Back'))?.click()`);
+  await waitFor(() => app.evaluate(`document.querySelector('.modal-title')?.textContent?.trim() === 'Providers & Models'`), 4000);
+  await waitFor(() => app.evaluate(`document.querySelectorAll('.provider-row:not(.is-available)').length >= 1`), 4000);
   await app.screenshot(artifactPath("provider-hub.png"));
   await app.key("Escape", "Escape", 27);
   await waitFor(() => app.evaluate(`!document.querySelector('.modal-overlay')`), 4000);

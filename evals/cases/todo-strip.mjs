@@ -252,12 +252,34 @@ try {
       text: card.textContent,
     };
   })()`);
+  const inlineGaps = () => evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.tool-card')]
+      .filter((c) => (c.querySelector('.tool-name')?.textContent || '').trim() === 'Todo')
+      .flatMap((c) => [...c.querySelectorAll('.todo-inline-row')]);
+    return rows.map((row) => {
+      const title = row.querySelector('.todo-inline-title');
+      const id = row.querySelector('.todo-id');
+      const name = row.querySelector('.todo-inline-name');
+      if (!title || !id || !name) return { status: row.className, gap: null, cssGap: null };
+      const ir = id.getBoundingClientRect();
+      const nr = name.getBoundingClientRect();
+      return {
+        status: (row.querySelector('.todo-inline-status')?.textContent || '').trim(),
+        id: id.textContent,
+        gap: Math.round((nr.left - ir.right) * 100) / 100,
+        cssGap: parseFloat(getComputedStyle(title).columnGap || '0'),
+      };
+    });
+  })()`);
   const previewCard = await cardInfo();
   console.log("CARD_PREVIEW", JSON.stringify(previewCard));
   ok(previewCard.present && !previewCard.open && previewCard.previewRows === 2 && previewCard.more === "+3 more…", "todo tool card preview shows first two compact rows");
   ok(previewCard.rows.every((r) => r.id && r.name && r.status && !r.hasDetails && !r.hasReport), "todo card preview rows contain only number, title and status");
   ok(JSON.stringify(previewCard.rows.map((r) => r.status)) === JSON.stringify(["Done", "In progress"]), "todo card preview shows status labels");
   ok(!previewCard.text.includes("SECRET_"), "todo card preview hides details and reports");
+  const previewGaps = await inlineGaps();
+  console.log("PREVIEW_GAPS", JSON.stringify(previewGaps));
+  ok(previewGaps.length === 2 && previewGaps.every((r) => r.gap !== null && r.gap >= 3 && r.cssGap >= 4), "compact todo rows keep a clear gap between ordinal and title");
   await shot("/tmp/pinook-todo-card-compact.png");
   await evaluate(`(() => { const card = [...document.querySelectorAll('.tool-card')].find((c) => (c.querySelector('.tool-name')?.textContent || '').trim() === 'Todo'); card.querySelector('.tool-card-toggle').click(); })()`);
   await sleep(200);
@@ -267,6 +289,9 @@ try {
   ok(expandedCard.rows.every((r) => r.id && r.name && r.status && !r.hasDetails && !r.hasReport), "expanded todo rows contain only number, title and status");
   ok(JSON.stringify(expandedCard.rows.map((r) => r.status)) === JSON.stringify(["Done", "In progress", "Blocked", "Pending", "Done"]), "expanded todo rows show all status labels");
   ok(!expandedCard.text.includes("SECRET_"), "expanded todo card hides details and reports");
+  const expandedGaps = await inlineGaps();
+  console.log("EXPANDED_GAPS", JSON.stringify(expandedGaps));
+  ok(expandedGaps.length === 5 && expandedGaps.every((r) => r.gap !== null && r.gap >= 3 && r.cssGap >= 4), "expanded todo rows keep a clear gap between ordinal and title in every status");
   await shot("/tmp/pinook-todo-card-expanded.png");
   await evaluate(`(() => { const card = [...document.querySelectorAll('.tool-card')].find((c) => (c.querySelector('.tool-name')?.textContent || '').trim() === 'Todo'); card.querySelector('.tool-card-toggle').click(); })()`);
   await sleep(120);
@@ -280,6 +305,9 @@ try {
     ok(g.overflow <= 1 && g.docOverflow <= 1, `${w}: no horizontal overflow`);
     ok(g.chat.height > 180, `${w}: chat remains visible`);
     ok(g.titles.length === 5, `${w}: all task titles rendered`);
+    const gaps = await inlineGaps();
+    console.log("GEOM_GAPS", w, JSON.stringify(gaps));
+    ok(gaps.length >= 2 && gaps.every((r) => r.gap !== null && r.gap >= 3 && r.cssGap >= 4), `${w}: compact todo ordinal and title stay separated`);
     if (file) await shot(file);
   }
   await metrics(1440, 920);
@@ -291,6 +319,40 @@ try {
   const modal = await evaluate(`({ title: document.querySelector('.modal-title')?.textContent || '', details: document.querySelector('.todo-panel')?.textContent || '' })`);
   console.log("MODAL", JSON.stringify({ title: modal.title, hasDetails: modal.details.includes("SECRET_DETAILS_ONE"), hasReport: modal.details.includes("SECRET_REPORT_ONE") }));
   ok(modal.title.toLowerCase().includes("todo") && modal.details.includes("SECRET_DETAILS_ONE") && modal.details.includes("SECRET_REPORT_ONE"), "clicking a task opens Todo modal with details and report");
+  const modalGaps = await evaluate(`(() => {
+    const cards = [...document.querySelectorAll('.todo-panel .todo-card')];
+    return cards.map((card) => {
+      const title = card.querySelector('.todo-card-title');
+      const id = title?.querySelector('.todo-id');
+      if (!title || !id) return { status: card.className, id: null, gap: null, marginInlineEnd: 0 };
+      const ir = id.getBoundingClientRect();
+      const walker = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+      let left = null;
+      let node;
+      while ((node = walker.nextNode())) {
+        if (id.contains(node)) continue;
+        const text = node.textContent || '';
+        let idx = 0;
+        while (idx < text.length && !text[idx].trim()) idx++;
+        if (idx >= text.length) continue;
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, Math.min(text.length, idx + 1));
+        const rect = range.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) { left = rect.left; break; }
+      }
+      return {
+        status: card.className.replace('todo-card ', '').trim(),
+        id: id.textContent || '',
+        gap: left == null ? null : Math.round((left - ir.right) * 100) / 100,
+        marginInlineEnd: parseFloat(getComputedStyle(id).marginInlineEnd || '0'),
+      };
+    });
+  })()`);
+  console.log("MODAL_GAPS", JSON.stringify(modalGaps));
+  ok(modalGaps.length === 5 && modalGaps.every((r) => (r.id || '').startsWith('#') && r.gap !== null && r.gap >= 3), "todo modal card headers keep ordinal separated from title");
+  ok(modalGaps.every((r) => r.marginInlineEnd >= 4), "todo modal ordinal uses positive logical end spacing");
+  ok(["status-done", "status-in_progress", "status-blocked", "status-pending"].every((s) => modalGaps.some((r) => r.status === s)), "todo modal ordinal spacing covers done, in-progress, blocked and pending cards");
   await key("Escape", "Escape", 27);
   await waitFor(() => evaluate(`!document.querySelector('.modal-title')`), 3000);
 

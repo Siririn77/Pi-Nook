@@ -99,5 +99,145 @@ const stagedAtt = { kind: "binary", name: "doc.pdf", path: "/tmp/attachments/doc
 ok(mod.attachmentMatchesMention(stagedAtt, "doc.pdf") && mod.attachmentMatchesMention(stagedAtt, '@"doc.pdf"'), "staged binary matches by name token");
 ok(mod.attachmentMatchesMention({ kind: "image", name: "dot.png" }, "dot.png"), "image mention keeps name match");
 ok(!mod.attachmentMatchesMention(spacedAtt, "other.txt"), "non-matching token rejected");
+
+// Colliding attached photos (e.g. two files both named image.png) must both be listed
+// with deterministic unique mention tokens and token-aware resolution.
+const photoA = { id: "img-1", kind: "image", name: "image.png", mimeType: "image/png", size: 68 };
+const photoB = { id: "img-2", kind: "image", name: "image.png", mimeType: "image/png", size: 68 };
+const photoTokens = mod.assignAttachmentMentionTokens([photoA, photoB]);
+ok(
+  photoTokens.length === 2 && photoTokens[0] === "image.png" && photoTokens[1] === "image-2.png",
+  "colliding photos get deterministic unique tokens " + JSON.stringify(photoTokens),
+);
+ok(
+  mod.assignAttachmentMentionTokens([{ kind: "image", name: "image.png" }]).join(",") === "image.png",
+  "single attachment keeps existing token",
+);
+const photoMenu = mod.buildMentionCandidates(
+  ["image.png", "image-2.png", "src/image-2.png", "src/app.tsx"],
+  [photoA, photoB],
+  "",
+);
+const attachedPhotos = photoMenu.filter((c) => c.attached);
+ok(
+  attachedPhotos.length === 2,
+  "both colliding attached photos are listed in @ menu " + JSON.stringify(photoMenu.map((c) => `${c.attached ? "a" : "w"}:${c.path}`)),
+);
+ok(
+  attachedPhotos[0].path === "image.png" &&
+    attachedPhotos[0].name === "image.png" &&
+    attachedPhotos[0].attachmentId === "img-1" &&
+    attachedPhotos[0].attachmentIndex === 0,
+  "first colliding photo keeps existing image.png token",
+);
+ok(
+  attachedPhotos[1].path === "image-2.png" &&
+    attachedPhotos[1].name === "image-2.png" &&
+    attachedPhotos[1].attachmentId === "img-2" &&
+    attachedPhotos[1].attachmentIndex === 1,
+  "second colliding photo gets distinct image-2.png token/label",
+);
+ok(attachedPhotos.every((c) => c.isImage), "both colliding photo candidates keep image marker");
+ok(
+  attachedPhotos[0].path !== attachedPhotos[1].path && attachedPhotos[0].name !== attachedPhotos[1].name,
+  "colliding photo candidates have unique paths and labels",
+);
+ok(
+  !photoMenu.some((c) => !c.attached && (c.path === "image.png" || c.path === "image-2.png" || c.path === "src/image-2.png")),
+  "workspace duplicates of base and disambiguated tokens stay hidden",
+);
+ok(photoMenu.some((c) => !c.attached && c.path === "src/app.tsx"), "unrelated workspace files remain listed");
+const photoQuery = mod.buildMentionCandidates([], [photoA, photoB], "image-2");
+ok(
+  photoQuery.length === 1 && photoQuery[0].path === "image-2.png" && photoQuery[0].attachmentId === "img-2",
+  "query filters by disambiguated token without renumbering " + JSON.stringify(photoQuery.map((c) => c.path)),
+);
+const photoQueryAll = mod.buildMentionCandidates([], [photoA, photoB], "image");
+ok(
+  photoQueryAll.length === 2 && photoQueryAll.map((c) => c.path).join(",") === "image.png,image-2.png",
+  "query image matches both colliding photos",
+);
+ok(mod.attachmentMatchesMention(photoA, "image.png", "image.png"), "first colliding photo matches base token");
+ok(mod.attachmentMatchesMention(photoB, "image-2.png", "image-2.png"), "second colliding photo matches disambiguated token");
+ok(mod.attachmentMatchesMention(photoB, '@"image-2.png"', "image-2.png"), "second colliding photo matches quoted disambiguated token");
+ok(!mod.attachmentMatchesMention(photoB, "image.png", "image-2.png"), "second colliding photo does not claim base token");
+ok(!mod.attachmentMatchesMention(photoA, "image-2.png", "image.png"), "first colliding photo does not claim disambiguated token");
+const photoMatchFirst = mod.findMentionedAttachment([photoA, photoB], "image.png");
+const photoMatchSecond = mod.findMentionedAttachment([photoA, photoB], "image-2.png");
+ok(
+  photoMatchFirst && photoMatchFirst.index === 0 && photoMatchFirst.attachment.id === "img-1" && photoMatchFirst.token === "image.png",
+  "token image.png resolves to first colliding photo",
+);
+ok(
+  photoMatchSecond && photoMatchSecond.index === 1 && photoMatchSecond.attachment.id === "img-2" && photoMatchSecond.token === "image-2.png",
+  "token image-2.png resolves to second colliding photo",
+);
+ok(mod.findMentionedAttachment([photoA, photoB], "image-9.png") === null, "unknown token does not resolve against colliding photos");
+
+// Disambiguation reserves every base token so later non-colliding attachments keep their token.
+const mixedTokenAttachments = [
+  { kind: "image", name: "image.png" },
+  { kind: "image", name: "image.png" },
+  { kind: "image", name: "image-2.png" },
+];
+const mixedTokens = mod.assignAttachmentMentionTokens(mixedTokenAttachments);
+ok(
+  mixedTokens.join(",") === "image.png,image-3.png,image-2.png",
+  "disambiguation skips base tokens reserved by other attachments " + JSON.stringify(mixedTokens),
+);
+const mixedTokenCandidates = mod.buildMentionCandidates([], mixedTokenAttachments, "");
+ok(
+  mixedTokenCandidates.map((c) => c.path).join(",") === "image.png,image-3.png,image-2.png",
+  "mixed colliding/non-colliding menu preserves non-colliding token",
+);
+ok(
+  !mod.attachmentMatchesMention(mixedTokenAttachments[1], "image-2.png", "image-3.png"),
+  "disambiguated photo does not steal reserved token",
+);
+
+// Spaces and unicode names disambiguate before the extension and format/parse quoted.
+const spacedPhoto = { kind: "image", name: "фото 1.png", relativePath: "фото 1.png" };
+const spacedPhotoCandidates = mod.buildMentionCandidates([], [spacedPhoto, spacedPhoto], "");
+ok(
+  spacedPhotoCandidates.length === 2 &&
+    spacedPhotoCandidates[0].path === "фото 1.png" &&
+    spacedPhotoCandidates[1].path === "фото 1-2.png",
+  "spaced unicode colliding names disambiguate before extension " + JSON.stringify(spacedPhotoCandidates.map((c) => c.path)),
+);
+ok(mod.formatMentionText(spacedPhotoCandidates[1].path) === '@"фото 1-2.png"', "spaced disambiguated token formats quoted");
+ok(mod.attachmentMatchesMention(spacedPhoto, '@"фото 1-2.png"', "фото 1-2.png"), "quoted spaced disambiguated token matches second photo");
+ok(!mod.attachmentMatchesMention(spacedPhoto, '@"фото 1.png"', "фото 1-2.png"), "disambiguated spaced photo does not claim base token");
+
+// Prompt parsing preserves both colliding mention tokens and both attachment records.
+const bothPhotoText = `Compare ${mod.formatMentionText(photoTokens[0])} with ${mod.formatMentionText(photoTokens[1])}`;
+const bothPhotoParsed = mod.parsePromptAttachments(mod.formatPromptWithAttachments(bothPhotoText, []));
+ok(
+  bothPhotoParsed.text === "Compare @image.png with @image-2.png" &&
+    mod.extractMentionTokens(bothPhotoParsed.text).join(",") === "image.png,image-2.png",
+  "parsed prompt keeps both colliding photo mention tokens " + JSON.stringify(mod.extractMentionTokens(bothPhotoParsed.text)),
+);
+const collidingFiles = [
+  { kind: "text", name: "image.png", relativePath: "image.png", mimeType: "image/png", size: 3, text: "one" },
+  { kind: "text", name: "image.png", relativePath: "image.png", mimeType: "image/png", size: 3, text: "two" },
+];
+const collidingPrompt = mod.formatPromptWithAttachments("Use @image.png and @image-2.png", collidingFiles);
+const collidingParsed = mod.parsePromptAttachments(collidingPrompt);
+ok(
+  collidingParsed.attachments.length === 2 &&
+    collidingParsed.attachments[0].name === "image.png" &&
+    collidingParsed.attachments[1].name === "image.png" &&
+    collidingParsed.text === "Use @image.png and @image-2.png",
+  "prompt attachment block keeps both colliding attachments and both tokens",
+);
+ok(
+  mod.extractMentionTokens(collidingParsed.text).length === 2 &&
+    mod.extractMentionTokens(collidingParsed.text)[1] === "image-2.png",
+  "both colliding attachment tokens extracted from parsed prompt",
+);
+ok(
+  mod.findMentionedAttachment(collidingFiles, "image.png")?.index === 0 &&
+    mod.findMentionedAttachment(collidingFiles, "image-2.png")?.index === 1,
+  "parsed colliding attachment names resolve by token to the right entry",
+);
 console.log(fail ? `FAILED ${fail}` : "ATTACHMENTS_LIB_OK");
 process.exit(fail ? 1 : 0);

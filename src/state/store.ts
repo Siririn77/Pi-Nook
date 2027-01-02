@@ -95,6 +95,7 @@ import type {
   RpcCommandItem,
   RpcRecord,
   SessionInfo,
+  SessionChatHistoryState,
   SessionStats,
   SettingsCategory,
   SkillsState,
@@ -143,9 +144,12 @@ import {
   contentImages,
   contentTextBlocks,
   contentToText,
+  EMPTY_QUEUE_STATE,
   nextKey,
   normalizeAssistantContent,
   queueToTexts,
+  reconcileSessionQueues,
+  sessionRuntimeKey,
   uiMessageFromRaw,
 } from "../lib/messages";
 import { estimateMessageTokens } from "../lib/context";
@@ -610,6 +614,8 @@ export interface AppState {
   messages: UIMessage[];
   toolExec: Record<string, ToolExecution>;
   busy: boolean;
+  /** Wall-clock start of the active run in this session (per-session, restored on switch). */
+  runStartedAt: number | null;
   compacting: boolean;
   queuedPrompts: QueuedPrompt[];
   queues: QueueState;
@@ -654,6 +660,7 @@ export interface AppState {
   pendingEdit: PendingEdit | null;
   recallJump: RecallJump | null;
   chatJump: ChatJump | null;
+  chatHistory: SessionChatHistoryState | null;
   queueMode: "steer" | "followUp";
   composerBusySending: boolean;
   /** Monotonic counter bumped by explicit session navigation (openSession). */
@@ -872,6 +879,7 @@ export interface AppState {
   appendRpcLog: (line: string) => void;
   refreshBranchState: () => Promise<void>;
   refreshMessages: () => Promise<void>;
+  loadChatHistory: (options?: { force?: boolean }) => Promise<void>;
 }
 
 function compactionErrorText(message: string): string {
@@ -1174,7 +1182,95 @@ let compactionEventSeq = 0;
 let compactionEndSeq = 0;
 let recallJumpSeq = 0;
 let chatJumpSeq = 0;
+let chatHistorySeq = 0;
 let pendingContextReload = false;
+
+interface SessionRuntimeSnapshot {
+  sessionId: string | null;
+  queuedPrompts: QueuedPrompt[];
+  queues: QueueState;
+  runStartedAt: number | null;
+}
+
+/** Renderer-side runtime state per session key (`session:<path>` / `new:<cwd>`). */
+const sessionRuntimeSnapshots = new Map<string, SessionRuntimeSnapshot>();
+const MAX_SESSION_RUNTIME_SNAPSHOTS = 64;
+/** Guards against stale records forwarded by the previous active RPC during a switch. */
+let acceptRpcRecords = true;
+
+function cloneQueuedPrompts(items: QueuedPrompt[] | null | undefined): QueuedPrompt[] {
+  return Array.isArray(items) ? items.map((item) => ({ ...item })) : [];
+}
+
+function writeSessionRuntimeSnapshot(key: string, snapshot: SessionRuntimeSnapshot): void {
+  if (!key) return;
+  if (sessionRuntimeSnapshots.has(key)) sessionRuntimeSnapshots.delete(key);
+  sessionRuntimeSnapshots.set(key, {
+    sessionId: snapshot.sessionId ?? null,
+    queuedPrompts: cloneQueuedPrompts(snapshot.queuedPrompts),
+    queues: {
+      steering: [...(snapshot.queues?.steering || [])],
+      followUp: [...(snapshot.queues?.followUp || [])],
+    },
+    runStartedAt: typeof snapshot.runStartedAt === "number" ? snapshot.runStartedAt : null,
+  });
+  while (sessionRuntimeSnapshots.size > MAX_SESSION_RUNTIME_SNAPSHOTS) {
+    const oldest = sessionRuntimeSnapshots.keys().next().value;
+    if (typeof oldest !== "string") break;
+    sessionRuntimeSnapshots.delete(oldest);
+  }
+}
+
+function readSessionRuntimeSnapshot(key: string | null | undefined): SessionRuntimeSnapshot | undefined {
+  if (!key) return undefined;
+  return sessionRuntimeSnapshots.get(key);
+}
+
+function findSessionRuntimeSnapshotById(
+  sessionId: string | null | undefined,
+): { key: string; snapshot: SessionRuntimeSnapshot } | null {
+  const id = String(sessionId ?? "").trim();
+  if (!id) return null;
+  for (const [key, snapshot] of sessionRuntimeSnapshots) {
+    if (snapshot.sessionId === id) return { key, snapshot };
+  }
+  return null;
+}
+
+function syncActiveSessionRuntime(
+  state: Pick<
+    AppState,
+    "activeSessionPath" | "activeSessionId" | "cwd" | "queuedPrompts" | "queues" | "runStartedAt"
+  > & { busy?: boolean },
+): void {
+  const key = sessionRuntimeKey(state.activeSessionPath, state.cwd);
+  if (!key) return;
+  const hasIdentity = Boolean(state.activeSessionPath || state.activeSessionId);
+  const hasData =
+    Boolean(state.busy) ||
+    state.runStartedAt != null ||
+    state.queuedPrompts.length > 0 ||
+    state.queues.steering.length > 0 ||
+    state.queues.followUp.length > 0;
+  if (!hasIdentity && !hasData && !sessionRuntimeSnapshots.has(key)) return;
+  writeSessionRuntimeSnapshot(key, {
+    sessionId: state.activeSessionId ?? null,
+    queuedPrompts: state.queuedPrompts,
+    queues: state.queues,
+    runStartedAt: state.runStartedAt,
+  });
+}
+
+function appendSessionRuntimeQueuedPrompts(key: string, items: QueuedPrompt[]): void {
+  if (!key || items.length === 0) return;
+  const existing = sessionRuntimeSnapshots.get(key);
+  writeSessionRuntimeSnapshot(key, {
+    sessionId: existing?.sessionId ?? null,
+    queuedPrompts: [...items, ...(existing?.queuedPrompts ?? [])],
+    queues: existing?.queues ?? EMPTY_QUEUE_STATE,
+    runStartedAt: existing?.runStartedAt ?? null,
+  });
+}
 
 export const useApp = create<AppState>((set, get) => ({
   booted: false,
@@ -1265,6 +1361,7 @@ export const useApp = create<AppState>((set, get) => ({
   messages: [],
   toolExec: {},
   busy: false,
+  runStartedAt: null,
   compacting: false,
   queuedPrompts: [],
   queues: { steering: [], followUp: [] },
@@ -1309,6 +1406,7 @@ export const useApp = create<AppState>((set, get) => ({
   pendingEdit: null,
   recallJump: null,
   chatJump: null,
+  chatHistory: null,
   queueMode: "steer",
   composerBusySending: false,
   sessionNavSeq: 0,
@@ -1600,6 +1698,8 @@ export const useApp = create<AppState>((set, get) => ({
     clearPendingStream();
     resetCompactionSettingsDeferrals();
     pendingContextReload = false;
+    sessionRuntimeSnapshots.clear();
+    acceptRpcRecords = true;
     rpcEpoch += 1;
     profileEpoch += 1;
     sessionsRefreshInFlight = null;
@@ -1647,6 +1747,7 @@ export const useApp = create<AppState>((set, get) => ({
       messages: [],
       toolExec: {},
       busy: false,
+      runStartedAt: null,
       compacting: false,
       queuedPrompts: [],
       queues: { steering: [], followUp: [] },
@@ -1686,6 +1787,7 @@ export const useApp = create<AppState>((set, get) => ({
       pendingEdit: null,
       recallJump: null,
       chatJump: null,
+      chatHistory: null,
       composerBusySending: false,
       sessionNavSeq: get().sessionNavSeq + 1,
       deletedComposerDraftKey: null,
@@ -1932,8 +2034,31 @@ export const useApp = create<AppState>((set, get) => ({
     const epoch = ++rpcEpoch;
     const prefs = get().prefs;
     const cwd = session.cwd || prefs?.lastWorkspace || get().cwd;
+    const previous = get();
+    const previousRuntimeKey = sessionRuntimeKey(previous.activeSessionPath, previous.cwd);
+    if (
+      previousRuntimeKey &&
+      (previous.activeSessionPath ||
+        previous.activeSessionId ||
+        previous.busy ||
+        previous.runStartedAt != null ||
+        previous.queuedPrompts.length > 0 ||
+        previous.queues.steering.length > 0 ||
+        previous.queues.followUp.length > 0)
+    ) {
+      writeSessionRuntimeSnapshot(previousRuntimeKey, {
+        sessionId: previous.activeSessionId,
+        queuedPrompts: previous.queuedPrompts,
+        queues: previous.queues,
+        runStartedAt: previous.runStartedAt,
+      });
+    }
+    const targetPath = session.path ?? null;
+    const targetRuntimeKey = sessionRuntimeKey(targetPath, cwd);
+    const restoredRuntime = readSessionRuntimeSnapshot(targetRuntimeKey);
+    acceptRpcRecords = false;
     set({
-      activeSessionPath: session.path ?? null,
+      activeSessionPath: targetPath,
       activeSessionId: session.id ?? null,
       sessionNavSeq: (get().sessionNavSeq || 0) + 1,
       activeTitle: session.title || session.name || "New chat",
@@ -1944,9 +2069,10 @@ export const useApp = create<AppState>((set, get) => ({
       messages: [],
       toolExec: {},
       busy: false,
+      runStartedAt: restoredRuntime?.runStartedAt ?? null,
       compacting: false,
-      queuedPrompts: [],
-      queues: { steering: [], followUp: [] },
+      queuedPrompts: cloneQueuedPrompts(restoredRuntime?.queuedPrompts),
+      queues: reconcileSessionQueues(restoredRuntime?.queues, undefined),
       planState: EMPTY_PLAN,
       todoItems: [],
       stats: null,
@@ -1970,11 +2096,13 @@ export const useApp = create<AppState>((set, get) => ({
     });
 
     try {
-      await window.piDesktop.rpc.start({ cwd, sessionPath: session.path ?? null });
+      await window.piDesktop.rpc.start({ cwd, sessionPath: targetPath });
       if (epoch !== rpcEpoch) return;
-      await hydrateFromRpc(set, get, epoch, session.path ?? null);
+      acceptRpcRecords = true;
+      await hydrateFromRpc(set, get, epoch, targetPath);
       if (epoch !== rpcEpoch) return;
       set({ rpcStatus: "ready" });
+      if (get().queuedPrompts.length > 0 && !get().compacting) void get().flushQueuedPrompts();
       void get().refreshGitQuick(true);
       void get().refreshSwarm();
       void get().refreshMcp(false);
@@ -1983,6 +2111,7 @@ export const useApp = create<AppState>((set, get) => ({
       await get().refreshSessions();
     } catch (error) {
       if (epoch !== rpcEpoch) return;
+      acceptRpcRecords = true;
       const message = error instanceof Error ? error.message : String(error);
       set({ rpcStatus: "error", rpcError: message });
       get().pushToast(`Failed to open session: ${message}`, "error");
@@ -2011,19 +2140,40 @@ export const useApp = create<AppState>((set, get) => ({
     }
     if (get().compacting) {
       set((state) => ({ queuedPrompts: [...state.queuedPrompts, { text: trimmed, images, files: fileList }] }));
+      syncActiveSessionRuntime(get());
       return true;
     }
     if (!(await applyRouterBeforeSend(get, { text: trimmed, images, files: fileList }))) {
       return false;
     }
+    const sendSessionKey = sessionRuntimeKey(get().activeSessionPath, get().cwd);
+    const sendEpoch = rpcEpoch;
     set({ composerBusySending: true });
     try {
       const command: Record<string, any> = { type: "prompt", message: formatPromptWithAttachments(trimmed, fileList) };
       if (images?.length) command.images = images;
       if (get().busy) command.streamingBehavior = get().queueMode;
       const result = await rpcCommand<{ disposition?: string }>(command);
-      if (result?.disposition === "started") {
-        set({ busy: true });
+      const stillSameSession = sendEpoch === rpcEpoch && sessionRuntimeKey(get().activeSessionPath, get().cwd) === sendSessionKey;
+      if (result?.disposition === "started" && stillSameSession) {
+        set((state) => ({ busy: true, runStartedAt: state.runStartedAt ?? Date.now() }));
+        syncActiveSessionRuntime(get());
+      } else if (result?.disposition === "queued" && command.streamingBehavior && stillSameSession) {
+        // Optimistically mirror the queued message until Pi's queue_update arrives.
+        const message = String(command.message ?? "");
+        if (message) {
+          set((state) => {
+            const existing = command.streamingBehavior === "steer" ? state.queues.steering : state.queues.followUp;
+            if (existing.includes(message)) return {};
+            return {
+              queues:
+                command.streamingBehavior === "steer"
+                  ? { ...state.queues, steering: [...state.queues.steering, message] }
+                  : { ...state.queues, followUp: [...state.queues.followUp, message] },
+            };
+          });
+          syncActiveSessionRuntime(get());
+        }
       }
       return true;
     } catch (error) {
@@ -2046,6 +2196,7 @@ export const useApp = create<AppState>((set, get) => ({
             compacting: true,
             queuedPrompts: [...state.queuedPrompts, { text: trimmed, images, files: fileList }],
           }));
+          syncActiveSessionRuntime(get());
           return true;
         }
         // Compaction ended before the rejection reached the renderer: retry once now.
@@ -2054,7 +2205,14 @@ export const useApp = create<AppState>((set, get) => ({
           if (images?.length) retryCommand.images = images;
           if (get().busy) retryCommand.streamingBehavior = get().queueMode;
           const retryResult = await rpcCommand<{ disposition?: string }>(retryCommand);
-          if (retryResult?.disposition === "started") set({ busy: true });
+          if (
+            retryResult?.disposition === "started" &&
+            sendEpoch === rpcEpoch &&
+            sessionRuntimeKey(get().activeSessionPath, get().cwd) === sendSessionKey
+          ) {
+            set((state) => ({ busy: true, runStartedAt: state.runStartedAt ?? Date.now() }));
+            syncActiveSessionRuntime(get());
+          }
           return true;
         } catch (retryError) {
           const retryMessage = retryError instanceof Error ? retryError.message : String(retryError);
@@ -2074,21 +2232,17 @@ export const useApp = create<AppState>((set, get) => ({
     const hasActiveRun = state.busy || hasRunningToolExec(state);
     if (!hasActiveRun && !state.compacting) return;
     try {
-      if (hasActiveRun) {
-        try {
-          await rpcCommand({ type: "clear_queue" });
-        } catch {
-          // queue may be empty
-        }
-      }
+      // Cancel only the active run. Pi preserves steering/follow-up queues across
+      // abort, so never clear_queue here: queued prompts stay in the session queue,
+      // remain visible in the composer and are processed when the user resumes.
       await rpcCommand({ type: "abort" });
       if (hasActiveRun) {
-        set({
+        set((current) => ({
           busy: false,
-          queuedPrompts: [],
-          queues: { steering: [], followUp: [] },
-          toolExec: settledStoppedToolExec(get()),
-        });
+          runStartedAt: null,
+          toolExec: settledStoppedToolExec(current),
+        }));
+        syncActiveSessionRuntime(get());
         await get().refreshStats();
       }
       // When only compaction was cancelled, keep locally queued prompts: the
@@ -2107,16 +2261,19 @@ export const useApp = create<AppState>((set, get) => ({
       return false;
     }
     const epoch = ++rpcEpoch;
+    acceptRpcRecords = false;
     try {
       await window.piDesktop.rpc.stop();
       await window.piDesktop.rpc.start({ cwd: state.cwd, sessionPath: state.activeSessionPath });
       if (epoch !== rpcEpoch) return false;
+      acceptRpcRecords = true;
       await hydrateFromRpc(set, get, epoch, state.activeSessionPath);
       if (epoch !== rpcEpoch) return false;
       set({ rpcStatus: "ready", rpcError: null });
       return true;
     } catch (error) {
       if (epoch === rpcEpoch) {
+        acceptRpcRecords = true;
         const message = error instanceof Error ? error.message : String(error);
         set({ rpcStatus: "error", rpcError: message });
         get().pushToast(`Provider reload failed: ${message}`, "error");
@@ -2232,9 +2389,11 @@ export const useApp = create<AppState>((set, get) => ({
       const draftKey = sessionDraftKey(sessionPath);
       if (draftKey) {
         clearStoredComposerDraft(draftKey);
+        sessionRuntimeSnapshots.delete(draftKey);
         set({ deletedComposerDraftKey: draftKey });
       }
       if (sessionPath === get().activeSessionPath) {
+        set({ activeSessionPath: null, activeSessionId: null, busy: false, runStartedAt: null, queuedPrompts: [], queues: { steering: [], followUp: [] } });
         await get().newChat(get().cwd);
       }
       await get().refreshSessions();
@@ -2446,16 +2605,32 @@ export const useApp = create<AppState>((set, get) => ({
     if (deferredAgentFlush) await deferredAgentFlush;
     else if (compactionSettingsSnapshot && !get().compacting) await get().flushDeferredAgentSettings();
     if (get().compacting) return;
+    const activeKey = sessionRuntimeKey(get().activeSessionPath, get().cwd);
+    const flushEpoch = rpcEpoch;
     const pending = get().queuedPrompts;
     if (pending.length === 0) return;
     set({ queuedPrompts: [] });
+    syncActiveSessionRuntime(get());
     for (let index = 0; index < pending.length; index++) {
+      const switched = () =>
+        flushEpoch !== rpcEpoch || sessionRuntimeKey(get().activeSessionPath, get().cwd) !== activeKey;
+      if (switched()) {
+        appendSessionRuntimeQueuedPrompts(activeKey, pending.slice(index));
+        return;
+      }
       if (get().compacting) {
         set((state) => ({ queuedPrompts: [...pending.slice(index), ...state.queuedPrompts] }));
+        syncActiveSessionRuntime(get());
         return;
       }
       const item = pending[index];
       const ok = await get().sendPrompt(item.text, item.images, item.files);
+      if (switched()) {
+        // The user switched sessions mid-flush: return the remaining prompts to
+        // the originating session instead of leaking them into the new chat.
+        appendSessionRuntimeQueuedPrompts(activeKey, pending.slice(index));
+        return;
+      }
       if (!ok) {
         const after = get();
         // Retryable failures (compacting again, session switching/exiting, or
@@ -2466,6 +2641,7 @@ export const useApp = create<AppState>((set, get) => ({
         const restore = retryable ? pending.slice(index) : pending.slice(index + 1);
         if (restore.length > 0) {
           set((state) => ({ queuedPrompts: [...restore, ...state.queuedPrompts] }));
+          syncActiveSessionRuntime(get());
         }
         return;
       }
@@ -5477,6 +5653,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   handleRpcRecord: (record) => {
+    if (!acceptRpcRecords) return;
     if (record.type !== "message_update" && record.type !== "tool_execution_update") {
       flushPendingStream();
     }
@@ -5656,19 +5833,32 @@ export const useApp = create<AppState>((set, get) => ({
         return;
       }
       case "agent_start": {
-        set({ busy: true, rpcError: null });
+        set((current) => ({
+          busy: true,
+          rpcError: null,
+          runStartedAt: current.runStartedAt ?? Date.now(),
+        }));
+        syncActiveSessionRuntime(get());
         return;
       }
       case "agent_settled": {
-        const messages = state.messages.map((m) => (m.role === "assistant" && m.streaming ? { ...m, streaming: false } : m));
-        set({ busy: false, messages, toolExec: settledStoppedToolExec(state), queues: { steering: [], followUp: [] } });
+        set((current) => ({
+          busy: false,
+          runStartedAt: null,
+          messages: current.messages.map((m) => (m.role === "assistant" && m.streaming ? { ...m, streaming: false } : m)),
+          toolExec: settledStoppedToolExec(current),
+          // Keep steering/follow-up queues: Pi preserves them across abort, and
+          // queue_update events drain entries as they are consumed.
+        }));
+        const settled = get();
+        syncActiveSessionRuntime(settled);
         if (pendingContextReload) void get().flushContextReload();
         void get().refreshStats();
         void get().refreshSessions();
         void get().refreshGitQuick(true);
         void syncSessionAfterAgent(set, get);
-        if (state.settings.notifications && (!document.hasFocus() || document.hidden)) {
-          const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+        if (settled.settings.notifications && (!document.hasFocus() || document.hidden)) {
+          const lastAssistant = [...settled.messages].reverse().find((m) => m.role === "assistant");
           const preview = lastAssistant ? contentTextBlocks(lastAssistant.content).slice(0, 140) : "Run finished";
           void window.piDesktop.notify("Pi Nook", preview || "Run finished");
         }
@@ -5676,11 +5866,15 @@ export const useApp = create<AppState>((set, get) => ({
       }
       case "queue_update": {
         set({
-          queues: {
-            steering: queueToTexts(record.steering),
-            followUp: queueToTexts(record.followUp),
-          },
+          queues: reconcileSessionQueues(
+            {
+              steering: queueToTexts(record.steering),
+              followUp: queueToTexts(record.followUp),
+            },
+            record.pendingMessageCount,
+          ),
         });
+        syncActiveSessionRuntime(get());
         return;
       }
       case "entry_appended": {
@@ -5835,12 +6029,15 @@ export const useApp = create<AppState>((set, get) => ({
       rpcStatus: "exited",
       rpcError: tail ? `${message}\n${tail}` : message,
       busy: false,
+      runStartedAt: null,
       compacting: false,
       queuedPrompts: [],
+      queues: { steering: [], followUp: [] },
       composerBusySending: false,
       dialogs: [],
       messages: state.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
     }));
+    syncActiveSessionRuntime(get());
     get().pushToast(message, "error");
   },
 
@@ -5877,6 +6074,90 @@ export const useApp = create<AppState>((set, get) => ({
       set({ messages, planState: plan, todoItems: todo, stats });
     } catch {
       // ignore
+    }
+  },
+
+  loadChatHistory: async (options) => {
+    const state = get();
+    const sessionPath = state.activeSessionPath;
+    if (!sessionPath) {
+      chatHistorySeq += 1;
+      set({
+        chatHistory: {
+          sessionPath: null,
+          messages: [],
+          truncated: false,
+          branchEntries: 0,
+          userMessages: 0,
+          loading: false,
+          error: null,
+          loadedAt: Date.now(),
+        },
+      });
+      return;
+    }
+    const current = state.chatHistory;
+    if (!options?.force && current && current.sessionPath === sessionPath && current.loading) return;
+    const seq = ++chatHistorySeq;
+    const carry = current && current.sessionPath === sessionPath ? current : null;
+    set({
+      chatHistory: {
+        sessionPath,
+        messages: carry?.messages ?? [],
+        truncated: carry?.truncated ?? false,
+        branchEntries: carry?.branchEntries ?? 0,
+        userMessages: carry?.userMessages ?? 0,
+        loading: true,
+        error: null,
+        loadedAt: carry?.loadedAt ?? 0,
+      },
+    });
+    try {
+      const api = window.piDesktop?.sessions;
+      if (!api?.history) throw new Error("Session history is unavailable");
+      const result = await api.history(sessionPath);
+      if (seq !== chatHistorySeq || get().activeSessionPath !== sessionPath) return;
+      if (!result) {
+        set({
+          chatHistory: {
+            sessionPath,
+            messages: carry?.messages ?? [],
+            truncated: carry?.truncated ?? false,
+            branchEntries: carry?.branchEntries ?? 0,
+            userMessages: carry?.userMessages ?? 0,
+            loading: false,
+            error: "unavailable",
+            loadedAt: Date.now(),
+          },
+        });
+        return;
+      }
+      set({
+        chatHistory: {
+          sessionPath,
+          messages: Array.isArray(result.messages) ? result.messages : [],
+          truncated: Boolean(result.truncated),
+          branchEntries: Number(result.branchEntries) || 0,
+          userMessages: Number(result.userMessages) || 0,
+          loading: false,
+          error: null,
+          loadedAt: Date.now(),
+        },
+      });
+    } catch (error) {
+      if (seq !== chatHistorySeq || get().activeSessionPath !== sessionPath) return;
+      set({
+        chatHistory: {
+          sessionPath,
+          messages: carry?.messages ?? [],
+          truncated: carry?.truncated ?? false,
+          branchEntries: carry?.branchEntries ?? 0,
+          userMessages: carry?.userMessages ?? 0,
+          loading: false,
+          error: error instanceof Error ? error.message : String(error),
+          loadedAt: Date.now(),
+        },
+      });
     }
   },
 }));
@@ -6139,6 +6420,43 @@ async function hydrateFromRpc(
     });
   }
 
+  const liveBusy = Boolean(stateData?.isStreaming);
+  const livePendingCount =
+    typeof stateData?.pendingMessageCount === "number" ? stateData.pendingMessageCount : undefined;
+  const currentState = get();
+  const previousRuntimeKey = sessionRuntimeKey(currentState.activeSessionPath, currentState.cwd);
+  const nextRuntimeKey = sessionRuntimeKey(activePath ?? null, currentState.cwd);
+  let runtimeSnapshot = readSessionRuntimeSnapshot(nextRuntimeKey);
+  if (!runtimeSnapshot && sessionId) {
+    const byId = findSessionRuntimeSnapshotById(sessionId);
+    if (byId) {
+      runtimeSnapshot = byId.snapshot;
+      if (nextRuntimeKey && byId.key !== nextRuntimeKey) {
+        writeSessionRuntimeSnapshot(nextRuntimeKey, runtimeSnapshot);
+        sessionRuntimeSnapshots.delete(byId.key);
+      }
+    }
+  }
+  if (!runtimeSnapshot && previousRuntimeKey && nextRuntimeKey && previousRuntimeKey !== nextRuntimeKey) {
+    const previous = readSessionRuntimeSnapshot(previousRuntimeKey);
+    if (previous && (!previous.sessionId || !sessionId || previous.sessionId === sessionId)) {
+      runtimeSnapshot = previous;
+      writeSessionRuntimeSnapshot(nextRuntimeKey, previous);
+      sessionRuntimeSnapshots.delete(previousRuntimeKey);
+    }
+  }
+  const baseQueues =
+    currentState.queues.steering.length > 0 || currentState.queues.followUp.length > 0
+      ? currentState.queues
+      : runtimeSnapshot?.queues ?? EMPTY_QUEUE_STATE;
+  const nextQueues = reconcileSessionQueues(baseQueues, livePendingCount);
+  const nextQueuedPrompts =
+    currentState.queuedPrompts.length > 0
+      ? cloneQueuedPrompts(currentState.queuedPrompts)
+      : cloneQueuedPrompts(runtimeSnapshot?.queuedPrompts);
+  const restoredStart = currentState.runStartedAt ?? runtimeSnapshot?.runStartedAt ?? null;
+  const nextRunStartedAt = liveBusy ? (typeof restoredStart === "number" ? restoredStart : Date.now()) : null;
+
   set({
     activeSessionPath: activePath ?? null,
     activeSessionId: sessionId ?? null,
@@ -6154,13 +6472,32 @@ async function hydrateFromRpc(
     planState: fromMessages.plan,
     todoItems: fromMessages.todo,
     swarmModeActive: branchSwarmActive,
-    busy: Boolean(stateData?.isStreaming),
+    busy: liveBusy,
+    runStartedAt: nextRunStartedAt,
     compacting: isCompacting,
+    queuedPrompts: nextQueuedPrompts,
+    queues: nextQueues,
     autoCompactionEnabled:
       typeof stateData?.autoCompactionEnabled === "boolean" ? stateData.autoCompactionEnabled : get().autoCompactionEnabled,
     rpcStatus: "ready",
     rpcError: null,
   });
+  if (nextRuntimeKey) {
+    writeSessionRuntimeSnapshot(nextRuntimeKey, {
+      sessionId: sessionId ?? null,
+      queuedPrompts: nextQueuedPrompts,
+      queues: nextQueues,
+      runStartedAt: nextRunStartedAt,
+    });
+  }
+  if (
+    previousRuntimeKey &&
+    nextRuntimeKey &&
+    previousRuntimeKey !== nextRuntimeKey &&
+    previousRuntimeKey.startsWith("new:")
+  ) {
+    sessionRuntimeSnapshots.delete(previousRuntimeKey);
+  }
   if (model?.provider && model?.id) {
     void get().loadCompactionSettings(true);
   }
@@ -6190,6 +6527,19 @@ async function syncSessionAfterAgent(
       activeSessionId: sessionId ?? null,
       ...(name ? { sessionName: name, activeTitle: name } : {}),
     });
+    const previousRuntimeKey = sessionRuntimeKey(previousPath, get().cwd);
+    const nextRuntimeKey = sessionRuntimeKey(path ?? null, get().cwd);
+    if (nextRuntimeKey) {
+      writeSessionRuntimeSnapshot(nextRuntimeKey, {
+        sessionId: sessionId ?? get().activeSessionId ?? null,
+        queuedPrompts: get().queuedPrompts,
+        queues: get().queues,
+        runStartedAt: get().runStartedAt,
+      });
+      if (previousRuntimeKey && previousRuntimeKey !== nextRuntimeKey) {
+        sessionRuntimeSnapshots.delete(previousRuntimeKey);
+      }
+    }
     if (path) {
       const isSwarmSession = /[\\/]sessions[\\/]swarm[\\/]/.test(path) || /[\\/]swarm[\\/]/.test(path);
       if (!isSwarmSession) {
@@ -6242,6 +6592,7 @@ async function syncSessionAfterBranchCommand(
       messages: [],
       toolExec: {},
       busy: false,
+      runStartedAt: null,
       compacting: false,
       queuedPrompts: [],
       queues: { steering: [], followUp: [] },

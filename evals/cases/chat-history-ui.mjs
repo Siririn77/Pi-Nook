@@ -85,20 +85,22 @@ function addMessage(message, isoOffsetMs) {
   const timestamp = new Date(baseNow + isoOffsetMs).toISOString();
   lines.push({ type: "message", id, parentId, timestamp, message });
   parentId = id;
+  return id;
 }
 let lastUserText = "";
-for (let i = 1; i <= 32; i += 1) {
+let retainedStartEntryId = "";
+for (let i = 1; i <= 40; i += 1) {
   const userText =
     i === 1
       ? "FIRST_USER_MESSAGE: review the composer focus border and add a chat history modal"
       : i === 7
         ? "User message #7 UNIQUE_FILTER_TOKEN"
-        : i === 32
+        : i === 40
           ? "LAST_USER_MESSAGE: ask to jump back to the first prompt"
           : `User message #${i} — ${i % 2 ? "checking layout details" : "reviewing tests and docs"}`;
   lastUserText = userText;
   const userTimestamp = baseNow + i * 10000;
-  addMessage(
+  const userId = addMessage(
     {
       role: "user",
       content: [{ type: "text", text: userText }],
@@ -106,6 +108,7 @@ for (let i = 1; i <= 32; i += 1) {
     },
     i * 10000,
   );
+  if (i === 9) retainedStartEntryId = userId;
   const assistantBlocks = [];
   if (i === 1) {
     assistantBlocks.push({ type: "thinking", thinking: "Planning the first answer" });
@@ -143,17 +146,6 @@ for (let i = 1; i <= 32; i += 1) {
       i * 10000 + 5000,
     );
   }
-  if (i === 8) {
-    addMessage(
-      {
-        role: "compactionSummary",
-        summary: "COMPACTION_SUMMARY_FIXTURE: earlier context was compacted",
-        content: [],
-        timestamp: userTimestamp + 6000,
-      },
-      i * 10000 + 6000,
-    );
-  }
   if (i === 20) {
     addMessage(
       {
@@ -167,6 +159,20 @@ for (let i = 1; i <= 32; i += 1) {
     );
   }
 }
+// Real persisted compaction entry: messages #1–#8 are summarized (so Pi's live
+// get_messages context only contains the retained #9–#40 tail), while the JSONL
+// active branch keeps every user message for the disk-backed Chat History modal.
+const compactionEntryId = `e${entryNo++}`;
+lines.push({
+  type: "compaction",
+  id: compactionEntryId,
+  parentId,
+  timestamp: new Date(baseNow + 40 * 10000 + 8000).toISOString(),
+  summary: "COMPACTION_SUMMARY_FIXTURE: earlier context was compacted",
+  firstKeptEntryId: retainedStartEntryId,
+  tokensBefore: 50000,
+});
+parentId = compactionEntryId;
 writeFileSync(sessionPath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
 writeFileSync(
   path.join(xdg, "pi-nook", "prefs.json"),
@@ -339,6 +345,8 @@ try {
 
   await evaluate(`document.querySelector('.topbar-chat-history').click()`);
   await waitFor(() => evaluate(`Boolean(document.querySelector('.chat-history-modal'))`), 5000);
+  // Wait for the disk-backed full history to replace the compacted live context (32 -> 40 user items).
+  await waitFor(() => evaluate(`document.querySelectorAll('.chat-history-user-item').length === 40`), 10000);
   await sleep(450);
 
   const modalInfo = await evaluate(`(() => {
@@ -380,11 +388,11 @@ try {
   })()`);
   console.log("MODAL", JSON.stringify({ ...modalInfo, toolText: modalInfo.toolText.slice(0, 80) }));
   ok(modalInfo.title === "Chat history", "modal title is Chat history");
-  ok(modalInfo.subtitle.includes("66 messages") && modalInfo.subtitle.includes("32 from you"), "subtitle shows full + user message counts");
-  ok(modalInfo.userCount === 32 && modalInfo.sidebarTitle === "Your messages" && modalInfo.sidebarCount === "32", "sidebar lists all 32 user messages");
-  ok(modalInfo.firstPreview.includes("FIRST_USER_MESSAGE") && modalInfo.lastPreview.includes("LAST_USER_MESSAGE"), "user list previews first and last messages");
+  ok(modalInfo.subtitle.includes("82 messages") && modalInfo.subtitle.includes("40 from you"), "subtitle shows full history + user message counts (40 user messages incl. pre-compaction)");
+  ok(modalInfo.userCount === 40 && modalInfo.sidebarTitle === "Your messages" && modalInfo.sidebarCount === "40", "sidebar lists all 40 user messages including pre-compaction");
+  ok(modalInfo.firstPreview.includes("FIRST_USER_MESSAGE") && modalInfo.lastPreview.includes("LAST_USER_MESSAGE"), "user list previews first (pre-compaction) and last messages");
   ok(modalInfo.selectedKey === modalInfo.lastKey, "latest user message is selected by default");
-  ok(modalInfo.entryCount === 66, "full transcript renders all 66 visible messages");
+  ok(modalInfo.entryCount === 82, "full transcript renders all 82 visible messages");
   ok(modalInfo.roles.includes("user") && modalInfo.roles.includes("assistant") && modalInfo.roles.includes("compactionSummary") && modalInfo.roles.includes("bashExecution"), "transcript includes user, assistant, compaction and bash entries");
   ok(modalInfo.hasThinking && modalInfo.toolText.includes("read README.md"), "assistant thinking and compact tool call render in transcript");
   ok(modalInfo.hasCompaction && modalInfo.hasBash, "compaction and bash notices render in transcript");
@@ -451,20 +459,29 @@ try {
     counter: document.querySelector('.chat-history-sidebar-count')?.textContent || '',
     clear: Boolean(document.querySelector('.chat-history-search-clear')),
   }))()`);
-  ok(filtered.count === 1 && filtered.preview.includes("UNIQUE_FILTER_TOKEN") && filtered.counter === "1 / 32" && filtered.clear, "filter shows only matching user messages and counter");
+  ok(filtered.count === 1 && filtered.preview.includes("UNIQUE_FILTER_TOKEN") && filtered.counter === "1 / 40" && filtered.clear, "filter shows only matching pre-compaction user message and counter");
   await evaluate(`document.querySelector('.chat-history-search-clear').click()`);
   await sleep(200);
-  ok((await evaluate(`document.querySelectorAll('.chat-history-user-item').length`)) === 32, "clearing filter restores all user messages");
+  ok((await evaluate(`document.querySelectorAll('.chat-history-user-item').length`)) === 40, "clearing filter restores all 40 user messages");
 
-  // Jump in chat closes the modal and scrolls the main transcript to the exact hidden first message.
-  await evaluate(`document.querySelectorAll('.chat-history-user-item')[0].click()`);
+  // Jump in chat closes the modal and scrolls the main transcript to the exact hidden
+  // retained message (#9, first live-context user message; hidden by initial pagination).
+  const jumpTarget = await evaluate(`(() => {
+    const items = [...document.querySelectorAll('.chat-history-user-item')];
+    const item = items.find((el) => (el.querySelector('.chat-history-user-preview')?.textContent || '').includes('User message #9 —'));
+    if (!item) return null;
+    item.click();
+    return { key: item.dataset.historyUserKey || '', preview: item.querySelector('.chat-history-user-preview')?.textContent || '' };
+  })()`);
+  ok(Boolean(jumpTarget && jumpTarget.key) && jumpTarget.preview.includes("User message #9"), "history lists retained live message #9 for jump");
   await sleep(250);
   await evaluate(`document.querySelector('.chat-history-jump').click()`);
   await waitFor(() => evaluate(`!document.querySelector('.chat-history-modal')`), 4000);
+  const jumpKey = jumpTarget?.key || "";
   await waitFor(
     () =>
       evaluate(`(() => {
-        const row = document.querySelector('.message-row[data-message-key="${firstKey}"]');
+        const row = document.querySelector('.message-row[data-message-key="${jumpKey}"]');
         const chat = document.querySelector('.chat-scroll');
         if (!row || !chat) return false;
         const rr = row.getBoundingClientRect();
@@ -475,7 +492,7 @@ try {
   );
   await sleep(150);
   const mainJump = await evaluate(`(() => {
-    const row = document.querySelector('.message-row[data-message-key="${firstKey}"]');
+    const row = document.querySelector('.message-row[data-message-key="${jumpKey}"]');
     const chat = document.querySelector('.chat-scroll');
     const chatRect = chat.getBoundingClientRect();
     const rowRect = row?.getBoundingClientRect();
@@ -484,14 +501,15 @@ try {
       rowPresent: Boolean(row),
       highlighted: Boolean(row?.classList.contains('is-recall-highlight')),
       rowText: row?.textContent || '',
-      loadEarlier: Boolean(document.querySelector('.load-earlier')),
+      loadEarlier: document.querySelector('.load-earlier')?.textContent || '',
       visibleInChat: Boolean(rowRect && rowRect.bottom > chatRect.top && rowRect.top < chatRect.bottom),
       activeClass: document.activeElement?.className || '',
     };
   })()`);
   console.log("JUMP_MAIN", JSON.stringify({ ...mainJump, rowText: mainJump.rowText.slice(0, 80) }));
-  ok(mainJump.modalGone && mainJump.rowPresent && mainJump.highlighted && mainJump.rowText.includes("FIRST_USER_MESSAGE"), "Jump in chat closes modal and highlights the exact first message");
-  ok(!mainJump.loadEarlier, "Jump in chat expands pagination to include the hidden message");
+  ok(mainJump.modalGone && mainJump.rowPresent && mainJump.highlighted && mainJump.rowText.includes("User message #9"), "Jump in chat closes modal and highlights the exact retained message using its reconciled live key");
+  ok(mainJump.rowPresent, "Jump in chat expands pagination so the hidden message row is rendered");
+  ok(!mainJump.loadEarlier || !mainJump.loadEarlier.includes("6 hidden"), "Jump in chat expands beyond the initial 6-hidden-message window");
   ok(mainJump.visibleInChat, "jumped message is scrolled into the chat viewport");
 
   // Escape closes the modal and restores focus to the topbar opener.

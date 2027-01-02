@@ -16,6 +16,14 @@ await build({
   platform: "node",
 });
 const mod = await import(pathToFileURL("/tmp/providers-mod.mjs").href);
+await build({
+  entryPoints: ["src/lib/model-modalities.ts"],
+  bundle: true,
+  format: "esm",
+  outfile: "/tmp/model-modalities-mod.mjs",
+  platform: "node",
+});
+const modalitiesMod = await import(pathToFileURL("/tmp/model-modalities-mod.mjs").href);
 const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT: " + msg); };
 const tmp = mkdtempSync(path.join(os.tmpdir(), "nook-providers-"));
 const agentDir = path.join(tmp, "agent");
@@ -31,6 +39,87 @@ for (const preset of catalog) {
   assert(typeof preset.name === "string" && preset.name.length > 0, "preset name");
   assert(typeof preset.description === "string" && preset.description.length > 0, "preset description");
 }
+
+// Model input modalities: conservative deterministic heuristic.
+const detectionCases = [
+  ["gpt-4o", true, false, false, "GPT-4o vision"],
+  ["gpt-4o-mini", true, false, false, "GPT-4o mini vision"],
+  ["gpt-4.1", true, false, false, "GPT-4.1 vision"],
+  ["gpt-5.2", true, false, false, "GPT-5 vision"],
+  ["gpt-4o-audio-preview", false, true, false, "GPT-4o audio"],
+  ["gpt-realtime", true, true, false, "GPT realtime audio"],
+  ["gpt-3.5-turbo", false, false, false, "GPT-3.5 text-only"],
+  ["gpt-4", false, false, false, "base GPT-4 text-only"],
+  ["o4-mini", true, false, false, "o4-mini vision"],
+  ["o1-mini", false, false, false, "o1-mini text-only"],
+  ["claude-3-5-sonnet-20241022", true, false, false, "Claude 3.5 vision"],
+  ["claude-sonnet-4-5", true, false, false, "Claude 4 vision"],
+  ["claude-2.1", false, false, false, "Claude 2 text-only"],
+  ["gemini-1.5-pro", true, true, true, "Gemini 1.5 image/audio/video"],
+  ["gemini-2.5-pro", true, true, true, "Gemini 2.5 image/audio/video"],
+  ["gemini-2.5-flash-image", true, false, false, "Gemini image model"],
+  ["gemini-pro", false, false, false, "Gemini 1.0 text-only"],
+  ["llama-3.2-11b-vision-instruct", true, false, false, "Llama 3.2 vision"],
+  ["llama-3.1-8b-instruct", false, false, false, "Llama 3.1 text-only"],
+  ["llama-4-scout-17b", true, false, false, "Llama 4 vision"],
+  ["qwen2.5-vl-7b-instruct", true, false, false, "Qwen VL vision"],
+  ["qwen2.5-coder:7b", false, false, false, "Qwen coder text-only"],
+  ["qwen2.5-omni-7b", true, true, true, "Qwen omni image/audio/video"],
+  ["pixtral-large-latest", true, false, false, "Pixtral vision"],
+  ["mistral-large-latest", false, false, false, "Mistral large text-only"],
+  ["grok-2-vision-1212", true, false, false, "Grok vision"],
+  ["grok-2-1212", false, false, false, "Grok 2 text-only"],
+  ["grok-4", true, false, false, "Grok 4 vision"],
+  ["grok-3-mini", false, false, false, "Grok 3 mini text-only"],
+  ["deepseek-chat", false, false, false, "DeepSeek chat text-only"],
+  ["deepseek-vl2", true, false, false, "DeepSeek VL vision"],
+  ["glm-4.5v", true, false, false, "GLM vision"],
+  ["phi-4-multimodal", true, true, false, "Phi-4 multimodal"],
+  ["phi-4", false, false, false, "Phi-4 text-only"],
+  ["openrouter/anthropic/claude-3.5-sonnet", true, false, false, "OpenRouter prefixed Claude"],
+  ["text-embedding-3-large", false, false, false, "embedding model text-only"],
+  ["gpt-4o-transcribe", false, false, false, "transcription model not chat vision"],
+  ["unknown-model-x", false, false, false, "unknown model conservative text-only"],
+];
+for (const [id, image, audio, video, label] of detectionCases) {
+  const resolved = modalitiesMod.detectModelModalities(id);
+  assert(resolved.modalities.text === true, `${label}: text always true`);
+  assert(
+    resolved.modalities.image === image && resolved.modalities.audio === audio && resolved.modalities.video === video,
+    `${label}: expected image/audio/video=${image}/${audio}/${video} got ${JSON.stringify(resolved.modalities)}`,
+  );
+  assert(resolved.source === "detected", `${label}: fresh model source is auto-detected`);
+  assert(
+    resolved.piInput.join(",") === (image ? "text,image" : "text"),
+    `${label}: Pi input list stays text/image (${resolved.piInput.join(",")})`,
+  );
+}
+const unnamedDetection = modalitiesMod.detectModelModalities("acme-1", { name: "Vision Pro" });
+assert(unnamedDetection.modalities.image === true && unnamedDetection.source === "detected", "model name hint contributes to detection");
+const metadataImage = modalitiesMod.detectModelModalities("acme-1", { input: ["text", "image"] });
+assert(metadataImage.modalities.image === true && metadataImage.sources.image === "metadata", "explicit Pi input image metadata honored over heuristic");
+const metadataText = modalitiesMod.detectModelModalities("gpt-4o", { input: ["text"] });
+assert(metadataText.modalities.image === false && metadataText.sources.image === "metadata", "explicit Pi text-only input honored over vision heuristic");
+const explicitOverride = modalitiesMod.detectModelModalities("gpt-4o", {
+  input: ["text", "image"],
+  modalities: { image: false, audio: true, video: false },
+});
+assert(
+  explicitOverride.modalities.image === false && explicitOverride.modalities.audio === true && explicitOverride.modalities.video === false,
+  "explicit Nook override wins over metadata and heuristic",
+);
+assert(explicitOverride.source === "explicit" && explicitOverride.piInput.join(",") === "text", "explicit override sets source + Pi input");
+const partialOverride = modalitiesMod.detectModelModalities("gpt-4o", { modalities: { audio: true } });
+assert(partialOverride.modalities.image === true && partialOverride.modalities.audio === true && partialOverride.source === "mixed", "partial override mixes explicit + detected");
+const legacyAuto = modalitiesMod.detectModelModalities("gpt-4o", { input: ["text"], legacyInput: true });
+assert(legacyAuto.modalities.image === true && legacyAuto.source === "detected", "legacy hardcoded text input re-runs auto-detection");
+const autoStored = modalitiesMod.detectModelModalities("unknown-model-x", { input: ["text", "image"], modalitiesAuto: true });
+assert(autoStored.modalities.image === false && autoStored.source === "detected", "auto-derived stored input is re-detected rather than frozen");
+const bareOverride = modalitiesMod.detectModelModalities("gpt-4o", { image: false, audio: true, video: false });
+assert(bareOverride.modalities.image === false && bareOverride.source === "explicit", "bare override object is accepted as explicit modalities");
+const bareArray = modalitiesMod.detectModelModalities("acme-1", ["text", "image"]);
+assert(bareArray.modalities.image === true && bareArray.sources.image === "metadata", "bare Pi input array is honored as metadata");
+assert(modalitiesMod.modalitiesToPiInput({ image: true }).join(",") === "text,image" && modalitiesMod.modalitiesToPiInput({ image: false }).join(",") === "text", "modalitiesToPiInput maps image flag only");
 
 let list = mod.listProviders({ agentDir, env });
 assert(list.providers.length >= catalog.length, "list includes presets");
@@ -486,11 +575,296 @@ let shapeSaveThrew = false;
 try { await mod.saveProviderConfig({ agentDir: shapeDir, env: {} }, { providerId: "custom-shape", mode: "api_key", apiKey: "sk-shape-1234567890", baseUrl: "https://api.shape.example/v1", models: [{ id: "m" }] }); } catch (error) { shapeSaveThrew = /models\.json/.test(String(error?.message || error)); }
 assert(shapeSaveThrew && readFileSync(path.join(shapeDir, "models.json"), "utf8") === shapeBytes, "models.json array providers fails closed on save with bytes unchanged");
 
+// Model modalities persistence/normalization: Pi-compatible input + Nook audio/video metadata.
+const modDir = path.join(tmp, "agent-modalities");
+const modSaved = await mod.saveProviderConfig(
+  { agentDir: modDir, env: {} },
+  {
+    providerId: "custom-mod",
+    name: "Modalities Endpoint",
+    mode: "local",
+    baseUrl: "http://127.0.0.1:8100/v1",
+    api: "openai-completions",
+    models: [
+      { id: "gpt-4o-mini" },
+      { id: "unknown-text" },
+      { id: "qwen2.5-omni-7b", modalities: { image: true, audio: true, video: true } },
+      { id: "qwen2.5-coder:7b", modalities: { image: true, audio: false, video: false } },
+    ],
+    defaultModel: "gpt-4o-mini",
+    setDefault: true,
+  },
+);
+assert(modSaved.ok && modSaved.models.length === 4, "modalities provider saved with four models");
+let modDisk = JSON.parse(readFileSync(path.join(modDir, "models.json"), "utf8"));
+let modDiskBy = Object.fromEntries(modDisk.providers["custom-mod"].models.map((model) => [model.id, model]));
+assert(
+  modDiskBy["gpt-4o-mini"].input.join(",") === "text,image" && modDiskBy["gpt-4o-mini"].modalitiesAuto === true && !modDiskBy["gpt-4o-mini"].modalities,
+  "auto-detected vision model writes Pi input text+image + modalitiesAuto marker without explicit override",
+);
+assert(
+  modDiskBy["unknown-text"].input.join(",") === "text" && modDiskBy["unknown-text"].modalitiesAuto === true,
+  "unknown model auto-detects conservatively to text-only",
+);
+assert(
+  modDiskBy["qwen2.5-omni-7b"].input.join(",") === "text,image" &&
+    modDiskBy["qwen2.5-omni-7b"].modalities?.image === true &&
+    modDiskBy["qwen2.5-omni-7b"].modalities?.audio === true &&
+    modDiskBy["qwen2.5-omni-7b"].modalities?.video === true &&
+    !modDiskBy["qwen2.5-omni-7b"].modalitiesAuto,
+  "audio/video flags persist in Nook modalities while Pi input stays text/image",
+);
+for (const entry of modDisk.providers["custom-mod"].models) {
+  assert(
+    Array.isArray(entry.input) && entry.input.every((value) => value === "text" || value === "image"),
+    "persisted models.json input only contains Pi-supported text/image values",
+  );
+}
+assert(
+  modDiskBy["qwen2.5-coder:7b"].modalities?.image === true && modDiskBy["qwen2.5-coder:7b"].input.join(",") === "text,image",
+  "explicit override persists and updates Pi input",
+);
+let modList = mod.listProviders({ agentDir: modDir, env: {} });
+let modInfo = modList.providers.find((p) => p.id === "custom-mod");
+let modInfoBy = Object.fromEntries(modInfo.models.map((model) => [model.id, model]));
+assert(
+  modInfoBy["gpt-4o-mini"].modalities?.text === true &&
+    modInfoBy["gpt-4o-mini"].modalities?.image === true &&
+    modInfoBy["gpt-4o-mini"].modalities?.audio === false &&
+    modInfoBy["gpt-4o-mini"].modalities?.video === false &&
+    modInfoBy["gpt-4o-mini"].modalitiesSource === "detected" &&
+    !modInfoBy["gpt-4o-mini"].modalityOverrides,
+  "listed model exposes auto-detected modalities + source",
+);
+assert(
+  modInfoBy["unknown-text"].modalities?.image === false && modInfoBy["unknown-text"].modalitiesSource === "detected",
+  "unknown model lists as text-only auto-detected",
+);
+assert(
+  modInfoBy["qwen2.5-omni-7b"].modalities?.audio === true &&
+    modInfoBy["qwen2.5-omni-7b"].modalities?.video === true &&
+    modInfoBy["qwen2.5-omni-7b"].modalitiesSource === "explicit" &&
+    modInfoBy["qwen2.5-omni-7b"].modalityOverrides?.audio === true &&
+    modInfoBy["qwen2.5-omni-7b"].modalityOverrides?.video === true,
+  "listed model exposes explicit modalities + overrides",
+);
+
+// Id-only update preserves both explicit overrides and auto-detection markers.
+await mod.saveProviderConfig(
+  { agentDir: modDir, env: {} },
+  {
+    providerId: "custom-mod",
+    mode: "local",
+    baseUrl: "http://127.0.0.1:8100/v1",
+    api: "openai-completions",
+    models: [{ id: "gpt-4o-mini" }, { id: "qwen2.5-omni-7b" }],
+  },
+);
+modDisk = JSON.parse(readFileSync(path.join(modDir, "models.json"), "utf8"));
+modDiskBy = Object.fromEntries(modDisk.providers["custom-mod"].models.map((model) => [model.id, model]));
+assert(
+  modDiskBy["gpt-4o-mini"].modalitiesAuto === true && modDiskBy["gpt-4o-mini"].input.join(",") === "text,image",
+  "id-only update preserves auto-detected model metadata",
+);
+assert(
+  modDiskBy["qwen2.5-omni-7b"].modalities?.audio === true && modDiskBy["qwen2.5-omni-7b"].modalities?.video === true,
+  "id-only update preserves explicit audio/video override",
+);
+
+// modalities:null clears an explicit override and returns to auto-detection.
+await mod.saveProviderConfig(
+  { agentDir: modDir, env: {} },
+  {
+    providerId: "custom-mod",
+    mode: "local",
+    baseUrl: "http://127.0.0.1:8100/v1",
+    api: "openai-completions",
+    models: [{ id: "gpt-4o-mini" }, { id: "qwen2.5-omni-7b", modalities: null }],
+  },
+);
+modDisk = JSON.parse(readFileSync(path.join(modDir, "models.json"), "utf8"));
+modDiskBy = Object.fromEntries(modDisk.providers["custom-mod"].models.map((model) => [model.id, model]));
+assert(
+  !modDiskBy["qwen2.5-omni-7b"].modalities && modDiskBy["qwen2.5-omni-7b"].modalitiesAuto === true,
+  "modalities:null clears explicit override and marks auto-detection",
+);
+modList = mod.listProviders({ agentDir: modDir, env: {} });
+modInfoBy = Object.fromEntries(modList.providers.find((p) => p.id === "custom-mod").models.map((model) => [model.id, model]));
+assert(
+  modInfoBy["qwen2.5-omni-7b"].modalities?.image === true &&
+    modInfoBy["qwen2.5-omni-7b"].modalities?.audio === true &&
+    modInfoBy["qwen2.5-omni-7b"].modalities?.video === true &&
+    modInfoBy["qwen2.5-omni-7b"].modalitiesSource === "detected" &&
+    !modInfoBy["qwen2.5-omni-7b"].modalityOverrides,
+  "cleared override re-runs heuristic after save",
+);
+
+// Explicit override can enable vision on a model the heuristic treats as text-only.
+await mod.saveProviderConfig(
+  { agentDir: modDir, env: {} },
+  {
+    providerId: "custom-mod",
+    mode: "local",
+    baseUrl: "http://127.0.0.1:8100/v1",
+    api: "openai-completions",
+    models: [{ id: "unknown-text", modalities: { image: true, audio: false, video: false } }],
+  },
+);
+modDisk = JSON.parse(readFileSync(path.join(modDir, "models.json"), "utf8"));
+assert(
+  modDisk.providers["custom-mod"].models[0].input.join(",") === "text,image" &&
+    modDisk.providers["custom-mod"].models[0].modalities?.image === true,
+  "explicit override can add image capability to a text-only model",
+);
+
+// Hand-authored models.json metadata is honored; legacy Pi Nook default input is migrated.
+const metaDir = path.join(tmp, "agent-meta-modalities");
+mkdirSync(metaDir, { recursive: true });
+writeFileSync(
+  path.join(metaDir, "models.json"),
+  JSON.stringify({
+    providers: {
+      "custom-meta": {
+        baseUrl: "http://127.0.0.1:8101/v1",
+        api: "openai-completions",
+        models: [
+          { id: "acme-1", input: ["text", "image"], contextWindow: 64000 },
+          { id: "gpt-4o", input: ["text"], contextWindow: 64000 },
+          {
+            type: "chat",
+            id: "claude-3-5-sonnet",
+            name: "claude-3-5-sonnet",
+            reasoning: false,
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 128000,
+            maxTokens: 16384,
+          },
+        ],
+      },
+    },
+  }),
+  "utf8",
+);
+const metaInfo = mod.listProviders({ agentDir: metaDir, env: {} }).providers.find((p) => p.id === "custom-meta");
+const metaBy = Object.fromEntries(metaInfo.models.map((model) => [model.id, model]));
+assert(metaBy["acme-1"].modalities?.image === true && !metaBy["acme-1"].modalityOverrides, "hand-authored Pi input image metadata honored without heuristic");
+assert(metaBy["gpt-4o"].modalities?.image === false, "hand-authored Pi input text-only metadata honored over vision heuristic");
+assert(
+  metaBy["claude-3-5-sonnet"].modalities?.image === true && metaBy["claude-3-5-sonnet"].modalitiesSource === "detected",
+  "legacy Pi Nook hardcoded input:[\"text\"] entry auto-detects vision",
+);
+const discoverMod = await mod.testProvider(
+  { agentDir: metaDir, env: {}, fetchImpl: async () => new Response(JSON.stringify({ data: [{ id: "gemini-2.5-pro" }] }), { status: 200 }) },
+  { providerId: "custom-meta" },
+);
+assert(
+  discoverMod.ok &&
+    discoverMod.models[0].modalities?.image === true &&
+    discoverMod.models[0].modalities?.audio === true &&
+    discoverMod.models[0].modalities?.video === true &&
+    discoverMod.models[0].modalitiesSource === "detected",
+  "test connection returns auto-detected modalities for discovered models",
+);
+await mod.saveProviderConfig(
+  { agentDir: metaDir, env: {} },
+  { providerId: "custom-meta", mode: "local", baseUrl: "http://127.0.0.1:8101/v1", api: "openai-completions" },
+);
+const metaDisk = JSON.parse(readFileSync(path.join(metaDir, "models.json"), "utf8"));
+const metaDiskBy = Object.fromEntries(metaDisk.providers["custom-meta"].models.map((model) => [model.id, model]));
+assert(
+  metaDiskBy["claude-3-5-sonnet"].modalitiesAuto === true && metaDiskBy["claude-3-5-sonnet"].input.join(",") === "text,image",
+  "saving migrates legacy entry to auto marker + updated Pi input",
+);
+assert(
+  !metaDiskBy["acme-1"].modalitiesAuto && metaDiskBy["acme-1"].input.join(",") === "text,image",
+  "saving preserves hand-authored metadata image capability",
+);
+assert(
+  !metaDiskBy["gpt-4o"].modalitiesAuto && metaDiskBy["gpt-4o"].input.join(",") === "text",
+  "saving preserves hand-authored text-only metadata",
+);
+
+// Refresh models preserves explicit modalities and auto-detection on newly discovered ids.
+const refreshModDir = path.join(tmp, "agent-refresh-modalities");
+await mod.saveProviderConfig(
+  { agentDir: refreshModDir, env: {} },
+  {
+    providerId: "custom-refresh-mod",
+    mode: "local",
+    baseUrl: "http://127.0.0.1:8102/v1",
+    api: "openai-completions",
+    models: [
+      { id: "qwen2.5-coder:7b", modalities: { image: true, audio: false, video: false } },
+      { id: "gpt-4o-mini" },
+    ],
+  },
+);
+const refreshMod = await mod.refreshProviderModels(
+  {
+    agentDir: refreshModDir,
+    env: {},
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({ data: [{ id: "qwen2.5-coder:7b" }, { id: "gpt-4o-mini" }, { id: "claude-3-5-sonnet" }] }),
+        { status: 200 },
+      ),
+  },
+  "custom-refresh-mod",
+);
+assert(refreshMod.ok && refreshMod.persisted && refreshMod.models.length === 3, "modalities refresh persists discovered models");
+const refreshBy = Object.fromEntries(refreshMod.models.map((model) => [model.id, model]));
+assert(
+  refreshBy["qwen2.5-coder:7b"].modalities?.image === true &&
+    refreshBy["qwen2.5-coder:7b"].modalitiesSource === "explicit",
+  "refresh preserves explicit override",
+);
+assert(
+  refreshBy["gpt-4o-mini"].modalities?.image === true && refreshBy["gpt-4o-mini"].modalitiesSource === "detected",
+  "refresh preserves auto-detected metadata",
+);
+assert(
+  refreshBy["claude-3-5-sonnet"].modalities?.image === true && refreshBy["claude-3-5-sonnet"].modalitiesSource === "detected",
+  "refresh auto-detects new vision model",
+);
+const refreshModDisk = JSON.parse(readFileSync(path.join(refreshModDir, "models.json"), "utf8"));
+const refreshDiskBy = Object.fromEntries(refreshModDisk.providers["custom-refresh-mod"].models.map((model) => [model.id, model]));
+assert(
+  refreshDiskBy["qwen2.5-coder:7b"].modalities?.image === true &&
+    refreshDiskBy["qwen2.5-coder:7b"].input.join(",") === "text,image",
+  "refresh persists explicit modalities",
+);
+assert(
+  refreshDiskBy["claude-3-5-sonnet"].modalitiesAuto === true && refreshDiskBy["claude-3-5-sonnet"].input.join(",") === "text,image",
+  "refresh persists auto-detected vision as Pi input + marker",
+);
+
 // PROV-1/6/7 UI source regression checks (ProviderHub).
 const providerHubSrc = readFileSync("src/components/ProviderHub.tsx", "utf8");
 assert(/mergeModelLists/.test(providerHubSrc) && /meta\?\.maxTokens/.test(providerHubSrc), "ProviderHub sends full model metadata incl maxTokens");
 assert(/setRefreshedModels\(/.test(providerHubSrc) && /refreshedModels\[/.test(providerHubSrc), "ProviderHub stores refreshed models for setup/default-model select");
 assert(/baseUrl:\s*baseUrl\.trim\(\)/.test(providerHubSrc) && /api:\s*apiProtocol/.test(providerHubSrc), "ProviderHub sends explicit baseUrl/api so override reset roundtrips");
+assert(
+  /provider-modality-card/.test(providerHubSrc) &&
+    /provider-modality-source/.test(providerHubSrc) &&
+    /provider-modality-badge/.test(providerHubSrc) &&
+    /import \{ Toggle \} from "\.\/ui"/.test(providerHubSrc) &&
+    /<Toggle/.test(providerHubSrc),
+  "ProviderHub renders accessible Toggle modality controls and modality badges",
+);
+assert(
+  /aria-label=\{`\$\{label\} input for \$\{item\.id\}`\}/.test(providerHubSrc) &&
+    /modalities: null/.test(providerHubSrc) &&
+    /modalityOverrides/.test(providerHubSrc),
+  "ProviderHub exposes accessible modality labels, explicit override save and Auto reset",
+);
+const signatureCss = readFileSync("src/styles/signature.css", "utf8");
+assert(
+  /\.provider-modality-card\s*\{/.test(signatureCss) &&
+    /\.provider-modality-source\.is-detected\s*\{/.test(signatureCss) &&
+    /\.provider-model-modalities\s*\{/.test(signatureCss),
+  "signature.css defines provider modality card/source/badge styles",
+);
 
 // SEC-V-7: auth.json / models.json atomic writer uses wx temp + fsync + dir fsync.
 const providersSrc = readFileSync("electron/providers.ts", "utf8");

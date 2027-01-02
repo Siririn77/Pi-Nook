@@ -153,6 +153,7 @@ const api = {
     list: () => ipcRenderer.invoke("sessions:list"),
     busy: () => ipcRenderer.invoke("sessions:busy"),
     branchState: (sessionPath: string) => ipcRenderer.invoke("sessions:branch-state", sessionPath),
+    history: (sessionPath: string) => ipcRenderer.invoke("sessions:history", String(sessionPath || "")),
     rename: (sessionPath: string, name: string) => ipcRenderer.invoke("sessions:rename", { sessionPath, name }),
     delete: (sessionPath: string) => ipcRenderer.invoke("sessions:delete", sessionPath),
     onChanged: (callback: () => void) => {

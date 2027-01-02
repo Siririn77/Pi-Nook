@@ -825,7 +825,7 @@ const NATIVE_DIALOG_ALLOWLIST = [
   {
     file: "src/components/ProviderHub.tsx",
     counts: { confirm: 1, alert: 0, prompt: 0 },
-    lines: [283],
+    lines: [420],
     reason: "Remove provider and stored credentials confirmation.",
   },
   {
@@ -843,7 +843,7 @@ const NATIVE_DIALOG_ALLOWLIST = [
   {
     file: "src/state/store.ts",
     counts: { confirm: 3, alert: 0, prompt: 0 },
-    lines: [369, 1797, 3373],
+    lines: [373, 1899, 3549],
     reason: "Stop current run for message edit/retry/retract, switch profile while busy/compacting, and reload app confirmations.",
   },
 ];

@@ -76,7 +76,7 @@ GitHub exposes social preview upload only through the repository settings UI (no
 
 - Releases are created as **draft** by `.github/workflows/release.yml` when a `v*` tag is pushed; review downloaded artifacts and checksums before publishing.
 - The draft body is generated from `CHANGELOG.md` by `node scripts/release-notes.mjs <version>` (for v1.0.0: `node scripts/release-notes.mjs 1.0.0`; the heading must match `## v1.0.0 (2027-01-02) — «Glee»`).
-- The in-app updater resolves only **published** GitHub Releases; a draft `v1.0.0` release returns `E_NO_RELEASE` until it is published.
+- The in-app updater resolves only **published** GitHub Releases; a draft `v1.0.0` release returns `ENO_RELEASE` until it is published.
 - `workflow_dispatch` runs are build-only/dry-run by default (`dry_run` input `true`) and do not publish a release.
 
 ## README assets

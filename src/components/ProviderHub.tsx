@@ -11,17 +11,87 @@ import {
 } from "@tabler/icons-react";
 import { ModalShell } from "./ModalShell";
 import { HarnessSelect } from "./HarnessSelect";
+import { Toggle } from "./ui";
 import { useApp } from "../state/store";
+import { detectModelModalities } from "../lib/model-modalities";
 import type {
   LlmProviderInfo,
   LlmProviderListResult,
   LlmProviderModelInfo,
+  LlmProviderModelModalityOverrides,
   LlmProviderPresetInfo,
   LlmProviderTestResult,
 } from "../types";
 
 type AuthMode = "api_key" | "env" | "custom" | "local";
+type ModalityKey = "image" | "audio" | "video";
+type ModalityEdit = LlmProviderModelModalityOverrides | "auto";
 
+const MODALITY_ROWS: Array<{ key: ModalityKey; label: string }> = [
+  { key: "image", label: "Images" },
+  { key: "audio", label: "Audio" },
+  { key: "video", label: "Video" },
+];
+
+function modalitySourceLabel(source: LlmProviderModelInfo["modalitiesSource"]): string {
+  if (source === "explicit") return "Manual";
+  if (source === "metadata") return "Model metadata";
+  if (source === "mixed") return "Mixed";
+  return "Auto-detected";
+}
+
+function modalitySourceTitle(source: LlmProviderModelInfo["modalitiesSource"]): string {
+  if (source === "explicit") return "Explicit override saved for this model";
+  if (source === "metadata") return "Loaded from models.json metadata";
+  if (source === "mixed") return "Combination of explicit overrides, models.json metadata and auto-detection";
+  return "Automatically detected from the model id and name";
+}
+
+function resolveUiModalities(
+  item: LlmProviderModelInfo | undefined,
+  edit: ModalityEdit | undefined,
+): {
+  modalities: LlmProviderModelModalityOverrides;
+  source: NonNullable<LlmProviderModelInfo["modalitiesSource"]>;
+  canReset: boolean;
+} {
+  if (edit && edit !== "auto") {
+    return { modalities: { ...edit }, source: "explicit", canReset: true };
+  }
+  if (edit === "auto") {
+    const detection = detectModelModalities(item?.id || "", { name: item?.name });
+    return {
+      modalities: {
+        image: detection.modalities.image,
+        audio: detection.modalities.audio,
+        video: detection.modalities.video,
+      },
+      source: "detected",
+      canReset: false,
+    };
+  }
+  if (item?.modalities) {
+    return {
+      modalities: {
+        image: item.modalities.image,
+        audio: item.modalities.audio,
+        video: item.modalities.video,
+      },
+      source: item.modalitiesSource || "detected",
+      canReset: Boolean(item.modalityOverrides),
+    };
+  }
+  const detection = detectModelModalities(item?.id || "", { name: item?.name });
+  return {
+    modalities: {
+      image: detection.modalities.image,
+      audio: detection.modalities.audio,
+      video: detection.modalities.video,
+    },
+    source: detection.source,
+    canReset: false,
+  };
+}
 function mergeModelLists(...lists: Array<LlmProviderModelInfo[] | undefined>): LlmProviderModelInfo[] {
   const map = new Map<string, LlmProviderModelInfo>();
   for (const list of lists) {
@@ -34,12 +104,20 @@ function mergeModelLists(...lists: Array<LlmProviderModelInfo[] | undefined>): L
       const reasoning = item.reasoning === true || prev?.reasoning === true ? true : undefined;
       const contextWindow = typeof item.contextWindow === "number" ? item.contextWindow : prev?.contextWindow;
       const maxTokens = typeof item.maxTokens === "number" ? item.maxTokens : prev?.maxTokens;
+      // Existing provider metadata comes before discovered lists, so keep the
+      // first modality metadata seen instead of overwriting explicit overrides.
+      const modalities = prev?.modalities || item.modalities;
+      const modalitiesSource = prev?.modalitiesSource || item.modalitiesSource;
+      const modalityOverrides = prev?.modalityOverrides || item.modalityOverrides;
       map.set(item.id, {
         id: item.id,
         ...(name ? { name } : {}),
         ...(reasoning ? { reasoning: true } : {}),
         ...(typeof contextWindow === "number" ? { contextWindow } : {}),
         ...(typeof maxTokens === "number" ? { maxTokens } : {}),
+        ...(modalities ? { modalities } : {}),
+        ...(modalitiesSource ? { modalitiesSource } : {}),
+        ...(modalityOverrides ? { modalityOverrides } : {}),
       });
     }
   }
@@ -65,6 +143,41 @@ function kindLabel(kind: LlmProviderInfo["kind"]): string {
   if (kind === "local") return "local";
   if (kind === "custom") return "custom";
   return "provider";
+}
+
+function ProviderModelModalityChips({ provider }: { provider: LlmProviderInfo }) {
+  if (!provider.models.length) return null;
+  const preview = provider.models.slice(0, 4);
+  return (
+    <div className="provider-model-modalities" aria-label={`Model input modalities for ${provider.name}`}>
+      {preview.map((model) => {
+        const effective = model.modalities || detectModelModalities(model.id, { name: model.name }).modalities;
+        const enabled = MODALITY_ROWS.filter(({ key }) => effective[key]);
+        const source = model.modalitiesSource || "detected";
+        return (
+          <span key={model.id} className="provider-model-modality" data-model={model.id} data-modality-source={source}>
+            <span className="provider-model-modality-id">{model.id}</span>
+            {enabled.length === 0 ? (
+              <span className="provider-modality-badge">Text only</span>
+            ) : (
+              enabled.map(({ key, label }) => (
+                <span
+                  key={key}
+                  className={`provider-modality-badge${source === "detected" ? " is-auto" : ""}`}
+                  data-modality={key}
+                >
+                  {label}
+                </span>
+              ))
+            )}
+          </span>
+        );
+      })}
+      {provider.models.length > preview.length && (
+        <span className="provider-modality-more">+{provider.models.length - preview.length} more</span>
+      )}
+    </div>
+  );
 }
 
 export function ProviderHub() {
@@ -93,6 +206,7 @@ export function ProviderHub() {
   const [saving, setSaving] = useState(false);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [refreshedModels, setRefreshedModels] = useState<Record<string, LlmProviderModelInfo[]>>({});
+  const [modalityEdits, setModalityEdits] = useState<Record<string, ModalityEdit>>({});
   const [error, setError] = useState<string | null>(null);
 
   const refresh = async () => {
@@ -141,6 +255,7 @@ export function ProviderHub() {
     setModelsText(modelIds.join("\n"));
     setDiscovered(mergedModels);
     setDefaultModel(modelIds[0] || "");
+    setModalityEdits({});
     setTestResult(null);
     setError(null);
   };
@@ -154,6 +269,22 @@ export function ProviderHub() {
     }
     return Array.from(map.values());
   }, [discovered, modelsText]);
+
+  const setModality = (item: LlmProviderModelInfo, key: ModalityKey, checked: boolean) => {
+    const current = resolveUiModalities(item, modalityEdits[item.id]);
+    setModalityEdits((prev) => ({
+      ...prev,
+      [item.id]: {
+        image: key === "image" ? checked : current.modalities.image,
+        audio: key === "audio" ? checked : current.modalities.audio,
+        video: key === "video" ? checked : current.modalities.video,
+      },
+    }));
+  };
+
+  const resetModalities = (id: string) => {
+    setModalityEdits((prev) => ({ ...prev, [id]: "auto" }));
+  };
 
   const runTest = async () => {
     if (!editing) return;
@@ -229,12 +360,18 @@ export function ProviderHub() {
         models: isCustomOrLocal
           ? models.map((id) => {
               const meta = modelMeta.get(id);
+              const edit = modalityEdits[id];
               return {
                 id,
                 ...(meta?.name ? { name: meta.name } : {}),
                 ...(meta?.reasoning === true ? { reasoning: true } : {}),
                 ...(typeof meta?.contextWindow === "number" ? { contextWindow: meta.contextWindow } : {}),
                 ...(typeof meta?.maxTokens === "number" ? { maxTokens: meta.maxTokens } : {}),
+                ...(edit === "auto"
+                  ? { modalities: null }
+                  : edit && typeof edit === "object"
+                    ? { modalities: edit as LlmProviderModelModalityOverrides }
+                    : {}),
               };
             })
           : undefined,
@@ -447,6 +584,63 @@ export function ProviderHub() {
                   spellCheck={false}
                 />
               </label>
+              {modelItems.length > 0 && (
+                <div className="provider-field provider-modalities" data-testid="provider-modalities">
+                  <span className="provider-label">Input modalities</span>
+                  <span className="provider-help">
+                    Text is always accepted. Images, audio and video are auto-detected from the model id and name; toggle any switch to override explicitly, or press Auto to return to detection.
+                  </span>
+                  <div className="provider-modalities-list">
+                    {modelItems.map((item) => {
+                      const resolved = resolveUiModalities(item, modalityEdits[item.id]);
+                      const source = resolved.source || "detected";
+                      return (
+                        <div
+                          key={item.id}
+                          className="provider-modality-card"
+                          data-modality-model={item.id}
+                          data-modality-source={source}
+                        >
+                          <div className="provider-modality-head">
+                            <span className="provider-modality-model">{item.id}</span>
+                            <span
+                              className={`provider-modality-source is-${source}`}
+                              data-modality-source={source}
+                              title={modalitySourceTitle(source)}
+                            >
+                              {modalitySourceLabel(source)}
+                            </span>
+                            {resolved.canReset && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-small provider-modality-reset"
+                                onClick={() => resetModalities(item.id)}
+                                title="Return this model to automatic modality detection"
+                              >
+                                Auto
+                              </button>
+                            )}
+                          </div>
+                          <div className="provider-modality-controls">
+                            {MODALITY_ROWS.map(({ key, label }) => (
+                              <div className="provider-modality-control" key={key}>
+                                <Toggle
+                                  checked={resolved.modalities[key]}
+                                  onChange={(checked) => setModality(item, key, checked)}
+                                  aria-label={`${label} input for ${item.id}`}
+                                  data-modality={key}
+                                  data-modality-model={item.id}
+                                />
+                                <span className="provider-modality-control-label">{label}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </>
           )}
 
@@ -567,6 +761,7 @@ export function ProviderHub() {
                     </div>
                     <div className="provider-row-desc">{provider.description}</div>
                     <div className="provider-row-meta">{sourceLabel(provider)} · {provider.baseUrl || "built-in endpoint"}{provider.models.length > 0 ? ` · ${provider.models.length} model${provider.models.length === 1 ? "" : "s"}` : ""}</div>
+                    <ProviderModelModalityChips provider={provider} />
                   </div>
                   <div className="provider-row-actions">
                     <button className="btn btn-ghost btn-small" onClick={() => void refreshModels(provider)} disabled={refreshingId === provider.id} title="Rediscover models from this provider">

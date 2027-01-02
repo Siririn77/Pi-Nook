@@ -43,11 +43,12 @@ import {
 import {
   MAX_ATTACHMENTS,
   MAX_TEXT_TOTAL_CHARS,
+  assignAttachmentMentionTokens,
   attachmentFromWorkspaceRead,
-  attachmentMatchesMention,
   buildMentionCandidates,
   extractMentionTokens,
   findMentionContext,
+  findMentionedAttachment,
   formatMentionText,
   isImageFile,
   nextAttachmentId,
@@ -685,7 +686,7 @@ export function Composer() {
     const context = mention;
     const token = formatMentionText(filePath);
     const alreadyAttached =
-      candidate.attached || attachments.some((att) => attachmentMatchesMention(att, filePath));
+      candidate.attached || Boolean(findMentionedAttachment(attachments, filePath));
     if (!alreadyAttached && attachments.length >= MAX_ATTACHMENTS) {
       useApp.getState().pushToast(t("composer.attachmentsMax", { max: MAX_ATTACHMENTS }), "warning");
       return;
@@ -719,10 +720,10 @@ export function Composer() {
       setAttachments((prev) => {
         if (prev.length >= MAX_ATTACHMENTS) return prev;
         if (
+          findMentionedAttachment(prev, filePath) ||
           prev.some(
             (existing) =>
-              attachmentMatchesMention(existing, filePath) ||
-              (existing.kind === item.kind && existing.name === item.name && existing.size === item.size),
+              existing.kind === item.kind && existing.name === item.name && existing.size === item.size,
           )
         ) {
           return prev;
@@ -746,7 +747,6 @@ export function Composer() {
       return;
     }
     const added: PromptImageAttachment[] = [];
-    const tokens: string[] = [];
     const errors: string[] = [];
     for (const file of list) {
       if (added.length >= available) {
@@ -760,12 +760,14 @@ export function Composer() {
       }
       if (result.image) {
         added.push(result.image);
-        tokens.push(formatMentionText(result.image.name));
       }
     }
     for (const error of errors.slice(0, 3)) useApp.getState().pushToast(error, "error");
     if (errors.length > 3) useApp.getState().pushToast(t("composer.moreImagesFailed", { count: errors.length - 3 }), "warning");
     if (added.length === 0) return;
+    const tokens = assignAttachmentMentionTokens([...attachments, ...added])
+      .slice(attachments.length)
+      .map((token, index) => formatMentionText(token || added[index].name));
     setAttachments((prev) => mergeAttachments(prev, added));
     if (context) {
       const boundedStart = Math.max(0, Math.min(text.length, context.start));
@@ -978,8 +980,8 @@ export function Composer() {
       const tokens = extractMentionTokens(trimmed);
       for (const token of tokens) {
         const already =
-          attachments.some((att) => attachmentMatchesMention(att, token)) ||
-          files.some((file) => attachmentMatchesMention(file, token));
+          Boolean(findMentionedAttachment(attachments, token)) ||
+          Boolean(findMentionedAttachment(files, token));
         if (already) continue;
         if (total >= MAX_ATTACHMENTS) {
           useApp.getState().pushToast(t("composer.attachmentsMaxLink", { max: MAX_ATTACHMENTS, token }), "warning");

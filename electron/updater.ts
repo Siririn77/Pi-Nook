@@ -35,6 +35,8 @@ import {
   formatBytes,
   isAllowedDownloadUrl,
   isAllowedReleasePageUrl,
+  isRetryableDownloadError,
+  isTransientCheckError,
   normalizePlatform,
   parseAllowedUrl,
   parseReleasePayload,
@@ -80,11 +82,16 @@ export interface UpdaterChildLike {
 
 export type SpawnLike = (command: string, args: string[], options?: any) => UpdaterChildLike;
 
+export interface UpdaterRelaunchOptions {
+  execPath?: string;
+  args?: string[];
+}
+
 export interface UpdaterAppLike {
   getVersion?(): string;
   isPackaged?: boolean;
   getAppPath?(): string;
-  relaunch(): void;
+  relaunch(options?: UpdaterRelaunchOptions): void;
   exit(code?: number): void;
   quit(): void;
 }
@@ -103,6 +110,7 @@ export interface UpdaterDeps {
   currentVersion?: string;
   isPackaged?: boolean;
   env?: NodeJS.ProcessEnv;
+  argv?: string[];
   app?: UpdaterAppLike;
   shell?: UpdaterShellLike;
   appPath?: string;
@@ -166,6 +174,13 @@ interface Capability {
   installKind: UpdateInstallKind;
 }
 
+interface CheckSnapshot {
+  state: UpdateState;
+  pending: PendingRelease | null;
+  verified: VerifiedAsset | null;
+  capability: Capability;
+}
+
 interface RedirectFetchResult {
   response: any;
   finalUrl: string;
@@ -180,6 +195,8 @@ interface RedirectFetchResult {
 const WRITE_ACCESS_MODE = fsConstants?.W_OK ?? 2;
 const DEFAULT_FS = fsPromises as unknown as UpdaterFs;
 const MAC_HELPER_WAIT_TRIES = 300;
+const RATE_LIMIT_FALLBACK_COOLDOWN_MS = 60_000;
+const RATE_LIMIT_MAX_COOLDOWN_MS = 2 * 60 * 60_000;
 
 let quittingForUpdate = false;
 
@@ -373,6 +390,7 @@ export class UpdaterService {
   private readonly app: UpdaterAppLike;
   private readonly shell?: UpdaterShellLike;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly relaunchArgs: string[];
   private readonly platformRaw: string;
   private readonly platform: string;
   private readonly arch: string;
@@ -391,6 +409,10 @@ export class UpdaterService {
   private downloadAttemptSeq = 0;
   /** In-flight install single-flight lock (set before async verification). */
   private installInFlight = false;
+  /** Last successful GitHub release metadata + ETag for conditional checks. */
+  private releaseCache: { etag: string; release: ReleaseInfo } | null = null;
+  /** Unix-ms timestamp until which GitHub rate-limited requests are not retried. */
+  private rateLimitResetAt: number | null = null;
 
   constructor(deps: UpdaterDeps = {}) {
     this.opts = deps;
@@ -401,6 +423,11 @@ export class UpdaterService {
     this.fs = deps.fs ?? DEFAULT_FS;
     this.spawnImpl = deps.spawnImpl ?? (nodeSpawn as unknown as SpawnLike);
     this.env = deps.env ?? process.env;
+    this.relaunchArgs = Array.isArray(deps.argv)
+      ? deps.argv.map((arg) => String(arg))
+      : Array.isArray((process as any).argv)
+        ? (process as any).argv.slice(1).map((arg: unknown) => String(arg))
+        : [];
     this.platformRaw = String(deps.platform ?? process.platform);
     this.platform = normalizePlatform(this.platformRaw) ?? this.platformRaw;
     this.arch = String(deps.arch ?? process.arch);
@@ -760,10 +787,38 @@ export class UpdaterService {
     return this.getState();
   }
 
+  private capabilityPatch(): Partial<UpdateState> {
+    if (!this.pending) {
+      return { canAutoInstall: false, manualRequired: true, installKind: null };
+    }
+    return {
+      canAutoInstall: this.capability.canAutoInstall,
+      manualRequired: !this.capability.canAutoInstall,
+      installKind: this.capability.installKind,
+    };
+  }
+
+  private recordRateLimitCooldown(resetHeader: string, retryAfterHeader: string): void {
+    const nowMs = this.now();
+    let until = 0;
+    const resetSeconds = Number(String(resetHeader || "").trim());
+    if (Number.isFinite(resetSeconds) && resetSeconds > 0) {
+      const resetMs = Math.floor(resetSeconds * 1000);
+      if (resetMs > nowMs) until = resetMs;
+    }
+    if (!until) {
+      const retrySeconds = Number(String(retryAfterHeader || "").trim());
+      if (Number.isFinite(retrySeconds) && retrySeconds > 0) until = nowMs + Math.floor(retrySeconds * 1000);
+    }
+    if (!until) until = nowMs + RATE_LIMIT_FALLBACK_COOLDOWN_MS;
+    this.rateLimitResetAt = Math.min(until, nowMs + RATE_LIMIT_MAX_COOLDOWN_MS);
+  }
+
   private checkError(code: string, message: string): UpdateState {
     this.pending = null;
     this.verified = null;
     this.capability = { canAutoInstall: false, installKind: "manual" };
+    this.releaseCache = null;
     return this.fail(code, message, {
       checkedAt: this.isoNow(),
       latestVersion: null,
@@ -778,6 +833,150 @@ export class UpdaterService {
     });
   }
 
+  private transientCheckError(code: string, message: string, previous: CheckSnapshot): UpdateState {
+    this.pending = previous.pending;
+    this.verified = previous.verified;
+    this.capability = { ...previous.capability };
+    const cached = this.releaseCache?.release;
+    const prev = previous.state;
+    const keepReady = prev.status === "ready" && Boolean(previous.verified) && Boolean(previous.pending);
+    const metadataPatch: Partial<UpdateState> = {
+      latestVersion: prev.latestVersion ?? cached?.version ?? null,
+      releaseName: prev.releaseName ?? cached?.releaseName ?? null,
+      notes: prev.notes ?? cached?.notes ?? null,
+      publishedAt: prev.publishedAt ?? cached?.publishedAt ?? null,
+      htmlUrl: prev.htmlUrl ?? cached?.htmlUrl ?? null,
+      releasePageUrl: prev.releasePageUrl || cached?.htmlUrl || GITHUB_RELEASES_PAGE_URL,
+      assetName: prev.assetName,
+      assetSize: prev.assetSize,
+      installKind: previous.pending ? this.capability.installKind : prev.installKind,
+      checkedAt: this.isoNow(),
+      errorCode: code,
+      errorMessage: message,
+    };
+    if (keepReady) {
+      this.setState({
+        ...prev,
+        ...metadataPatch,
+        status: "ready",
+        canAutoInstall: this.capability.canAutoInstall,
+        manualRequired: !this.capability.canAutoInstall,
+      });
+      return this.getState();
+    }
+    this.setState({
+      ...metadataPatch,
+      status: "error",
+      downloadedBytes: prev.downloadedBytes,
+      progress: prev.progress,
+      canAutoInstall: previous.pending ? this.capability.canAutoInstall : false,
+      manualRequired: previous.pending ? !this.capability.canAutoInstall : prev.manualRequired,
+    });
+    return this.getState();
+  }
+
+  private async applyRelease(release: ReleaseInfo, checkedAt: string, previous: CheckSnapshot): Promise<UpdateState> {
+    const comparison = compareVersions(release.version, this.currentVersion);
+    if (comparison === null) {
+      return this.checkError(
+        UPDATE_ERROR_CODES.INVALID_VERSION,
+        `Could not compare release version ${release.version} with current version ${this.currentVersion}.`,
+      );
+    }
+    const basePatch: Partial<UpdateState> = {
+      latestVersion: release.version,
+      releaseName: release.releaseName,
+      notes: release.notes,
+      publishedAt: release.publishedAt,
+      htmlUrl: release.htmlUrl,
+      releasePageUrl: release.htmlUrl || GITHUB_RELEASES_PAGE_URL,
+      checkedAt,
+      errorCode: null,
+      errorMessage: null,
+      downloadedBytes: 0,
+      progress: 0,
+    };
+    if (comparison <= 0) {
+      this.pending = null;
+      this.verified = null;
+      this.capability = { canAutoInstall: false, installKind: "manual" };
+      this.setState({
+        ...basePatch,
+        status: "up_to_date",
+        assetName: null,
+        assetSize: null,
+        canAutoInstall: false,
+        manualRequired: false,
+        installKind: null,
+      });
+      return this.getState();
+    }
+
+    const selection = selectReleaseAsset(release, {
+      platform: this.platform,
+      arch: this.arch,
+      installKind: this.platform === "linux" && this.getAppImagePath() ? "appimage" : null,
+      appImagePath: this.platform === "linux" ? this.getAppImagePath() : null,
+    });
+    const appImagePath = this.platform === "linux" ? this.getAppImagePath() : null;
+    let canAutoInstall = Boolean(selection.canAutoInstall && this.isPackaged);
+    if (selection.canAutoInstall && this.isPackaged) {
+      if (this.platform === "linux") {
+        if (!appImagePath || !(await this.isWritable(appImagePath)) || !(await this.isWritable(path.dirname(appImagePath)))) {
+          canAutoInstall = false;
+        }
+      } else if (this.platform === "darwin") {
+        const appBundle = resolveMacAppBundlePath(this.getAppPath());
+        if (!appBundle || isTranslocatedPath(appBundle) || !(await this.isWritable(path.dirname(appBundle)))) {
+          canAutoInstall = false;
+        }
+      } else if (this.platform !== "win32") {
+        canAutoInstall = false;
+      }
+    }
+    const previousVerified = previous.verified;
+    const previousPending = previous.pending;
+    const keepVerified = Boolean(
+      previous.state.status === "ready" &&
+        previousVerified &&
+        previousPending &&
+        selection.asset &&
+        previousPending.release.version === release.version &&
+        previousVerified.asset.name === selection.asset.name,
+    );
+    this.pending = { release, selection, asset: selection.asset };
+    this.capability = {
+      canAutoInstall,
+      installKind: selection.installKind,
+    };
+    if (keepVerified && previousVerified && selection.asset) {
+      this.verified = { ...previousVerified, asset: selection.asset, release };
+      this.setState({
+        ...basePatch,
+        status: "ready",
+        assetName: selection.asset.name,
+        assetSize: selection.asset.size,
+        downloadedBytes: previousVerified.expectedSize,
+        progress: 100,
+        canAutoInstall,
+        manualRequired: !canAutoInstall,
+        installKind: selection.installKind,
+      });
+      return this.getState();
+    }
+    this.verified = null;
+    this.setState({
+      ...basePatch,
+      status: "available",
+      assetName: selection.asset?.name ?? null,
+      assetSize: selection.asset ? selection.asset.size : null,
+      canAutoInstall,
+      manualRequired: !canAutoInstall,
+      installKind: selection.installKind,
+    });
+    return this.getState();
+  }
+
   /** Check GitHub for the latest published release. Never downloads anything. */
   async check(): Promise<UpdateState> {
     if (
@@ -789,19 +988,24 @@ export class UpdaterService {
     ) {
       return this.getState();
     }
-    this.pending = null;
-    this.verified = null;
-    this.capability = { canAutoInstall: false, installKind: "manual" };
+    const previous: CheckSnapshot = {
+      state: { ...this.state },
+      pending: this.pending,
+      verified: this.verified,
+      capability: { ...this.capability },
+    };
+    if (this.rateLimitResetAt !== null) {
+      if (this.now() < this.rateLimitResetAt) {
+        return this.transientCheckError(
+          UPDATE_ERROR_CODES.RATE_LIMIT,
+          "GitHub API rate limit reached. Try again later.",
+          previous,
+        );
+      }
+      this.rateLimitResetAt = null;
+    }
     this.setState({
       status: "checking",
-      latestVersion: null,
-      releaseName: null,
-      notes: null,
-      publishedAt: null,
-      htmlUrl: null,
-      releasePageUrl: GITHUB_RELEASES_PAGE_URL,
-      assetName: null,
-      assetSize: null,
       downloadedBytes: 0,
       progress: 0,
       errorCode: null,
@@ -809,13 +1013,15 @@ export class UpdaterService {
       canAutoInstall: false,
       manualRequired: false,
       installKind: null,
-      checkedAt: null,
     });
 
     let fetchResult: RedirectFetchResult | null = null;
     try {
+      const headers: Record<string, string> = {};
+      if (this.releaseCache?.etag) headers["If-None-Match"] = this.releaseCache.etag;
       fetchResult = await this.fetchWithRedirects(GITHUB_API_LATEST_URL, {
         timeoutMs: CHECK_TIMEOUT_MS,
+        headers,
       });
       const response = fetchResult.response;
       const status = responseStatus(response);
@@ -825,6 +1031,17 @@ export class UpdaterService {
           "No published release yet. The latest release may still be a draft.",
         );
       }
+      if (status === 304) {
+        if (!this.releaseCache?.release) {
+          return this.checkError(
+            UPDATE_ERROR_CODES.INVALID_RELEASE,
+            "GitHub returned 304 Not Modified without cached release metadata.",
+          );
+        }
+        const nextEtag = headerValue(response, "etag").trim();
+        if (nextEtag) this.releaseCache = { etag: nextEtag, release: this.releaseCache.release };
+        return await this.applyRelease(this.releaseCache.release, this.isoNow(), previous);
+      }
       if (status === 429 || status === 403) {
         let body = "";
         try {
@@ -832,17 +1049,30 @@ export class UpdaterService {
         } catch {
           body = "";
         }
-        const remaining = headerValue(response, "x-ratelimit-remaining");
+        const remaining = headerValue(response, "x-ratelimit-remaining").trim();
         if (status === 429 || remaining === "0" || /rate limit/i.test(body)) {
-          return this.checkError(
+          this.recordRateLimitCooldown(
+            headerValue(response, "x-ratelimit-reset"),
+            headerValue(response, "retry-after"),
+          );
+          return this.transientCheckError(
             UPDATE_ERROR_CODES.RATE_LIMIT,
             "GitHub API rate limit reached. Try again later.",
+            previous,
           );
         }
-        return this.checkError(UPDATE_ERROR_CODES.HTTP, `GitHub API request failed with HTTP ${status}.`);
+        return this.transientCheckError(
+          UPDATE_ERROR_CODES.HTTP,
+          `GitHub API request failed with HTTP ${status}.`,
+          previous,
+        );
       }
       if (!responseOk(response)) {
-        return this.checkError(UPDATE_ERROR_CODES.HTTP, `GitHub API request failed with HTTP ${status || "unknown"}.`);
+        return this.transientCheckError(
+          UPDATE_ERROR_CODES.HTTP,
+          `GitHub API request failed with HTTP ${status || "unknown"}.`,
+          previous,
+        );
       }
       const text = await readBodyLimited(
         response,
@@ -863,81 +1093,22 @@ export class UpdaterService {
           "The latest GitHub release is a draft, prerelease, or has invalid assets.",
         );
       }
-      const comparison = compareVersions(release.version, this.currentVersion);
-      if (comparison === null) {
-        return this.checkError(
-          UPDATE_ERROR_CODES.INVALID_VERSION,
-          `Could not compare release version ${release.version} with current version ${this.currentVersion}.`,
-        );
-      }
-      const checkedAt = this.isoNow();
-      const basePatch: Partial<UpdateState> = {
-        latestVersion: release.version,
-        releaseName: release.releaseName,
-        notes: release.notes,
-        publishedAt: release.publishedAt,
-        htmlUrl: release.htmlUrl,
-        releasePageUrl: release.htmlUrl || GITHUB_RELEASES_PAGE_URL,
-        checkedAt,
-        errorCode: null,
-        errorMessage: null,
-        downloadedBytes: 0,
-        progress: 0,
-      };
-      if (comparison <= 0) {
-        this.setState({
-          ...basePatch,
-          status: "up_to_date",
-          assetName: null,
-          assetSize: null,
-          canAutoInstall: false,
-          manualRequired: false,
-          installKind: null,
-        });
-        return this.getState();
-      }
-
-      const selection = selectReleaseAsset(release, {
-        platform: this.platform,
-        arch: this.arch,
-        installKind: this.platform === "linux" && this.getAppImagePath() ? "appimage" : null,
-        appImagePath: this.platform === "linux" ? this.getAppImagePath() : null,
-      });
-      let canAutoInstall = Boolean(selection.canAutoInstall && this.isPackaged);
-      if (selection.canAutoInstall && this.isPackaged) {
-        if (this.platform === "linux") {
-          const appImagePath = this.getAppImagePath();
-          if (!appImagePath) canAutoInstall = false;
-          else if (!(await this.isWritable(appImagePath))) canAutoInstall = false;
-        } else if (this.platform === "darwin") {
-          const appBundle = resolveMacAppBundlePath(this.getAppPath());
-          if (!appBundle || isTranslocatedPath(appBundle) || !(await this.isWritable(path.dirname(appBundle)))) {
-            canAutoInstall = false;
-          }
-        } else if (this.platform !== "win32") {
-          canAutoInstall = false;
-        }
-      }
-      this.pending = { release, selection, asset: selection.asset };
-      this.capability = {
-        canAutoInstall,
-        installKind: selection.installKind,
-      };
-      this.setState({
-        ...basePatch,
-        status: "available",
-        assetName: selection.asset?.name ?? null,
-        assetSize: selection.asset ? selection.asset.size : null,
-        canAutoInstall,
-        manualRequired: !canAutoInstall,
-        installKind: selection.installKind,
-      });
-      return this.getState();
+      this.rateLimitResetAt = null;
+      const etag = headerValue(response, "etag").trim();
+      this.releaseCache = etag ? { etag, release } : null;
+      return await this.applyRelease(release, this.isoNow(), previous);
     } catch (error) {
       if (error instanceof UpdaterError) {
+        if (isTransientCheckError(error.code)) {
+          return this.transientCheckError(error.code, error.message, previous);
+        }
         return this.checkError(error.code, error.message);
       }
-      return this.checkError(UPDATE_ERROR_CODES.NETWORK, `Could not check for updates: ${errorMessageOf(error)}`);
+      return this.transientCheckError(
+        UPDATE_ERROR_CODES.NETWORK,
+        `Could not check for updates: ${errorMessageOf(error)}`,
+        previous,
+      );
     } finally {
       fetchResult?.dispose();
     }
@@ -959,6 +1130,7 @@ export class UpdaterService {
       return this.fail(
         UPDATE_ERROR_CODES.NOT_READY,
         "No downloadable update is selected. Check for updates first.",
+        this.capabilityPatch(),
       );
     }
     if (this.state.status !== "available" && this.state.status !== "error") {
@@ -968,12 +1140,13 @@ export class UpdaterService {
     const release = pending.release;
     const assetName = sanitizeAssetFilename(asset.name);
     if (!assetName || !isAllowedDownloadUrl(asset.url)) {
-      return this.fail(UPDATE_ERROR_CODES.INVALID_ASSET, "The selected release asset is invalid.");
+      return this.fail(UPDATE_ERROR_CODES.INVALID_ASSET, "The selected release asset is invalid.", this.capabilityPatch());
     }
     if (asset.size > MAX_DOWNLOAD_BYTES) {
       return this.fail(
         UPDATE_ERROR_CODES.ASSET_TOO_LARGE,
         `The update asset is larger than the ${formatBytes(MAX_DOWNLOAD_BYTES)} download limit.`,
+        this.capabilityPatch(),
       );
     }
     // Serialize against a cancelled-but-still-settling previous attempt so its
@@ -1012,7 +1185,9 @@ export class UpdaterService {
     };
     let fetchResult: RedirectFetchResult | null = null;
     let handle: UpdaterFileHandle | null = null;
-    let abortController: AbortController | null = null;
+    const downloadAbort = new AbortController();
+    let abortController: AbortController | null = downloadAbort;
+    attempt.abort = downloadAbort;
     let clearBodyTimers: (() => void) | null = null;
 
     try {
@@ -1033,15 +1208,18 @@ export class UpdaterService {
         return this.fail(
           UPDATE_ERROR_CODES.CHECKSUM_MISSING,
           "The release does not include SHA256SUMS.txt; the update was stopped.",
+          this.capabilityPatch(),
         );
       }
       fetchResult = await this.fetchWithRedirects(checksumAsset.url, {
         timeoutMs: CHECK_TIMEOUT_MS,
+        signal: downloadAbort.signal,
       });
       if (!responseOk(fetchResult.response)) {
         return this.fail(
           UPDATE_ERROR_CODES.CHECKSUM_MISSING,
           `Could not fetch SHA256SUMS.txt (HTTP ${responseStatus(fetchResult.response) || "unknown"}).`,
+          this.capabilityPatch(),
         );
       }
       const checksumText = await readBodyLimited(
@@ -1059,6 +1237,7 @@ export class UpdaterService {
         return this.fail(
           UPDATE_ERROR_CODES.CHECKSUM_MISSING,
           `No SHA-256 checksum was published for ${assetName}; the update was stopped.`,
+          this.capabilityPatch(),
         );
       }
 
@@ -1078,12 +1257,9 @@ export class UpdaterService {
       if (attempt.cancelled) return settleCancelled();
       handle = await this.fs.open(tempPath, "wx", 0o600);
 
-      const abortControllerLocal = new AbortController();
-      abortController = abortControllerLocal;
-      attempt.abort = abortControllerLocal;
       fetchResult = await this.fetchWithRedirects(asset.url, {
         timeoutMs: DOWNLOAD_HEADERS_TIMEOUT_MS,
-        signal: abortControllerLocal.signal,
+        signal: downloadAbort.signal,
       });
       const assetFetch = fetchResult;
       const response = assetFetch.response;
@@ -1241,7 +1417,7 @@ export class UpdaterService {
         return this.fail(
           UPDATE_ERROR_CODES.CHECKSUM_MISMATCH,
           `SHA-256 checksum mismatch for ${assetName}. The update was not installed.`,
-          { installKind: this.capability.installKind },
+          this.capabilityPatch(),
         );
       }
       if (attempt.cancelled) {
@@ -1305,17 +1481,19 @@ export class UpdaterService {
         return settleCancelled();
       }
       if (error instanceof UpdaterError) {
-        return this.fail(error.code, error.message, { installKind: this.capability.installKind });
+        return this.fail(error.code, error.message, this.capabilityPatch());
       }
       if (fetchResult?.isTimedOut()) {
-        return this.fail(UPDATE_ERROR_CODES.TIMEOUT, "The update download timed out.", {
-          installKind: this.capability.installKind,
-        });
+        return this.fail(
+          UPDATE_ERROR_CODES.TIMEOUT,
+          "The update download timed out.",
+          this.capabilityPatch(),
+        );
       }
       return this.fail(
         UPDATE_ERROR_CODES.DOWNLOAD_FAILED,
         `Update download failed: ${errorMessageOf(error)}`,
-        { installKind: this.capability.installKind },
+        this.capabilityPatch(),
       );
     } finally {
       clearBodyTimers?.();
@@ -1346,6 +1524,7 @@ export class UpdaterService {
   }
 
   private async manualFallback(message: string, openPage = true): Promise<UpdateState> {
+    this.capability = { canAutoInstall: false, installKind: this.capability.installKind };
     this.setState({
       status: "error",
       errorCode: UPDATE_ERROR_CODES.MANUAL_INSTALL,
@@ -1413,8 +1592,13 @@ export class UpdaterService {
   async install(): Promise<UpdateState> {
     if (this.installInFlight || this.state.status === "installing") return this.getState();
     if (this.state.status !== "ready" || !this.verified || !this.pending) {
-      if (this.state.status === "error" && this.state.manualRequired) return this.getState();
-      return this.fail(UPDATE_ERROR_CODES.NOT_READY, "Download and verify an update before installing.");
+      if (
+        this.state.status === "error" &&
+        (this.state.manualRequired || (this.pending && isRetryableDownloadError(this.state.errorCode)))
+      ) {
+        return this.getState();
+      }
+      return this.fail(UPDATE_ERROR_CODES.NOT_READY, "Download and verify an update before installing.", this.capabilityPatch());
     }
     const verified = this.verified;
     const pending = this.pending;
@@ -1422,6 +1606,7 @@ export class UpdaterService {
       return this.fail(
         UPDATE_ERROR_CODES.DEV_BUILD,
         "Automatic installation is disabled in development or unpackaged builds.",
+        { ...this.capabilityPatch(), canAutoInstall: false, manualRequired: true },
       );
     }
     if (!this.capability.canAutoInstall || !pending.selection.canAutoInstall) {
@@ -1448,7 +1633,7 @@ export class UpdaterService {
       const code = error instanceof UpdaterError ? error.code : UPDATE_ERROR_CODES.CHECKSUM_MISMATCH;
       const message =
         error instanceof UpdaterError ? error.message : "The staged update failed its pre-install SHA-256 verification.";
-      return this.fail(code, message, { installKind: this.capability.installKind });
+      return this.fail(code, message, this.capabilityPatch());
     }
     try {
       if (this.platform === "linux") {
@@ -1466,10 +1651,21 @@ export class UpdaterService {
       if (error instanceof ManualFallbackError) {
         return this.manualFallback(error.message);
       }
-      return this.fail(
-        UPDATE_ERROR_CODES.INSTALL_FAILED,
-        `Could not install the update: ${errorMessageOf(error)}`,
-      );
+      // Keep the verified staged artifact and return to an install-retryable
+      // ready state so the user can retry without re-downloading. The next
+      // install() always re-hashes the staged file first.
+      const capability = this.capabilityPatch();
+      this.setState({
+        status: "ready",
+        errorCode: UPDATE_ERROR_CODES.INSTALL_FAILED,
+        errorMessage: `Could not install the update: ${errorMessageOf(error)}`,
+        downloadedBytes: this.state.downloadedBytes || verified.expectedSize || 0,
+        progress: 100,
+        canAutoInstall: capability.canAutoInstall ?? this.capability.canAutoInstall,
+        manualRequired: capability.manualRequired ?? !this.capability.canAutoInstall,
+        installKind: capability.installKind ?? this.capability.installKind,
+      });
+      return this.getState();
     }
   }
 
@@ -1491,6 +1687,9 @@ export class UpdaterService {
     }
     if (!(await this.isWritable(appImage))) {
       throw new ManualFallbackError("The running AppImage is not writable; download the release from GitHub.");
+    }
+    if (!(await this.isWritable(path.dirname(appImage)))) {
+      throw new ManualFallbackError("The AppImage folder is not writable; download the release from GitHub.");
     }
     let verifiedStat: { isFile(): boolean; size: number };
     try {
@@ -1547,7 +1746,7 @@ export class UpdaterService {
       throw error;
     }
     await this.fs.rm(backupPath, { force: true }).catch(() => {});
-    this.app.relaunch();
+    this.app.relaunch({ execPath: appImage, args: [...this.relaunchArgs] });
     this.quitForUpdate();
   }
 

@@ -232,7 +232,7 @@ function validateProviderModels(raw: unknown): ProviderModelDef[] | undefined {
   const out: ProviderModelDef[] = [];
   for (const item of raw) {
     const model = assertPlainObject(item, "Provider model");
-    assertAllowedKeys(model, new Set(["id", "name", "reasoning", "contextWindow", "maxTokens"]), "Provider model");
+    assertAllowedKeys(model, new Set(["id", "name", "reasoning", "contextWindow", "maxTokens", "modalities"]), "Provider model");
     const id = typeof model.id === "string" ? model.id.trim() : "";
     if (!id || id.length > 200) throw new NookConfigError("Provider model id is required (max 200 chars)", "EINVAL");
     const entry: ProviderModelDef = { id };
@@ -253,6 +253,26 @@ function validateProviderModels(raw: unknown): ProviderModelDef[] | undefined {
         throw new NookConfigError(`Provider model ${key} must be a positive integer`, "EINVAL");
       }
       entry[key] = value;
+    }
+    if (model.modalities !== undefined) {
+      if (model.modalities === null) {
+        entry.modalities = null;
+      } else {
+        const modalities = assertPlainObject(model.modalities, "Provider model modalities");
+        assertAllowedKeys(modalities, new Set(["image", "audio", "video"]), "Provider model modalities");
+        const normalized: { image?: boolean; audio?: boolean; video?: boolean } = {};
+        for (const key of ["image", "audio", "video"] as const) {
+          if (modalities[key] === undefined) continue;
+          if (typeof modalities[key] !== "boolean") {
+            throw new NookConfigError(`Provider model modality ${key} must be a boolean`, "EINVAL");
+          }
+          normalized[key] = modalities[key] as boolean;
+        }
+        if (Object.keys(normalized).length === 0) {
+          throw new NookConfigError("Provider model modalities requires at least one of image, audio or video", "EINVAL");
+        }
+        entry.modalities = normalized;
+      }
     }
     out.push(entry);
   }

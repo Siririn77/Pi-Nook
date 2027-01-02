@@ -579,12 +579,28 @@ export interface LlmProviderPresetInfo {
   hint?: string;
 }
 
+export interface LlmProviderModelModalities {
+  text: boolean;
+  image: boolean;
+  audio: boolean;
+  video: boolean;
+}
+
+export interface LlmProviderModelModalityOverrides {
+  image: boolean;
+  audio: boolean;
+  video: boolean;
+}
+
 export interface LlmProviderModelInfo {
   id: string;
   name?: string;
   reasoning?: boolean;
   contextWindow?: number;
   maxTokens?: number;
+  modalities?: LlmProviderModelModalities;
+  modalitiesSource?: "explicit" | "metadata" | "detected" | "mixed";
+  modalityOverrides?: LlmProviderModelModalityOverrides;
 }
 
 export interface LlmProviderInfo {
@@ -1826,6 +1842,30 @@ export interface UIMessage {
   nestedCalls?: any;
 }
 
+export interface SessionHistoryResult {
+  sessionPath: string;
+  sessionId: string | null;
+  title: string;
+  messages: UIMessage[];
+  truncated: boolean;
+  branchEntries: number;
+  userMessages: number;
+  corruptLines: number;
+  sizeBytes: number;
+  payloadBytes: number;
+}
+
+export interface SessionChatHistoryState {
+  sessionPath: string | null;
+  messages: UIMessage[];
+  truncated: boolean;
+  branchEntries: number;
+  userMessages: number;
+  loading: boolean;
+  error: string | null;
+  loadedAt: number;
+}
+
 export interface TodoItem {
   id: number;
   title: string;
@@ -2778,6 +2818,7 @@ declare global {
         list: () => Promise<SessionInfo[]>;
         busy: () => Promise<string[]>;
         branchState: (sessionPath: string) => Promise<{ plan: { active: boolean; mode?: "ask" | "plan" | "build"; plan: string; title: string; updatedAt: number | null }; todo: any[]; swarmActive?: boolean } | null>;
+        history: (sessionPath: string) => Promise<SessionHistoryResult | null>;
         rename: (sessionPath: string, name: string) => Promise<SessionInfo>;
         delete: (sessionPath: string) => Promise<boolean>;
         onChanged: (callback: () => void) => void;

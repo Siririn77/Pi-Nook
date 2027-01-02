@@ -267,7 +267,7 @@ function nookConfigExtension(pi: ExtensionAPI): void {
 			"Configure Pi Nook itself: providers (write-only keys), permission rules, whitelisted settings/UI prefs, user/project skills, and write-only Secrets Vault entries (status/list/set/delete; no value reveal)",
 		promptGuidelines: [
 			"Use nook_config when the user asks to change Nook's own configuration: add/switch a provider or custom endpoint, adjust permission rules or sandbox, change whitelisted Pi/UI settings, or create/toggle/remove skills.",
-			"Provider flow: call providers.list first; save custom endpoints with providers.save (providerId, name, mode, baseUrl, api, models, optional defaultModel/setDefault). Paste-key flow: put the user's key in apiKey once — it is stored write-only in the main process, never echoed back, and must never be copied into files, memory or chat. For later edits omit apiKey to keep the existing stored key. Prefer mode=env (envVar) when the user keeps credentials in an env var; mode=local for keyless local servers.",
+			"Provider flow: call providers.list first; save custom endpoints with providers.save (providerId, name, mode, baseUrl, api, models, optional defaultModel/setDefault). Model entries accept optional explicit modalities { image, audio, video } (null returns to auto-detection; missing metadata auto-detects conservatively). Paste-key flow: put the user's key in apiKey once — it is stored write-only in the main process, never echoed back, and must never be copied into files, memory or chat. For later edits omit apiKey to keep the existing stored key. Prefer mode=env (envVar) when the user keeps credentials in an env var; mode=local for keyless local servers.",
 			"Permission changes: read permissions.get first, make the smallest change (specific tool rule, specific bash rule). Allow bash rules are validated against dangerous patterns; never broaden to never-ask, remove deny rules, or disable the sandbox unless the user explicitly asks and understands the risk. Pi's plan/ask hard blocks and sandbox remain authoritative regardless of config.",
 			"Settings changes: use settings.get to inspect, then settings.update with only the fields to change (pi: defaultProvider/defaultModel/defaultThinkingLevel/hideThinkingBlock/steeringMode/followUpMode/cacheWarming/enabledModels; ui: uiLanguage/density/contrast/focusMode/notifications/reducedMotion/fontScale/showNewChatSections/dyslexiaFont/readingMode/readingWidth/readingLineHeight/readingLetterSpacing/bionicReading/readingRuler/readerFontSize/ide.*). Use the theme tool for themes and settings.ui.themeId is rejected here.",
 			"Skills: use skills.list first. skills.create writes a validated SKILL.md under user scope (<agentDir>/skills) or project scope (<workspace>/.pi/skills; project must be trusted). Names must match lowercase-hyphen slugs; always-on built-in names are reserved. Toggle base built-in or user/project skills with skills.toggle; always-on customization skills cannot be disabled. skills.remove deletes the files and REQUIRES explicit user agreement plus confirm: true. New or toggled skills load in new chats (existing chats keep their startup skill list).",
@@ -294,6 +294,12 @@ function nookConfigExtension(pi: ExtensionAPI): void {
 						name: Type.Optional(Type.String({ description: "Display name" })),
 						reasoning: Type.Optional(Type.Boolean({ description: "Reasoning-capable model" })),
 						contextWindow: Type.Optional(Type.Number({ description: "Context window tokens" })),
+						modalities: Type.Optional(
+							Type.Any({
+								description:
+								"Explicit input modalities override: { image?: boolean, audio?: boolean, video?: boolean } or null to return to auto-detection (missing = auto-detected)",
+							}),
+						),
 					}),
 					{ description: "providers.save: model list for custom/local providers" },
 				),

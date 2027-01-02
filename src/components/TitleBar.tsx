@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   IconAlertTriangle,
   IconArrowsMaximize,
@@ -45,6 +45,7 @@ export function TitleBar() {
   const { t } = useI18n();
   const activeTitle = useApp((s) => s.activeTitle);
   const busy = useApp((s) => s.busy);
+  const runStartedAt = useApp((s) => s.runStartedAt);
   const compacting = useApp((s) => s.compacting);
   const runningToolName = useApp((s) => {
     let name = "";
@@ -63,21 +64,18 @@ export function TitleBar() {
   const cancelUpdate = useApp((s) => s.cancelUpdate);
   const installUpdate = useApp((s) => s.installUpdate);
   const openUpdateRelease = useApp((s) => s.openUpdateRelease);
-  const [elapsed, setElapsed] = useState(0);
-  const startRef = useRef<number | null>(null);
+  const [, setTick] = useState(0);
 
   useEffect(() => {
-    if (!busy) {
-      startRef.current = null;
-      setElapsed(0);
-      return;
-    }
-    if (startRef.current == null) startRef.current = Date.now();
-    const tick = () => setElapsed(Math.floor((Date.now() - (startRef.current ?? Date.now())) / 1000));
-    tick();
-    const id = window.setInterval(tick, 1000);
+    if (!busy) return;
+    const id = window.setInterval(() => setTick((n) => (n + 1) % 1_000_000), 1000);
     return () => window.clearInterval(id);
-  }, [busy]);
+  }, [busy, runStartedAt]);
+
+  const elapsed =
+    busy && typeof runStartedAt === "number"
+      ? Math.max(0, Math.floor((Date.now() - runStartedAt) / 1000))
+      : 0;
 
   const runningTool = runningToolName ? cleanLabel(runningToolName) : "";
 

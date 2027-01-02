@@ -22,6 +22,7 @@ import {
   getChatHistoryMessages,
   getChatHistoryStats,
   getUserMessageBody,
+  reconcileChatHistoryMessages,
   summarizeChatHistoryToolCall,
   type ChatHistoryUserItem,
 } from "../lib/chat-history";
@@ -75,16 +76,23 @@ function UserBody({ message }: { message: UIMessage }) {
       )}
       {hasImages && (
         <div className="chat-history-images">
-          {body.images.map((image, index) => (
-            <img
-              key={`image-${index}`}
-              className="chat-history-image"
-              src={`data:${image.mimeType};base64,${image.data}`}
-              alt="Attachment"
-              loading="lazy"
-              decoding="async"
-            />
-          ))}
+          {body.images.map((image, index) =>
+            image.data ? (
+              <img
+                key={`image-${index}`}
+                className="chat-history-image"
+                src={`data:${image.mimeType};base64,${image.data}`}
+                alt="Attachment"
+                loading="lazy"
+                decoding="async"
+              />
+            ) : (
+              <span className="chat-history-attachment" key={`image-${index}`} title={image.mimeType || "image"}>
+                <IconFileText size={12} />
+                <span>{image.mimeType || "image"}</span>
+              </span>
+            ),
+          )}
         </div>
       )}
     </>
@@ -130,8 +138,17 @@ function AssistantBody({ message }: { message: UIMessage }) {
       );
       continue;
     }
-    if (block.type === "image" && typeof block.data === "string") {
+    if (block.type === "image" && (block.omitted || typeof block.data === "string")) {
       const mimeType = typeof block.mimeType === "string" && block.mimeType.startsWith("image/") ? block.mimeType : "image/png";
+      if (block.omitted || !block.data) {
+        rendered.push(
+          <span className="chat-history-attachment" key={`image-${index}`} title={mimeType}>
+            <IconFileText size={12} />
+            <span>{mimeType}</span>
+          </span>,
+        );
+        continue;
+      }
       const src = block.data.startsWith("data:") ? block.data : `data:${mimeType};base64,${block.data}`;
       rendered.push(
         <img
@@ -220,15 +237,28 @@ const HistoryEntry = React.memo(function HistoryEntry({
 export function ChatHistoryModal() {
   const { t } = useI18n();
   const messages = useApp((s) => s.messages);
+  const activeSessionPath = useApp((s) => s.activeSessionPath);
+  const chatHistory = useApp((s) => s.chatHistory);
+  const loadChatHistory = useApp((s) => s.loadChatHistory);
   const activeTitle = useApp((s) => s.activeTitle);
   const reducedMotion = useApp((s) => s.uiPrefs.reducedMotion);
   const setModal = useApp((s) => s.setModal);
   const userLabel = t("reader.roleUser");
   const assistantLabel = t("reader.roleAssistant");
 
-  const historyMessages = useMemo(() => getChatHistoryMessages(messages), [messages]);
-  const userItems = useMemo(() => buildChatHistoryUserItems(messages), [messages]);
-  const stats = useMemo(() => getChatHistoryStats(messages), [messages]);
+  const projectedHistory =
+    chatHistory && chatHistory.sessionPath === activeSessionPath && chatHistory.messages.length > 0
+      ? chatHistory.messages
+      : null;
+  const historySource = useMemo(
+    () => (projectedHistory ? reconcileChatHistoryMessages(projectedHistory, messages) : messages),
+    [projectedHistory, messages],
+  );
+  const historyTruncated = Boolean(projectedHistory && chatHistory?.truncated);
+  const sourceMarker = `${activeSessionPath || "new"}:${projectedHistory ? "full" : "live"}`;
+  const historyMessages = useMemo(() => getChatHistoryMessages(historySource), [historySource]);
+  const userItems = useMemo(() => buildChatHistoryUserItems(historySource), [historySource]);
+  const stats = useMemo(() => getChatHistoryStats(historySource), [historySource]);
   const [query, setQuery] = useState("");
   const filteredUserItems = useMemo(() => filterChatHistoryUserItems(userItems, query), [userItems, query]);
   const [selectedKey, setSelectedKey] = useState<string | null>(() => userItems[userItems.length - 1]?.key ?? null);
@@ -237,7 +267,27 @@ export function ChatHistoryModal() {
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const flashTimerRef = useRef<number | null>(null);
-  const initializedRef = useRef(false);
+  const initializedRef = useRef<string | null>(null);
+  const previousMessagesRef = useRef(messages);
+  const previousPathRef = useRef(activeSessionPath);
+
+  // Hydrate full active-branch history from disk when the modal opens and on session change.
+  useEffect(() => {
+    void loadChatHistory({ force: true });
+  }, [activeSessionPath, loadChatHistory]);
+
+  // Live refresh while the modal is open (debounced so streaming deltas do not flood IPC).
+  useEffect(() => {
+    const pathChanged = previousPathRef.current !== activeSessionPath;
+    previousPathRef.current = activeSessionPath;
+    if (previousMessagesRef.current === messages) return;
+    previousMessagesRef.current = messages;
+    if (pathChanged) return;
+    const timer = window.setTimeout(() => {
+      void loadChatHistory();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [messages, activeSessionPath, loadChatHistory]);
 
   const selectedExists = Boolean(selectedKey && userItems.some((item) => item.key === selectedKey));
   const jumpTargetKey = selectedExists ? selectedKey : null;
@@ -249,8 +299,8 @@ export function ChatHistoryModal() {
   }, [userItems, selectedKey]);
 
   useEffect(() => {
-    if (initializedRef.current || historyMessages.length === 0) return;
-    initializedRef.current = true;
+    if (initializedRef.current === sourceMarker || historyMessages.length === 0) return;
+    initializedRef.current = sourceMarker;
     const transcript = transcriptRef.current;
     if (transcript) transcript.scrollTop = transcript.scrollHeight;
     const list = listRef.current;
@@ -258,7 +308,7 @@ export function ChatHistoryModal() {
       const node = findKeyNode(list, "data-history-user-key", selectedKey);
       node?.scrollIntoView({ block: "nearest" });
     }
-  }, [historyMessages.length, selectedKey]);
+  }, [historyMessages.length, selectedKey, sourceMarker]);
 
   useEffect(() => {
     const raf = window.requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
@@ -372,6 +422,16 @@ export function ChatHistoryModal() {
           <IconMessages size={14} aria-hidden="true" />
           {stats.total} messages
         </span>
+        {historyTruncated && (
+          <span
+            className="chat-history-toolbar-hint chat-history-truncated"
+            role="status"
+            title="Some long messages or images were shortened for this view"
+            data-chat-history-truncated="true"
+          >
+            Shortened
+          </span>
+        )}
         <button
           type="button"
           className="btn btn-accent btn-small chat-history-jump"
