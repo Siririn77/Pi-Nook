@@ -10,6 +10,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync, mkdirS
 import path from "node:path";
 import {
   EVAL_CDP_PORT,
+  ROOT,
   artifactPath,
   createReporter,
   launchElectron,
@@ -165,12 +166,18 @@ try {
   await waitFor(() => app.evaluate(`document.querySelectorAll('.message-assistant').length > 0`), 12000);
   await sleep(350);
 
-  // 1. Global shortcut status is exposed safely (headless eval skips real registration).
+  // 1. OS-global shortcut surface is gone (Quick Capture is in-app only; avoids the native portal prompt).
   const info = await app.evaluate(`window.piDesktop.appInfo()`);
-  const shortcut = info?.shortcuts?.quickCapture;
   ok(
-    shortcut?.accelerator === "CommandOrControl+Shift+Space" && shortcut?.skipped === true && shortcut?.registered === false,
-    "quick capture global shortcut status exposed safely: " + JSON.stringify(shortcut),
+    info && !("shortcuts" in info) && info?.shortcuts === undefined,
+    "no OS-global shortcut exposed (Quick Capture is in-app only): " + JSON.stringify(info?.shortcuts),
+  );
+  const mainSource = readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
+  ok(
+    !mainSource.includes("globalShortcut") &&
+      !mainSource.includes("registerQuickCaptureShortcut") &&
+      !mainSource.includes("CommandOrControl+Shift+Space"),
+    'electron/main.ts registers no OS-global shortcut (prevents native "Add Keyboard Shortcuts" portal prompt)',
   );
 
   // 2. In-app Ctrl/Cmd+Shift+Space Quick Capture HUD: compact centered, URL auto-link, title/tags, Ctrl+Enter save + toast.

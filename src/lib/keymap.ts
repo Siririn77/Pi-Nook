@@ -62,7 +62,7 @@ function panel(index: number): (event: KeyEventLike) => boolean {
 }
 
 /**
- * Single source of truth for global shortcuts. App.tsx matches events through
+ * Single source of truth for in-app shortcuts. App.tsx matches events through
  * `matchShortcut`, ShortcutsModal renders `SHORTCUT_ROWS`, and the upcoming
  * Command Deck reuses the same metadata.
  */

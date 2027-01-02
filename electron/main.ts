@@ -5,7 +5,6 @@ import {
   ClipboardItem,
   desktopCapturer,
   dialog,
-  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -160,7 +159,6 @@ import {
   stopFocus,
   sweepExpiredFocus,
 } from "./focus.ts";
-import type { ShortcutRegistrationStatus } from "../src/types.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -216,11 +214,6 @@ let ideWindow: BrowserWindow | null = null;
 let ideWindowWorkspace = "";
 let ideWindowUiReady = false;
 let ideWindowPendingFile: string | null = null;
-let quickCaptureShortcutStatus: ShortcutRegistrationStatus = {
-  accelerator: "CommandOrControl+Shift+Space",
-  registered: false,
-  skipped: true,
-};
 let remoteManager: RemoteManager | null = null;
 let mcpService: McpService | null = null;
 let lspService: LspService | null = null;
@@ -1594,33 +1587,6 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
-function registerQuickCaptureShortcut(): void {
-  const accelerator = "CommandOrControl+Shift+Space";
-  if (HEADLESS_EVAL) {
-    quickCaptureShortcutStatus = { accelerator, registered: false, skipped: true };
-    return;
-  }
-  try {
-    const registered = globalShortcut.register(accelerator, () => {
-      showMainWindow();
-      broadcastToWindows("quick-capture:open");
-    });
-    quickCaptureShortcutStatus = registered
-      ? { accelerator, registered: true, skipped: false }
-      : { accelerator, registered: false, skipped: false, error: "Shortcut is unavailable" };
-  } catch (error) {
-    quickCaptureShortcutStatus = {
-      accelerator,
-      registered: false,
-      skipped: false,
-      error: error instanceof Error ? error.message.slice(0, 120) : "Shortcut registration failed",
-    };
-  }
-  if (!quickCaptureShortcutStatus.registered) {
-    process.stderr.write(`[pi-nook] quick capture global shortcut unavailable: ${quickCaptureShortcutStatus.error || "unknown"}\n`);
-  }
-}
-
 function createWindow(): void {
   const prefs = loadPrefs();
   const bounds = resolvedInitialBounds(prefs);
@@ -1941,9 +1907,6 @@ function registerIpc(): void {
       legacyAgentDir: legacyPiAgentDir(),
       legacySessionRoot: legacyPiSessionRoot(),
       userData: app.getPath("userData"),
-      shortcuts: {
-        quickCapture: { ...quickCaptureShortcutStatus },
-      },
     };
   });
 
@@ -4025,7 +3988,6 @@ app.whenReady().then(async () => {
   appBooted = true;
   void getUpdaterService().cleanupStaging({ force: true }).catch(() => {});
   scheduleUpdaterAutoCheck();
-  registerQuickCaptureShortcut();
   try {
     getRoutinesService().start();
   } catch (error) {
@@ -4067,11 +4029,6 @@ function boundedQuitCleanup(tasks: Promise<unknown>[], timeoutMs: number): Promi
 }
 
 function collectQuitCleanupTasks(tasks: Promise<unknown>[]): void {
-  try {
-    globalShortcut.unregister("CommandOrControl+Shift+Space");
-  } catch {
-    // best effort
-  }
   vlog("app_quit", { activeRpcKey, poolSize: rpcPool.size });
   stopRpcIdleReaper();
   try {

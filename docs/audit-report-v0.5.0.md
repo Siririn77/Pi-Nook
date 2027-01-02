@@ -105,7 +105,7 @@ now pass.
   idle-settle sampling, explicit CI-only `PERF_PROFILE=ci-xvfb` budget (local default stays strict).
 - CI: least-privilege permissions, concurrency cancellation, step timeouts, runtime evals, independent
   `ui-smoke` job, always-uploaded reports, escaped failure annotations and job summary.
-- `release-tooling` unit gate (132 checks) pins manifest integrity, docs count markers, workflow/
+- `release-tooling` unit gate (133 checks) pins manifest integrity, docs count markers, workflow/
   annotation contracts, CI perf profile, packaging hook and harness invariants.
 - `flight-recorder` exact-stamp coverage uses deterministic `sessionStampMatches` assertions instead
   of same-millisecond filesystem timing.
@@ -129,7 +129,7 @@ now pass.
   `nook --version` = `0.5.0`, `nook-mcp` initialize verified; `PACKAGED_E2E_OK`
 - `npm run dist:linux`: `Pi-Nook-0.5.0-x86_64.AppImage` + `Pi-Nook-0.5.0-amd64.deb` built and
   checksummed in `release/SHA256SUMS.txt`
-- `node evals/cases/release-tooling.mjs`: **132** checks pass (pins packaging afterPack hook and
+- `node evals/cases/release-tooling.mjs`: **133** checks pass (pins packaging afterPack hook and
   no-root-package extraResources regression)
 - CI on release-gate commits: `evals` and `ui-smoke` jobs green; annotations are the first
   diagnostic for any red run

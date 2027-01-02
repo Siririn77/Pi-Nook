@@ -615,6 +615,14 @@ ok(
 );
 
 const browserSource = read("electron/browser.ts");
+const mainSource = read("electron/main.ts");
+ok(
+  !mainSource.includes("globalShortcut") &&
+    !mainSource.includes("registerQuickCaptureShortcut") &&
+    !mainSource.includes("quickCaptureShortcutStatus") &&
+    !mainSource.includes("CommandOrControl+Shift+Space"),
+  "electron/main.ts: registers no OS-global shortcut and exposes no quickCapture shortcut status (in-app Quick Capture only)",
+);
 ok(
   /function withTimeout\b/.test(browserSource) &&
     /SCREENSHOT_NATIVE_TIMEOUT_MS/.test(browserSource) &&

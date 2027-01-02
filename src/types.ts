@@ -1286,17 +1286,6 @@ export interface SttDownloadFailure {
 
 export type SttDownloadResult = SttDownloadSuccess | SttDownloadFailure;
 
-export interface ShortcutRegistrationStatus {
-  accelerator: string;
-  registered: boolean;
-  skipped: boolean;
-  error?: string;
-}
-
-export interface ShortcutStatusMap {
-  quickCapture: ShortcutRegistrationStatus;
-}
-
 export interface AppInfo {
   name: string;
   version: string;
@@ -1317,7 +1306,6 @@ export interface AppInfo {
   legacyAgentDir?: string;
   legacySessionRoot?: string;
   userData: string;
-  shortcuts?: ShortcutStatusMap;
 }
 
 export interface MigrationResult {
