@@ -126,6 +126,7 @@ export function parseMessages(payload) {
 
 export async function startMockProvider(onRequest) {
   const requests = [];
+  const sockets = new Set();
   const server = http.createServer((req, res) => {
     if (req.method !== "POST") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -157,14 +158,46 @@ export async function startMockProvider(onRequest) {
       }
     });
   });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
+  let closedPromise = null;
+  const close = () => {
+    if (closedPromise) return closedPromise;
+    closedPromise = new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      try {
+        server.closeAllConnections?.();
+      } catch {}
+      try {
+        server.close(done);
+      } catch {
+        done();
+      }
+      for (const socket of sockets) {
+        try {
+          socket.destroy();
+        } catch {}
+      }
+      const timer = setTimeout(done, 500);
+      if (typeof timer.unref === "function") timer.unref();
+    });
+    return closedPromise;
+  };
   return {
     server,
     port,
     url: `http://127.0.0.1:${port}/v1`,
     requests,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close,
   };
 }

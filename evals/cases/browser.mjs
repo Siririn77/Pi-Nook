@@ -58,6 +58,15 @@ async function browserState() {
   return await app.evaluate(`window.piDesktop.browser.state()`);
 }
 
+function parsePngHeader(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 24) return null;
+  const signature = buffer.subarray(0, 8).toString("hex");
+  if (signature !== "89504e470d0a1a0a") return { signature, ihdr: false, width: 0, height: 0 };
+  const ihdr = buffer.toString("ascii", 12, 16) === "IHDR";
+  if (!ihdr) return { signature, ihdr, width: 0, height: 0 };
+  return { signature, ihdr, width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
+
 try {
   mock = await startMockProvider(({ res, payload, helpers }) => {
     helpers.sendText(res, payload, "MOCK_BROWSER", { delayMs: 15 });
@@ -220,8 +229,33 @@ try {
   const extracted = await bridge("/extract", { maxChars: 12000 }, { info: bridgeInfo });
   ok(extracted.status === 200 && extracted.data.markdown.includes("Deep Quartz Discovery") && extracted.data.markdown.includes("forty-two seconds"), "bridge extract returns readable markdown");
   const shot = await bridge("/screenshot", {}, { info: bridgeInfo });
-  ok(shot.status === 200 && shot.data.mimeType === "image/png" && shot.data.data?.length > 1000, "screenshot returns PNG base64");
-  ok(Buffer.from(shot.data.data, "base64").subarray(0, 4).toString("hex") === "89504e47", "screenshot payload has PNG signature");
+  const shotData = typeof shot.data?.data === "string" ? shot.data.data : "";
+  const png = Buffer.from(shotData, "base64");
+  const screenshotOk = shot.status === 200 && shot.data?.mimeType === "image/png" && shotData.length > 1000;
+  if (!screenshotOk) {
+    console.log("SCREENSHOT_DIAGNOSTIC", JSON.stringify({
+      status: shot.status,
+      ok: shot.data?.ok,
+      error: typeof shot.data?.error === "string" ? shot.data.error.slice(0, 500) : shot.data?.error,
+      mimeType: shot.data?.mimeType,
+      dataType: typeof shot.data?.data,
+      dataLength: shotData.length,
+    }));
+  }
+  ok(screenshotOk, "screenshot returns PNG base64");
+  const pngInfo = parsePngHeader(png);
+  ok(
+    Boolean(pngInfo) && pngInfo.signature === "89504e470d0a1a0a" && pngInfo.ihdr && pngInfo.width > 0 && pngInfo.height > 0,
+    "screenshot payload has PNG signature",
+  );
+  ok(
+    Boolean(pngInfo) &&
+      pngInfo.width > 0 &&
+      pngInfo.height > 0 &&
+      shot.data?.width === pngInfo.width &&
+      shot.data?.height === pngInfo.height,
+    "screenshot dimensions match PNG IHDR",
+  );
 
   await bridge("/open", { url: `${server.url}/console-error` }, { info: bridgeInfo });
   const consoleEntries = await waitFor(async () => {
@@ -312,6 +346,7 @@ try {
   await waitFor(() => app.evaluate(`document.querySelectorAll('.browser-history-item').length > 0`), 4000);
   ok(true, "omnibox focus shows history dropdown");
   await app.evaluate(`document.querySelector('.browser-omnibox-input').blur()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.browser-history-menu')`), 2000);
 
   // Browser settings persist and profile/proxy fields work through IPC.
   const updatedSettings = await app.evaluate(`window.piDesktop.browser.setSettings({ homepage: ${JSON.stringify(`${server.url}/readable`)}, profile: "work-profile", stealth: false, locale: "de-DE", timezone: "UTC", proxy: "" })`);
@@ -342,7 +377,10 @@ try {
   ok(false, "unexpected error: " + (error?.stack || error));
 } finally {
   if (app) await app.stop();
-  if (server) await server.close();
+  if (server) {
+    server.closeAllConnections?.();
+    await server.close();
+  }
   if (mock) await mock.close();
   temp.cleanup();
 }

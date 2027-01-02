@@ -24,6 +24,7 @@ import {
   EVAL_CDP_PORT,
   artifactPath,
   createReporter,
+  findFreePort,
   launchElectron,
   makeTempEnv,
   sleep,
@@ -681,9 +682,10 @@ try {
   const failConfigRoot = path.join(failTemp.xdg, "pi-nook");
   await prepareTemp(failTemp);
   const failLogs = [];
+  const failPort = await findFreePort();
   app = await launchElectron({
     env: failTemp.env,
-    cdpPort: EVAL_CDP_PORT,
+    cdpPort: failPort,
     extraArgs: [`--user-data-dir=${failTemp.profile}`, "--password-store=basic"],
     logBuffer: failLogs,
   });
@@ -737,8 +739,7 @@ try {
     await app?.stop();
   } catch {}
   try {
-    mock?.server?.closeAllConnections?.();
-    mock?.server?.close?.();
+    await mock?.close();
   } catch {}
   try {
     temp.cleanup();

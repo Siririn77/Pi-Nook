@@ -15,10 +15,13 @@ export function sanitizedEnv(extra = {}) {
     "PI_SESSION_FILE",
     "PI_SESSION_ID",
     "PI_NOOK_AGENT_DIR",
+    "PI_NOOK_CONFIG_DIR",
     "PI_NOOK_SESSION_DIR",
     "PI_NOOK_EXTERNAL_PI",
     "PI_DESKTOP_PI_BINARY",
     "NODE_OPTIONS",
+    "PI_NOOK_EVAL_CDP_PORT",
+    "CDP_PORT",
   ]) {
     delete env[key];
   }

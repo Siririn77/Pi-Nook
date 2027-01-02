@@ -2,9 +2,9 @@ import http from "node:http";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
-  EVAL_CDP_PORT,
   artifactPath,
   createReporter,
+  findFreePort,
   launchElectron,
   makeTempEnv,
   sleep,
@@ -169,7 +169,7 @@ try {
 
   app = await launchElectron({
     env: { ...temp.env, PI_NOOK_MEDIA_ALLOW_PRIVATE: "1" },
-    cdpPort: EVAL_CDP_PORT + 13,
+    cdpPort: await findFreePort(),
     extraArgs: [`--user-data-dir=${temp.profile}`],
     logBuffer: logs,
   });

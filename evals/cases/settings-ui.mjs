@@ -11,6 +11,7 @@ import {
   createReporter,
   launchElectron,
   makeTempEnv,
+  reloadAndWaitReady,
   sleep,
   startMockProvider,
   waitFor,
@@ -1215,8 +1216,7 @@ try {
 
   // Legacy Settings 2.0 category persistence (diagnostics -> about) is tolerated.
   await app.evaluate(`localStorage.setItem('pi-nook-settings-category-v1', 'diagnostics')`);
-  await app.send("Page.reload");
-  await waitReady(app, 30000);
+  await reloadAndWaitReady(app, 30000);
   await waitFor(() => app.evaluate(`!document.getElementById('boot-splash')`), 6000).catch(() => {});
   await sleep(250);
   await openSettings();
@@ -1236,8 +1236,7 @@ try {
     await app?.stop();
   } catch {}
   try {
-    mock?.server?.closeAllConnections?.();
-    mock?.server?.close?.();
+    await mock?.close();
   } catch {}
   try {
     temp.cleanup();

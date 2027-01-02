@@ -1,12 +1,13 @@
 delete process.env.ELECTRON_RUN_AS_NODE;
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { findFreePort, reloadAndWaitReady } from "../lib/index.mjs";
 
 const root = process.env.PI_NOOK_EVAL_ROOT || new URL("../..", import.meta.url).pathname;
-const cdpPort = Number(process.env.CDP_PORT || 9419);
+const cdpPort = Number(process.env.PI_NOOK_EVAL_CDP_PORT || process.env.CDP_PORT || 0) || (await findFreePort());
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = mkdtempSync(path.join(os.tmpdir(), "nook-compact-settings-"));
 const xdg = path.join(tmp, "config");
@@ -134,7 +135,7 @@ writeFileSync(sessionPath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n"
 writeFileSync(path.join(xdg, "pi-nook", "prefs.json"), JSON.stringify({ windowBounds: { x: 20, y: 20, width: 1440, height: 920, maximized: false }, lastSessionPath: sessionPath, lastWorkspace: workspace, recentWorkspaces: [workspace] }, null, 2));
 
 const env = { ...process.env };
-for (const key of ["ELECTRON_RUN_AS_NODE", "PI_CODING_AGENT", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "PI_MODEL", "PI_PROVIDER", "PI_REASONING_LEVEL", "PI_SESSION_FILE", "PI_SESSION_ID", "PI_NOOK_AGENT_DIR", "PI_NOOK_SESSION_DIR", "PI_NOOK_EXTERNAL_PI", "PI_DESKTOP_PI_BINARY", "NODE_OPTIONS"]) delete env[key];
+for (const key of ["ELECTRON_RUN_AS_NODE", "PI_CODING_AGENT", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "PI_MODEL", "PI_PROVIDER", "PI_REASONING_LEVEL", "PI_SESSION_FILE", "PI_SESSION_ID", "PI_NOOK_AGENT_DIR", "PI_NOOK_CONFIG_DIR", "PI_NOOK_SESSION_DIR", "PI_NOOK_EXTERNAL_PI", "PI_DESKTOP_PI_BINARY", "PI_NOOK_EVAL_CDP_PORT", "CDP_PORT", "NODE_OPTIONS"]) delete env[key];
 env.XDG_CONFIG_HOME = xdg;
 env.PI_NOOK_LEGACY_AGENT_DIR = path.join(tmp, "no-legacy");
 env.PI_NOOK_SMOKE_CLEAN = "1";
@@ -144,7 +145,38 @@ const child = spawn(path.join(root, "node_modules", ".bin", "electron"), [".", "
 child.stdout.on("data", (d) => logs.push(d.toString()));
 child.stderr.on("data", (d) => logs.push(d.toString()));
 
-let ws, send, evaluate;
+const pidDir = process.env.PI_NOOK_EVAL_PID_DIR;
+let pidRegistryFile = null;
+if (pidDir && child.pid) {
+  let tmpPidFile = null;
+  try {
+    mkdirSync(pidDir, { recursive: true });
+    const file = path.join(pidDir, `electron-${child.pid}.json`);
+    tmpPidFile = `${file}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpPidFile, `${JSON.stringify({ pid: child.pid, cdpPort, startedAt: new Date().toISOString(), ppid: process.pid })}\n`, { mode: 0o600 });
+    renameSync(tmpPidFile, file);
+    tmpPidFile = null;
+    pidRegistryFile = file;
+  } catch {
+    if (tmpPidFile) { try { rmSync(tmpPidFile, { force: true }); } catch {} }
+  }
+}
+const removePidFile = () => {
+  if (!pidRegistryFile) return;
+  const file = pidRegistryFile;
+  pidRegistryFile = null;
+  try { rmSync(file, { force: true }); } catch {}
+};
+child.once("exit", removePidFile);
+child.once("error", removePidFile);
+
+let ws, send, evaluate, wsClosed = false;
+const reloadApp = {
+  send: (...args) => send(...args),
+  evaluate: (...args) => evaluate(...args),
+  logs: () => logs.join(""),
+  isClosed: () => wsClosed,
+};
 const consoleEvents = [];
 async function connect() {
   let target;
@@ -161,6 +193,13 @@ async function connect() {
   await new Promise((resolve, reject) => { ws.addEventListener("open", resolve, { once: true }); ws.addEventListener("error", reject, { once: true }); });
   let nextId = 1;
   const pending = new Map();
+  ws.addEventListener("close", () => {
+    wsClosed = true;
+    for (const [id, entry] of pending) {
+      pending.delete(id);
+      try { entry.reject(new Error("CDP connection closed")); } catch {}
+    }
+  });
   ws.addEventListener("message", (event) => {
     const msg = JSON.parse(event.data);
     if (msg.id && pending.has(msg.id)) {
@@ -174,11 +213,27 @@ async function connect() {
       consoleEvents.push({ type: "log-" + msg.params.entry.level, text: msg.params.entry.text });
     }
   });
-  send = (method, params = {}) => new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
+  send = (method, params = {}, timeoutMs = 0) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    let timer = null;
+    const entry = {
+      resolve: (value) => { if (timer) { clearTimeout(timer); timer = null; } resolve(value); },
+      reject: (error) => { if (timer) { clearTimeout(timer); timer = null; } reject(error); },
+    };
+    pending.set(id, entry);
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (!pending.has(id)) return;
+        pending.delete(id);
+        entry.reject(new Error("eval timeout"));
+      }, timeoutMs);
+    }
+    try { ws.send(JSON.stringify({ id, method, params })); } catch (error) { if (pending.delete(id)) entry.reject(error); }
+  });
   await send("Runtime.enable"); await send("Page.enable"); await send("Log.enable");
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   evaluate = async (expression, timeout = 15000) => {
-    const res = await Promise.race([send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }), new Promise((_, rej) => setTimeout(() => rej(new Error("eval timeout")), timeout))]);
+    const res = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, timeout);
     if (res.exceptionDetails) throw new Error((res.exceptionDetails.text || "") + " " + (res.exceptionDetails.exception?.description || ""));
     return res.result?.value;
   };
@@ -189,12 +244,17 @@ async function key(key, code, keyCode) {
 }
 async function waitFor(fn, timeout = 12000) {
   const start = Date.now();
+  let lastError = null;
   while (Date.now() - start < timeout) {
-    const value = await fn();
-    if (value) return value;
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
     await sleep(120);
   }
-  throw new Error("waitFor timeout");
+  throw new Error(`waitFor timeout${lastError ? `: ${lastError.message}` : ""}`);
 }
 const readDisk = () => JSON.parse(readFileSync(settingsPath, "utf8"));
 const sessionLines = () => readFileSync(sessionPath, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -283,12 +343,8 @@ try {
 
   // Reload the renderer while compaction is in flight: hydration must restore
   // compacting state from Pi get_state.isCompacting and the deferred settings snapshot.
-  await send("Page.reload");
-  await sleep(700);
-  await waitFor(() => evaluate(`(() => {
-    const st = document.querySelector('.titlebar-status')?.textContent || '';
-    return st.includes('Ready') && document.querySelector('.composer')?.classList.contains('is-compacting');
-  })()`), 20000);
+  await reloadAndWaitReady(reloadApp, 20000, { allowBusy: true });
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.composer')?.classList.contains('is-compacting'))`), 20000);
   await waitFor(() => evaluate(`(document.querySelector('.composer-chip-model')?.textContent || '').includes('mock-model')`), 8000);
   await sleep(200);
 
@@ -629,9 +685,12 @@ try {
   console.log("LOGS", logs.join("").slice(-2000));
 } finally {
   try { ws?.close(); } catch {}
-  try { process.kill(-child.pid, "SIGKILL"); } catch {}
-  mock.close();
-  rmSync(tmp, { recursive: true, force: true });
+  try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill?.("SIGKILL"); } catch {} }
+  for (let i = 0; i < 20 && child.exitCode === null && child.signalCode === null; i++) await sleep(25);
+  try { removePidFile(); } catch {}
+  try { mock.closeAllConnections?.(); } catch {}
+  try { mock.close(); } catch {}
+  try { rmSync(tmp, { recursive: true, force: true }); } catch {}
 }
 console.log(fail ? `FAILED ${fail}` : "COMPACTION_SETTINGS_OK");
 process.exit(fail ? 1 : 0);

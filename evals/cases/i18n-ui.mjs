@@ -11,6 +11,7 @@ import {
   createReporter,
   launchElectron,
   makeTempEnv,
+  reloadAndWaitReady,
   sleep,
   startMockProvider,
   waitFor,
@@ -344,8 +345,7 @@ try {
   await pickLanguage("ru");
   await waitFor(() => app.evaluate(`document.documentElement.lang === 'ru'`), 4000);
   ok(await waitDisk(() => readJson(prefsFile).ui?.uiLanguage === "ru"), "Russian persisted before reload");
-  await app.send("Page.reload");
-  await waitReady(app, 30000);
+  await reloadAndWaitReady(app, 30000);
   await waitFor(() => app.evaluate(`document.documentElement.lang === 'ru' && document.documentElement.dir === 'ltr'`), 10000);
   await waitFor(() => app.evaluate(`!document.getElementById('boot-splash')`), 6000).catch(() => {});
   await sleep(250);
@@ -747,8 +747,7 @@ try {
     await app?.stop();
   } catch {}
   try {
-    mock?.server?.closeAllConnections?.();
-    mock?.server?.close?.();
+    await mock?.close();
   } catch {}
   try {
     temp.cleanup();

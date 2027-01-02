@@ -11,6 +11,7 @@ import {
   createReporter,
   launchElectron,
   makeTempEnv,
+  reloadAndWaitReady,
   sleep,
   typeIntoComposer,
   waitFor,
@@ -124,9 +125,7 @@ try {
   ok((await composerValue()) === "quick alpha override", "existing chat draft survives round-tripping through new chat");
 
   // Renderer reload: persisted draft must come back even while a fresh harness starts.
-  await app.send("Page.reload");
-  await sleep(700);
-  await waitReady(app, 30000);
+  await reloadAndWaitReady(app, 30000);
   await waitFor(() => app.evaluate(`Boolean(document.querySelector('.composer-input'))`), 15000);
   await waitFor(() => app.evaluate(`document.querySelector('.composer-input')?.value === ${JSON.stringify("quick alpha override")}`), 8000);
   ok(true, "draft survives a full renderer reload / fresh harness startup");

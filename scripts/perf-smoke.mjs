@@ -17,7 +17,9 @@
  *   npm run perf:smoke
  *
  * Env controls:
- *   PERF_CDP_PORT=<port>        CDP port (default 9333)
+ *   PERF_CDP_PORT=<port>        CDP port (default: ephemeral free port on 127.0.0.1)
+ *   PERF_ATTEMPTS=<n>           attempt count for debugging (default: 1, no hidden retry)
+ *   PERF_TIMEOUT_MS=<ms>        global watchdog timeout (default: 120000)
  *   PERF_KEEP=1                 keep temp dirs for debugging
  *   PERF_SMOKE_REPORT=<path>    also write the JSON report to a file
  */
@@ -27,21 +29,43 @@ delete process.env.ELECTRON_RUN_AS_NODE;
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const electronBin = path.join(root, "node_modules", ".bin", "electron");
-const cdpPort = Number(process.env.PERF_CDP_PORT || 9333);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const keepTemp = process.env.PERF_KEEP === "1";
-const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "pi-nook-perf-"));
+const tmpRoot = process.env.PERF_SMOKE_CHILD === "1" ? mkdtempSync(path.join(os.tmpdir(), "pi-nook-perf-")) : "";
 const xdg = path.join(tmpRoot, "config");
 const profile = path.join(tmpRoot, "profile");
 const workspace = path.join(tmpRoot, "workspace");
 const legacyDir = path.join(tmpRoot, "no-legacy");
 const sessionId = "00000000-0000-4000-8000-000000000001";
+
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+  });
+}
+
+function writeReportFile(report) {
+  const target = process.env.PERF_SMOKE_REPORT;
+  if (!target || !report) return;
+  try {
+    writeFileSync(target, JSON.stringify(report, null, 2));
+  } catch (error) {
+    console.error(`PERF_SMOKE_REPORT write failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
 
 const thresholds = {
   idleRendererMaxPct: 3,
@@ -337,48 +361,144 @@ function startMockProvider() {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
+      let closePromise = null;
+      const close = () => {
+        if (closePromise) return closePromise;
+        closePromise = new Promise((done) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            done();
+          };
+          try {
+            server.closeAllConnections?.();
+          } catch {}
+          try {
+            server.close(finish);
+          } catch {
+            finish();
+          }
+          const timer = setTimeout(finish, 500);
+          if (typeof timer.unref === "function") timer.unref();
+        });
+        return closePromise;
+      };
       resolve({
         server,
         port: address.port,
         get streamCount() {
           return streamCount;
         },
-        close: () =>
-          new Promise((done) => {
-            try {
-              server.closeAllConnections?.();
-            } catch {}
-            server.close(() => done());
-            setTimeout(done, 500);
-          }),
+        close,
       });
     });
   });
 }
 
-async function connectCdp(port, timeoutMs = 30000) {
+async function connectCdp(port, timeoutMs = 30000, options = {}) {
+  const { child = null, logs = null, getExitInfo = null } = options || {};
+  const logTail = () => {
+    if (typeof logs !== "function") return "";
+    try {
+      return String(logs() || "").slice(-2000);
+    } catch {
+      return "";
+    }
+  };
+  const exitNow = () => {
+    if (typeof getExitInfo === "function") {
+      try {
+        const info = getExitInfo();
+        if (info) return info;
+      } catch {}
+    }
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      return { code: child.exitCode, signal: child.signalCode };
+    }
+    return null;
+  };
   let target;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    const exitInfo = exitNow();
+    if (exitInfo) {
+      const tail = logTail();
+      const detail = exitInfo.error
+        ? `: ${exitInfo.error}`
+        : ` (code=${exitInfo.code ?? null}, signal=${exitInfo.signal ?? null})`;
+      throw new Error(
+        `Electron exited before CDP target appeared${detail}${tail ? `\n--- electron logs ---\n${tail}` : ""}`,
+      );
+    }
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/json`);
+      const fetchOptions =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? { signal: AbortSignal.timeout(2000) }
+          : undefined;
+      const res = await fetch(`http://127.0.0.1:${port}/json`, fetchOptions);
       const targets = await res.json();
       target = targets.find((item) => item.type === "page");
       if (target) break;
     } catch {}
     await sleep(250);
   }
-  if (!target) throw new Error("CDP target did not appear");
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
+  if (!target) {
+    const tail = logTail();
+    throw new Error(`CDP target did not appear on port ${port} after ${timeoutMs}ms${tail ? `\n--- electron logs ---\n${tail}` : ""}`);
+  }
+  let ws;
+  try {
+    ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        ws.removeEventListener("open", onOpen);
+        ws.removeEventListener("error", onError);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onOpen = () => finish(null);
+      const onError = (event) => finish(new Error(`CDP WebSocket error${event?.message ? `: ${event.message}` : ""}`));
+      const timer = setTimeout(() => finish(new Error("CDP WebSocket open timeout after 10000ms")), 10000);
+      ws.addEventListener("open", onOpen, { once: true });
+      ws.addEventListener("error", onError, { once: true });
+    });
+  } catch (error) {
+    try {
+      ws?.close();
+    } catch {}
+    const tail = logTail();
+    throw new Error(
+      `CDP WebSocket failed on port ${port}: ${error?.message || error}${tail ? `\n--- electron logs ---\n${tail}` : ""}`,
+    );
+  }
   let nextId = 1;
   const pending = new Map();
   const consoleEvents = [];
+  let closed = false;
+  const rejectPending = (reason) => {
+    for (const [id, entry] of pending) {
+      pending.delete(id);
+      try {
+        entry.reject(reason);
+      } catch {}
+    }
+  };
+  ws.addEventListener("close", () => {
+    closed = true;
+    rejectPending(new Error("CDP connection closed"));
+  });
   ws.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return;
+    }
     if (message.id && pending.has(message.id)) {
       const entry = pending.get(message.id);
       pending.delete(message.id);
@@ -406,20 +526,61 @@ async function connectCdp(port, timeoutMs = 30000) {
       });
     }
   });
-  const send = (method, params = {}) =>
+  const send = (method, params = {}, timeoutMs = 0) =>
     new Promise((resolve, reject) => {
+      if (closed) {
+        reject(new Error("CDP connection closed"));
+        return;
+      }
       const id = nextId++;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
+      let timer = null;
+      const entry = {
+        resolve: (value) => {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          resolve(value);
+        },
+        reject: (error) => {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          reject(error);
+        },
+      };
+      pending.set(id, entry);
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (!pending.has(id)) return;
+          pending.delete(id);
+          entry.reject(new Error(method === "Runtime.evaluate" ? "evaluate timeout" : `CDP ${method} timeout`));
+        }, timeoutMs);
+      }
+      try {
+        ws.send(JSON.stringify({ id, method, params }));
+      } catch (error) {
+        if (pending.delete(id)) entry.reject(error);
+      }
     });
-  await send("Runtime.enable");
-  await send("Page.enable");
-  await send("Log.enable");
+  try {
+    await send("Runtime.enable", {}, 10000);
+    await send("Page.enable", {}, 10000);
+    await send("Log.enable", {}, 10000);
+  } catch (error) {
+    closed = true;
+    rejectPending(new Error("CDP connection closed"));
+    try {
+      ws.close();
+    } catch {}
+    const tail = logTail();
+    throw new Error(
+      `CDP setup failed on port ${port}: ${error?.message || error}${tail ? `\n--- electron logs ---\n${tail}` : ""}`,
+    );
+  }
   const evaluate = async (expression, timeoutMs = 15000) => {
-    const res = await Promise.race([
-      send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("evaluate timeout")), timeoutMs)),
-    ]);
+    const res = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, timeoutMs);
     if (res.exceptionDetails) {
       throw new Error(
         (res.exceptionDetails.text || "evaluate error") +
@@ -430,6 +591,9 @@ async function connectCdp(port, timeoutMs = 30000) {
     return res.result?.value;
   };
   const close = () => {
+    if (closed) return;
+    closed = true;
+    rejectPending(new Error("CDP connection closed"));
     try {
       ws.close();
     } catch {}
@@ -450,10 +614,13 @@ function childEnv() {
     "PI_SESSION_FILE",
     "PI_SESSION_ID",
     "PI_NOOK_AGENT_DIR",
+    "PI_NOOK_CONFIG_DIR",
     "PI_NOOK_SESSION_DIR",
     "PI_NOOK_EXTERNAL_PI",
     "PI_DESKTOP_PI_BINARY",
     "NODE_OPTIONS",
+    "PI_NOOK_EVAL_CDP_PORT",
+    "CDP_PORT",
   ]) {
     delete env[key];
   }
@@ -578,60 +745,152 @@ async function collectSystemDiagnostics() {
 }
 
 async function main() {
-  if (!existsSync(electronBin)) throw new Error("Electron is not installed (node_modules missing)");
-  if (!existsSync(path.join(root, "dist", "index.html")) || !existsSync(path.join(root, "dist-electron", "main.mjs"))) {
-    throw new Error("dist is missing; run `npm run build` before `npm run perf:smoke`");
-  }
-  const mock = await startMockProvider();
-  const sessionPath = writeIsolatedConfig(mock.port);
-  log(`isolated config: ${tmpRoot}`);
-  log(`session: ${sessionPath}`);
-  log(`mock provider: http://127.0.0.1:${mock.port}/v1`);
-
   const logs = [];
-  const child = spawn(
-    electronBin,
-    [
-      ".",
-      "--no-sandbox",
-      `--remote-debugging-port=${cdpPort}`,
-      "--disable-features=WaylandWindowDecorations",
-      `--user-data-dir=${profile}`,
-      "--disable-backgrounding-occluded-windows",
-      "--disable-renderer-backgrounding",
-      "--disable-background-timer-throttling",
-    ],
-    {
-      cwd: root,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: childEnv(),
-    },
-  );
-  child.stdout.on("data", (data) => logs.push(data.toString()));
-  child.stderr.on("data", (data) => logs.push(data.toString()));
-  const killChild = async () => {
+  const explicitPortValue = process.env.PERF_CDP_PORT;
+  let cdpPort = 0;
+  let mock = null;
+  let child = null;
+  let spawnError = null;
+  let cdp = null;
+  let report = null;
+  let watchdogTimer = null;
+  let watchdogTriggered = false;
+  let killPromise = null;
+
+  const childExited = () => Boolean(child && (child.exitCode !== null || child.signalCode !== null));
+  const waitChildExit = async (ms) => {
+    const start = Date.now();
+    while (!childExited() && Date.now() - start < ms) await sleep(25);
+    return childExited();
+  };
+  const signalChild = (signal) => {
+    if (!child?.pid) return false;
     try {
-      process.kill(-child.pid, "SIGTERM");
+      process.kill(-child.pid, signal);
+      return true;
     } catch {
       try {
-        child.kill("SIGTERM");
-      } catch {}
-    }
-    await sleep(500);
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {}
+        child.kill(signal);
+        return true;
+      } catch {
+        return false;
+      }
     }
   };
+  const killChild = () => {
+    if (killPromise) return killPromise;
+    killPromise = (async () => {
+      if (!child?.pid || childExited()) return;
+      signalChild("SIGTERM");
+      if (await waitChildExit(1500)) return;
+      signalChild("SIGKILL");
+      await waitChildExit(1000);
+    })();
+    return killPromise;
+  };
+  const makeErrorReport = (message, extra = {}) => ({
+    ok: false,
+    generatedAt: new Date().toISOString(),
+    error: message,
+    timedOut: extra.timedOut === true,
+    thresholds,
+    checks: {},
+    failedChecks: [],
+    cdpPort,
+    ...extra,
+  });
 
-  let cdp;
-  let report = null;
   try {
-    cdp = await connectCdp(cdpPort);
+    if (!existsSync(electronBin)) throw new Error("Electron is not installed (node_modules missing)");
+    if (!existsSync(path.join(root, "dist", "index.html")) || !existsSync(path.join(root, "dist-electron", "main.mjs"))) {
+      throw new Error("dist is missing; run `npm run build` before `npm run perf:smoke`");
+    }
+    const sanitizedChildEnv = childEnv();
+    if (explicitPortValue && String(explicitPortValue).trim()) {
+      const parsed = Number(explicitPortValue);
+      if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 65535) {
+        throw new Error(`Invalid PERF_CDP_PORT: ${explicitPortValue}`);
+      }
+      cdpPort = parsed;
+      log(`cdp port: ${cdpPort} (PERF_CDP_PORT)`);
+    } else {
+      cdpPort = await findFreePort();
+      log(`cdp port: ${cdpPort} (ephemeral)`);
+    }
+    mock = await startMockProvider();
+    const sessionPath = writeIsolatedConfig(mock.port);
+    log(`isolated config: ${tmpRoot}`);
+    log(`session: ${sessionPath}`);
+    log(`mock provider: http://127.0.0.1:${mock.port}/v1`);
+
+    child = spawn(
+      electronBin,
+      [
+        ".",
+        "--no-sandbox",
+        `--remote-debugging-port=${cdpPort}`,
+        "--disable-features=WaylandWindowDecorations",
+        `--user-data-dir=${profile}`,
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--disable-background-timer-throttling",
+      ],
+      {
+        cwd: root,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: sanitizedChildEnv,
+      },
+    );
+    child.stdout.on("data", (data) => logs.push(data.toString()));
+    child.stderr.on("data", (data) => logs.push(data.toString()));
+    child.once("error", (error) => {
+      spawnError = error;
+      logs.push(`[spawn error] ${error?.message || error}\n`);
+    });
+
+    const watchdogMsRaw = Number(process.env.PERF_TIMEOUT_MS || 120000);
+    const watchdogMs = Number.isFinite(watchdogMsRaw) && watchdogMsRaw > 0 ? watchdogMsRaw : 120000;
+    watchdogTimer = setTimeout(() => {
+      if (watchdogTriggered) return;
+      watchdogTriggered = true;
+      const message = `perf smoke watchdog timeout after ${watchdogMs}ms`;
+      const timedOutReport = makeErrorReport(message, {
+        timedOut: true,
+        failedChecks: ["watchdogTimeout"],
+        logsTail: logs.join("").slice(-3000),
+      });
+      log("failed checks: watchdogTimeout");
+      log(message);
+      writeReportFile(timedOutReport);
+      console.error("PERF_SMOKE_ERROR:", message);
+      console.log("PERF_SMOKE:", JSON.stringify(timedOutReport));
+      try {
+        cdp?.close();
+      } catch {}
+      Promise.allSettled([killChild(), mock?.close?.()]).finally(() => {
+        if (!keepTemp) {
+          try {
+            rmSync(tmpRoot, { recursive: true, force: true });
+          } catch {}
+        } else {
+          log(`kept temp dir: ${tmpRoot}`);
+        }
+        process.exit(1);
+      });
+    }, watchdogMs);
+
+    cdp = await connectCdp(cdpPort, 30000, {
+      child,
+      logs: () => logs.join(""),
+      getExitInfo: () => {
+        if (spawnError) return { error: spawnError?.message || String(spawnError), code: null, signal: null };
+        if (child && (child.exitCode !== null || child.signalCode !== null)) {
+          return { code: child.exitCode, signal: child.signalCode };
+        }
+        return null;
+      },
+    });
     const evalT = (expression, timeoutMs = 15000) => cdp.evaluate(expression, timeoutMs);
     try {
       await cdp.send("Page.bringToFront");
@@ -757,19 +1016,31 @@ async function main() {
     })()`);
     const getMetrics = async () =>
       Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((metric) => [metric.name, metric.value]));
+    const durationMetricKeys = new Set(["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration"]);
+    const rawMetricKeys = ["LayoutCount", "RecalcStyleCount", "Nodes", "JSHeapUsedSize"];
     const diffMetrics = (before, after) => {
-      const keys = [
-        "TaskDuration",
-        "ScriptDuration",
-        "LayoutDuration",
-        "RecalcStyleDuration",
-        "LayoutCount",
-        "RecalcStyleCount",
-        "Nodes",
-        "JSHeapUsedSize",
-      ];
+      if (!before || typeof before !== "object" || !after || typeof after !== "object") {
+        throw new Error("perf metrics unavailable: Performance.getMetrics returned no data");
+      }
       const out = {};
-      for (const key of keys) out[key] = Number((((after[key] || 0) - (before[key] || 0)) * 1000) / 1000) || 0;
+      for (const key of [...durationMetricKeys, ...rawMetricKeys]) {
+        const beforeValue = before[key];
+        const afterValue = after[key];
+        if (
+          typeof beforeValue !== "number" ||
+          typeof afterValue !== "number" ||
+          !Number.isFinite(beforeValue) ||
+          !Number.isFinite(afterValue)
+        ) {
+          throw new Error(
+            `perf metric missing or non-numeric: ${key} (before=${String(beforeValue)}, after=${String(afterValue)})`,
+          );
+        }
+        const delta = afterValue - beforeValue;
+        // CDP duration metrics are reported in seconds; expose milliseconds so
+        // the thresholds (streamTaskDurationMs / streamScriptDurationMs) are meaningful.
+        out[key] = durationMetricKeys.has(key) ? Number((delta * 1000).toFixed(2)) : delta;
+      }
       return out;
     };
 
@@ -997,10 +1268,16 @@ async function main() {
       consoleClean: consoleErrors.length === 0,
     };
     const ok = Object.values(checks).every(Boolean);
+    const failed = Object.entries(checks)
+      .filter(([, value]) => !value)
+      .map(([key]) => key);
     report = {
       ok,
+      timedOut: false,
       generatedAt: new Date().toISOString(),
+      cdpPort,
       thresholds,
+      failedChecks: failed,
       advisory: {
         streamMaxFrameTargetMs: thresholds.streamMaxFrameTargetMs,
         withinTarget: Boolean(streamFrames && streamFrames.max <= thresholds.streamMaxFrameTargetMs),
@@ -1043,9 +1320,6 @@ async function main() {
       },
       consoleErrors: consoleErrors.slice(0, 10),
     };
-    const failed = Object.entries(checks)
-      .filter(([, value]) => !value)
-      .map(([key]) => key);
     if (failed.length) {
       log(`failed checks: ${failed.join(", ")}`);
       const diagnostics = await collectSystemDiagnostics();
@@ -1053,17 +1327,37 @@ async function main() {
       log(`external load diagnostics: ${JSON.stringify(diagnostics)}`);
     }
     log(`console errors: ${consoleErrors.length}`);
-    if (process.env.PERF_SMOKE_REPORT) writeFileSync(process.env.PERF_SMOKE_REPORT, JSON.stringify(report, null, 2));
+    writeReportFile(report);
     console.log("PERF_SMOKE:", JSON.stringify(report));
     if (!ok) process.exitCode = 1;
   } catch (error) {
+    if (watchdogTriggered) {
+      process.exitCode = 1;
+      return;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    const failureReport =
+      report || makeErrorReport(message, { logsTail: logs.join("").slice(-3000), timedOut: false });
+    failureReport.ok = false;
+    if (!failureReport.error) failureReport.error = message;
+    if (typeof failureReport.timedOut !== "boolean") failureReport.timedOut = false;
+    if (!Array.isArray(failureReport.failedChecks)) failureReport.failedChecks = [];
+    if (failureReport.failedChecks.length === 0 && !report) failureReport.failedChecks = ["unexpectedError"];
+    if (!report) report = failureReport;
+    writeReportFile(failureReport);
     console.error("PERF_SMOKE_ERROR:", error instanceof Error ? error.stack || error.message : String(error));
     if (logs.length) console.error("ELECTRON_LOGS:", logs.join("").slice(-3000));
+    log(`failed checks: ${failureReport?.failedChecks?.length ? failureReport.failedChecks.join(", ") : "error"}`);
+    console.log("PERF_SMOKE:", JSON.stringify(failureReport));
     process.exitCode = 1;
   } finally {
+    if (watchdogTimer) {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
     if (cdp) cdp.close();
-    await killChild();
-    await mock.close();
+    if (child) await killChild();
+    if (mock) await mock.close();
     if (!keepTemp) {
       try {
         rmSync(tmpRoot, { recursive: true, force: true });
@@ -1078,7 +1372,7 @@ const scriptPath = fileURLToPath(import.meta.url);
 if (process.env.PERF_SMOKE_CHILD === "1") {
   await main();
 } else {
-  const attempts = Math.max(1, Math.min(3, Number(process.env.PERF_ATTEMPTS || 2)));
+  const attempts = Math.max(1, Math.min(3, Number(process.env.PERF_ATTEMPTS || 1) || 1));
   let exitCode = 0;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     log(`perf attempt ${attempt}/${attempts} (thresholds unchanged)`);

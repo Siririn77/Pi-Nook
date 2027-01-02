@@ -16,9 +16,9 @@
 import { chmodSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  EVAL_CDP_PORT,
   artifactPath,
   createReporter,
+  findFreePort,
   launchElectron,
   makeTempEnv,
   sleep,
@@ -149,14 +149,14 @@ async function shot(name) {
   return file;
 }
 
-async function launch(extraEnv, port) {
+async function launch(extraEnv = {}) {
   const env = { ...temp.env, ...extraEnv };
-  const buffer = [];
+  const port = await findFreePort();
   const instance = await launchElectron({
     env,
     cdpPort: port,
     extraArgs: [`--user-data-dir=${temp.profile}`],
-    logBuffer: buffer,
+    logBuffer: logs,
   });
   apps.push(instance);
   app = instance;
@@ -168,14 +168,14 @@ async function launch(extraEnv, port) {
 }
 
 async function stopCurrent() {
-  if (!app) return;
+  const current = app;
+  app = null;
+  if (!current) return;
   try {
-    await app.stop();
+    await current.stop();
   } catch {
     // ignore stop failure
   }
-  app = null;
-  await sleep(420);
 }
 
 try {
@@ -194,7 +194,7 @@ try {
   writePrefs(temp.xdg, { sessionPath: fixture.file, workspace: temp.workspace });
 
   // 1. Fresh temp config + default headless launch: auto-open is suppressed.
-  await launch({}, EVAL_CDP_PORT);
+  await launch({});
   await sleep(600);
   const headless = await evaluate(`(async () => {
     const info = await window.piDesktop.help.get();
@@ -215,7 +215,7 @@ try {
   await stopCurrent();
 
   // 2. Force onboarding overrides the headless gate; full six-step flow.
-  await launch({ PI_NOOK_ONBOARDING: "force" }, EVAL_CDP_PORT + 1);
+  await launch({ PI_NOOK_ONBOARDING: "force" });
   await waitFor(() => evaluate(`Boolean(document.querySelector('.onboarding-wizard'))`), 8000);
   await sleep(180);
   const forced = await evaluate(`(async () => {
@@ -332,7 +332,7 @@ try {
   await stopCurrent();
 
   // 3. Force What's New auto-open overrides headless; both releases + Try Spotlight.
-  await launch({ PI_NOOK_WHATS_NEW: "force" }, EVAL_CDP_PORT + 2);
+  await launch({ PI_NOOK_WHATS_NEW: "force" });
   await waitFor(() => evaluate(`Boolean(document.querySelector('.whats-new-modal'))`), 8000);
   await sleep(220);
   const wn0 = await evaluate(`(async () => {
@@ -385,7 +385,7 @@ try {
   await stopCurrent();
 
   // 4. Default headless launch with completed/seen state: no auto-open.
-  await launch({}, EVAL_CDP_PORT + 3);
+  await launch({});
   await sleep(650);
   const settled = await evaluate(`(async () => {
     const info = await window.piDesktop.help.get();
@@ -742,8 +742,7 @@ try {
     }
   }
   try {
-    mock?.server?.closeAllConnections?.();
-    mock?.server?.close?.();
+    await mock?.close();
   } catch {
     // ignore
   }

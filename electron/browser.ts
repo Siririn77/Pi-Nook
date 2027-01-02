@@ -13,6 +13,7 @@
  * - History persisted in <agentDir>/browser.db (SQLite WAL + FTS5).
  */
 import { app, BrowserWindow, WebContentsView } from "electron";
+import type { NativeImage } from "electron";
 import { DatabaseSync } from "node:sqlite";
 import {
   chmodSync,
@@ -27,7 +28,9 @@ import { validateAgentBrowserUrl } from "./browser-bridge.ts";
 import { isPrivateAddress, scrapePage, extractReadable } from "./scrape.ts";
 import {
   cancelElementPickerScript,
+  isPngBuffer,
   pickBrowserElement,
+  pngDimensions,
   type VisualBrowserPickResult,
 } from "./visual-context.ts";
 
@@ -223,6 +226,50 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+const DEFAULT_SCREENSHOT_VIEWPORT = { width: 800, height: 600 };
+const MAX_SCREENSHOT_VIEWPORT = 10_000;
+const SCREENSHOT_CDP_TIMEOUT_MS = 5_000;
+const SCREENSHOT_NATIVE_TIMEOUT_MS = 5_000;
+const SCREENSHOT_VIEWPORT_TIMEOUT_MS = 4_000;
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function normalizeScreenshotViewport(raw: unknown): { width: number; height: number } {
+  const record = raw && typeof raw === "object" ? (raw as { width?: unknown; height?: unknown }) : {};
+  const dimension = (value: unknown, fallback: number): number => {
+    const num = Number(value);
+    if (!Number.isFinite(num) || num <= 0) return fallback;
+    return Math.max(1, Math.min(MAX_SCREENSHOT_VIEWPORT, Math.round(num)));
+  };
+  return {
+    width: dimension(record.width, DEFAULT_SCREENSHOT_VIEWPORT.width),
+    height: dimension(record.height, DEFAULT_SCREENSHOT_VIEWPORT.height),
+  };
+}
+
+function screenshotPngFromBase64(raw: unknown): Buffer | null {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const png = Buffer.from(raw, "base64");
+    if (png.length <= 100 || !isPngBuffer(png)) return null;
+    return png;
+  } catch {
+    return null;
+  }
 }
 
 function navigationErrorMessage(error: unknown): string {
@@ -889,11 +936,16 @@ export class BrowserManager {
       ["Page.enable"],
     ];
     const sendWithTimeout = async (method: string, params?: any, timeoutMs = 1500): Promise<void> => {
-      const timer = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`timeout after ${timeoutMs}ms`)), timeoutMs));
+      let timer: NodeJS.Timeout | null = null;
       try {
-        await Promise.race([wc.debugger.sendCommand(method, params), timer]);
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`timeout after ${timeoutMs}ms`)), timeoutMs);
+        });
+        await Promise.race([wc.debugger.sendCommand(method, params), timeout]);
       } catch (error) {
         this.log?.(`debugger ${method} failed: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     };
     for (const [method, params] of commands) {
@@ -914,8 +966,15 @@ export class BrowserManager {
     if (!tab.debuggerAttached) await this.attachDebugger(tab);
     const wc = tab.view.webContents;
     if (!tab.debuggerAttached) throw new Error("Browser debugger is not attached");
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`CDP ${method} timed out`)), timeoutMs));
-    return await Promise.race([wc.debugger.sendCommand(method, params), timeout]);
+    let timer: NodeJS.Timeout | null = null;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`CDP ${method} timed out`)), timeoutMs);
+      });
+      return await Promise.race([wc.debugger.sendCommand(method, params), timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private onDebuggerMessage(tab: TabRecord, method: string, params: any): void {
@@ -1789,41 +1848,108 @@ export class BrowserManager {
     await this.ensureShown();
     this.applyActiveViewLayout();
     await sleep(160);
-    try {
-      const image = await tab.view.webContents.capturePage();
-      const png = image.toPNG();
-      const size = image.getSize();
-      if (png.length > 100) {
+    const nativePngResult = (image: NativeImage): BrowserScreenshotResult | null => {
+      try {
+        if (!image || (typeof image.isEmpty === "function" && image.isEmpty())) return null;
+        const png = image.toPNG();
+        if (!Buffer.isBuffer(png) || png.length <= 100 || !isPngBuffer(png)) return null;
+        const dims = pngDimensions(png);
+        if (!dims || dims.width <= 0 || dims.height <= 0) return null;
+        const size = image.getSize();
+        const width = dims.width > 0 ? dims.width : Number(size?.width) || 0;
+        const height = dims.height > 0 ? dims.height : Number(size?.height) || 0;
+        if (width <= 0 || height <= 0) return null;
         return {
           tabId: tab.id,
           data: png.toString("base64"),
           mimeType: "image/png",
-          width: size.width,
-          height: size.height,
+          width,
+          height,
           url: tab.view.webContents.getURL() || tab.url,
           title: tab.view.webContents.getTitle() || tab.title,
         };
+      } catch {
+        return null;
       }
-      throw new Error("empty capture");
+    };
+    let nativeFailure = "empty native capture";
+    try {
+      const image = await withTimeout(
+        tab.view.webContents.capturePage(),
+        SCREENSHOT_NATIVE_TIMEOUT_MS,
+        `native capturePage timed out after ${SCREENSHOT_NATIVE_TIMEOUT_MS}ms`,
+      );
+      const result = nativePngResult(image);
+      if (result) return result;
+      nativeFailure = "invalid native PNG payload";
     } catch (error) {
-      // Hidden/headless windows can return an empty native capture; fall back to CDP PNG.
+      nativeFailure = error instanceof Error ? error.message : String(error);
+    }
+    // Hidden/headless/offscreen windows cannot always produce a native no-arg capturePage
+    // surface (UnknownVizError), but a rect-scoped native capturePage(rect) still works
+    // headlessly (the proven element-picker path). Try that before CDP PNG capture.
+    let viewport: { width: number; height: number } = { ...DEFAULT_SCREENSHOT_VIEWPORT };
+    try {
+      const raw = await withTimeout(
+        tab.view.webContents.executeJavaScript("({ width: window.innerWidth, height: window.innerHeight })", true),
+        SCREENSHOT_VIEWPORT_TIMEOUT_MS,
+        `viewport probe timed out after ${SCREENSHOT_VIEWPORT_TIMEOUT_MS}ms`,
+      );
+      viewport = normalizeScreenshotViewport(raw);
+    } catch {}
+    const failures: string[] = [`native: ${nativeFailure.slice(0, 160)}`];
+    try {
+      const image = await withTimeout(
+        tab.view.webContents.capturePage({
+          x: 0,
+          y: 0,
+          width: viewport.width,
+          height: viewport.height,
+        }),
+        SCREENSHOT_NATIVE_TIMEOUT_MS,
+        `rect native capturePage timed out after ${SCREENSHOT_NATIVE_TIMEOUT_MS}ms`,
+      );
+      const result = nativePngResult(image);
+      if (result) return result;
+      failures.push("rect-native: invalid native PNG payload");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`rect-native: ${message.slice(0, 160)}`);
+    }
+    // Last-resort CDP PNG capture: clipped viewport matches the element-picker fallback;
+    // no-clip covers remaining desktops. Short timeout keeps the failure path bounded.
+    const attempts: Array<{ label: string; params: Record<string, unknown> }> = [
+      {
+        label: "clipped",
+        params: { format: "png", clip: { x: 0, y: 0, width: viewport.width, height: viewport.height, scale: 1 } },
+      },
+      { label: "no-clip", params: { format: "png" } },
+    ];
+    for (const attempt of attempts) {
       try {
-        const result = await this.sendCdp(tab, "Page.captureScreenshot", { format: "png" }, 10_000);
-        if (result?.data) {
-          const viewport = await tab.view.webContents.executeJavaScript("({ width: window.innerWidth || 800, height: window.innerHeight || 600 })", true).catch(() => ({ width: 800, height: 600 }));
+        const result = await this.sendCdp(tab, "Page.captureScreenshot", attempt.params, SCREENSHOT_CDP_TIMEOUT_MS);
+        const png = screenshotPngFromBase64(result?.data);
+        if (png) {
+          const dims = pngDimensions(png);
           return {
             tabId: tab.id,
-            data: String(result.data),
+            data: png.toString("base64"),
             mimeType: "image/png",
-            width: Number(viewport?.width) || 800,
-            height: Number(viewport?.height) || 600,
+            width: dims?.width || viewport.width,
+            height: dims?.height || viewport.height,
             url: tab.view.webContents.getURL() || tab.url,
             title: tab.view.webContents.getTitle() || tab.title,
           };
         }
-      } catch {}
-      throw new Error(`Screenshot failed: ${error instanceof Error ? error.message : String(error)}`);
+        failures.push(`${attempt.label}: no valid PNG data`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        failures.push(`${attempt.label}: ${message.slice(0, 160)}`);
+      }
     }
+    const detail = failures.join("; ");
+    this.log?.(`screenshot failed (${detail})`);
+    throw new Error(`Screenshot failed: ${detail}`);
   }
 
   async extract(tabId?: string | null): Promise<BrowserExtractResult> {

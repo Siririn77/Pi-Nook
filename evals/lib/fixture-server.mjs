@@ -11,6 +11,7 @@ function htmlPage(title, body, script = "") {
 export async function startFixtureServer(options = {}) {
   const requests = [];
   let origin = "";
+  const sockets = new Set();
   const server = http.createServer((req, res) => {
     const rawUrl = req.url || "/";
     const url = new URL(rawUrl, origin || "http://127.0.0.1");
@@ -164,13 +165,51 @@ export async function startFixtureServer(options = {}) {
       res.end("not found");
     });
   });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
   origin = `http://127.0.0.1:${port}`;
+  let closedPromise = null;
+  const close = () => {
+    if (closedPromise) return closedPromise;
+    closedPromise = new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      try {
+        server.closeAllConnections?.();
+      } catch {}
+      try {
+        server.close(done);
+      } catch {
+        done();
+      }
+      for (const socket of sockets) {
+        try {
+          socket.destroy();
+        } catch {}
+      }
+      const timer = setTimeout(done, 500);
+      if (typeof timer.unref === "function") timer.unref();
+    });
+    return closedPromise;
+  };
   return {
     url: origin,
     port,
+    server,
     requests,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close,
+    closeAllConnections: () => {
+      try {
+        server.closeAllConnections?.();
+      } catch {}
+    },
   };
 }
