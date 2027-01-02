@@ -7,7 +7,8 @@
 <p align="center">
   <strong>Pi Nook 1.0.0 — Glee</strong><br />
   <strong>A calmer way to build.</strong><br />
-  <em>The local-first, privacy-first desktop harness for the Pi AI coding agent.</em>
+  <em>The local-first, privacy-first desktop harness for the Pi AI coding agent.</em><br />
+  <a href="https://pi-nook.com">pi-nook.com</a>
 </p>
 
 <p align="center">

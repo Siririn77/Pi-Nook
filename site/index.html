@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pi Nook — a calmer way to build</title>
+  <meta name="description" content="Pi Nook is a local-first, privacy-first desktop harness for the Pi AI coding agent — for Linux, Windows and macOS. No cloud account, no telemetry." />
+  <meta name="theme-color" content="#08152e" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Pi Nook — a calmer way to build" />
+  <meta property="og:description" content="The local-first, privacy-first desktop harness for the Pi AI coding agent." />
+  <meta property="og:url" content="https://pi-nook.com/" />
+  <meta property="og:image" content="https://pi-nook.com/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./" aria-label="Pi Nook home">
+      <img src="assets/logo.svg" alt="" width="30" height="30" />
+      <span>Pi Nook</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="#inside">Inside</a>
+      <a href="#screens">Screenshots</a>
+      <a href="#no-cloud">No cloud</a>
+      <a href="#roadmap">Roadmap</a>
+      <a href="#faq">FAQ</a>
+      <a class="gh" href="https://github.com/Siririn77/Pi-Nook">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow"><span class="dot"></span> v1.0.0 — Glee · MIT</p>
+      <h1>A calmer way to build.</h1>
+      <p class="lede">The local-first, privacy-first desktop harness for the Pi AI coding agent.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/Siririn77/Pi-Nook/releases/latest">Download v1.0.0</a>
+        <a class="btn ghost" href="https://github.com/Siririn77/Pi-Nook">View source</a>
+      </div>
+      <p class="fine">Linux · macOS · Windows — no cloud account, no telemetry, no external fonts</p>
+      <figure class="shot hero-shot">
+        <img src="assets/hero.png" width="1440" height="920" alt="Pi Nook start screen in the Nocturne theme: the Nook companion, quick actions and prompt examples." />
+      </figure>
+    </section>
+
+    <section class="why" aria-labelledby="why-h">
+      <h2 id="why-h">Why Pi Nook?</h2>
+      <div class="grid four">
+        <article class="card">
+          <h3 class="c-cobalt">Local-first, not cloud-first</h3>
+          <p>Sessions, memory, preferences, secrets and voice stay on your machine. No telemetry, no cloud account, no audio upload.</p>
+        </article>
+        <article class="card">
+          <h3 class="c-lavender">Proactive, not passive</h3>
+          <p>Spotlight, Quick Capture, Inbox, Routines, Focus Coach and Visual Context Capture keep the next step in reach without leaving the keyboard.</p>
+        </article>
+        <article class="card">
+          <h3 class="c-teal">Modes that mean something</h3>
+          <p>Ask and Plan are strictly read-only for edits and shell; Build restores everything. Sole and Swarm delegation are explicit.</p>
+        </article>
+        <article class="card">
+          <h3 class="c-rose">One calm desktop</h3>
+          <p>Chat, terminal, browser, Git, agentic IDE, providers, themes and 12 languages share a single keyboard-first Nocturne workspace.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="inside" class="inside" aria-labelledby="inside-h">
+      <h2 id="inside-h">What's inside</h2>
+      <div class="grid three">
+        <article class="card">
+          <h3>Chat with a real workspace</h3>
+          <p>Clickable file cards from the agent, a native inline audio player, @-mentions for attached files and a compact tool timeline.</p>
+        </article>
+        <article class="card">
+          <h3>Agentic IDE</h3>
+          <p>A workspace-guarded editor in a modal or detached window — 35 languages, activity rail, explorer and review.</p>
+        </article>
+        <article class="card">
+          <h3>Spotlight</h3>
+          <p><kbd>Ctrl/Cmd+K</kbd> opens one palette for actions, commands, chats, Inbox, files, settings and memory.</p>
+        </article>
+        <article class="card">
+          <h3>Quick Capture &amp; Inbox</h3>
+          <p>A local Inbox for notes, tasks, links, ideas and snippets. <kbd>Ctrl/Cmd+Shift+Space</kbd> opens the capture HUD.</p>
+        </article>
+        <article class="card">
+          <h3>Secrets &amp; Access Vault</h3>
+          <p>A write-only OS safeStorage vault for API keys and SSH/FTP profiles: ciphertext only, no reveal control.</p>
+        </article>
+        <article class="card">
+          <h3>Local speech-to-text</h3>
+          <p>On-device dictation through TinyASR with an optional local whisper.cpp fallback. Audio never leaves the machine.</p>
+        </article>
+        <article class="card">
+          <h3>Memory</h3>
+          <p>SQLite/FTS5 memory facts with a compact index, protected docs and a <code>/memory review</code> flow.</p>
+        </article>
+        <article class="card">
+          <h3>Model Router &amp; Cost Guard</h3>
+          <p>Transparent local rules, a usage ledger and warn, block or downgrade budgets. Off by default.</p>
+        </article>
+        <article class="card">
+          <h3>Focus Coach</h3>
+          <p>Timestamp-based focus sessions with 15/25/45/60 presets, breaks, stats and bounded history.</p>
+        </article>
+        <article class="card">
+          <h3>Routines &amp; Automations</h3>
+          <p>Local interval, daily and weekly schedules with a restricted action set and an explicit enable switch.</p>
+        </article>
+        <article class="card">
+          <h3>Themes &amp; 12 languages</h3>
+          <p>Eight immutable themes, a Theme Studio with a WCAG contrast audit, and 12 locales including RTL.</p>
+        </article>
+        <article class="card">
+          <h3>CLI, local API &amp; MCP</h3>
+          <p>A <code>nook</code> CLI, loopback API and MCP bridge — manage Inbox, focus, routines and sessions from a terminal.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="screens" class="screens" aria-labelledby="screens-h">
+      <h2 id="screens-h">Screenshots</h2>
+      <div class="grid two shots">
+        <figure class="shot">
+          <img src="assets/screens/spotlight.png" width="1440" height="920" loading="lazy" alt="Spotlight command palette searching actions, chats, settings and Inbox." />
+          <figcaption><strong>Spotlight</strong> — one palette for actions, chats, files, settings and Inbox.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/screens/inbox.png" width="1440" height="920" loading="lazy" alt="Inbox with saved notes, tasks and links." />
+          <figcaption><strong>Inbox</strong> — a persistent local place for notes, tasks and links.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/screens/reading-mode.png" width="1440" height="920" loading="lazy" alt="Reading mode with comfortable typography." />
+          <figcaption><strong>Reading Mode</strong> — comfortable typography, width and line-height controls.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/screens/model-router.png" width="1440" height="920" loading="lazy" alt="Model Router and Cost Guard settings." />
+          <figcaption><strong>Model Router &amp; Cost Guard</strong> — local rules, a usage ledger and budgets.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/screens/secrets-vault.png" width="1440" height="920" loading="lazy" alt="Secrets and env vault settings." />
+          <figcaption><strong>Secrets &amp; Access Vault</strong> — write-only, ciphertext-only secrets on your machine.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/screens/voice-settings.png" width="1440" height="920" loading="lazy" alt="Voice and speech settings." />
+          <figcaption><strong>Voice &amp; Speech</strong> — fully local dictation, no audio upload.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="no-cloud" class="band" aria-labelledby="noc-h">
+      <h2 id="noc-h">Batteries included. Clouds excluded.</h2>
+      <div class="grid four">
+        <article class="card flat">
+          <h3 class="c-teal">No telemetry</h3>
+          <p>No analytics, no crash reporter, no accounts, no external fonts. The app starts and stays local.</p>
+        </article>
+        <article class="card flat">
+          <h3 class="c-cobalt">Updates you control</h3>
+          <p>Release checks are opt-in. Downloads come from GitHub Releases and every artifact is listed in <code>SHA256SUMS.txt</code>.</p>
+        </article>
+        <article class="card flat">
+          <h3 class="c-lavender">Secrets stay home</h3>
+          <p>API keys and connection profiles live in a write-only vault backed by OS safeStorage — ciphertext only, no plaintext fallback.</p>
+        </article>
+        <article class="card flat">
+          <h3 class="c-rose">Voice never uploads</h3>
+          <p>Speech-to-text runs on-device through TinyASR or local whisper.cpp. There is no remote STT provider or endpoint field.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="install" class="install" aria-labelledby="install-h">
+      <h2 id="install-h">Get started</h2>
+      <div class="grid two">
+        <article class="card">
+          <h3>Download a build</h3>
+          <p>Linux <span class="sep">·</span> macOS <span class="sep">·</span> Windows installers are on the releases page. Verify them against <code>SHA256SUMS.txt</code>.</p>
+          <p><a class="link" href="https://github.com/Siririn77/Pi-Nook/releases/latest">Releases →</a></p>
+          <p class="note">Builds are unsigned: macOS asks once (<em>System Settings → Privacy &amp; Security → Open Anyway</em>), Windows shows SmartScreen (<em>More info → Run anyway</em>). Linux AppImages may need <code>chmod +x</code>.</p>
+        </article>
+        <article class="card">
+          <h3>Or build from source</h3>
+          <pre><code>git clone https://github.com/Siririn77/Pi-Nook.git
+cd Pi-Nook
+npm install
+npm run build
+npm start</code></pre>
+          <p class="note">Node.js 22.19+ and npm. The embedded Pi runtime ships inside the app — a separate <code>pi</code> install is not required.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="roadmap" class="road" aria-labelledby="road-h">
+      <h2 id="road-h">The road ahead</h2>
+      <div class="grid three">
+        <article class="card">
+          <p class="eyebrow small">v1.1.0</p>
+          <h3 class="c-cobalt">Batteries included</h3>
+          <p>Ten core batteries finished to 10/10: a clean first run, one secrets screen and fresh screenshots.</p>
+        </article>
+        <article class="card">
+          <p class="eyebrow small">v1.2.0</p>
+          <h3 class="c-lavender">Learning</h3>
+          <p>Experience becomes skills: candidate proposals from sessions, a review inbox, and reusable skills in the prompt.</p>
+        </article>
+        <article class="card">
+          <p class="eyebrow small">v1.3.0</p>
+          <h3 class="c-teal">Voice</h3>
+          <p>Read-aloud for replies with local voices, voice notes into Inbox, and an optional hands-free toggle.</p>
+        </article>
+      </div>
+      <p class="center"><a class="link" href="https://github.com/Siririn77/Pi-Nook/blob/main/ROADMAP.md">ROADMAP.md →</a></p>
+    </section>
+
+    <section id="faq" class="faq" aria-labelledby="faq-h">
+      <h2 id="faq-h">FAQ</h2>
+      <div class="grid two">
+        <article class="card flat">
+          <h3>Is it free?</h3>
+          <p>Yes. Pi Nook is MIT-licensed open source.</p>
+        </article>
+        <article class="card flat">
+          <h3>Does it phone home?</h3>
+          <p>No telemetry, no account, no external fonts. Update checks are opt-in.</p>
+        </article>
+        <article class="card flat">
+          <h3>Why does my OS warn on first launch?</h3>
+          <p>The builds are unsigned. macOS: Open Anyway. Windows: More info → Run anyway. Linux: <code>chmod +x</code>.</p>
+        </article>
+        <article class="card flat">
+          <h3>Do I need Pi installed?</h3>
+          <p>No — the Pi runtime ships inside the app. Bring your own model provider or run a local one.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="22" height="22" /><span>Pi Nook</span></a>
+    <p>MIT License · <a href="https://github.com/Siririn77/Pi-Nook">GitHub</a> · <a href="https://github.com/Siririn77/Pi-Nook/tree/main/docs">Docs</a> · <a href="https://github.com/Siririn77/Pi-Nook/blob/main/docs/code-signing-policy.md">Code signing</a></p>
+  </footer>
+</body>
+</html>
