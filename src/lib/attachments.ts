@@ -406,6 +406,141 @@ function isSubsequence(haystack: string, needle: string): boolean {
   return needle.length === 0;
 }
 
+export interface MentionAttachmentInput {
+  name: string;
+  relativePath?: string;
+  path?: string;
+  kind?: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface MentionCandidate {
+  path: string;
+  name: string;
+  dir: string;
+  isImage: boolean;
+  attached: boolean;
+  size?: number;
+  mimeType?: string;
+  kind?: string;
+}
+
+function normalizeSlashPath(value: unknown): string {
+  return String(value || "").replace(/\\/g, "/");
+}
+
+function normalizeMentionToken(token: string): string {
+  let clean = String(token || "").trim();
+  if (clean.startsWith("@")) clean = clean.slice(1);
+  if (
+    clean.length >= 2 &&
+    ((clean.startsWith("\"") && clean.endsWith("\"")) || (clean.startsWith("'") && clean.endsWith("'")))
+  ) {
+    clean = clean.slice(1, -1);
+  } else {
+    clean = clean.replace(/^["']+|["']+$/g, "");
+  }
+  return normalizeSlashPath(clean);
+}
+
+export function attachmentMatchesMention(attachment: MentionAttachmentInput, token: string): boolean {
+  const clean = normalizeMentionToken(token);
+  if (!clean) return false;
+  const base = clean.split("/").pop() || clean;
+  const relativePath = normalizeSlashPath(attachment.relativePath);
+  const filePath = normalizeSlashPath(attachment.path);
+  const name = normalizeSlashPath(attachment.name);
+  if (relativePath && relativePath === clean) return true;
+  if (filePath && filePath === clean) return true;
+  if (name && name === clean) return true;
+  return Boolean(name && name === base);
+}
+
+function splitMentionPath(value: string): { name: string; dir: string } {
+  const slash = value.lastIndexOf("/");
+  if (slash < 0) return { name: value, dir: "" };
+  return { name: value.slice(slash + 1), dir: value.slice(0, slash + 1) };
+}
+
+function isAbsoluteMentionPath(value: string): boolean {
+  return /^([a-zA-Z]:)?\//.test(value);
+}
+
+function attachedMentionPath(attachment: MentionAttachmentInput): string {
+  const relative = normalizeSlashPath(attachment.relativePath);
+  if (relative && !isAbsoluteMentionPath(relative)) return relative;
+  return normalizeSlashPath(attachment.name);
+}
+
+function attachmentMatchesQuery(candidatePath: string, name: string, query: string): boolean {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return true;
+  const haystack = `${name}\n${candidatePath}`.toLowerCase();
+  return q.split(/\s+/).filter(Boolean).every((token) => haystack.includes(token));
+}
+
+export function buildMentionCandidates(
+  workspaceFiles: string[],
+  attachments: MentionAttachmentInput[],
+  query: string,
+  limit = 12,
+): MentionCandidate[] {
+  const cap = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 12;
+  if (cap === 0) return [];
+  const attachmentList = Array.isArray(attachments) ? attachments : [];
+  const attached: MentionCandidate[] = [];
+  const seenAttached = new Set<string>();
+  for (const attachment of attachmentList) {
+    if (!attachment || !attachment.name) continue;
+    const candidatePath = attachedMentionPath(attachment);
+    if (!candidatePath) continue;
+    if (!attachmentMatchesQuery(candidatePath, attachment.name, query)) continue;
+    const key = candidatePath.toLowerCase();
+    if (seenAttached.has(key)) continue;
+    seenAttached.add(key);
+    const { name, dir } = splitMentionPath(candidatePath);
+    const isImage =
+      attachment.kind === "image" || isImagePath(candidatePath) || isImagePath(attachment.name);
+    attached.push({
+      path: candidatePath,
+      name: name || attachment.name,
+      dir,
+      isImage,
+      attached: true,
+      size: attachment.size,
+      mimeType: attachment.mimeType,
+      kind: attachment.kind,
+    });
+  }
+  if (attached.length >= cap) return attached.slice(0, cap);
+  const q = String(query || "").trim();
+  const files = Array.isArray(workspaceFiles) ? workspaceFiles : [];
+  const matchedWorkspace = q ? filterWorkspaceFiles(files, q, Math.max(40, cap)) : files;
+  const images: MentionCandidate[] = [];
+  const plainFiles: MentionCandidate[] = [];
+  const seenWorkspace = new Set<string>();
+  for (const file of matchedWorkspace) {
+    if (!file || seenWorkspace.has(file)) continue;
+    if (attachmentList.some((attachment) => attachmentMatchesMention(attachment, file))) continue;
+    seenWorkspace.add(file);
+    const { name, dir } = splitMentionPath(file);
+    const isImage = isImagePath(file);
+    const candidate: MentionCandidate = {
+      path: file,
+      name,
+      dir,
+      isImage,
+      attached: false,
+      kind: isImage ? "image" : "file",
+    };
+    if (isImage) images.push(candidate);
+    else plainFiles.push(candidate);
+  }
+  // Attached files lead; then workspace images, then workspace files (preserves prior grouping).
+  return [...attached, ...images, ...plainFiles].slice(0, cap);
+}
+
 export function filterWorkspaceFiles(files: string[], query: string, limit = 12): string[] {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return files.slice(0, limit);

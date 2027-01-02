@@ -132,6 +132,20 @@ async function waitFor(fn, timeout = 10000) {
   }
   throw new Error("waitFor timeout");
 }
+async function setComposerText(value) {
+  const result = await evaluate(`(() => {
+    const el = document.querySelector('.composer-input');
+    if (!el) return null;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    el.focus();
+    setter.call(el, ${JSON.stringify(value)});
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.setSelectionRange(el.value.length, el.value.length);
+    return el.value;
+  })()`);
+  await sleep(80);
+  return result;
+}
 let fail = 0;
 const ok = (cond, msg) => { if (!cond) { fail++; console.log("FAIL", msg); } else console.log("OK", msg); };
 
@@ -186,6 +200,52 @@ try {
   ok(afterPick.value === "@README.md " && !afterPick.popover, "Enter attaches mention, inserts @link in text and closes popover");
   ok(afterPick.chips === 1, "README mention attached immediately as file chip");
   ok(afterPick.users === mentionInfo.usersBefore, "Enter on mention popover did not send");
+
+  // Reopen @ menu after README is attached: attached entry leads, shows nicely and mentions without re-attaching.
+  await evaluate(`(() => { const el = document.querySelector('.composer-input'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); })()`);
+  await send("Input.insertText", { text: "@" });
+  await waitFor(() => evaluate(`document.querySelectorAll('.mention-item.is-attached').length > 0 && document.querySelectorAll('.mention-item:not(.is-attached)').length > 0`), 5000);
+  const attachedMenu = await evaluate(`(() => {
+    const items = [...document.querySelectorAll('.mention-item')];
+    return {
+      items: items.map((el, idx) => ({
+        idx,
+        title: el.getAttribute('title'),
+        isAttached: el.classList.contains('is-attached'),
+        isImage: el.classList.contains('is-image'),
+        active: el.classList.contains('is-active'),
+        name: el.querySelector('.mention-item-name')?.textContent || "",
+        dir: el.querySelector('.mention-item-dir')?.textContent || "",
+        kind: el.querySelector('.mention-item-kind')?.textContent || "",
+      })),
+      chips: document.querySelectorAll('.attachment-chip').length,
+      head: document.querySelector('.mention-popover-head')?.textContent || "",
+    };
+  })()`);
+  console.log("MENTION_ATTACHED", JSON.stringify(attachedMenu));
+  const attachedItem = attachedMenu.items.find((item) => item.isAttached && item.title === "README.md");
+  const firstWorkspaceIdx = attachedMenu.items.findIndex((item) => !item.isAttached);
+  ok(Boolean(attachedItem), "reopened @ menu shows attached README as .mention-item.is-attached");
+  ok(attachedItem && attachedItem.name === "README.md" && attachedItem.isAttached, "attached mention item shows file name");
+  ok(attachedItem && attachedItem.kind.length > 0 && attachedItem.kind !== "file", "attached mention item shows attach badge");
+  ok(attachedItem && (firstWorkspaceIdx < 0 || attachedItem.idx < firstWorkspaceIdx), "attached file appears before workspace items");
+  ok(attachedItem && attachedItem.idx === 0 && attachedItem.active, "attached mention item is first and active by default");
+  ok(attachedMenu.items.filter((item) => item.title === "README.md").length === 1, "attached README is not duplicated in mention list");
+  ok(!attachedMenu.items.some((item) => String(item.title).startsWith("/")), "mention titles never expose absolute paths");
+  ok(attachedMenu.chips === 1, "reopening @ menu keeps one attachment chip");
+  await shot("/tmp/pinook-mentions-attached.png");
+  await key("Enter", "Enter", 13);
+  const afterAttachedPick = await evaluate(`(() => ({
+    value: document.querySelector('.composer-input').value,
+    popover: !!document.querySelector('.mention-popover'),
+    chips: document.querySelectorAll('.attachment-chip').length,
+    users: document.querySelectorAll('.message-user').length,
+  }))()`);
+  console.log("AFTER_ATTACHED_PICK", JSON.stringify(afterAttachedPick));
+  ok(afterAttachedPick.value === "@README.md @README.md " && !afterAttachedPick.popover, "selecting attached mention inserts @token and closes popover");
+  ok(afterAttachedPick.chips === 1, "selecting attached mention does not duplicate attachment chip");
+  ok(afterAttachedPick.users === mentionInfo.usersBefore, "selecting attached mention did not send");
+  ok((await setComposerText("@README.md ")) === "@README.md ", "composer draft restored after attached mention check");
   await send("Input.insertText", { text: "compare attached files" });
 
   // Attach arbitrary files via file input (text, binary, image).
@@ -212,7 +272,45 @@ try {
   ok(chips.files.some((t) => t.includes("notes.md")) && chips.files.some((t) => t.includes("data.bin")), "file chips show names");
   await shot("/tmp/pinook-attachments.png");
 
+  // Non-workspace picker attachments (text, binary, image) appear in @ menu with name tokens and lead workspace files.
+  await setComposerText("");
   await evaluate(`document.querySelector('.composer-input').focus()`);
+  await send("Input.insertText", { text: "@" });
+  await waitFor(() => evaluate(`document.querySelectorAll('.mention-item.is-attached').length >= 4`), 5000);
+  const pickerMenu = await evaluate(`(() => {
+    const items = [...document.querySelectorAll('.mention-item')];
+    const attached = items.filter((el) => el.classList.contains('is-attached'));
+    return {
+      attachedTitles: attached.map((el) => el.getAttribute('title')),
+      attachedNames: attached.map((el) => el.querySelector('.mention-item-name')?.textContent || ""),
+      images: attached.filter((el) => el.classList.contains('is-image')).map((el) => el.getAttribute('title')),
+      firstAttachedIdx: items.findIndex((el) => el.classList.contains('is-attached')),
+      firstWorkspaceIdx: items.findIndex((el) => !el.classList.contains('is-attached')),
+      chips: document.querySelectorAll('.attachment-chip').length,
+      popover: !!document.querySelector('.mention-popover'),
+    };
+  })()`);
+  console.log("MENTION_ATTACHED_PICKER", JSON.stringify(pickerMenu));
+  ok(
+    ["README.md", "notes.md", "data.bin", "dot.png"].every((title) => pickerMenu.attachedTitles.includes(title)),
+    "all attached files (workspace + picker) appear in @ menu",
+  );
+  ok(pickerMenu.attachedNames.includes("notes.md") && pickerMenu.attachedNames.includes("data.bin"), "picker text/binary attachments show names");
+  ok(pickerMenu.images.includes("dot.png"), "attached image keeps is-image affordance");
+  ok(!pickerMenu.attachedTitles.some((title) => String(title).startsWith("/")), "picker attachments never expose absolute staged paths");
+  ok(
+    pickerMenu.firstAttachedIdx === 0 && (pickerMenu.firstWorkspaceIdx < 0 || pickerMenu.firstAttachedIdx < pickerMenu.firstWorkspaceIdx),
+    "attached files lead before workspace files",
+  );
+  ok(pickerMenu.chips === 4 && pickerMenu.popover, "@ menu preview keeps attachment chips unchanged");
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await sleep(120);
+  await key("Escape", "Escape", 27);
+  await waitFor(() => evaluate(`!document.querySelector('.mention-popover')`), 3000);
+  await setComposerText("@README.md compare attached files");
+
+  await evaluate(`document.querySelector('.composer-input').focus()`);
+  await sleep(80);
   await key("Enter", "Enter", 13);
   await waitFor(() => evaluate(`(() => { const users = [...document.querySelectorAll('.message-user')]; return users.length >= 2 && users[users.length - 1].querySelector('.user-files')?.children.length === 3; })()`), 12000);
   await waitFor(() => evaluate(`mockRequestsReady = true`), 100);

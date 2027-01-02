@@ -44,14 +44,15 @@ import {
   MAX_ATTACHMENTS,
   MAX_TEXT_TOTAL_CHARS,
   attachmentFromWorkspaceRead,
+  attachmentMatchesMention,
+  buildMentionCandidates,
   extractMentionTokens,
-  filterWorkspaceFiles,
   findMentionContext,
   formatMentionText,
   isImageFile,
-  isImagePath,
   nextAttachmentId,
   readBrowserFileAsAttachment,
+  type MentionCandidate,
   type MentionContext,
 } from "../lib/attachments";
 import { ContextMeterBar, ContextRing } from "./ContextRing";
@@ -123,16 +124,6 @@ function queuedLabel(
   }
   if (item.files && item.files.length > 0) parts.push(...item.files.map((file) => file.name));
   return parts.join(", ") || t("composer.attachment");
-}
-
-function attachmentMatchesMention(att: ComposerAttachment, token: string): boolean {
-  const clean = String(token || "").replace(/^@/, "").replace(/^"|"$/g, "");
-  if (!clean) return false;
-  const base = clean.split("/").pop() || clean;
-  if (att.kind === "image") {
-    return att.relativePath === clean || att.path === clean || att.name === clean || att.name === base;
-  }
-  return att.relativePath === clean || att.path === clean || att.name === clean;
 }
 
 function insertMentionToken(
@@ -625,13 +616,8 @@ export function Composer() {
 
   const mentionMatches = useMemo(() => {
     if (!mention) return [];
-    const query = mention.query.trim();
-    const matched = query ? filterWorkspaceFiles(workspaceFiles, query, 40) : workspaceFiles;
-    const images = matched.filter((file) => isImagePath(file));
-    const files = matched.filter((file) => !isImagePath(file));
-    // Images lead so plain `@` always surfaces pictures; fuzzy order is kept within each group.
-    return [...images, ...files].slice(0, 12);
-  }, [mention, workspaceFiles]);
+    return buildMentionCandidates(workspaceFiles, attachments, mention.query.trim(), 12);
+  }, [mention, workspaceFiles, attachments]);
 
   const activeMentionIndex = mentionMatches.length > 0 ? Math.min(mentionIndex, mentionMatches.length - 1) : 0;
 
@@ -693,11 +679,13 @@ export function Composer() {
     }
   };
 
-  const chooseMention = async (filePath: string) => {
+  const chooseMention = async (candidate: MentionCandidate) => {
     if (!mention) return;
+    const filePath = candidate.path;
     const context = mention;
     const token = formatMentionText(filePath);
-    const alreadyAttached = attachments.some((att) => attachmentMatchesMention(att, filePath));
+    const alreadyAttached =
+      candidate.attached || attachments.some((att) => attachmentMatchesMention(att, filePath));
     if (!alreadyAttached && attachments.length >= MAX_ATTACHMENTS) {
       useApp.getState().pushToast(t("composer.attachmentsMax", { max: MAX_ATTACHMENTS }), "warning");
       return;
@@ -1236,34 +1224,38 @@ export function Composer() {
               </span>
               <span className="mention-item-kind">{t("composer.attachKind")}</span>
             </button>
-            {filesLoading && workspaceFiles.length === 0 ? (
+            {filesLoading && workspaceFiles.length === 0 && mentionMatches.length === 0 ? (
               <div className="mention-empty">{t("composer.loadingFiles")}</div>
             ) : mentionMatches.length === 0 ? (
               <div className="mention-empty">{t("composer.noMatchingFiles")}</div>
             ) : (
-              mentionMatches.map((file, idx) => {
-                const slash = file.lastIndexOf("/");
-                const base = slash >= 0 ? file.slice(slash + 1) : file;
-                const dir = slash >= 0 ? file.slice(0, slash + 1) : "";
-                const isImage = isImagePath(file);
+              mentionMatches.map((candidate, idx) => {
+                const isImage = candidate.isImage;
+                const isAttached = candidate.attached;
                 return (
                   <button
-                    key={file}
+                    key={`${isAttached ? "attached" : "workspace"}:${candidate.path}`}
                     type="button"
                     role="option"
                     aria-selected={idx === activeMentionIndex}
-                    className={`mention-item ${isImage ? "is-image" : ""} ${idx === activeMentionIndex ? "is-active" : ""}`}
+                    className={`mention-item ${isImage ? "is-image" : ""} ${isAttached ? "is-attached" : ""} ${idx === activeMentionIndex ? "is-active" : ""}`}
                     onMouseDown={(e) => e.preventDefault()}
                     onMouseEnter={() => setMentionIndex(idx)}
-                    onClick={() => void chooseMention(file)}
-                    title={file}
+                    onClick={() => void chooseMention(candidate)}
+                    title={candidate.path}
                   >
                     {isImage ? <IconPhoto size={14} /> : <IconFileText size={14} />}
                     <span className="mention-item-path">
-                      {dir && <span className="mention-item-dir">{dir}</span>}
-                      <span className="mention-item-name">{base}</span>
+                      {candidate.dir && <span className="mention-item-dir">{candidate.dir}</span>}
+                      <span className="mention-item-name">{candidate.name}</span>
                     </span>
-                    <span className="mention-item-kind">{isImage ? t("composer.imageLabel") : t("composer.fileLabel")}</span>
+                    <span className="mention-item-kind">
+                      {isAttached
+                        ? t("composer.attachKind")
+                        : isImage
+                          ? t("composer.imageLabel")
+                          : t("composer.fileLabel")}
+                    </span>
                   </button>
                 );
               })
@@ -1439,7 +1431,12 @@ export function Composer() {
               }
               if (e.key === "Escape") {
                 e.preventDefault();
+                suppressMentionRef.current = true;
                 setMention(null);
+                setMentionIndex(0);
+                window.setTimeout(() => {
+                  suppressMentionRef.current = false;
+                }, 80);
                 return;
               }
             }
