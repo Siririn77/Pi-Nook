@@ -24,6 +24,7 @@
  */
 
 import path from "node:path";
+import { statSync, type BigIntStats } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	Key,
@@ -88,6 +89,23 @@ interface MemoryToolDetails {
 let initError: string | null = null;
 let initialized = false;
 let statsCache: { at: number; value: { files: number; chars: number; updatedAt: number | null } } | null = null;
+let sectionCache: { signature: string; section: string } | null = null;
+const docCache = new Map<string, { signature: string; trimmed: string }>();
+const MAX_DOC_CACHE = 16;
+
+function statSignature(file: string): string {
+	try {
+		const stat: BigIntStats = statSync(file, { bigint: true });
+		return `${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}:${stat.ino}`;
+	} catch {
+		return "missing";
+	}
+}
+
+function memoryDbSignature(): string {
+	const base = memoryDbPath(AGENT_DIR);
+	return `${statSignature(base)}|${statSignature(`${base}-wal`)}|${statSignature(`${base}-shm`)}`;
+}
 
 function ensureInit(): void {
 	if (initialized && !initError) return;
@@ -134,20 +152,36 @@ function docContent(name: ProtectedDocName): string {
 	}
 }
 
+function cachedDocTrimmed(name: ProtectedDocName, file: string, signature: string): string {
+	const cached = docCache.get(file);
+	if (cached && cached.signature === signature) return cached.trimmed;
+	const trimmed = docContent(name).trim();
+	if (docCache.size >= MAX_DOC_CACHE) docCache.clear();
+	docCache.set(file, { signature, trimmed });
+	return trimmed;
+}
+
 function buildMemorySection(): string | null {
 	ensureInit();
 	const readOnly = isReadOnlyMode(getRuntimeState().mode);
-	const docs = listDocs(AGENT_DIR);
-	const soul = docContent("soul.md").trim();
-	const user = docContent("01-user.md").trim();
+	const memDir = memoryDirFor(AGENT_DIR);
+	const soulPath = path.join(memDir, SOUL_FILE);
+	const userPath = path.join(memDir, USER_FILE);
+	const soulSig = statSignature(soulPath);
+	const userSig = statSignature(userPath);
+	const signature = `${AGENT_DIR}\0${readOnly ? "ro" : "rw"}\0${soulSig}\0${userSig}\0${memoryDbSignature()}`;
+	if (!initError && sectionCache && sectionCache.signature === signature) return sectionCache.section;
+	const soul = cachedDocTrimmed("soul.md", soulPath, soulSig);
+	const user = cachedDocTrimmed("01-user.md", userPath, userSig);
 	let indexInfo;
+	let facts: MemoryFactSummary[];
 	try {
-		indexInfo = getMemoryIndexInfo(AGENT_DIR);
+		facts = listFacts(AGENT_DIR);
+		indexInfo = getMemoryIndexInfo(AGENT_DIR, { facts, includeDocs: false });
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		return `## Long-term memory\n\nMemory database is temporarily unavailable: ${message}`;
 	}
-	const facts = listFacts(AGENT_DIR);
 	const MAX_INDEX_CHARS = 6000;
 	const NON_ENGLISH_TITLE_RE = /[\u0400-\u04FF]/;
 	const englishFacts = facts.filter((fact) => !NON_ENGLISH_TITLE_RE.test(fact.title));
@@ -185,7 +219,9 @@ function buildMemorySection(): string | null {
 	}
 	if (indexInfo.warning) lines.push(`> ${indexInfo.warning}`);
 	if (initError) lines.push(`> Memory migration warning: ${initError}`);
-	return lines.join("\n\n");
+	const section = lines.join("\n\n");
+	if (!initError) sectionCache = { signature, section };
+	return section;
 }
 
 function memoryStats(): { files: number; chars: number; updatedAt: number | null } {
@@ -205,6 +241,8 @@ function memoryStats(): { files: number; chars: number; updatedAt: number | null
 
 function markMemoryChanged(): void {
 	statsCache = null;
+	sectionCache = null;
+	docCache.clear();
 	refreshCockpit();
 }
 
@@ -325,7 +363,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		if (!section) return;
 		const message = buildContextSnapshot(ctx as any, "nook/memory_context", section);
 		if (message) {
-			recordContextSnapshot(pi as any, message);
+			recordContextSnapshot(pi as any, message, ctx as any);
 			return { message };
 		}
 	});

@@ -16,7 +16,7 @@
  */
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { piNookConfigDir } from "./pi-binary.ts";
@@ -122,6 +122,80 @@ const DEFAULT_MAX_CHECKPOINTS = 80;
 export const CHECKPOINTS_MAX_SIDECAR_BYTES = 4 * 1024 * 1024;
 const DEDUPE_WINDOW_MS = 10_000;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const MAX_CACHED_SIDECARS = 64;
+const MAX_CACHED_SIDECAR_BYTES = 32 * 1024 * 1024;
+
+interface CachedSidecar {
+  file: string;
+  stamp: string;
+  repoRoot: string;
+  checkpoints: CheckpointInfo[];
+  bytes: number;
+  byId: Map<string, CheckpointInfo>;
+  byToolCallId: Map<string, CheckpointInfo[]>;
+  bySessionId: Map<string, CheckpointInfo[]>;
+  bySessionFile: Map<string, CheckpointInfo[]>;
+}
+
+/** Lightweight metadata for every known sidecar file; never bounded. */
+interface SidecarFileMeta {
+  stamp: string;
+  bytes: number;
+}
+
+function cachedSidecarStamp(file: string): { stamp: string; bytes: number } | null {
+  try {
+    const stat = statSync(file, { bigint: true });
+    return {
+      stamp: `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}`,
+      bytes: Number(stat.size) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function cloneCheckpointRaw(checkpoint: CheckpointInfo): CheckpointInfo {
+  const copy: CheckpointInfo = { ...checkpoint };
+  if (Array.isArray(checkpoint.files)) copy.files = checkpoint.files.map((file) => ({ ...file }));
+  if (Array.isArray(checkpoint.restoredFiles)) copy.restoredFiles = [...checkpoint.restoredFiles];
+  return copy;
+}
+
+function cloneCheckpointForList(checkpoint: CheckpointInfo): CheckpointInfo {
+  const copy = cloneCheckpointRaw(checkpoint);
+  if (!Array.isArray(copy.files)) copy.files = [];
+  return copy;
+}
+
+function buildCachedSidecar(file: string, raw: Record<string, unknown>, stamp: string, bytes: number): CachedSidecar {
+  const repoRoot = typeof raw.repoRoot === "string" ? raw.repoRoot : "";
+  const checkpoints = (Array.isArray(raw.checkpoints) ? raw.checkpoints : []).filter(
+    (item: any) => item && typeof item.id === "string",
+  ) as CheckpointInfo[];
+  const byId = new Map<string, CheckpointInfo>();
+  const byToolCallId = new Map<string, CheckpointInfo[]>();
+  const bySessionId = new Map<string, CheckpointInfo[]>();
+  const bySessionFile = new Map<string, CheckpointInfo[]>();
+  const pushGrouped = (map: Map<string, CheckpointInfo[]>, key: string, checkpoint: CheckpointInfo): void => {
+    const list = map.get(key);
+    if (list) list.push(checkpoint);
+    else map.set(key, [checkpoint]);
+  };
+  for (const checkpoint of checkpoints) {
+    if (!byId.has(checkpoint.id)) byId.set(checkpoint.id, checkpoint);
+    if (checkpoint.toolCallId) pushGrouped(byToolCallId, String(checkpoint.toolCallId), checkpoint);
+    if (checkpoint.sessionId) pushGrouped(bySessionId, String(checkpoint.sessionId), checkpoint);
+    if (checkpoint.sessionFile) {
+      let key = String(checkpoint.sessionFile);
+      try {
+        key = path.resolve(key);
+      } catch {}
+      pushGrouped(bySessionFile, key, checkpoint);
+    }
+  }
+  return { file, stamp, repoRoot, checkpoints, bytes, byId, byToolCallId, bySessionId, bySessionFile };
+}
 
 function gitEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {
@@ -308,6 +382,12 @@ export class CheckpointService {
   private readonly log?: (message: string) => void;
   private readonly maxPerRepo: number;
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Complete metadata index over all sidecar files; payloads load on demand. */
+  private readonly sidecarIndex = new Map<string, SidecarFileMeta>();
+  /** Bounded LRU of parsed sidecar payloads (heavy file lists). */
+  private readonly sidecarCache = new Map<string, CachedSidecar>();
+  private sidecarCacheBytes = 0;
+  private revision = 0;
 
   constructor(options: CheckpointServiceOptions = {}) {
     this.dir = options.checkpointsDir || path.join(piNookConfigDir(), "checkpoints");
@@ -323,10 +403,166 @@ export class CheckpointService {
   setBaseDir(dir: string): void {
     if (!dir || typeof dir !== "string") return;
     this.dir = path.resolve(dir);
+    this.sidecarIndex.clear();
+    this.sidecarCache.clear();
+    this.sidecarCacheBytes = 0;
+    this.revision += 1;
     try {
       mkdirSync(this.dir, { recursive: true });
     } catch {
       // Best effort: the directory is also created on write.
+    }
+  }
+
+  /** Monotonic revision of the cached sidecar index (bumped on mutations/external reloads). */
+  getRevision(): number {
+    return this.revision;
+  }
+
+  private dropCachedSidecar(file: string): boolean {
+    const existing = this.sidecarCache.get(file);
+    if (!existing) return false;
+    this.sidecarCache.delete(file);
+    this.sidecarCacheBytes = Math.max(0, this.sidecarCacheBytes - existing.bytes);
+    return true;
+  }
+
+  private storeCachedSidecar(entry: CachedSidecar): void {
+    const existing = this.sidecarCache.get(entry.file);
+    if (existing) {
+      this.sidecarCache.delete(entry.file);
+      this.sidecarCacheBytes = Math.max(0, this.sidecarCacheBytes - existing.bytes);
+    }
+    this.sidecarCache.set(entry.file, entry);
+    this.sidecarCacheBytes += entry.bytes;
+    while (
+      this.sidecarCache.size > 1 &&
+      (this.sidecarCache.size > MAX_CACHED_SIDECARS || this.sidecarCacheBytes > MAX_CACHED_SIDECAR_BYTES)
+    ) {
+      const oldest = this.sidecarCache.keys().next().value as string | undefined;
+      if (oldest === undefined || oldest === entry.file) break;
+      const removed = this.sidecarCache.get(oldest);
+      this.sidecarCache.delete(oldest);
+      this.sidecarCacheBytes = Math.max(0, this.sidecarCacheBytes - (removed?.bytes ?? 0));
+    }
+  }
+
+  private invalidateSidecarFile(file: string): void {
+    this.dropCachedSidecar(file);
+    const stat = cachedSidecarStamp(file);
+    if (stat) this.sidecarIndex.set(file, { stamp: stat.stamp, bytes: stat.bytes });
+    else this.sidecarIndex.delete(file);
+    this.revision += 1;
+  }
+
+  private loadCachedSidecar(file: string): CachedSidecar | null {
+    const stat = cachedSidecarStamp(file);
+    if (!stat) {
+      const changed = this.sidecarIndex.delete(file) || this.dropCachedSidecar(file);
+      if (changed) this.revision += 1;
+      return null;
+    }
+    const cached = this.sidecarCache.get(file);
+    if (cached && cached.stamp === stat.stamp) {
+      const meta = this.sidecarIndex.get(file);
+      if (!meta || meta.stamp !== stat.stamp) {
+        this.sidecarIndex.set(file, { stamp: stat.stamp, bytes: stat.bytes });
+      }
+      this.storeCachedSidecar(cached);
+      return cached;
+    }
+    const priorMeta = this.sidecarIndex.get(file);
+    const result = readJsonStore(file, {
+      maxBytes: CHECKPOINTS_MAX_SIDECAR_BYTES,
+      validate: (raw) => isPlainRecord(raw) && Array.isArray(raw.checkpoints),
+    });
+    if (result.status === "missing") {
+      const changed = this.sidecarIndex.delete(file) || this.dropCachedSidecar(file);
+      if (changed) this.revision += 1;
+      return null;
+    }
+    if (result.status !== "ok" || !isPlainRecord(result.raw)) {
+      this.log?.(`checkpoint sidecar unreadable: ${result.status === "ok" ? "invalid" : result.error}`);
+      // Corrupt/unsafe stores are treated as absent; invalidate any stale
+      // payload and known metadata once so retries do not churn revision.
+      const hadIndex = this.sidecarIndex.delete(file);
+      const hadCache = this.dropCachedSidecar(file);
+      const changed = hadIndex || hadCache || !priorMeta || priorMeta.stamp !== stat.stamp;
+      if (changed) this.revision += 1;
+      return null;
+    }
+    const entry = buildCachedSidecar(file, result.raw, stat.stamp, stat.bytes);
+    this.sidecarIndex.set(file, { stamp: stat.stamp, bytes: stat.bytes });
+    this.storeCachedSidecar(entry);
+    // Reparsing a known, unchanged sidecar after LRU eviction is not a change;
+    // only new or modified files advance the revision.
+    if (!priorMeta || priorMeta.stamp !== stat.stamp) this.revision += 1;
+    return entry;
+  }
+
+  private refreshSidecarIndex(): void {
+    if (!existsSync(this.dir)) {
+      if (this.sidecarIndex.size > 0 || this.sidecarCache.size > 0) {
+        this.sidecarIndex.clear();
+        this.sidecarCache.clear();
+        this.sidecarCacheBytes = 0;
+        this.revision += 1;
+      }
+      return;
+    }
+    let names: string[];
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return;
+    }
+    const present = new Set<string>();
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const file = path.join(this.dir, name);
+      present.add(file);
+      const stat = cachedSidecarStamp(file);
+      if (!stat) {
+        const changed = this.sidecarIndex.delete(file) || this.dropCachedSidecar(file);
+        if (changed) this.revision += 1;
+        continue;
+      }
+      const meta = this.sidecarIndex.get(file);
+      if (meta && meta.stamp === stat.stamp) {
+        // Keep hot parsed entries warm without reading or parsing the file.
+        const cached = this.sidecarCache.get(file);
+        if (cached && cached.stamp === stat.stamp) this.storeCachedSidecar(cached);
+        continue;
+      }
+      // New or externally modified sidecar: record lightweight metadata now
+      // and let payload parsing happen on demand with the bounded LRU.
+      this.sidecarIndex.set(file, { stamp: stat.stamp, bytes: stat.bytes });
+      this.dropCachedSidecar(file);
+      this.revision += 1;
+    }
+    for (const file of [...this.sidecarIndex.keys()]) {
+      if (!present.has(file)) {
+        this.sidecarIndex.delete(file);
+        this.dropCachedSidecar(file);
+        this.revision += 1;
+      }
+    }
+    for (const file of [...this.sidecarCache.keys()]) {
+      if (!present.has(file)) this.dropCachedSidecar(file);
+    }
+  }
+
+  /**
+   * Visit every sidecar file known to the directory, loading parsed payloads
+   * on demand from the bounded LRU (or disk on cache miss). Returning `false`
+   * from the visitor stops the scan early.
+   */
+  private forEachSidecar(visit: (entry: CachedSidecar) => boolean | void): void {
+    this.refreshSidecarIndex();
+    for (const file of [...this.sidecarIndex.keys()]) {
+      const entry = this.loadCachedSidecar(file);
+      if (!entry) continue;
+      if (visit(entry) === false) return;
     }
   }
 
@@ -340,35 +576,15 @@ export class CheckpointService {
 
   private readSidecarDetailed(repoRoot: string): { state: SidecarState; readable: boolean } {
     const file = this.sidecarPath(repoRoot);
-    const result = readJsonStore(file, {
-      maxBytes: CHECKPOINTS_MAX_SIDECAR_BYTES,
-      validate: (raw) => isPlainRecord(raw) && Array.isArray(raw.checkpoints),
-    });
-    if (result.status === "missing") return { state: { version: 1, repoRoot, checkpoints: [] }, readable: false };
-    if (result.status !== "ok" || !isPlainRecord(result.raw)) {
-      this.log?.(`checkpoint sidecar unreadable: ${result.status === "ok" ? "invalid" : result.error}`);
-      return { state: { version: 1, repoRoot, checkpoints: [] }, readable: false };
-    }
+    const entry = this.loadCachedSidecar(file);
+    if (!entry) return { state: { version: 1, repoRoot, checkpoints: [] }, readable: false };
     return {
       state: {
         version: 1,
         repoRoot,
-        checkpoints: (result.raw.checkpoints as unknown[]).filter((item: any) => item && typeof item.id === "string") as CheckpointInfo[],
+        checkpoints: entry.checkpoints.map(cloneCheckpointRaw),
       },
       readable: true,
-    };
-  }
-
-  private readSidecarFile(file: string): SidecarState | null {
-    const result = readJsonStore(file, {
-      maxBytes: CHECKPOINTS_MAX_SIDECAR_BYTES,
-      validate: (raw) => isPlainRecord(raw) && Array.isArray(raw.checkpoints),
-    });
-    if (result.status !== "ok" || !isPlainRecord(result.raw)) return null;
-    return {
-      version: 1,
-      repoRoot: typeof result.raw.repoRoot === "string" ? result.raw.repoRoot : "",
-      checkpoints: (result.raw.checkpoints as unknown[]).filter((item: any) => item && typeof item.id === "string") as CheckpointInfo[],
     };
   }
 
@@ -420,6 +636,7 @@ export class CheckpointService {
       throw new Error(`Checkpoint sidecar exceeds size cap (${CHECKPOINTS_MAX_SIDECAR_BYTES} bytes)`);
     }
     writeTextAtomic(file, `${body}\n`, { mode: 0o600, dirMode: 0o700, chmodDir: true });
+    this.invalidateSidecarFile(file);
     return droppedRefs;
   }
 
@@ -463,44 +680,108 @@ export class CheckpointService {
     if (options.cwd) {
       const resolved = await resolveGitRepoRoot(options.cwd);
       if (!resolved.ok) return [];
-      const state = this.readSidecar(resolved.root);
-      all.push(...state.checkpoints);
+      const entry = this.loadCachedSidecar(this.sidecarPath(resolved.root));
+      if (entry) all.push(...entry.checkpoints);
     } else {
-      if (!existsSync(this.dir)) return [];
-      for (const name of readdirSync(this.dir)) {
-        if (!name.endsWith(".json")) continue;
-        const state = this.readSidecarFile(path.join(this.dir, name));
-        if (state) all.push(...state.checkpoints);
+      if (!existsSync(this.dir)) {
+        if (this.sidecarIndex.size > 0 || this.sidecarCache.size > 0) {
+          this.sidecarIndex.clear();
+          this.sidecarCache.clear();
+          this.sidecarCacheBytes = 0;
+          this.revision += 1;
+        }
+        return [];
       }
+      this.forEachSidecar((entry) => {
+        all.push(...entry.checkpoints);
+      });
     }
     const session = options.sessionId ? String(options.sessionId) : "";
     return all
       .filter((item) => !session || item.sessionId === session)
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map((item) => ({ ...item, files: Array.isArray(item.files) ? item.files : [] }));
+      .map((item) => cloneCheckpointForList(item));
   }
 
   async getCheckpoint(id: string, cwd?: string): Promise<CheckpointInfo | null> {
-    const list = await this.listCheckpoints({ cwd });
-    return list.find((item) => item.id === id) || null;
+    const key = String(id ?? "");
+    if (cwd) {
+      const resolved = await resolveGitRepoRoot(cwd);
+      if (!resolved.ok) return null;
+      const entry = this.loadCachedSidecar(this.sidecarPath(resolved.root));
+      const found = entry?.byId.get(key);
+      return found ? cloneCheckpointForList(found) : null;
+    }
+    if (!existsSync(this.dir)) return null;
+    let best: CheckpointInfo | null = null;
+    this.forEachSidecar((entry) => {
+      const found = entry.byId.get(key);
+      if (found && (!best || found.createdAt > best.createdAt)) best = found;
+    });
+    return best ? cloneCheckpointForList(best) : null;
+  }
+
+  /** Targeted Lookup: map the requested toolCallIds to checkpoint ids (newest first). */
+  async findCheckpointIdsByToolCallIds(toolCallIds: string[]): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    const wanted = new Set<string>();
+    for (const raw of Array.isArray(toolCallIds) ? toolCallIds : []) {
+      const id = String(raw ?? "");
+      if (id) wanted.add(id);
+    }
+    if (!wanted.size || !existsSync(this.dir)) return result;
+    const bestByCall = new Map<string, CheckpointInfo>();
+    this.forEachSidecar((entry) => {
+      for (const [toolCallId, list] of entry.byToolCallId) {
+        if (!wanted.has(toolCallId)) continue;
+        for (const checkpoint of list) {
+          const best = bestByCall.get(toolCallId);
+          if (!best || checkpoint.createdAt > best.createdAt) bestByCall.set(toolCallId, checkpoint);
+        }
+      }
+    });
+    for (const [toolCallId, checkpoint] of bestByCall) {
+      if (checkpoint?.id) result.set(toolCallId, String(checkpoint.id));
+    }
+    return result;
+  }
+
+  /** Targeted Lookup: checkpoints linked to a session by id or session file (cached index, no full JSON rescan). */
+  async listCheckpointsForSession(options: { sessionId?: string | null; sessionFile?: string | null } = {}): Promise<CheckpointInfo[]> {
+    const sessionId = options.sessionId ? String(options.sessionId) : "";
+    const sessionFile = options.sessionFile ? path.resolve(String(options.sessionFile)) : "";
+    if (!sessionId && !sessionFile) return [];
+    if (!existsSync(this.dir)) return [];
+    const found = new Map<string, CheckpointInfo>();
+    this.forEachSidecar((entry) => {
+      if (sessionId) {
+        for (const checkpoint of entry.bySessionId.get(sessionId) || []) {
+          if (!found.has(checkpoint.id)) found.set(checkpoint.id, checkpoint);
+        }
+      }
+      if (sessionFile) {
+        for (const checkpoint of entry.bySessionFile.get(sessionFile) || []) {
+          if (!found.has(checkpoint.id)) found.set(checkpoint.id, checkpoint);
+        }
+      }
+    });
+    return Array.from(found.values(), cloneCheckpointRaw);
   }
 
   private async findCheckpointAcrossRepos(id: string): Promise<{ checkpoint: CheckpointInfo; state: SidecarState; repoRoot: string } | null> {
-    const candidates: string[] = [];
-    if (existsSync(this.dir)) {
-      for (const name of readdirSync(this.dir)) {
-        if (name.endsWith(".json")) candidates.push(path.join(this.dir, name));
-      }
-    }
-    for (const file of candidates) {
-      const state = this.readSidecarFile(file);
-      if (!state) continue;
-      const found = state.checkpoints.find((item: any) => item?.id === id);
-      if (found && typeof found.repoRoot === "string") {
-        return { checkpoint: found as CheckpointInfo, state: { version: 1, repoRoot: found.repoRoot, checkpoints: state.checkpoints }, repoRoot: found.repoRoot };
-      }
-    }
-    return null;
+    if (!existsSync(this.dir)) return null;
+    let result: { checkpoint: CheckpointInfo; state: SidecarState; repoRoot: string } | null = null;
+    this.forEachSidecar((entry) => {
+      const found = entry.byId.get(id);
+      if (!found || typeof found.repoRoot !== "string") return;
+      result = {
+        checkpoint: cloneCheckpointRaw(found),
+        state: { version: 1, repoRoot: found.repoRoot, checkpoints: entry.checkpoints.slice() },
+        repoRoot: found.repoRoot,
+      };
+      return false;
+    });
+    return result;
   }
 
   async createCheckpoint(input: CreateCheckpointInput): Promise<CheckpointInfo> {

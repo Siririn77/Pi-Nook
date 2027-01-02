@@ -5,7 +5,7 @@
  * safety and repository `stats` totals.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
@@ -205,6 +205,130 @@ try {
   ok(unbornInfo.stats.files === 2 && unbornInfo.stats.additions === 3 && unbornInfo.stats.deletions === 0, `unborn repo stats ${JSON.stringify(unbornInfo.stats)}`);
   const unbornQuick = await getGitQuick(unbornRepo);
   ok(unbornQuick.isRepo === true && unbornQuick.insertions === 3 && unbornQuick.deletions === 0, `unborn quick snapshot falls back to staged + untracked totals: ${JSON.stringify({ insertions: unbornQuick.insertions, deletions: unbornQuick.deletions })}`);
+
+  // 6. Caching, in-flight dedupe, fingerprint invalidation and bounded TTL.
+  const shimDir = path.join(tmp, "git-shim");
+  mkdirSync(shimDir, { recursive: true });
+  const gitLog = path.join(tmp, "git-calls.log");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const shimFile = path.join(shimDir, "git");
+  writeFileSync(shimFile, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(gitLog)}\nexec ${JSON.stringify(realGit)} "$@"\n`);
+  chmodSync(shimFile, 0o755);
+  const savedPath = process.env.PATH || "";
+  const callCount = () => {
+    try {
+      return readFileSync(gitLog, "utf8").split("\n").filter(Boolean).length;
+    } catch {
+      return 0;
+    }
+  };
+  const resetGitLog = () => {
+    try {
+      writeFileSync(gitLog, "");
+    } catch {}
+  };
+  try {
+    process.env.PATH = `${shimDir}${path.delimiter}${savedPath}`;
+    const cacheRepo = path.join(tmp, "cache-repo");
+    initRepo(cacheRepo);
+    write(cacheRepo, "cache.txt", "line1\n");
+    git(cacheRepo, ["add", "-A"]);
+    git(cacheRepo, ["commit", "-qm", "init"]);
+
+    resetGitLog();
+    const [cachedA, cachedB] = await Promise.all([getGitInfo(cacheRepo), getGitInfo(cacheRepo)]);
+    const infoSpawnCount = callCount();
+    ok(cachedA === cachedB, "concurrent getGitInfo calls share one in-flight snapshot");
+    ok(infoSpawnCount >= 12 && infoSpawnCount <= 14, `in-flight getGitInfo runs one git batch (${infoSpawnCount} spawns)`);
+    const beforeRepeat = callCount();
+    const cachedC = await getGitInfo(cacheRepo);
+    ok(cachedC === cachedA && callCount() === beforeRepeat, "fresh getGitInfo cache returns without spawning git");
+    const cachedQuick = await getGitQuick(cacheRepo);
+    ok(callCount() === beforeRepeat, "getGitQuick reuses fresh cached getGitInfo without spawning git");
+    const quickFields = [
+      "available",
+      "isRepo",
+      "error",
+      "root",
+      "branch",
+      "head",
+      "detached",
+      "upstream",
+      "ahead",
+      "behind",
+      "stagedCount",
+      "unstagedCount",
+      "untrackedCount",
+      "conflictedCount",
+      "changedCount",
+      "insertions",
+      "deletions",
+    ];
+    ok(quickFields.every((key) => cachedQuick[key] === cachedA[key]), "quick snapshot derived from info matches info parity fields");
+
+    // Index/HEAD fingerprint invalidates immediately after staging.
+    write(cacheRepo, "cache.txt", "line1\nline2\n");
+    git(cacheRepo, ["add", "cache.txt"]);
+    resetGitLog();
+    const stagedInfo = await getGitInfo(cacheRepo);
+    const stagedFile = stagedInfo.files.find((file) => file.path === "cache.txt");
+    ok(callCount() > 0, "HEAD/index fingerprint invalidates cache immediately after stage");
+    ok(stagedFile && stagedFile.staged === true && stagedFile.additions === 1, `staged snapshot reflects new index state: ${JSON.stringify(stagedFile)}`);
+
+    // Working-tree edits and untracked files refresh after the bounded TTL.
+    write(cacheRepo, "cache.txt", "line1\nline2\nline3\n");
+    write(cacheRepo, "untracked-u.txt", "u1\n");
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    resetGitLog();
+    const afterTtl = await getGitQuick(cacheRepo);
+    const quickSpawns = callCount();
+    ok(afterTtl.untrackedCount === 1 && afterTtl.insertions === 3 && afterTtl.deletions === 0, `worktree/untracked changes appear after TTL: ${JSON.stringify({ untrackedCount: afterTtl.untrackedCount, insertions: afterTtl.insertions, deletions: afterTtl.deletions })}`);
+    ok(quickSpawns >= 5 && quickSpawns <= 6, `quick snapshot after TTL uses one bounded git batch (${quickSpawns} spawns)`);
+
+    // Untracked per-file cache is keyed by size+mtime, so rewritten files recount.
+    write(cacheRepo, "cache.txt", "line1\nline2\nline3\nline4\n");
+    write(cacheRepo, "untracked-u.txt", "u1\nu2\nu3\n");
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    resetGitLog();
+    const afterRewrite = await getGitInfo(cacheRepo);
+    const rewrittenUntracked = afterRewrite.files.find((file) => file.path === "untracked-u.txt");
+    ok(afterRewrite.insertions === 6 && rewrittenUntracked?.additions === 3 && rewrittenUntracked?.deletions === 0, `rewritten untracked stat is re-read: ${JSON.stringify(rewrittenUntracked)}`);
+    ok(callCount() >= 12 && callCount() <= 14, `full refresh after TTL uses one git batch (${callCount()} spawns)`);
+
+    // Concurrent quick-only calls dedupe too.
+    const quickRepo = path.join(tmp, "quick-repo");
+    initRepo(quickRepo);
+    write(quickRepo, "quick.txt", "q1\n");
+    git(quickRepo, ["add", "-A"]);
+    git(quickRepo, ["commit", "-qm", "init"]);
+    resetGitLog();
+    const [quickA, quickB] = await Promise.all([getGitQuick(quickRepo), getGitQuick(quickRepo)]);
+    const quickOnlySpawns = callCount();
+    ok(quickA === quickB, "concurrent getGitQuick calls share one in-flight snapshot");
+    ok(quickOnlySpawns >= 5 && quickOnlySpawns <= 6, `single getGitQuick batch spawns bounded processes (${quickOnlySpawns})`);
+
+    // Untracked line counting/binary sniff semantics across chunks and caps.
+    const untrackedRepo = path.join(tmp, "untracked-semantics");
+    initRepo(untrackedRepo);
+    write(untrackedRepo, "README.md", "seed\n");
+    git(untrackedRepo, ["add", "-A"]);
+    git(untrackedRepo, ["commit", "-qm", "init"]);
+    write(untrackedRepo, "multi-chunk.txt", "line\n".repeat(20_000) + "tail");
+    const zeroAfterSniff = Buffer.alloc(9000, 65);
+    zeroAfterSniff[8500] = 0;
+    zeroAfterSniff[8999] = 10;
+    write(untrackedRepo, "zero-after-sniff.bin", zeroAfterSniff);
+    write(untrackedRepo, "prefix-zero.bin", Buffer.concat([Buffer.from("abc"), Buffer.from([0]), Buffer.from("def\n")]));
+    write(untrackedRepo, "big-cap.txt", "z\n".repeat(1_100_000));
+    const untrackedInfo = await getGitInfo(untrackedRepo);
+    const untrackedFiles = byPath(untrackedInfo);
+    ok(untrackedFiles["multi-chunk.txt"]?.additions === 20_001 && untrackedFiles["multi-chunk.txt"]?.binary === false, `multi-chunk untracked text counts all newlines plus final line: ${JSON.stringify(untrackedFiles["multi-chunk.txt"])}`);
+    ok(untrackedFiles["zero-after-sniff.bin"]?.binary === false && untrackedFiles["zero-after-sniff.bin"]?.additions === 1, `binary sniff remains limited to first 8000 bytes: ${JSON.stringify(untrackedFiles["zero-after-sniff.bin"])}`);
+    ok(untrackedFiles["prefix-zero.bin"]?.binary === true && untrackedFiles["prefix-zero.bin"]?.additions === null, `prefix NUL stays binary with null stats: ${JSON.stringify(untrackedFiles["prefix-zero.bin"])}`);
+    ok(untrackedFiles["big-cap.txt"]?.additions === 1_048_576 && untrackedFiles["big-cap.txt"]?.binary === false, `2 MB untracked cap counts prefix newlines only: ${JSON.stringify(untrackedFiles["big-cap.txt"])}`);
+  } finally {
+    process.env.PATH = savedPath;
+  }
 
   console.log("GIT_STATS_OK " + JSON.stringify({ checks, stats: info.stats, files: info.files.length }));
 } finally {

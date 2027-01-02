@@ -147,6 +147,12 @@ const MAX_DIAGNOSTICS_PER_FILE = 300;
 const MAX_DIAGNOSTICS_MESSAGE_CHARS = 1200;
 const MAX_DOCUMENT_BYTES = 1024 * 1024;
 const MAX_SESSIONS = 8;
+const DEFAULT_LSP_IDLE_TTL_MS = 12 * 60 * 1000;
+const LSP_IDLE_TTL_MS = (() => {
+  const raw = Number(process.env.PI_NOOK_LSP_IDLE_TTL_MS);
+  return Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : DEFAULT_LSP_IDLE_TTL_MS;
+})();
+const LSP_IDLE_REAP_INTERVAL_MS = Math.max(1000, Math.min(60_000, Math.floor(LSP_IDLE_TTL_MS / 2)));
 const MAX_BRIDGE_BODY_BYTES = 128 * 1024;
 
 const READ_ONLY_REQUESTS = new Set([
@@ -512,6 +518,8 @@ class LspSession {
   private initialized = false;
   private starting: Promise<void> | null = null;
   private closed = false;
+  private closePromise: Promise<void> | null = null;
+  private activeOps = 0;
   private stderrTail = "";
   private lastUsed = Date.now();
   readonly blockedMethods: string[] = [];
@@ -529,6 +537,26 @@ class LspSession {
 
   get lastUsedAt(): number {
     return this.lastUsed;
+  }
+
+  /** True while a request/diagnostics wait, initialization or pending RPC is active. */
+  get isBusy(): boolean {
+    if (this.closed) return false;
+    if (this.activeOps > 0 || this.starting || this.pending.size > 0) return true;
+    for (const waiters of this.waiters.values()) {
+      if (waiters.size > 0) return true;
+    }
+    return false;
+  }
+
+  private beginUse(): void {
+    this.activeOps += 1;
+    this.lastUsed = Date.now();
+  }
+
+  private endUse(): void {
+    this.activeOps = Math.max(0, this.activeOps - 1);
+    this.lastUsed = Date.now();
   }
 
   private failAllPending(error: Error): void {
@@ -671,6 +699,7 @@ class LspSession {
 
   async ensureStarted(): Promise<void> {
     if (this.closed) throw new Error("LSP session is closed");
+    this.lastUsed = Date.now();
     if (this.initialized && this.child && this.child.exitCode === null && !this.child.killed) return;
     if (this.starting) return await this.starting;
     this.starting = this.start().finally(() => {
@@ -756,9 +785,13 @@ class LspSession {
     if (!READ_ONLY_REQUESTS.has(method)) {
       throw new Error(`LSP method "${method}" is blocked: Pi Nook only allows read-only requests (${[...READ_ONLY_REQUESTS].join(", ")})`);
     }
-    this.lastUsed = Date.now();
-    await this.ensureStarted();
-    return await this.sendRequestRaw(method, params, options.timeoutMs ?? REQUEST_TIMEOUT_MS, options.signal);
+    this.beginUse();
+    try {
+      await this.ensureStarted();
+      return await this.sendRequestRaw(method, params, options.timeoutMs ?? REQUEST_TIMEOUT_MS, options.signal);
+    } finally {
+      this.endUse();
+    }
   }
 
   private notify(method: string, params: unknown): void {
@@ -770,6 +803,7 @@ class LspSession {
 
   openDocument(file: string, forceChange = false): { uri: string; text: string; changed: boolean; opened: boolean } {
     if (this.closed) throw new Error("LSP session is closed");
+    this.lastUsed = Date.now();
     return this.syncDocument(file, forceChange);
   }
 
@@ -800,6 +834,15 @@ class LspSession {
   }
 
   async diagnostics(file: string, options: { timeoutMs?: number; signal?: AbortSignal; refresh?: boolean } = {}): Promise<{ diagnostics: LspDiagnostic[]; timedOut: boolean }> {
+    this.beginUse();
+    try {
+      return await this.diagnosticsInternal(file, options);
+    } finally {
+      this.endUse();
+    }
+  }
+
+  private async diagnosticsInternal(file: string, options: { timeoutMs?: number; signal?: AbortSignal; refresh?: boolean } = {}): Promise<{ diagnostics: LspDiagnostic[]; timedOut: boolean }> {
     this.lastUsed = Date.now();
     await this.ensureStarted();
     const uri = fileUri(file);
@@ -895,25 +938,34 @@ class LspSession {
   }
 
   async close(): Promise<void> {
+    if (this.closePromise) return this.closePromise;
     if (this.closed && !this.child) return;
     this.closed = true;
     this.lastUsed = Date.now();
     const child = this.child;
-    if (child && child.exitCode === null) {
+    this.closePromise = (async () => {
       try {
-        await this.sendRequestRaw("shutdown", null, SHUTDOWN_TIMEOUT_MS);
-      } catch {
-        // Server may not answer shutdown; force close below.
+        if (child && child.exitCode === null) {
+          try {
+            await this.sendRequestRaw("shutdown", null, SHUTDOWN_TIMEOUT_MS);
+          } catch {
+            // Server may not answer shutdown; force close below.
+          }
+          try {
+            this.writeMessage({ jsonrpc: "2.0", method: "exit", params: null });
+          } catch {
+            // ignore
+          }
+        }
+      } finally {
+        // Always reap pending requests and the child even if shutdown hangs or
+        // times out, so a stuck language server can never leak on rebind/quit.
+        this.failAllPending(new Error("LSP session closed"));
+        this.killChild();
+        this.closed = true;
       }
-      try {
-        this.writeMessage({ jsonrpc: "2.0", method: "exit", params: null });
-      } catch {
-        // ignore
-      }
-    }
-    this.failAllPending(new Error("LSP session closed"));
-    this.killChild();
-    this.closed = true;
+    })();
+    return this.closePromise;
   }
 }
 
@@ -943,6 +995,7 @@ export class LspService {
   private readonly sessionServerMeta = new Map<string, string>();
   private readonly diagnostics = new Map<string, Map<string, LspFileDiagnostics>>();
   private readonly inflight = new Map<string, Promise<LspFileCheckResult>>();
+  private idleTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
 
   constructor(options: LspServiceOptions) {
@@ -1016,8 +1069,13 @@ export class LspService {
       if (!session.isClosed) void session.close().catch(() => undefined);
     }
     if (this.sessions.size >= MAX_SESSIONS) {
-      const candidates = [...this.sessions.entries()].filter(([, item]) => item.isClosed);
-      const victim = candidates[0] || [...this.sessions.entries()].sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt)[0];
+      const entries = [...this.sessions.entries()];
+      // Prefer closed sessions, then idle (non-busy) sessions. If every session
+      // is busy, keep active work alive and allow a temporary over-cap entry.
+      const closed = entries.filter(([, item]) => item.isClosed);
+      const idle = entries.filter(([, item]) => !item.isClosed && !item.isBusy);
+      const candidates = closed.length > 0 ? closed : idle;
+      const victim = candidates.sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt)[0];
       if (victim) {
         this.sessions.delete(victim[0]);
         this.sessionServerMeta.delete(victim[0]);
@@ -1027,7 +1085,35 @@ export class LspService {
     session = new LspSession({ server, cwd: workspace, key, trusted });
     this.sessions.set(key, session);
     this.sessionServerMeta.set(key, meta);
+    this.ensureIdleReaper();
     return session;
+  }
+
+  /** Lazily armed unref'd reaper for idle language-server sessions. */
+  private ensureIdleReaper(): void {
+    if (this.idleTimer || this.disposed) return;
+    this.idleTimer = setInterval(() => this.reapIdleSessions(), LSP_IDLE_REAP_INTERVAL_MS);
+    this.idleTimer.unref?.();
+  }
+
+  private reapIdleSessions(now = Date.now()): void {
+    if (this.disposed) return;
+    const cutoff = now - LSP_IDLE_TTL_MS;
+    for (const [key, session] of [...this.sessions.entries()]) {
+      const staleClosed = session.isClosed;
+      const idleExpired = !session.isBusy && session.lastUsedAt <= cutoff;
+      if (!staleClosed && !idleExpired) continue;
+      this.sessions.delete(key);
+      this.sessionServerMeta.delete(key);
+      if (!session.isClosed) {
+        this.log?.(`closing idle LSP session for ${session.server.name}`);
+        void session.close().catch(() => undefined);
+      }
+    }
+    if (this.sessions.size === 0 && this.idleTimer) {
+      clearInterval(this.idleTimer);
+      this.idleTimer = null;
+    }
   }
 
   private recordDiagnostics(workspace: string, file: string, serverName: string, diagnostics: LspDiagnostic[], timedOut = false): LspFileDiagnostics {
@@ -1272,6 +1358,10 @@ export class LspService {
 
   async shutdown(): Promise<void> {
     this.disposed = true;
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer);
+      this.idleTimer = null;
+    }
     const sessions = [...this.sessions.values()];
     this.sessions.clear();
     this.sessionServerMeta.clear();

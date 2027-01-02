@@ -5,36 +5,59 @@ import { pathToFileURL } from "node:url";
 await build({ entryPoints: ["electron/files.ts"], bundle: true, format: "esm", outfile: "/tmp/files-mod.mjs", platform: "node" });
 const mod = await import(pathToFileURL("/tmp/files-mod.mjs").href);
 const root = "/tmp/files-test-root";
+const root2 = "/tmp/files-test-root2";
 const agent = "/tmp/files-test-agent";
 rmSync(root, { recursive: true, force: true });
+rmSync(root2, { recursive: true, force: true });
 rmSync(agent, { recursive: true, force: true });
 mkdirSync(path.join(root, "src"), { recursive: true });
 mkdirSync(path.join(root, "node_modules/pkg"), { recursive: true });
+mkdirSync(path.join(root2, "nested"), { recursive: true });
 writeFileSync(path.join(root, "src", "hello.ts"), "export const x = 42;\n");
 writeFileSync(path.join(root, "README.md"), "# Hello\n");
 writeFileSync(path.join(root, "image.bin"), Buffer.from([0, 1, 2, 3, 0, 255]));
 writeFileSync(path.join(root, "node_modules/pkg/index.js"), "ignored");
-writeFileSync(path.join(root, "pic.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
+const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]);
+writeFileSync(path.join(root, "pic.png"), pngBytes);
+const bigPngBytes = Buffer.alloc(64 * 1024, 0x41);
+writeFileSync(path.join(root, "big.png"), bigPngBytes);
+writeFileSync(path.join(root2, "nested", "a.txt"), "a\n");
 let fail = 0;
 const ok = (cond, msg) => { if (!cond) { fail++; console.log("FAIL", msg); } };
-const list = mod.listWorkspaceFiles(root);
+const list = await mod.listWorkspaceFiles(root);
 ok(list.files.includes("src/hello.ts"), "list text");
 ok(list.files.includes("image.bin"), "list binary");
 ok(!list.files.some((f) => f.startsWith("node_modules/")), "ignore node_modules");
-const text = mod.readWorkspaceFile(root, "src/hello.ts");
+// Root directory mtime invalidates the list cache without waiting for TTL.
+writeFileSync(path.join(root, "new-root-file.txt"), "new\n");
+const listAfterCreate = await mod.listWorkspaceFiles(root);
+ok(listAfterCreate.files.includes("new-root-file.txt"), "list cache invalidates on root change");
+const concurrentLists = await Promise.all([mod.listWorkspaceFiles(root2), mod.listWorkspaceFiles(root2), mod.listWorkspaceFiles(root2)]);
+ok(concurrentLists.every((item) => item === concurrentLists[0]) && concurrentLists[0].files.includes("nested/a.txt"), "concurrent listWorkspaceFiles shares in-flight walk");
+ok(typeof mod.clearWorkspaceFileListCache === "function", "list cache clear helper exported");
+mod.clearWorkspaceFileListCache(root2);
+const refreshedList = await mod.listWorkspaceFiles(root2);
+ok(refreshedList !== concurrentLists[0] && refreshedList.files.includes("nested/a.txt"), "list cache clear forces a fresh walk");
+const text = await mod.readWorkspaceFile(root, "src/hello.ts");
 ok(text.kind === "text" && text.text.includes("42") && text.relativePath === "src/hello.ts", "read text");
-const bin = mod.readWorkspaceFile(root, "image.bin");
+const bin = await mod.readWorkspaceFile(root, "image.bin");
 ok(bin.kind === "binary" && bin.path.endsWith("image.bin"), "read binary");
-const img = mod.readWorkspaceFile(root, "pic.png");
-ok(img.kind === "image" && img.data && img.preview.startsWith("data:image/png"), "read image");
+const img = await mod.readWorkspaceFile(root, "pic.png");
+ok(img.kind === "image" && img.data && Buffer.from(img.data, "base64").equals(pngBytes), "read image");
+ok(!("preview" in img), "image result omits duplicate preview field");
+const bigImg = await mod.readWorkspaceFile(root, "big.png");
+const imagePayloadBytes = Buffer.byteLength(JSON.stringify(bigImg));
+const imageBase64Bytes = Buffer.byteLength(bigImg.data);
+ok(imagePayloadBytes > imageBase64Bytes && imagePayloadBytes < imageBase64Bytes + 512, `image IPC payload carries one base64 copy (${imagePayloadBytes} vs ${imageBase64Bytes})`);
+ok(Buffer.from(bigImg.data, "base64").equals(bigPngBytes), "large image data decodes intact");
 let blocked = false;
-try { mod.readWorkspaceFile(root, "../files-test-agent/nope"); } catch { blocked = true; }
+try { await mod.readWorkspaceFile(root, "../files-test-agent/nope"); } catch { blocked = true; }
 ok(blocked, "path guard ..");
 let absBlocked = false;
-try { mod.readWorkspaceFile(root, "/etc/passwd"); } catch { absBlocked = true; }
+try { await mod.readWorkspaceFile(root, "/etc/passwd"); } catch { absBlocked = true; }
 ok(absBlocked, "path guard absolute");
 let missing = false;
-try { mod.readWorkspaceFile(root, "nope.txt"); } catch { missing = true; }
+try { await mod.readWorkspaceFile(root, "nope.txt"); } catch { missing = true; }
 ok(missing, "missing file");
 const staged = mod.stageAttachment(agent, { name: "../evil name.bin", mimeType: "application/octet-stream", dataBase64: Buffer.from("hello").toString("base64") });
 ok(existsSync(staged.path) && staged.path.includes(path.join(agent, "attachments")) && staged.path.endsWith("evil_name.bin"), "stage sanitized path");

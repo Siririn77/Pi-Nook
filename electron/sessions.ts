@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs";
+import { accessSync, appendFileSync, closeSync, constants as fsConstants, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { shell } from "electron";
@@ -35,6 +35,33 @@ interface ParseState {
   parentSession?: string;
 }
 
+interface PlanModeEffect {
+  mode: "ask" | "plan" | "build";
+  plan?: string;
+  title?: string;
+  updatedAt?: number;
+}
+
+interface PlanToolEffect {
+  plan: string;
+  title?: string;
+  updatedAt?: number;
+}
+
+interface BranchNode {
+  parentId: string | null;
+  planMode?: PlanModeEffect;
+  swarmMode?: boolean;
+  todoItems?: any[];
+  planTool?: PlanToolEffect;
+}
+
+interface BranchState {
+  byId: Map<string, BranchNode>;
+  lastId: string | null;
+  lastNonEmptyId: string | null;
+}
+
 interface CacheEntry {
   mtimeMs: number;
   ctimeMs: number;
@@ -44,6 +71,7 @@ interface CacheEntry {
   prefixSample: Buffer;
   tailSample: Buffer;
   state: ParseState;
+  branch: BranchState;
   info: SessionInfo;
 }
 
@@ -82,15 +110,11 @@ function createState(filePath: string, stat: ReturnType<typeof statSync>): Parse
   };
 }
 
-function applyLine(state: ParseState, line: string): void {
-  if (!line.trim()) return;
-  let entry: any;
-  try {
-    entry = JSON.parse(line);
-  } catch {
-    return;
-  }
-  if (!entry || typeof entry !== "object") return;
+function createBranchState(): BranchState {
+  return { byId: new Map(), lastId: null, lastNonEmptyId: null };
+}
+
+function ingestEntry(state: ParseState, branch: BranchState, entry: any): void {
   if (entry.type === "session") {
     if (typeof entry.id === "string") state.id = entry.id;
     if (typeof entry.cwd === "string") state.cwd = entry.cwd;
@@ -100,13 +124,44 @@ function applyLine(state: ParseState, line: string): void {
     if (typeof entry.name === "string" && entry.name.trim()) state.name = entry.name.trim();
   } else if (entry.type === "message") {
     const message = entry.message;
-    if (!message || message.role === "system") return;
-    state.messageCount += 1;
-    if (!state.firstUserText && message.role === "user") {
-      state.firstUserText = contentToText(message.content);
-      state.preview = cleanText(state.firstUserText, 180);
+    if (message && message.role !== "system") {
+      state.messageCount += 1;
+      if (!state.firstUserText && message.role === "user") {
+        state.firstUserText = contentToText(message.content);
+        state.preview = cleanText(state.firstUserText, 180);
+      }
     }
   }
+  if (typeof entry.id !== "string") return;
+  const id = entry.id;
+  const parentId = typeof entry.parentId === "string" && entry.parentId ? entry.parentId : null;
+  const node: BranchNode = { parentId };
+  if (entry.type === "custom" && entry.customType === "plan-mode" && entry.data && typeof entry.data === "object") {
+    const data = entry.data;
+    const rawMode = data.mode;
+    const mode = rawMode === "ask" || rawMode === "plan" || rawMode === "build" ? rawMode : data.active ? "plan" : "build";
+    const effect: PlanModeEffect = { mode };
+    if (typeof data.plan === "string") effect.plan = data.plan;
+    if (typeof data.title === "string") effect.title = data.title;
+    if (typeof data.updatedAt === "number") effect.updatedAt = data.updatedAt;
+    node.planMode = effect;
+  } else if (entry.type === "custom" && entry.customType === "swarm-mode" && entry.data && typeof entry.data === "object") {
+    node.swarmMode = Boolean(entry.data.active);
+  } else if (entry.type === "message" && entry.message?.role === "toolResult") {
+    const details = entry.message.details;
+    if (entry.message.toolName === "todo" && Array.isArray(details?.items)) {
+      node.todoItems = details.items;
+    }
+    if (entry.message.toolName === "plan" && typeof details?.plan === "string") {
+      const effect: PlanToolEffect = { plan: details.plan };
+      if (typeof details.title === "string") effect.title = details.title;
+      if (typeof details.updatedAt === "number") effect.updatedAt = details.updatedAt;
+      node.planTool = effect;
+    }
+  }
+  branch.byId.set(id, node);
+  branch.lastId = id;
+  if (id) branch.lastNonEmptyId = id;
 }
 
 function finalizeInfo(filePath: string, stat: ReturnType<typeof statSync>, state: ParseState): SessionInfo {
@@ -146,45 +201,57 @@ function readRange(filePath: string, start: number, end: number): Buffer {
 
 function forEachCompleteLine(buffer: Buffer, onLine: (line: Buffer) => void): Buffer {
   let start = 0;
-  for (let i = 0; i < buffer.length; i += 1) {
-    if (buffer[i] !== 0x0a) continue;
-    onLine(buffer.subarray(start, i));
-    start = i + 1;
+  let index = buffer.indexOf(0x0a, start);
+  while (index >= 0) {
+    if (index > start) onLine(buffer.subarray(start, index));
+    start = index + 1;
+    index = buffer.indexOf(0x0a, start);
   }
   return buffer.subarray(start);
 }
 
-function applyBufferLine(state: ParseState, line: Buffer): void {
+function applyBufferLine(state: ParseState, branch: BranchState, line: Buffer): void {
+  if (line.length === 0) return;
   const text = line.toString("utf8");
-  if (text.trim()) applyLine(state, text);
+  if (!text.trim()) return;
+  let entry: any;
+  try {
+    entry = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (entry && typeof entry === "object") ingestEntry(state, branch, entry);
 }
 
-function isCompleteJsonLine(line: Buffer): boolean {
-  if (line.length === 0) return true;
-  const text = line.toString("utf8");
+/**
+ * Ingest a trailing line without newline when it is complete JSON.
+ * Returns true when the tail is fully consumed (including blank/whitespace).
+ */
+function applyCompleteTail(state: ParseState, branch: BranchState, trailing: Buffer): boolean {
+  if (trailing.length === 0) return true;
+  const text = trailing.toString("utf8");
   if (!text.trim()) return true;
+  let entry: any;
   try {
-    JSON.parse(text);
-    return true;
+    entry = JSON.parse(text);
   } catch {
     return false;
   }
+  if (entry && typeof entry === "object") ingestEntry(state, branch, entry);
+  return true;
 }
 
 function parseFull(filePath: string, stat: ReturnType<typeof statSync>): CacheEntry {
   const state = createState(filePath, stat);
+  const branch = createBranchState();
   let buffer = Buffer.alloc(0);
   try {
     buffer = readFileSync(filePath);
   } catch {
     // keep fallback metadata for unreadable/partially written files
   }
-  const trailing = forEachCompleteLine(buffer, (line) => applyBufferLine(state, line));
-  let tailBytes = Buffer.from(trailing);
-  if (tailBytes.length > 0 && isCompleteJsonLine(tailBytes)) {
-    applyBufferLine(state, tailBytes);
-    tailBytes = Buffer.alloc(0);
-  }
+  const trailing = forEachCompleteLine(buffer, (line) => applyBufferLine(state, branch, line));
+  let tailBytes = trailing.length > 0 && !applyCompleteTail(state, branch, trailing) ? Buffer.from(trailing) : Buffer.alloc(0);
   const offset = buffer.length;
   const info = finalizeInfo(filePath, stat, state);
   const sampleLength = Math.min(SAMPLE_BYTES, buffer.length);
@@ -200,6 +267,7 @@ function parseFull(filePath: string, stat: ReturnType<typeof statSync>): CacheEn
     prefixSample,
     tailSample,
     state,
+    branch,
     info,
   };
 }
@@ -256,12 +324,8 @@ function parseIncremental(filePath: string, stat: ReturnType<typeof statSync>, c
     return cached;
   }
   const combined = cached.tailBytes.length > 0 ? Buffer.concat([cached.tailBytes, chunk]) : chunk;
-  const trailing = forEachCompleteLine(combined, (line) => applyBufferLine(cached.state, line));
-  let tailBytes = Buffer.from(trailing);
-  if (tailBytes.length > 0 && isCompleteJsonLine(tailBytes)) {
-    applyBufferLine(cached.state, tailBytes);
-    tailBytes = Buffer.alloc(0);
-  }
+  const trailing = forEachCompleteLine(combined, (line) => applyBufferLine(cached.state, cached.branch, line));
+  let tailBytes = trailing.length > 0 && !applyCompleteTail(cached.state, cached.branch, trailing) ? Buffer.from(trailing) : Buffer.alloc(0);
   cached.offset = size;
   cached.tailBytes = tailBytes;
   cached.mtimeMs = mtimeMs;
@@ -280,6 +344,16 @@ function parseIncremental(filePath: string, stat: ReturnType<typeof statSync>, c
   return cached;
 }
 
+function loadCacheEntry(filePath: string, stat: ReturnType<typeof statSync>): CacheEntry {
+  const cached = cache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.ctimeMs === stat.ctimeMs && cached.size === stat.size) {
+    return cached;
+  }
+  const entry = cached ? parseIncremental(filePath, stat, cached) : parseFull(filePath, stat);
+  cache.set(filePath, entry);
+  return entry;
+}
+
 export function getSessionRoot(agentDir: string): string {
   return resolveSessionRoot(agentDir);
 }
@@ -296,13 +370,7 @@ export function listSessions(agentDir: string): SessionInfo[] {
       const stat = statSync(filePath);
       if (!stat.isFile()) return;
       seen.add(filePath);
-      const cached = cache.get(filePath);
-      if (cached && cached.mtimeMs === stat.mtimeMs && cached.ctimeMs === stat.ctimeMs && cached.size === stat.size) {
-        results.push(cached.info);
-        return;
-      }
-      const entry = cached ? parseIncremental(filePath, stat, cached) : parseFull(filePath, stat);
-      cache.set(filePath, entry);
+      const entry = loadCacheEntry(filePath, stat);
       results.push(entry.info);
     } catch {
       // ignore files disappearing during list
@@ -337,75 +405,76 @@ export function listSessions(agentDir: string): SessionInfo[] {
 
 /**
  * Reconstruct plan/todo state from the session JSONL branch without sending a
- * multi-megabyte get_entries payload over RPC. Reading and parsing the active
- * file locally takes tens of milliseconds even for large sessions.
+ * multi-megabyte get_entries payload over RPC. Branch nodes are maintained by
+ * the incremental cache during listSessions, so opening a session reuses
+ * already-parsed state instead of re-reading the whole file.
  */
+function cloneJsonValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => cloneJsonValue(item)) as unknown as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      Object.defineProperty(out, key, { value: cloneJsonValue(item), enumerable: true, configurable: true, writable: true });
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function buildBranchState(branch: BranchState): SessionBranchState | null {
+  if (!branch.lastId) return null;
+  const nodes: BranchNode[] = [];
+  const guard = new Set<string>();
+  let currentId: string | null = branch.lastId;
+  let current = branch.byId.get(currentId);
+  while (current && currentId !== null && !guard.has(currentId)) {
+    guard.add(currentId);
+    nodes.push(current);
+    currentId = current.parentId;
+    current = currentId ? branch.byId.get(currentId) : undefined;
+  }
+  let plan: SessionBranchState["plan"] = { active: false, mode: "build", plan: "", title: "", updatedAt: null };
+  let todo: any[] = [];
+  let swarmActive = false;
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const node = nodes[index];
+    if (node.planMode) {
+      const effect = node.planMode;
+      plan = {
+        active: effect.mode === "plan",
+        mode: effect.mode,
+        plan: effect.plan !== undefined ? effect.plan : plan.plan,
+        title: effect.title !== undefined ? effect.title : plan.title,
+        updatedAt: effect.updatedAt !== undefined ? effect.updatedAt : plan.updatedAt,
+      };
+    } else if (node.swarmMode !== undefined) {
+      swarmActive = node.swarmMode;
+    } else if (node.todoItems !== undefined) {
+      todo = node.todoItems;
+    } else if (node.planTool) {
+      const effect = node.planTool;
+      plan = {
+        active: plan.active,
+        mode: plan.mode,
+        plan: effect.plan,
+        title: effect.title !== undefined ? effect.title : plan.title,
+        updatedAt: effect.updatedAt !== undefined ? effect.updatedAt : plan.updatedAt,
+      };
+    }
+  }
+  return { plan, todo: cloneJsonValue(todo), swarmActive };
+}
+
 export function getSessionBranchState(agentDir: string, sessionPath: string): SessionBranchState | null {
   try {
     const root = path.resolve(getSessionRoot(agentDir));
     const target = path.resolve(String(sessionPath || ""));
     if (!target.endsWith(".jsonl") || !(target === root || target.startsWith(`${root}${path.sep}`))) return null;
     if (!existsSync(target)) return null;
-    const raw = readFileSync(target, "utf8");
-    const entries = new Map<string, any>();
-    let lastId: string | null = null;
-    for (const line of raw.split("\n")) {
-      if (!line.trim()) continue;
-      let entry: any;
-      try {
-        entry = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (entry && typeof entry === "object" && typeof entry.id === "string") {
-        entries.set(entry.id, entry);
-        lastId = entry.id;
-      }
-    }
-    if (!lastId) return null;
-    const branch: any[] = [];
-    const guard = new Set<string>();
-    let current = entries.get(lastId);
-    while (current && typeof current.id === "string" && !guard.has(current.id)) {
-      guard.add(current.id);
-      branch.push(current);
-      current = current.parentId ? entries.get(current.parentId) : null;
-    }
-    branch.reverse();
-
-    let plan: SessionBranchState["plan"] = { active: false, mode: "build", plan: "", title: "", updatedAt: null };
-    let todo: any[] = [];
-    let swarmActive = false;
-    for (const entry of branch) {
-      if (entry.type === "custom" && entry.customType === "plan-mode" && entry.data && typeof entry.data === "object") {
-        const rawMode = entry.data.mode;
-        const mode = rawMode === "ask" || rawMode === "plan" || rawMode === "build" ? rawMode : entry.data.active ? "plan" : "build";
-        plan = {
-          active: mode === "plan",
-          mode,
-          plan: typeof entry.data.plan === "string" ? entry.data.plan : plan.plan,
-          title: typeof entry.data.title === "string" ? entry.data.title : plan.title,
-          updatedAt: typeof entry.data.updatedAt === "number" ? entry.data.updatedAt : plan.updatedAt,
-        };
-      } else if (entry.type === "custom" && entry.customType === "swarm-mode" && entry.data && typeof entry.data === "object") {
-        swarmActive = Boolean(entry.data.active);
-      } else if (entry.type === "message" && entry.message?.role === "toolResult") {
-        const details = entry.message.details;
-        if (entry.message.toolName === "todo" && Array.isArray(details?.items)) {
-          todo = details.items;
-        }
-        if (entry.message.toolName === "plan" && typeof details?.plan === "string") {
-          plan = {
-            active: plan.active,
-            mode: plan.mode,
-            plan: details.plan,
-            title: typeof details.title === "string" ? details.title : plan.title,
-            updatedAt: typeof details.updatedAt === "number" ? details.updatedAt : plan.updatedAt,
-          };
-        }
-      }
-    }
-    return { plan, todo, swarmActive };
+    const stat = statSync(target);
+    if (!stat.isFile()) return null;
+    const entry = loadCacheEntry(target, stat);
+    return buildBranchState(entry.branch);
   } catch {
     return null;
   }
@@ -442,27 +511,13 @@ export function renameSession(agentDir: string, sessionPath: string, name: strin
   }
   const stat = statSync(realFile);
   if (!stat.isFile()) throw new Error("Not a session file");
-  let raw = "";
   try {
-    raw = readFileSync(realFile, "utf8");
+    accessSync(realFile, fsConstants.R_OK);
   } catch {
     throw new Error("Session file is not readable");
   }
-  let parentId: string | null = null;
-  const lines = raw.split("\n");
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index].trim();
-    if (!line) continue;
-    try {
-      const entry = JSON.parse(line);
-      if (entry && typeof entry === "object" && typeof entry.id === "string" && entry.id) {
-        parentId = entry.id;
-      }
-    } catch {
-      // ignore malformed trailing line and keep looking for the leaf id
-    }
-    if (parentId) break;
-  }
+  const before = loadCacheEntry(realFile, stat);
+  const parentId = before.branch.lastNonEmptyId;
   const entry = {
     type: "session_info",
     id: randomUUID(),
@@ -470,13 +525,21 @@ export function renameSession(agentDir: string, sessionPath: string, name: strin
     timestamp: new Date().toISOString(),
     name: trimmed,
   };
-  const prefix = raw.length > 0 && !raw.endsWith("\n") ? "\n" : "";
+  let prefix = "";
+  if (stat.size > 0) {
+    try {
+      const lastByte = readRange(realFile, stat.size - 1, stat.size);
+      if (lastByte.length !== 1 || lastByte[0] !== 0x0a) prefix = "\n";
+    } catch {
+      prefix = "\n";
+    }
+  }
   appendFileSync(realFile, `${prefix}${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
   const updatedStat = statSync(realFile);
-  const parsed = parseFull(realFile, updatedStat);
-  cache.set(realFile, parsed);
+  const updated = parseIncremental(realFile, updatedStat, before);
   cache.delete(candidate);
-  return parsed.info;
+  cache.set(realFile, updated);
+  return { ...updated.info, path: realFile };
 }
 
 export function watchSessions(agentDir: string, onChange: () => void): () => void {

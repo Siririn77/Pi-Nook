@@ -20,10 +20,15 @@ import {
   type RecallStats,
 } from "./recall-indexer.ts";
 
+interface RecallCheckpointSource {
+  listCheckpoints: (options?: { cwd?: string; sessionId?: string }) => Promise<any[]>;
+  findCheckpointIdsByToolCallIds?: (toolCallIds: string[]) => Promise<Map<string, string>>;
+}
+
 interface RecallServiceOptions {
   agentDir: string;
   sessionRoot: string;
-  checkpoints?: { listCheckpoints: (options?: { cwd?: string; sessionId?: string }) => Promise<any[]> };
+  checkpoints?: RecallCheckpointSource;
   onProgress?: (progress: RecallProgress & { indexing?: boolean }) => void;
   log?: (message: string) => void;
 }
@@ -90,7 +95,7 @@ export class RecallService {
   private readonly dbPath: string;
   private readonly onProgress?: (progress: RecallProgress & { indexing?: boolean }) => void;
   private readonly log?: (message: string) => void;
-  private readonly checkpoints?: { listCheckpoints: (options?: { cwd?: string; sessionId?: string }) => Promise<any[]> };
+  private readonly checkpoints?: RecallCheckpointSource;
   private db: any = null;
   private worker: Worker | null = null;
   private stopWatch: (() => void) | null = null;
@@ -195,13 +200,26 @@ export class RecallService {
     }
   }
 
-  private async checkpointMap(): Promise<Map<string, string>> {
+  private async checkpointMap(toolCallIds: string[]): Promise<Map<string, string>> {
     const map = new Map<string, string>();
-    if (!this.checkpoints) return map;
+    if (!this.checkpoints || !toolCallIds.length) return map;
     try {
+      if (typeof this.checkpoints.findCheckpointIdsByToolCallIds === "function") {
+        const found = await this.checkpoints.findCheckpointIdsByToolCallIds(toolCallIds);
+        if (found) {
+          for (const [toolCallId, checkpointId] of found) {
+            if (toolCallId && checkpointId && !map.has(String(toolCallId))) {
+              map.set(String(toolCallId), String(checkpointId));
+            }
+          }
+        }
+        return map;
+      }
       const list = await this.checkpoints.listCheckpoints();
       for (const checkpoint of Array.isArray(list) ? list : []) {
-        if (checkpoint?.toolCallId && checkpoint?.id && !map.has(checkpoint.toolCallId)) map.set(String(checkpoint.toolCallId), String(checkpoint.id));
+        if (!checkpoint?.toolCallId || !checkpoint?.id) continue;
+        const key = String(checkpoint.toolCallId);
+        if (!map.has(key)) map.set(key, String(checkpoint.id));
       }
     } catch {}
     return map;
@@ -209,7 +227,18 @@ export class RecallService {
 
   private async enrichResults(results: RecallSearchResult[]): Promise<RecallSearchResult[]> {
     if (!results.length) return results;
-    const map = await this.checkpointMap();
+    const toolCallIds: string[] = [];
+    const seen = new Set<string>();
+    for (const result of results) {
+      if (result.checkpointId || !result.toolCallId) continue;
+      const id = String(result.toolCallId);
+      if (!seen.has(id)) {
+        seen.add(id);
+        toolCallIds.push(id);
+      }
+    }
+    if (!toolCallIds.length) return results;
+    const map = await this.checkpointMap(toolCallIds);
     if (!map.size) return results;
     return results.map((result) => {
       if (result.checkpointId || !result.toolCallId) return result;

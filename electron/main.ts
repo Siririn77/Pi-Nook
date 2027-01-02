@@ -109,14 +109,14 @@ import {
   setActiveProfile,
   setProfileNookTheme,
 } from "./profiles.ts";
-import { FlightRecorder } from "./flight-recorder.ts";
+import { FlightRecorder, resetFlightCache } from "./flight-recorder.ts";
 import { McpService } from "./mcp.ts";
 import { LspBridge, LspService } from "./lsp.ts";
 import { SkillsService } from "./skills.ts";
 import { setProjectTrust } from "./project-trust.ts";
 import { listProviders, providerCatalog, refreshProviderModels, removeProvider, saveProviderConfig, testProvider } from "./providers.ts";
 import { redactDoctorReport, runDoctor } from "./doctor.ts";
-import { clipText, isVerboseLogEnabled, shortHash, summarizeText, vlog } from "./verbose-log.ts";
+import { clipText, shortHash, summarizeText, vlog } from "./verbose-log.ts";
 import {
   clearSessionApprovals,
   getPermissionsSnapshot,
@@ -176,11 +176,24 @@ const rpcPool = new Map<
   { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean; profileId?: string; agentDir?: string; sessionPath?: string | null; cwd?: string; permissionSessionId?: string; bridgeEpoch?: number }
 >();
 const MAX_RPC_PROCESSES = 6;
+const DEFAULT_RPC_IDLE_TTL_MS = 12 * 60 * 1000;
+const RPC_IDLE_TTL_MS = (() => {
+  const raw = Number(process.env.PI_NOOK_RPC_IDLE_TTL_MS);
+  return Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : DEFAULT_RPC_IDLE_TTL_MS;
+})();
+const RPC_IDLE_REAP_INTERVAL_MS = Math.max(1000, Math.min(60_000, Math.floor(RPC_IDLE_TTL_MS / 2)));
+const QUIT_CLEANUP_TIMEOUT_MS = (() => {
+  const raw = Number(process.env.PI_NOOK_QUIT_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 500 ? Math.min(8000, Math.floor(raw)) : 4000;
+})();
 let lastWorkingSig = "";
 let stopWatching: (() => void) | null = null;
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let quitting = false;
 let quittingForUpdate = false;
+let rpcIdleReaper: NodeJS.Timeout | null = null;
+let quitCleanupStarted = false;
+let quitCleanupDone = false;
 let bridgeEpoch = 0;
 let applicationMenuConfigured = false;
 let appBooted = false;
@@ -687,6 +700,9 @@ function attachUnloadGuard(win: BrowserWindow): void {
     // Explicit updater install/quit must be able to exit even with dirty IDE
     // tabs; normal window close still prompts through beforeunload.
     if (isQuittingForUpdate()) event.preventDefault();
+    // A normal quit cancelled by a dirty tab never reaches will-quit teardown;
+    // resume normal backend operation (idle reapers etc.) immediately.
+    else quitting = false;
   });
 }
 
@@ -770,6 +786,48 @@ async function stopIdlePooledRpcs(): Promise<void> {
   notifyWorkingChanged();
 }
 
+/**
+ * Lazily armed unref'd reaper for pooled background Pi RPC processes. The
+ * active chat (`rpc`/`activeRpcKey`) and busy/compacting sessions are never
+ * reaped; only idle background processes past the TTL are stopped.
+ */
+function ensureRpcIdleReaper(): void {
+  if (rpcIdleReaper || quitting) return;
+  rpcIdleReaper = setInterval(reapIdlePooledRpcs, RPC_IDLE_REAP_INTERVAL_MS);
+  rpcIdleReaper.unref?.();
+}
+
+function stopRpcIdleReaper(): void {
+  if (!rpcIdleReaper) return;
+  clearInterval(rpcIdleReaper);
+  rpcIdleReaper = null;
+}
+
+function resetRpcIdleReaper(): void {
+  stopRpcIdleReaper();
+  if (!quitting && rpcPool.size > 0) ensureRpcIdleReaper();
+}
+
+function reapIdlePooledRpcs(now = Date.now()): void {
+  if (quitting) return;
+  const cutoff = now - RPC_IDLE_TTL_MS;
+  let reaped = false;
+  for (const [key, entry] of Array.from(rpcPool.entries())) {
+    if (entry.rpc === rpc || key === activeRpcKey) continue;
+    if (entry.busy || entry.compacting) continue;
+    if (entry.lastUsed > cutoff) continue;
+    rpcPool.delete(key);
+    clearApprovalsForPoolEntry(entry);
+    reaped = true;
+    void entry.rpc.stop().catch(() => undefined);
+  }
+  if (reaped) {
+    vlog("rpc_idle_reaped", { poolSize: rpcPool.size, ttlMs: RPC_IDLE_TTL_MS });
+    notifyWorkingChanged();
+  }
+  if (rpcPool.size === 0) stopRpcIdleReaper();
+}
+
 function evictIdleRpc(protectedRpc?: PiRpc): void {
   if (rpcPool.size <= MAX_RPC_PROCESSES) return;
   const candidates = [...rpcPool.entries()]
@@ -832,7 +890,9 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
     activeRpcKey = key;
   }
   rpcPool.set(key, poolEntry);
+  ensureRpcIdleReaper();
   instance.on("record", (record: any) => {
+    poolEntry.lastUsed = Date.now();
     const wasWorking = poolEntry.busy || poolEntry.compacting;
     if (record?.type === "agent_start") poolEntry.busy = true;
     // Pi docs: agent_end is not settled — retries/compaction/continuation may
@@ -898,9 +958,14 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   const permissionsEnv: Record<string, string> = permissionInfo
     ? { PI_NOOK_PERMISSION_URL: permissionInfo.url, PI_NOOK_PERMISSION_TOKEN: permissionInfo.token }
     : {};
-  const verboseEnv: Record<string, string> = isVerboseLogEnabled(agentDir)
-    ? { PI_NOOK_VERBOSE_LOG: "1", PI_NOOK_AGENT_DIR: agentDir }
-    : {};
+  // Only forward an explicitly configured verbose flag. Runtime settings-file
+  // state is read live by the extensions (stat-validated), so spawning a child
+  // must not bake PI_NOOK_VERBOSE_LOG=1 and lock verbose logging on until restart.
+  const explicitVerbose = process.env.PI_NOOK_VERBOSE_LOG;
+  const verboseEnv: Record<string, string> =
+    explicitVerbose !== undefined && String(explicitVerbose).trim() !== ""
+      ? { PI_NOOK_VERBOSE_LOG: String(explicitVerbose) }
+      : {};
   let profileName = activeProfileId;
   let profilesEnv = "[]";
   try {
@@ -1658,6 +1723,14 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
   const baseAgentDir = getBaseAgentDir();
   const nextAgentDir = path.resolve(agentDir);
   const errors: string[] = [];
+  // Drop Flight Recorder session/built caches on profile switch/rebind so
+  // deleted or previous-profile sessions are never kept in memory.
+  try {
+    resetFlightCache();
+  } catch {
+    // best-effort cache reset
+  }
+  resetRpcIdleReaper();
   const failure = (label: string, error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`[pi-nook] failed to ${label}: ${message}\n`);
@@ -2178,6 +2251,8 @@ function registerIpc(): void {
     if (!command || typeof command.type !== "string" || !ALLOWED_COMMANDS.has(command.type)) {
       throw new Error(`Unsupported RPC command: ${String(command?.type)}`);
     }
+    const activeEntry = activeRpcKey ? rpcPool.get(activeRpcKey) : undefined;
+    if (activeEntry?.rpc === rpc) activeEntry.lastUsed = Date.now();
     const startedAt = Date.now();
     vlog("rpc_command", { type: command.type, id: command.id, ...describeRpcCommand(command) });
     try {
@@ -2206,6 +2281,8 @@ function registerIpc(): void {
     if (!record || record.type !== "extension_ui_response" || typeof record.id !== "string") {
       throw new Error("Invalid extension UI response");
     }
+    const activeEntry = activeRpcKey ? rpcPool.get(activeRpcKey) : undefined;
+    if (activeEntry?.rpc === rpc) activeEntry.lastUsed = Date.now();
     rpc.writeRaw(record);
   });
 
@@ -2466,6 +2543,10 @@ function registerIpc(): void {
       }
       try {
         closeMemoryStore(targetDir);
+      } catch {}
+      // The deleted profile's sessions must not linger in Flight Recorder caches.
+      try {
+        resetFlightCache();
       } catch {}
 
       // 5. Delete the directory; rmSync errors propagate honestly and leave active state untouched.
@@ -3786,6 +3867,7 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(async () => {
+  if (quitting) return;
   const prefs = loadPrefs();
   const baseAgentDir = getBaseAgentDir();
   const activeProfileId = getActiveProfileId(baseAgentDir);
@@ -3823,102 +3905,101 @@ app.whenReady().then(async () => {
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to set checkpoints dir: ${error instanceof Error ? error.message : String(error)}\n`);
   }
-  try {
-    await swarm.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start swarm bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    checkpointBridge = new CheckpointBridge({
-      service: checkpoints,
-      log: (message) => process.stderr.write(`[checkpoints] ${message}\n`),
-    });
-    await checkpointBridge.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start checkpoint bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    themeBridge = new ThemeBridge({
-      getBaseAgentDir: () => getBaseAgentDir(),
-      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
-      log: (message) => process.stderr.write(`[themes] ${message}\n`),
-    });
-    await themeBridge.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start theme bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    pluginsBridge = new PluginsBridge({
-      getBaseAgentDir: () => getBaseAgentDir(),
-      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
-      log: (message) => process.stderr.write(`[plugins] ${message}\n`),
-      onMutation: () => {
-        void stopIdlePooledRpcs();
-      },
-    });
-    await pluginsBridge.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start plugins bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    routinesService = getRoutinesService();
-    routinesBridge = new RoutinesBridge({
-      service: routinesService,
-      getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
-      log: (message) => process.stderr.write(`[routines] ${message}\n`),
-    });
-    await routinesBridge.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start routines bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    ideBridge = new IdeBridge({
-      service: getIdeService(),
-      getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
-      log: (message) => process.stderr.write(`[ide] ${message}\n`),
-    });
-    await ideBridge.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start ide bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    nookConfigBridge = new NookConfigBridge({
-      service: getNookConfigService(),
-      getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
-      getAgentDir: () => getAgentDir(),
-      log: (message) => process.stderr.write(`[nook-config] ${message}\n`),
-    });
-    await nookConfigBridge.start();
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start nook-config bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    await rebindProfileServices(agentDir, activeProfileId);
-  } catch (error) {
-    process.stderr.write(`[pi-nook] profile services bind had errors: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-  try {
-    const permissionInfo = await startPermissionBridge({
-      getAgentDir: () => getAgentDir(),
-      getProfileId: () => getActiveProfileId(getBaseAgentDir()),
-      getConfigRoot: () => inboxConfigRoot(),
-      resolveProfileAgentDir: (profileId) => {
-        try {
-          const base = getBaseAgentDir();
-          if (profileId === getActiveProfileId(base)) return getAgentDir();
-          return listProfiles(base).profiles.find((profile) => profile.id === profileId)?.agentDir;
-        } catch {
-          return undefined;
-        }
-      },
-      broadcast: (channel, payload) => broadcastToWindows(channel, payload),
-      hasRenderer: () => BrowserWindow.getAllWindows().length > 0,
-      isHeadless: () => HEADLESS_EVAL,
-    });
-    vlog("permissions_bridge_started", { url: permissionInfo.url });
-  } catch (error) {
-    process.stderr.write(`[pi-nook] failed to start permissions bridge: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
+  const startStep = async (label: string, start: () => Promise<unknown> | unknown): Promise<void> => {
+    try {
+      await start();
+    } catch (error) {
+      process.stderr.write(`[pi-nook] failed to start ${label}: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+  };
+  if (quitting) return;
+  // Independent loopback bridges, profile services and the permission bridge
+  // do not depend on each other's ports/tokens; start them concurrently so a
+  // slow disk/DB operation (Recall, browser DDL, LSP bridge) cannot serialize
+  // the whole startup chain before the window is created.
+  await Promise.allSettled([
+    startStep("swarm bridge", () => swarm.start()),
+    startStep("checkpoint bridge", async () => {
+      checkpointBridge = new CheckpointBridge({
+        service: checkpoints,
+        log: (message) => process.stderr.write(`[checkpoints] ${message}\n`),
+      });
+      await checkpointBridge.start();
+    }),
+    startStep("theme bridge", async () => {
+      themeBridge = new ThemeBridge({
+        getBaseAgentDir: () => getBaseAgentDir(),
+        broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+        log: (message) => process.stderr.write(`[themes] ${message}\n`),
+      });
+      await themeBridge.start();
+    }),
+    startStep("plugins bridge", async () => {
+      pluginsBridge = new PluginsBridge({
+        getBaseAgentDir: () => getBaseAgentDir(),
+        broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+        log: (message) => process.stderr.write(`[plugins] ${message}\n`),
+        onMutation: () => {
+          void stopIdlePooledRpcs();
+        },
+      });
+      await pluginsBridge.start();
+    }),
+    startStep("routines bridge", async () => {
+      routinesService = getRoutinesService();
+      routinesBridge = new RoutinesBridge({
+        service: routinesService,
+        getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
+        log: (message) => process.stderr.write(`[routines] ${message}\n`),
+      });
+      await routinesBridge.start();
+    }),
+    startStep("ide bridge", async () => {
+      ideBridge = new IdeBridge({
+        service: getIdeService(),
+        getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
+        log: (message) => process.stderr.write(`[ide] ${message}\n`),
+      });
+      await ideBridge.start();
+    }),
+    startStep("nook-config bridge", async () => {
+      nookConfigBridge = new NookConfigBridge({
+        service: getNookConfigService(),
+        getActiveProfileId: () => getActiveProfileId(getBaseAgentDir()),
+        getAgentDir: () => getAgentDir(),
+        log: (message) => process.stderr.write(`[nook-config] ${message}\n`),
+      });
+      await nookConfigBridge.start();
+    }),
+    (async () => {
+      try {
+        await rebindProfileServices(agentDir, activeProfileId);
+      } catch (error) {
+        process.stderr.write(`[pi-nook] profile services bind had errors: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    })(),
+    startStep("permissions bridge", async () => {
+      const permissionInfo = await startPermissionBridge({
+        getAgentDir: () => getAgentDir(),
+        getProfileId: () => getActiveProfileId(getBaseAgentDir()),
+        getConfigRoot: () => inboxConfigRoot(),
+        resolveProfileAgentDir: (profileId) => {
+          try {
+            const base = getBaseAgentDir();
+            if (profileId === getActiveProfileId(base)) return getAgentDir();
+            return listProfiles(base).profiles.find((profile) => profile.id === profileId)?.agentDir;
+          } catch {
+            return undefined;
+          }
+        },
+        broadcast: (channel, payload) => broadcastToWindows(channel, payload),
+        hasRenderer: () => BrowserWindow.getAllWindows().length > 0,
+        isHeadless: () => HEADLESS_EVAL,
+      });
+      vlog("permissions_bridge_started", { url: permissionInfo.url });
+    }),
+  ]);
+  if (quitting) return;
   try {
     remoteManager = createRemoteManager();
     await remoteManager.start();
@@ -3932,6 +4013,19 @@ app.whenReady().then(async () => {
     remoteManager = null;
     process.stderr.write(`[pi-nook] failed to start Remote Access manager: ${error instanceof Error ? error.message : String(error)}\n`);
   }
+  if (quitting) return;
+  installIpcSenderGuard();
+  registerIpc();
+  const initialOpenRequest = parseRendererOpenRequest(process.argv, process.cwd());
+  if (initialOpenRequest) queueOpenRequest(initialOpenRequest);
+  // Renderer boot depends on app:info/sessions/profiles/swarm/remote/routines
+  // services above, but not on the routines scheduler, local API server or
+  // updater staging cleanup; create the window first and start those after.
+  createWindow();
+  appBooted = true;
+  void getUpdaterService().cleanupStaging({ force: true }).catch(() => {});
+  scheduleUpdaterAutoCheck();
+  registerQuickCaptureShortcut();
   try {
     getRoutinesService().start();
   } catch (error) {
@@ -3940,40 +4034,63 @@ app.whenReady().then(async () => {
   try {
     localApiServer = createLocalApiServer();
     await localApiServer.start();
+    if (quitting && localApiServer) {
+      await localApiServer.stop().catch(() => undefined);
+      localApiServer = null;
+    }
   } catch (error) {
     process.stderr.write(`[pi-nook] failed to start local API: ${error instanceof Error ? error.message : String(error)}\n`);
   }
-  installIpcSenderGuard();
-  registerIpc();
-  void getUpdaterService().cleanupStaging({ force: true }).catch(() => {});
-  const initialOpenRequest = parseRendererOpenRequest(process.argv, process.cwd());
-  if (initialOpenRequest) queueOpenRequest(initialOpenRequest);
-  createWindow();
-  appBooted = true;
-  scheduleUpdaterAutoCheck();
-  registerQuickCaptureShortcut();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
-app.on("before-quit", () => {
-  quitting = true;
+function boundedQuitCleanup(tasks: Promise<unknown>[], timeoutMs: number): Promise<void> {
+  if (tasks.length === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: NodeJS.Timeout | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(() => {
+      process.stderr.write(`[pi-nook] quit cleanup timed out after ${timeoutMs}ms; continuing quit\n`);
+      finish();
+    }, timeoutMs);
+    void Promise.allSettled(tasks).then(finish, finish);
+  });
+}
+
+function collectQuitCleanupTasks(tasks: Promise<unknown>[]): void {
   try {
     globalShortcut.unregister("CommandOrControl+Shift+Space");
   } catch {
     // best effort
   }
   vlog("app_quit", { activeRpcKey, poolSize: rpcPool.size });
-  terminal.killAll();
-  void swarm.stop();
+  stopRpcIdleReaper();
+  try {
+    resetFlightCache();
+  } catch {
+    // best effort
+  }
+  try {
+    terminal.killAll();
+  } catch {}
+  tasks.push(swarm.stop());
   if (stopWatching) {
     stopWatching();
     stopWatching = null;
   }
   if (recall) {
-    recall.stop();
+    try {
+      recall.stop();
+    } catch {}
     recall = null;
   }
   const permissionBridge = getPermissionBridge();
@@ -4002,7 +4119,7 @@ app.on("before-quit", () => {
     routinesService = null;
   }
   if (localApiServer) {
-    void localApiServer.stop();
+    tasks.push(localApiServer.stop());
     localApiServer = null;
   }
   if (ideBridge) {
@@ -4015,7 +4132,9 @@ app.on("before-quit", () => {
   }
   nookConfigService = null;
   if (remoteManager) {
-    void remoteManager.stop();
+    // Replaces the previous fire-and-forget `void remoteManager.stop()` call:
+    // the stop promise is collected and awaited under the bounded quit budget.
+    tasks.push(remoteManager.stop());
     remoteManager = null;
   }
   if (lspBridge) {
@@ -4023,11 +4142,16 @@ app.on("before-quit", () => {
     lspBridge = null;
   }
   if (lspService) {
-    void lspService.shutdown();
+    tasks.push(lspService.shutdown());
     lspService = null;
   }
   if (updaterService) {
-    void updaterService.cleanupStaging().catch(() => {});
+    try {
+      if (updaterService.getState().status === "installing") quittingForUpdate = true;
+    } catch {
+      // best effort
+    }
+    tasks.push(updaterService.cleanupStaging());
     updaterService = null;
   }
   mcpService = null;
@@ -4051,7 +4175,63 @@ app.on("before-quit", () => {
   if (old) all.add(old);
   for (const entry of rpcPool.values()) all.add(entry.rpc);
   rpcPool.clear();
-  for (const instance of all) void instance.stop();
+  for (const instance of all) tasks.push(instance.stop());
+}
+
+app.on("before-quit", (event) => {
+  // Non-destructive flags only: windows must still close (and dirty IDE tabs
+  // may cancel unload) before any backend service is torn down. Destructive
+  // cleanup runs in will-quit once unload has been accepted.
+  quitting = true;
+  if (!quittingForUpdate) {
+    try {
+      if (updaterService?.getState().status === "installing") quittingForUpdate = true;
+    } catch {
+      // best effort
+    }
+  }
+  // A repeated quit request while will-quit cleanup is pending must not
+  // restart cleanup or let the app linger half-torn-down.
+  if (quitCleanupStarted && !quitCleanupDone) event.preventDefault();
+});
+
+app.on("will-quit", (event) => {
+  // All windows have closed and unload prompts were accepted (a cancelled
+  // quit never reaches will-quit), so destructive teardown is now safe.
+  quitting = true;
+  if (quitCleanupStarted) {
+    // Repeated will-quit (e.g. during the final app.quit() below): hold while
+    // cleanup is pending, then let the already-completed quit proceed.
+    if (!quitCleanupDone) event.preventDefault();
+    return;
+  }
+  quitCleanupStarted = true;
+  event.preventDefault();
+  const tasks: Promise<unknown>[] = [];
+  try {
+    collectQuitCleanupTasks(tasks);
+  } catch (error) {
+    // A synchronous teardown failure must never leave quit prevented forever.
+    process.stderr.write(`[pi-nook] quit cleanup setup error: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  // Bound quit cleanup so hanging children/server stops can never wedge the
+  // app; the updater's own 8s forced-exit fallback remains a last resort.
+  void boundedQuitCleanup(tasks, QUIT_CLEANUP_TIMEOUT_MS)
+    .catch((error) => {
+      process.stderr.write(`[pi-nook] quit cleanup failed: ${error instanceof Error ? error.message : String(error)}\n`);
+    })
+    .finally(() => {
+      quitCleanupDone = true;
+      try {
+        app.quit();
+      } catch {
+        try {
+          app.exit(0);
+        } catch {
+          // ignore forced-exit failure after teardown
+        }
+      }
+    });
 });
 
 app.on("window-all-closed", () => {

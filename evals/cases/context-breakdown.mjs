@@ -815,6 +815,85 @@ try {
   );
 
   // -------------------------------------------------------------------------
+  // 6b. P2 perf: bounded breakdown cache keyed by session stat + inputs
+  // -------------------------------------------------------------------------
+  const cachePath = path.join(sessionDir, "2026-02-05T00-00-00-000Z_cache.jsonl");
+  const cacheBaseLines = [
+    { type: "session", version: 3, id: "cache-session", timestamp: "2026-02-05T00:00:00.000Z", cwd: workspace },
+    {
+      type: "message",
+      id: "cache-u1",
+      parentId: null,
+      timestamp: "2026-02-05T00:00:01.000Z",
+      message: { role: "user", content: [{ type: "text", text: "Cache behavior marker" }] },
+    },
+  ];
+  writeFileSync(cachePath, cacheBaseLines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+  const cacheOptions = {
+    agentDir,
+    sessionRoot,
+    sessionPath: cachePath,
+    cwd: workspace,
+    contextWindow: 128000,
+    compaction: { enabled: true, reserveTokens: 16384 },
+  };
+  const cacheHit1 = backend.buildSessionContextBreakdown({ ...cacheOptions, now: "2026-03-01T00:00:00.000Z" });
+  const cacheHit2 = backend.buildSessionContextBreakdown({ ...cacheOptions, now: "2026-03-02T00:00:00.000Z" });
+  const withoutGeneratedAt = (result) => {
+    const copy = { ...result };
+    delete copy.generatedAt;
+    return JSON.stringify(copy);
+  };
+  ok(
+    cacheHit1.generatedAt === "2026-03-01T00:00:00.000Z" && cacheHit2.generatedAt === "2026-03-02T00:00:00.000Z",
+    "cached breakdown recomputes generatedAt per call",
+  );
+  ok(withoutGeneratedAt(cacheHit1) === withoutGeneratedAt(cacheHit2), "repeated breakdown returns identical cached output");
+  cacheHit1.usedTokens = -1;
+  cacheHit1.buckets.length = 0;
+  const cacheHit3 = backend.buildSessionContextBreakdown({ ...cacheOptions, now: "2026-03-03T00:00:00.000Z" });
+  ok(
+    cacheHit3.usedTokens === cacheHit2.usedTokens && cacheHit3.buckets.length === cacheHit2.buckets.length,
+    "cached breakdown result is cloned per caller",
+  );
+  const cacheUsage = backend.buildSessionContextBreakdown({ ...cacheOptions, usage: { tokens: 12345 }, now: "2026-03-04T00:00:00.000Z" });
+  ok(cacheUsage.usedTokens === 12345, "cache key includes usage input");
+  const cacheCompaction = backend.buildSessionContextBreakdown({
+    ...cacheOptions,
+    compaction: { enabled: false },
+    now: "2026-03-05T00:00:00.000Z",
+  });
+  ok(
+    cacheCompaction.autocompactBuffer === 0 && cacheCompaction.usedTokens === cacheHit2.usedTokens,
+    "cache key includes compaction input",
+  );
+  writeFileSync(
+    cachePath,
+    cacheBaseLines
+      .concat([
+        {
+          type: "message",
+          id: "cache-u2",
+          parentId: "cache-u1",
+          timestamp: "2026-02-05T00:00:02.000Z",
+          message: { role: "user", content: [{ type: "text", text: "CACHE_INVALIDATION_NEW_MESSAGE" }] },
+        },
+      ])
+      .map((line) => JSON.stringify(line))
+      .join("\n") + "\n",
+  );
+  const cacheAfterEdit = backend.buildSessionContextBreakdown({ ...cacheOptions, now: "2026-03-06T00:00:00.000Z" });
+  ok(
+    cacheAfterEdit.messagesCount === cacheHit2.messagesCount + 1 && cacheAfterEdit.usedTokens > cacheHit2.usedTokens,
+    "session file change invalidates breakdown cache: " + JSON.stringify({ before: cacheHit2.messagesCount, after: cacheAfterEdit.messagesCount }),
+  );
+  const beforeDocMemory = cacheAfterEdit.buckets.find((bucket) => bucket.id === "memory")?.tokens || 0;
+  writeFileSync(path.join(workspace, "AGENTS.override.md"), "OVERRIDE_DOC_MARKER ".repeat(200));
+  const cacheAfterDoc = backend.buildSessionContextBreakdown({ ...cacheOptions, now: "2026-03-07T00:00:00.000Z" });
+  const afterDocMemory = cacheAfterDoc.buckets.find((bucket) => bucket.id === "memory")?.tokens || 0;
+  ok(afterDocMemory !== beforeDocMemory, "workspace doc change invalidates breakdown cache: " + beforeDocMemory + " -> " + afterDocMemory);
+
+  // -------------------------------------------------------------------------
   // 7. Wiring contracts (IPC, preload, types, store, CSS/theme, modal)
   // -------------------------------------------------------------------------
   const mainSource = readFileSync("electron/main.ts", "utf8");

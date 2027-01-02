@@ -90,6 +90,35 @@ try {
   mkdirSync(emptyPath, { recursive: true });
   const dirRes = mod.buildChronicle(emptyPath);
   assert(!dirRes.ok && /regular file/i.test(dirRes.error || ""), "directory path rejected: " + dirRes.error);
+
+  // P2 perf: bounded chronicle cache returns cloned output and invalidates on
+  // same-size rewrite/appends via session stat stamps.
+  const cachedFirst = mod.buildChronicle(file);
+  assert(cachedFirst.ok && cachedFirst.nodes.length === result.nodes.length, "cached chronicle matches original output");
+  cachedFirst.nodes[0].label = "MUTATED_CHRONICLE_CACHE";
+  cachedFirst.stats.toolCalls = -1;
+  const cachedSecond = mod.buildChronicle(file);
+  assert(
+    cachedSecond.ok && !cachedSecond.nodes.some((node) => node.label === "MUTATED_CHRONICLE_CACHE") && cachedSecond.stats.toolCalls === result.stats.toolCalls,
+    "cached chronicle result is cloned per caller",
+  );
+  const cachedNodesBefore = cachedSecond.nodes.length;
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8") +
+      JSON.stringify({ type: "message", id: "u3", parentId: "e1", timestamp: t(9), message: { role: "user", content: [{ type: "text", text: "Second user turn after cache" }] } }) +
+      "\n",
+  );
+  const cachedAfterAppend = mod.buildChronicle(file);
+  assert(
+    cachedAfterAppend.ok && cachedAfterAppend.nodes.length === cachedNodesBefore + 1 && cachedAfterAppend.nodes.some((node) => node.entryId === "u3"),
+    "chronicle cache invalidates after session append: " + cachedNodesBefore + " -> " + cachedAfterAppend.nodes.length,
+  );
+  const cachedSameSize = mod.buildChronicle(file);
+  assert(
+    cachedSameSize.ok && cachedSameSize.nodes.length === cachedAfterAppend.nodes.length && cachedSameSize.nodes.some((node) => node.entryId === "u3"),
+    "repeated chronicle read after append stays stable",
+  );
   console.log("CHRONICLE_OK");
 } finally {
   rmSync(tmp, { recursive: true, force: true });

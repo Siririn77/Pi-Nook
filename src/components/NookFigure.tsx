@@ -1,5 +1,8 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useState } from "react";
 import { NOOK_STATES, type NookState } from "../lib/nook";
+
+const NOOK_POSE_FADE_MS = 560;
+const MAX_FADING_POSES = 3;
 
 export interface NookFigureProps {
   state: NookState;
@@ -343,7 +346,7 @@ function Crack() {
   );
 }
 
-function Pose({ state, children }: { state: NookState; children: React.ReactNode }) {
+function Pose({ state, children }: { state: NookState; children?: React.ReactNode }) {
   return (
     <div className={`nook-pose nook-pose-${state}`} style={{ position: "absolute", inset: 0 }}>
       {children}
@@ -351,15 +354,14 @@ function Pose({ state, children }: { state: NookState; children: React.ReactNode
   );
 }
 
-function buildPoses(): Record<NookState, React.ReactNode> {
-  return {
-    rest: (
+const POSE_RENDERERS: Record<NookState, () => React.ReactNode> = {
+  rest: () => (
       <Pose state="rest">
         <Person eyes={<EyesOpen />} />
         <MiniMark />
       </Pose>
     ),
-    sleep: (
+    sleep: () => (
       <Pose state="sleep">
         <Person eyes={<EyesClosed />} className="nook-breathe" />
         <Hand kind="lavender" x={98} y={168} rotate={-14} size={26} />
@@ -367,7 +369,7 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <SleepDots />
       </Pose>
     ),
-    think: (
+    think: () => (
       <Pose state="think">
         <div className="nook-thoughts" style={{ position: "absolute", inset: 0 }}>
           <Box x={104} y={34} w={13} h={13} r={4.5} className="nook-fill-lavender nook-thought-1" />
@@ -379,7 +381,7 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <Hand kind="teal" x={188} y={132} rotate={12} size={28} className="nook-tapper" />
       </Pose>
     ),
-    "work-type": (
+    "work-type": () => (
       <Pose state="work-type">
         <Person dx={-32} dy={-4} eyes={<EyesOpen lookX={4} lookY={4} />} />
         <Laptop />
@@ -387,7 +389,7 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <Hand kind="teal" x={186} y={174} rotate={6} size={25} className="nook-type-r" />
       </Pose>
     ),
-    "work-study": (
+    "work-study": () => (
       <Pose state="work-study">
         <Person dx={-32} dy={-4} eyes={<EyesOpen lookX={4} lookY={5} />} />
         <OpenBook />
@@ -395,7 +397,7 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <Hand kind="teal" x={213} y={172} rotate={12} size={25} className="nook-hold-r" />
       </Pose>
     ),
-    "work-plan": (
+    "work-plan": () => (
       <Pose state="work-plan">
         <Person dx={-32} dy={-4} eyes={<EyesOpen lookX={4} lookY={5} />} />
         <Notebook />
@@ -404,7 +406,7 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <Hand kind="teal" x={206} y={156} rotate={10} size={26} className="nook-write-hand" />
       </Pose>
     ),
-    terminal: (
+    terminal: () => (
       <Pose state="terminal">
         <Person dx={-26} dy={0} eyes={<EyesOpen lookX={4} lookY={5} />} />
         <TerminalCard />
@@ -412,7 +414,7 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <Hand kind="teal" x={216} y={172} rotate={8} size={27} className="nook-hold-r" />
       </Pose>
     ),
-    browser: (
+    browser: () => (
       <Pose state="browser">
         <Person dx={-28} dy={0} eyes={<EyesOpen lookX={4} lookY={4} />} />
         <BrowserWindow />
@@ -420,18 +422,18 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <Hand kind="teal" x={218} y={174} rotate={8} size={27} className="nook-hold-r" />
       </Pose>
     ),
-    swarm: (
+    swarm: () => (
       <Pose state="swarm">
         <SwarmGrid />
       </Pose>
     ),
-    compact: (
+    compact: () => (
       <Pose state="compact">
         <OrbitCells />
         <Person eyes={<EyesClosed />} className="nook-compact-person" />
       </Pose>
     ),
-    ask: (
+    ask: () => (
       <Pose state="ask">
         <Person tilt={-2} eyes={<EyesOpen lookX={2} lookY={-2} />} />
         <Hand kind="lavender" x={64} y={134} rotate={-12} size={28} className="nook-ask-low" />
@@ -439,7 +441,7 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <Box x={196} y={20} w={11} h={11} r={3.5} className="nook-fill-lavender nook-ask-dot" />
       </Pose>
     ),
-    error: (
+    error: () => (
       <Pose state="error">
         <Person tilt={-4} eyes={<EyesOpen narrowLeft lookX={-1} lookY={2} />} />
         <Crack />
@@ -447,7 +449,7 @@ function buildPoses(): Record<NookState, React.ReactNode> {
         <Hand kind="teal" x={184} y={148} rotate={-24} size={27} className="nook-droop-r" />
       </Pose>
     ),
-    done: (
+    done: () => (
       <Pose state="done">
         <Sparkles />
         <Person eyes={<EyesClosed happy />} className="nook-nod" />
@@ -456,10 +458,58 @@ function buildPoses(): Record<NookState, React.ReactNode> {
       </Pose>
     ),
   };
+
+interface FadingPose {
+  pose: NookState;
+  until: number;
 }
 
-export function NookFigure({ state, blinking = false, paused = false, className = "", decorative = false }: NookFigureProps) {
-  const poses = useMemo(() => buildPoses(), []);
+interface PoseTracker {
+  current: NookState;
+  fading: FadingPose[];
+}
+
+function advancePoseTracker(tracker: PoseTracker, next: NookState): PoseTracker {
+  if (tracker.current === next) return tracker;
+  const now = Date.now();
+  // Keep every recent pose whose fade is still running so rapid transitions
+  // (A→B→C within one fade window) never swap an older fading pose to an empty
+  // placeholder mid-crossfade. Each pose keeps its own expiry timestamp.
+  const fading = tracker.fading
+    .filter((entry) => entry.pose !== next && entry.pose !== tracker.current && entry.until > now)
+    .map((entry) => ({ ...entry }));
+  fading.push({ pose: tracker.current, until: now + NOOK_POSE_FADE_MS });
+  return { current: next, fading: fading.slice(-MAX_FADING_POSES) };
+}
+
+export const NookFigure = React.memo(function NookFigure({ state, blinking = false, paused = false, className = "", decorative = false }: NookFigureProps) {
+  const [poseTracker, setPoseTracker] = useState<PoseTracker>(() => ({ current: state, fading: [] }));
+  if (poseTracker.current !== state) {
+    setPoseTracker((tracker) => advancePoseTracker(tracker, state));
+  }
+  const tracker = poseTracker.current === state ? poseTracker : advancePoseTracker(poseTracker, state);
+  const fadingPoses = new Set(tracker.fading.map((entry) => entry.pose));
+  useEffect(() => {
+    const now = Date.now();
+    const pending = tracker.fading.filter((entry) => entry.until > now);
+    if (pending.length !== tracker.fading.length) {
+      setPoseTracker((current) => {
+        const at = Date.now();
+        const next = current.fading.filter((entry) => entry.until > at);
+        return next.length === current.fading.length ? current : { ...current, fading: next };
+      });
+    }
+    if (!pending.length) return undefined;
+    const nextExpiry = Math.min(...pending.map((entry) => entry.until));
+    const timer = window.setTimeout(() => {
+      setPoseTracker((current) => {
+        const at = Date.now();
+        const next = current.fading.filter((entry) => entry.until > at);
+        return next.length === current.fading.length ? current : { ...current, fading: next };
+      });
+    }, Math.max(0, nextExpiry - Date.now()) + 16);
+    return () => window.clearTimeout(timer);
+  }, [tracker]);
   return (
     <div
       className={`nook-figure ${blinking ? "is-blinking" : ""} ${paused ? "is-paused" : ""} ${className}`}
@@ -469,13 +519,17 @@ export function NookFigure({ state, blinking = false, paused = false, className 
       <span className="nook-aura" aria-hidden="true" />
       <div className="nook-canvas" aria-hidden="true">
         <div className="nook-stage">
-          {NOOK_STATES.map((item) => (
-            <div key={item} className={`nook-pose-wrap ${item === state ? "is-active" : ""}`}>
-              {poses[item]}
-            </div>
-          ))}
+          {NOOK_STATES.map((item) => {
+            const active = item === state;
+            const fading = !active && fadingPoses.has(item);
+            return (
+              <div key={item} className={`nook-pose-wrap ${active ? "is-active" : ""}`}>
+                {active || fading ? POSE_RENDERERS[item]() : <Pose state={item} />}
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>
   );
-}
+});

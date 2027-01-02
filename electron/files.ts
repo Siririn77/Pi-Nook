@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, openSync, closeSync, readSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, promises as fsPromises } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 
@@ -8,7 +8,8 @@ export const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 export const MAX_STAGE_BYTES = 25 * 1024 * 1024;
 const MAX_LIST_FILES = 5000;
 const MAX_LIST_DEPTH = 8;
-const LIST_CACHE_MS = 2500;
+const LIST_CACHE_MS = 10_000;
+const LIST_CACHE_MAX_ENTRIES = 64;
 const STAGE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const IGNORE_DIRS = new Set([
@@ -116,7 +117,13 @@ export interface StagedAttachment {
   mimeType: string;
 }
 
-const listCache = new Map<string, { at: number; result: WorkspaceFileList }>();
+const listCache = new Map<string, { at: number; mtimeMs: number; result: WorkspaceFileList }>();
+const listInFlight = new Map<string, Promise<WorkspaceFileList>>();
+
+export function clearWorkspaceFileListCache(cwd?: string): void {
+  if (cwd) listCache.delete(path.resolve(cwd));
+  else listCache.clear();
+}
 
 export function mimeForName(name: string, fallback = "application/octet-stream"): string {
   const ext = path.extname(name).toLowerCase();
@@ -167,22 +174,22 @@ function resolveInsideWorkspace(rootReal: string, relPath: string): string {
   return real;
 }
 
-function hasBinaryPrefix(file: string): boolean {
-  let fd = -1;
+async function hasBinaryPrefix(file: string): Promise<boolean> {
+  let handle: Awaited<ReturnType<typeof fsPromises.open>> | null = null;
   try {
-    fd = openSync(file, "r");
+    handle = await fsPromises.open(file, "r");
     const buffer = Buffer.allocUnsafe(8192);
-    const bytes = readSync(fd, buffer, 0, buffer.length, 0);
-    for (let index = 0; index < bytes; index++) {
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    for (let index = 0; index < bytesRead; index++) {
       if (buffer[index] === 0) return true;
     }
     return false;
   } catch {
     return true;
   } finally {
-    if (fd >= 0) {
+    if (handle) {
       try {
-        closeSync(fd);
+        await handle.close();
       } catch {
         // ignore
       }
@@ -190,23 +197,23 @@ function hasBinaryPrefix(file: string): boolean {
   }
 }
 
-function readTextHead(file: string, size: number): { text: string; truncated: boolean } {
-  let fd = -1;
+async function readTextHead(file: string, size: number): Promise<{ text: string; truncated: boolean }> {
+  let handle: Awaited<ReturnType<typeof fsPromises.open>> | null = null;
   try {
-    fd = openSync(file, "r");
+    handle = await fsPromises.open(file, "r");
     const limit = Math.min(size, MAX_TEXT_BYTES);
     const buffer = Buffer.allocUnsafe(limit);
-    const bytes = readSync(fd, buffer, 0, limit, 0);
-    let text = buffer.subarray(0, bytes).toString("utf8");
+    const { bytesRead } = await handle.read(buffer, 0, limit, 0);
+    let text = buffer.subarray(0, bytesRead).toString("utf8");
     if (text.length > MAX_TEXT_CHARS) {
       text = text.slice(0, MAX_TEXT_CHARS);
       return { text, truncated: true };
     }
-    return { text, truncated: size > bytes };
+    return { text, truncated: size > bytesRead };
   } finally {
-    if (fd >= 0) {
+    if (handle) {
       try {
-        closeSync(fd);
+        await handle.close();
       } catch {
         // ignore
       }
@@ -214,17 +221,14 @@ function readTextHead(file: string, size: number): { text: string; truncated: bo
   }
 }
 
-export function listWorkspaceFiles(cwd: string): WorkspaceFileList {
-  const root = assertDirectory(cwd);
-  const cached = listCache.get(root);
-  if (cached && Date.now() - cached.at < LIST_CACHE_MS) return cached.result;
+async function walkWorkspaceFiles(root: string): Promise<WorkspaceFileList> {
   const files: string[] = [];
   let truncated = false;
-  const walk = (dir: string, relativeDir: string, depth: number) => {
+  const walk = async (dir: string, relativeDir: string, depth: number): Promise<void> => {
     if (depth > MAX_LIST_DEPTH || truncated) return;
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await fsPromises.readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -238,7 +242,7 @@ export function listWorkspaceFiles(cwd: string): WorkspaceFileList {
       const relative = relativeDir ? `${relativeDir}/${name}` : name;
       if (entry.isDirectory()) {
         if (IGNORE_DIRS.has(name)) continue;
-        walk(path.join(dir, name), relative, depth + 1);
+        await walk(path.join(dir, name), relative, depth + 1);
         continue;
       }
       if (entry.isFile()) {
@@ -246,13 +250,47 @@ export function listWorkspaceFiles(cwd: string): WorkspaceFileList {
       }
     }
   };
-  walk(root, "", 0);
-  const result = { files, truncated };
-  listCache.set(root, { at: Date.now(), result });
-  return result;
+  await walk(root, "", 0);
+  return { files, truncated };
 }
 
-export function readWorkspaceFile(cwd: string, relPath: string): WorkspaceFileReadResult {
+export async function listWorkspaceFiles(cwd: string): Promise<WorkspaceFileList> {
+  const root = assertDirectory(cwd);
+  let rootMtimeMs = 0;
+  try {
+    rootMtimeMs = (await fsPromises.stat(root)).mtimeMs;
+  } catch {}
+  const cached = listCache.get(root);
+  if (cached && cached.mtimeMs === rootMtimeMs && Date.now() - cached.at < LIST_CACHE_MS) return cached.result;
+  const existing = listInFlight.get(root);
+  if (existing) return existing;
+  const tracked = (async () => {
+    try {
+      const result = await walkWorkspaceFiles(root);
+      let afterMtimeMs = rootMtimeMs;
+      try {
+        afterMtimeMs = (await fsPromises.stat(root)).mtimeMs;
+      } catch {}
+      // Only cache when the workspace root did not change during the walk, so
+      // a concurrent top-level create/delete is never hidden by the cache.
+      if (afterMtimeMs === rootMtimeMs) {
+        listCache.delete(root);
+        listCache.set(root, { at: Date.now(), mtimeMs: afterMtimeMs, result });
+        if (listCache.size > LIST_CACHE_MAX_ENTRIES) {
+          const oldest = listCache.keys().next().value;
+          if (oldest !== undefined) listCache.delete(oldest);
+        }
+      }
+      return result;
+    } finally {
+      listInFlight.delete(root);
+    }
+  })();
+  listInFlight.set(root, tracked);
+  return tracked;
+}
+
+export async function readWorkspaceFile(cwd: string, relPath: string): Promise<WorkspaceFileReadResult> {
   const root = assertDirectory(cwd);
   const rootReal = realpathSync(root);
   const file = resolveInsideWorkspace(rootReal, relPath);
@@ -266,7 +304,7 @@ export function readWorkspaceFile(cwd: string, relPath: string): WorkspaceFileRe
 
   if (isImageExtension(ext)) {
     if (size > MAX_IMAGE_BYTES) throw new Error(`Image is too large (max ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB)`);
-    const data = readFileSafe(file).toString("base64");
+    const data = (await readFileSafe(file)).toString("base64");
     return {
       path: file,
       relativePath,
@@ -275,11 +313,10 @@ export function readWorkspaceFile(cwd: string, relPath: string): WorkspaceFileRe
       mimeType,
       kind: "image",
       data,
-      preview: `data:${mimeType};base64,${data}`,
     };
   }
 
-  const binary = isBinaryExtension(ext) || (!isTextExtension(ext) && hasBinaryPrefix(file));
+  const binary = isBinaryExtension(ext) || (!isTextExtension(ext) && (await hasBinaryPrefix(file)));
   if (binary) {
     return { path: file, relativePath, name, size, mimeType, kind: "binary" };
   }
@@ -287,22 +324,22 @@ export function readWorkspaceFile(cwd: string, relPath: string): WorkspaceFileRe
     // Still return a path note; do not load a huge file into the prompt.
     return { path: file, relativePath, name, size, mimeType, kind: "binary" };
   }
-  const { text, truncated } = readTextHead(file, size);
+  const { text, truncated } = await readTextHead(file, size);
   return { path: file, relativePath, name, size, mimeType, kind: "text", text, truncated };
 }
 
-function readFileSafe(file: string): Buffer {
-  let fd = -1;
+async function readFileSafe(file: string): Promise<Buffer> {
+  let handle: Awaited<ReturnType<typeof fsPromises.open>> | null = null;
   try {
-    fd = openSync(file, "r");
-    const size = statSync(file).size;
+    handle = await fsPromises.open(file, "r");
+    const size = (await handle.stat()).size;
     const buffer = Buffer.allocUnsafe(size);
-    const bytes = readSync(fd, buffer, 0, size, 0);
-    return buffer.subarray(0, bytes);
+    const { bytesRead } = await handle.read(buffer, 0, size, 0);
+    return buffer.subarray(0, bytesRead);
   } finally {
-    if (fd >= 0) {
+    if (handle) {
       try {
-        closeSync(fd);
+        await handle.close();
       } catch {
         // ignore
       }

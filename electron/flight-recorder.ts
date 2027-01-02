@@ -7,7 +7,7 @@
  */
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
-import type { CheckpointInfo, CheckpointService } from "./checkpoints.ts";
+import type { CheckpointInfo } from "./checkpoints.ts";
 
 export type FlightEventKind =
   | "message"
@@ -84,9 +84,15 @@ export interface FlightTimelineResult {
   branchEntries: number;
 }
 
+export interface FlightCheckpointSource {
+  listCheckpoints(options?: { cwd?: string; sessionId?: string }): Promise<CheckpointInfo[]>;
+  listCheckpointsForSession?(options: { sessionId?: string | null; sessionFile?: string | null }): Promise<CheckpointInfo[]>;
+  getRevision?(): number;
+}
+
 export interface FlightRecorderOptions {
   sessionRoot: string;
-  checkpoints: Pick<CheckpointService, "listCheckpoints">;
+  checkpoints: FlightCheckpointSource;
   log?: (message: string) => void;
 }
 
@@ -96,6 +102,10 @@ const MAX_SUMMARY_BYTES = 420;
 const MAX_DETAIL_CHARS = 32_000;
 const MAX_ARGS_CHARS = 16_000;
 const SAMPLE_BYTES = 64;
+const MAX_SESSION_CACHE_ENTRIES = 8;
+const MAX_SESSION_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_BUILT_CACHE_ENTRIES = 8;
+const MAX_DETAIL_CACHE_ENTRIES = 32;
 
 interface SessionCache {
   path: string;
@@ -116,10 +126,107 @@ interface SessionCache {
   tailSample: Buffer;
 }
 
+type DetailRecipe =
+  | { type: "model"; entry: any }
+  | { type: "thinking"; entry: any }
+  | { type: "compactionEntry"; entry: any }
+  | { type: "messageText"; message: any }
+  | { type: "summaryMessage"; message: any }
+  | { type: "custom"; data: any; planMode: boolean }
+  | { type: "toolCall"; block: any; checkpoint: CheckpointInfo | null }
+  | { type: "plan"; message: any; details: any }
+  | { type: "todo"; message: any; items: any[] }
+  | { type: "toolResult"; message: any; details: any }
+  | { type: "bash"; message: any }
+  | { type: "checkpoint"; checkpoint: CheckpointInfo };
+
+interface BuiltEvent {
+  summary: FlightEventSummary;
+  recipe: DetailRecipe | null;
+  order: number;
+}
+
+interface BuiltSessionCache {
+  path: string;
+  sessionStamp: string;
+  checkpointKey: string;
+  checkpoints: CheckpointInfo[];
+  events: BuiltEvent[];
+  recipes: Map<string, DetailRecipe>;
+  details: Map<string, FlightEventDetailData>;
+  linked: number;
+  branchEntries: number;
+}
+
 const sessionCache = new Map<string, SessionCache>();
+const builtEventsCache = new Map<string, BuiltSessionCache>();
 
 export function resetFlightCache(): void {
   sessionCache.clear();
+  builtEventsCache.clear();
+}
+
+export function getFlightCacheStats(): {
+  sessions: number;
+  built: number;
+  maxSessions: number;
+  maxBuilt: number;
+  maxSessionBytes: number;
+} {
+  return {
+    sessions: sessionCache.size,
+    built: builtEventsCache.size,
+    maxSessions: MAX_SESSION_CACHE_ENTRIES,
+    maxBuilt: MAX_BUILT_CACHE_ENTRIES,
+    maxSessionBytes: MAX_SESSION_CACHE_BYTES,
+  };
+}
+
+function sessionCacheStamp(cache: SessionCache): string {
+  return `${cache.size}|${cache.mtimeMs}|${cache.ctimeMs}|${cache.offset}|${cache.pending.length}|${cache.lastId ?? ""}|${cache.entries.size}`;
+}
+
+function touchSessionCache(targetPath: string, cache: SessionCache): void {
+  if (sessionCache.has(targetPath)) sessionCache.delete(targetPath);
+  sessionCache.set(targetPath, cache);
+  let totalBytes = 0;
+  for (const item of sessionCache.values()) totalBytes += Math.max(0, item.size);
+  while (
+    sessionCache.size > 1 &&
+    (sessionCache.size > MAX_SESSION_CACHE_ENTRIES || totalBytes > MAX_SESSION_CACHE_BYTES)
+  ) {
+    const oldest = sessionCache.keys().next().value as string | undefined;
+    if (oldest === undefined || oldest === targetPath) break;
+    const removed = sessionCache.get(oldest);
+    sessionCache.delete(oldest);
+    builtEventsCache.delete(oldest);
+    totalBytes -= Math.max(0, removed?.size ?? 0);
+  }
+}
+
+function touchBuiltCache(entry: BuiltSessionCache): void {
+  if (builtEventsCache.has(entry.path)) builtEventsCache.delete(entry.path);
+  builtEventsCache.set(entry.path, entry);
+  while (builtEventsCache.size > MAX_BUILT_CACHE_ENTRIES) {
+    const oldest = builtEventsCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    builtEventsCache.delete(oldest);
+  }
+}
+
+function checkpointFingerprint(checkpoints: CheckpointInfo[]): string {
+  let text = "";
+  try {
+    text = JSON.stringify(checkpoints);
+  } catch {
+    text = String(checkpoints.length);
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${checkpoints.length}:${text.length}:${(hash >>> 0).toString(16)}`;
 }
 
 export function resolveFlightSessionPath(sessionRoot: string, sessionPath: string): string {
@@ -425,14 +532,16 @@ function loadSessionCache(targetPath: string): SessionCache {
   const cache = sessionCache.get(targetPath);
   if (!cache) {
     const created = parseFull(targetPath, stat);
-    sessionCache.set(targetPath, created);
+    builtEventsCache.delete(targetPath);
+    touchSessionCache(targetPath, created);
     return created;
   }
-  if (cache.size === size && Math.floor(cache.mtimeMs) === Math.floor(mtimeMs) && Math.floor(cache.ctimeMs) === Math.floor(ctimeMs)) {
+  if (cache.size === size && cache.mtimeMs === mtimeMs && cache.ctimeMs === ctimeMs) {
+    touchSessionCache(targetPath, cache);
     return cache;
   }
   const next = parseIncremental(targetPath, stat, cache);
-  if (next !== cache) sessionCache.set(targetPath, next);
+  touchSessionCache(targetPath, next);
   return next;
 }
 
@@ -459,13 +568,13 @@ function eventGroup(kind: FlightEventKind): FlightEventGroup {
 
 interface BuiltEvent {
   summary: FlightEventSummary;
-  detail: FlightEventDetailData;
+  recipe: DetailRecipe | null;
   order: number;
 }
 
 function makeEvent(
   base: Omit<FlightEventSummary, "timestamp" | "group" | "title"> & { title?: string },
-  detail: FlightEventDetailData,
+  recipe: DetailRecipe | null,
   order: number,
 ): BuiltEvent {
   const timestamp = isoFromMs(base.ts);
@@ -475,7 +584,89 @@ function makeEvent(
     group: eventGroup(base.kind),
     title: base.title || base.kind,
   };
-  return { summary, detail, order };
+  return { summary, recipe, order };
+}
+
+function materializeDetail(recipe: DetailRecipe | null | undefined): FlightEventDetailData {
+  if (!recipe) return {};
+  switch (recipe.type) {
+    case "model": {
+      const entry = recipe.entry || {};
+      return { text: `Provider: ${entry.provider || "unknown"}\nModel: ${entry.modelId || "unknown"}` };
+    }
+    case "thinking": {
+      const entry = recipe.entry || {};
+      return { text: `Thinking level: ${entry.thinkingLevel || "off"}` };
+    }
+    case "compactionEntry": {
+      const entry = recipe.entry || {};
+      const text = String(entry.summary || entry.message?.summary || "");
+      return { text: truncateChars(text) };
+    }
+    case "messageText":
+      return { text: truncateChars(textFromContent(recipe.message?.content)) };
+    case "summaryMessage": {
+      const message = recipe.message || {};
+      const text = String(message.summary || textFromContent(message.content) || "");
+      return { text: truncateChars(text) };
+    }
+    case "custom": {
+      const data = recipe.data && typeof recipe.data === "object" ? recipe.data : {};
+      const dataText = safeJson(data, 12_000);
+      if (recipe.planMode) {
+        const mode = data.mode === "ask" || data.mode === "plan" || data.mode === "build" ? data.mode : data.active ? "plan" : "build";
+        return {
+          mode: String(mode),
+          plan: typeof data.plan === "string" ? truncateChars(data.plan) : undefined,
+          customData: dataText,
+        };
+      }
+      return { customData: dataText };
+    }
+    case "toolCall": {
+      const rawArgs = recipe.block?.arguments ?? recipe.block?.input ?? recipe.block?.args ?? {};
+      return { args: safeJson(rawArgs), checkpoint: recipe.checkpoint || undefined };
+    }
+    case "plan": {
+      const planText = String(recipe.details?.plan ?? "");
+      const text = textFromContent(recipe.message?.content);
+      return {
+        plan: truncateChars(planText),
+        text: truncateChars(text),
+        details: recipe.details ? safeJson(recipe.details, 8000) : undefined,
+      };
+    }
+    case "todo": {
+      const items = Array.isArray(recipe.items) ? recipe.items : [];
+      const text = textFromContent(recipe.message?.content);
+      return {
+        todo: items.slice(0, 100).map((item) => ({
+          id: item?.id != null ? String(item.id) : undefined,
+          title: item?.title != null ? String(item.title) : undefined,
+          status: item?.status != null ? String(item.status) : undefined,
+          details: item?.details != null ? truncateChars(item.details, 4000) : undefined,
+          report: item?.report != null ? truncateChars(item.report, 4000) : undefined,
+        })),
+        text: truncateChars(text),
+      };
+    }
+    case "toolResult": {
+      const text = textFromContent(recipe.message?.content);
+      return {
+        result: truncateChars(text),
+        details: recipe.details ? safeJson(recipe.details, 12_000) : undefined,
+      };
+    }
+    case "bash": {
+      const command = String(recipe.message?.command || "");
+      const output = String(recipe.message?.output || "");
+      return { args: safeJson({ command }), result: truncateChars(output) };
+    }
+    case "checkpoint":
+      return { checkpoint: recipe.checkpoint };
+    default:
+      return {};
+  }
 }
 
 function capEvent(summary: FlightEventSummary): FlightEventSummary {
@@ -523,7 +714,7 @@ function normalizeFilter(raw: unknown): string {
 
 export class FlightRecorder {
   private readonly sessionRoot: string;
-  private readonly checkpoints: Pick<CheckpointService, "listCheckpoints">;
+  private readonly checkpoints: FlightCheckpointSource;
   private readonly log?: (message: string) => void;
 
   constructor(options: FlightRecorderOptions) {
@@ -532,28 +723,79 @@ export class FlightRecorder {
     this.log = options.log;
   }
 
-  private async buildEvents(sessionPath: string): Promise<{
-    cache: SessionCache;
-    events: BuiltEvent[];
-    linked: number;
-    branchEntries: number;
-  }> {
-    const target = resolveFlightSessionPath(this.sessionRoot, sessionPath);
-    const cache = loadSessionCache(target);
-    const branch = getBranchEntries(cache);
-    const built: BuiltEvent[] = [];
-    const details = new Map<string, FlightEventDetailData>();
-    let orderCounter = 0;
-    const nextOrder = () => ++orderCounter;
-
-    const allCheckpoints = await this.checkpoints.listCheckpoints();
-    const sessionId = cache.sessionId;
-    const relevantCheckpoints = allCheckpoints
+  private async fetchRelevantCheckpoints(target: string, sessionId: string | null): Promise<CheckpointInfo[]> {
+    const source = this.checkpoints;
+    let list: CheckpointInfo[];
+    if (typeof source.listCheckpointsForSession === "function") {
+      list = await source.listCheckpointsForSession({ sessionId: sessionId || null, sessionFile: target });
+    } else {
+      list = await source.listCheckpoints();
+    }
+    return (Array.isArray(list) ? list : [])
       .filter((checkpoint) => {
         if (checkpoint.sessionFile && path.resolve(String(checkpoint.sessionFile)) === target) return true;
         return Boolean(sessionId && checkpoint.sessionId === sessionId);
       })
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  }
+
+  private async getBuiltSession(target: string, cache: SessionCache): Promise<BuiltSessionCache> {
+    const sessionStamp = sessionCacheStamp(cache);
+    const source = this.checkpoints;
+    const revisionNow = typeof source.getRevision === "function" ? source.getRevision() : null;
+    const existing = builtEventsCache.get(target);
+    if (existing && existing.sessionStamp === sessionStamp && revisionNow != null && existing.checkpointKey === `rev:${revisionNow}`) {
+      touchBuiltCache(existing);
+      return existing;
+    }
+    let relevant: CheckpointInfo[];
+    let checkpointKey: string;
+    if (existing && revisionNow != null && existing.checkpointKey === `rev:${revisionNow}`) {
+      relevant = existing.checkpoints;
+      checkpointKey = existing.checkpointKey;
+    } else {
+      relevant = await this.fetchRelevantCheckpoints(target, cache.sessionId);
+      const revisionAfter = typeof source.getRevision === "function" ? source.getRevision() : null;
+      checkpointKey = revisionAfter != null ? `rev:${revisionAfter}` : `hash:${checkpointFingerprint(relevant)}`;
+      if (existing && revisionAfter == null && existing.sessionStamp === sessionStamp && existing.checkpointKey === checkpointKey) {
+        touchBuiltCache(existing);
+        return existing;
+      }
+    }
+    const built = this.buildSessionEvents(target, cache, relevant);
+    const entry: BuiltSessionCache = {
+      path: target,
+      sessionStamp,
+      checkpointKey,
+      checkpoints: relevant,
+      events: built.events,
+      recipes: built.recipes,
+      details: new Map(),
+      linked: built.linked,
+      branchEntries: built.branchEntries,
+    };
+    touchBuiltCache(entry);
+    return entry;
+  }
+
+  private async loadBuilt(sessionPath: string): Promise<{ cache: SessionCache; built: BuiltSessionCache }> {
+    const target = resolveFlightSessionPath(this.sessionRoot, sessionPath);
+    const cache = loadSessionCache(target);
+    const built = await this.getBuiltSession(target, cache);
+    return { cache, built };
+  }
+
+  private buildSessionEvents(target: string, cache: SessionCache, relevantCheckpoints: CheckpointInfo[]): {
+    events: BuiltEvent[];
+    recipes: Map<string, DetailRecipe>;
+    linked: number;
+    branchEntries: number;
+  } {
+    const branch = getBranchEntries(cache);
+    const built: BuiltEvent[] = [];
+    const recipes = new Map<string, DetailRecipe>();
+    let orderCounter = 0;
+    const nextOrder = () => ++orderCounter;
     const byCall = new Map<string, CheckpointInfo>();
     const byEntry = new Map<string, CheckpointInfo>();
     for (const checkpoint of relevantCheckpoints) {
@@ -564,7 +806,7 @@ export class FlightRecorder {
 
     const push = (event: BuiltEvent) => {
       built.push(event);
-      details.set(event.summary.id, event.detail);
+      if (event.recipe) recipes.set(event.summary.id, event.recipe);
     };
 
     for (const entry of branch) {
@@ -585,7 +827,7 @@ export class FlightRecorder {
               title: "Model",
               summary: `${String(entry.provider || "")}/${String(entry.modelId || "")}`.replace(/^\/+/, ""),
             },
-            { text: `Provider: ${entry.provider || "unknown"}\nModel: ${entry.modelId || "unknown"}` },
+            { type: "model", entry },
             nextOrder(),
           ),
         );
@@ -602,7 +844,7 @@ export class FlightRecorder {
               title: "Thinking",
               summary: `Level → ${String(entry.thinkingLevel || "off")}`,
             },
-            { text: `Thinking level: ${entry.thinkingLevel || "off"}` },
+            { type: "thinking", entry },
             nextOrder(),
           ),
         );
@@ -622,7 +864,7 @@ export class FlightRecorder {
               title: isBranch ? "Branch summary" : "Compaction",
               summary: compactText(text, 260),
             },
-            { text: truncateChars(text) },
+            { type: "compactionEntry", entry },
             nextOrder(),
           ),
         );
@@ -648,11 +890,7 @@ export class FlightRecorder {
                 status: String(mode),
                 customType,
               },
-              {
-                mode: String(mode),
-                plan: typeof data.plan === "string" ? truncateChars(data.plan) : undefined,
-                customData: dataText,
-              },
+              { type: "custom", data, planMode: true },
               nextOrder(),
             ),
           );
@@ -672,7 +910,7 @@ export class FlightRecorder {
                 status: active ? "swarm" : "sole",
                 customType,
               },
-              { customData: dataText },
+              { type: "custom", data, planMode: false },
               nextOrder(),
             ),
           );
@@ -689,7 +927,7 @@ export class FlightRecorder {
               summary: compactText(dataText || customType, 240),
               customType,
             },
-            { customData: dataText },
+            { type: "custom", data, planMode: false },
             nextOrder(),
           ),
         );
@@ -713,7 +951,7 @@ export class FlightRecorder {
               title: "User",
               summary: compactText(text, 300),
             },
-            { text: truncateChars(text) },
+            { type: "messageText", message },
             nextOrder(),
           ),
         );
@@ -734,7 +972,7 @@ export class FlightRecorder {
                 title: "Assistant",
                 summary: compactText(text, 300),
               },
-              { text: truncateChars(text) },
+              { type: "messageText", message },
               nextOrder(),
             ),
           );
@@ -762,8 +1000,9 @@ export class FlightRecorder {
                 checkpointId: checkpoint?.id || null,
               },
               {
-                args: safeJson(rawArgs),
-                checkpoint: checkpoint || undefined,
+                type: "toolCall",
+                block,
+                checkpoint: checkpoint || null,
               },
               nextOrder(),
             ),
@@ -776,7 +1015,6 @@ export class FlightRecorder {
       if (role === "toolResult") {
         const toolName = typeof message.toolName === "string" ? message.toolName : null;
         const toolCallId = typeof message.toolCallId === "string" ? message.toolCallId : null;
-        const text = textFromContent(message.content);
         const details = message.details && typeof message.details === "object" ? message.details : undefined;
         const isTodo = toolName === "todo" && Array.isArray(details?.items);
         const isPlan = toolName === "plan" && typeof details?.plan === "string";
@@ -797,7 +1035,7 @@ export class FlightRecorder {
                 toolCallId,
                 status: "plan",
               },
-              { plan: truncateChars(planText), text: truncateChars(text), details: details ? safeJson(details, 8000) : undefined },
+              { type: "plan", message, details },
               nextOrder(),
             ),
           );
@@ -821,21 +1059,13 @@ export class FlightRecorder {
                 toolCallId,
                 status: blocked ? "blocked" : current ? "in_progress" : "ok",
               },
-              {
-                todo: items.slice(0, 100).map((item) => ({
-                  id: item?.id != null ? String(item.id) : undefined,
-                  title: item?.title != null ? String(item.title) : undefined,
-                  status: item?.status != null ? String(item.status) : undefined,
-                  details: item?.details != null ? truncateChars(item.details, 4000) : undefined,
-                  report: item?.report != null ? truncateChars(item.report, 4000) : undefined,
-                })),
-                text: truncateChars(text),
-              },
+              { type: "todo", message, items },
               nextOrder(),
             ),
           );
           continue;
         }
+        const text = textFromContent(message.content);
         const summaryText = compactText(text || toolName || "Tool result", 260);
         push(
           makeEvent(
@@ -850,10 +1080,7 @@ export class FlightRecorder {
               toolCallId,
               status: message.isError ? "error" : "ok",
             },
-            {
-              result: truncateChars(text),
-              details: details ? safeJson(details, 12_000) : undefined,
-            },
+            { type: "toolResult", message, details },
             nextOrder(),
           ),
         );
@@ -877,7 +1104,7 @@ export class FlightRecorder {
               toolName: "bash",
               status: message.exitCode === 0 || message.exitCode == null ? "ok" : "error",
             },
-            { args: safeJson({ command }), result: truncateChars(output) },
+            { type: "bash", message },
             nextOrder(),
           ),
         );
@@ -897,7 +1124,7 @@ export class FlightRecorder {
               title: role === "branchSummary" ? "Branch summary" : "Compaction",
               summary: compactText(text, 260),
             },
-            { text: truncateChars(text) },
+            { type: "summaryMessage", message },
             nextOrder(),
           ),
         );
@@ -926,7 +1153,7 @@ export class FlightRecorder {
             checkpointId: checkpoint.id,
             status: "captured",
           },
-          { checkpoint },
+          { type: "checkpoint", checkpoint },
           nextOrder(),
         ),
       );
@@ -935,21 +1162,17 @@ export class FlightRecorder {
     built.sort((a, b) => a.summary.ts - b.summary.ts || a.order - b.order);
     for (const event of built) {
       event.summary = capEvent(event.summary);
-      details.set(event.summary.id, event.detail);
     }
-    // Re-key details after cap (ids do not change, defensive only).
-    const detailMap = new Map<string, FlightEventDetailData>();
-    for (const event of built) detailMap.set(event.summary.id, details.get(event.summary.id) || event.detail);
-    (built as any).__details = detailMap;
-    return { cache, events: built, linked: linkedIds.size, branchEntries: branch.length };
+    return { events: built, recipes, linked: linkedIds.size, branchEntries: branch.length };
   }
 
   async timeline(options: FlightTimelineOptions): Promise<FlightTimelineResult> {
     const filter = normalizeFilter(options.filter);
     const limit = Math.max(1, Math.min(MAX_TIMELINE_LIMIT, Math.floor(Number(options.limit) || 50)));
     const offset = parseCursor(options.cursor);
-    const { cache, events, linked, branchEntries } = await this.buildEvents(options.sessionPath);
-    const target = path.resolve(String(options.sessionPath || ""));
+    const { cache, built } = await this.loadBuilt(options.sessionPath);
+    const events = built.events;
+    const target = cache.path;
     const filtered = events.filter((item) => matchesFilter(item.summary, filter));
     const page = filtered.slice(offset, offset + limit);
     const next = offset + page.length < filtered.length ? `offset:${offset + page.length}` : null;
@@ -965,19 +1188,31 @@ export class FlightRecorder {
       filteredTotal: filtered.length,
       filter,
       limit,
-      checkpointsLinked: linked,
-      branchEntries,
+      checkpointsLinked: built.linked,
+      branchEntries: built.branchEntries,
     };
   }
 
   async event(options: { sessionPath: string; eventId: string }): Promise<FlightEventDetailResult | null> {
     const eventId = String(options.eventId || "").trim();
     if (!eventId) return null;
-    const { events } = await this.buildEvents(options.sessionPath);
-    const found = events.find((item) => item.summary.id === eventId);
+    const { built } = await this.loadBuilt(options.sessionPath);
+    const found = built.events.find((item) => item.summary.id === eventId);
     if (!found) return null;
-    const detailMap = (events as any).__details as Map<string, FlightEventDetailData> | undefined;
-    return { event: found.summary, detail: detailMap?.get(eventId) || found.detail };
+    let detail = built.details.get(eventId);
+    if (detail) {
+      built.details.delete(eventId);
+      built.details.set(eventId, detail);
+    } else {
+      detail = materializeDetail(built.recipes.get(eventId) || found.recipe);
+      built.details.set(eventId, detail);
+      while (built.details.size > MAX_DETAIL_CACHE_ENTRIES) {
+        const oldest = built.details.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        built.details.delete(oldest);
+      }
+    }
+    return { event: found.summary, detail };
   }
 }
 

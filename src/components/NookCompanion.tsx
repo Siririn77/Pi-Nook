@@ -12,7 +12,7 @@ function prefersReducedMotion(): boolean {
   }
 }
 
-export function NookCompanion() {
+export const NookCompanion = React.memo(function NookCompanion() {
   const busy = useApp((s) => s.busy);
   const compacting = useApp((s) => s.compacting);
   const toolExec = useApp((s) => s.toolExec);
@@ -138,4 +138,4 @@ export function NookCompanion() {
       <NookFigure state={state} blinking={blinking} paused={paused} />
     </div>
   );
-}
+});

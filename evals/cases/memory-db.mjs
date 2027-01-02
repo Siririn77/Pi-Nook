@@ -31,6 +31,8 @@ assert(db.readDoc(agentDir, "AGENTS.md").content.includes("AGENTS_BODY"), "agent
 
 // Idempotent migration
 const facts1 = db.listFacts(agentDir);
+const limitedFacts = db.listFacts(agentDir, { limit: 2 });
+assert(limitedFacts.length === 2 && limitedFacts.every((f, i) => f.id === facts1[i].id), "listFacts limit preserves id order");
 const r2 = db.initializeMemory(agentDir);
 assert(r2.migrated === 0 && db.listFacts(agentDir).length === facts1.length, "migration idempotent");
 assert(facts1.length >= 6, "facts present");
@@ -93,6 +95,24 @@ const info = db.getMemoryIndexInfo(agentDir);
 assert(info.indexText.includes("mem-001 — ") && !info.indexText.includes("SECRET_FACT_BODY"), "index has titles not bodies");
 assert(info.indexBytes > 0 && info.warning === null, "index info");
 assert(db.buildFactIndexText([{ id: "mem-999", title: "A".repeat(10), tags: ["t1"], updatedAt: 1, bodyChars: 1 }]).includes("### t1"), "index grouping");
+// P2 regression: default listFacts/index semantics must not silently truncate >500 facts.
+{
+  const bulkDir = path.join(tmp, "bulk-agent");
+  mkdirSync(path.join(bulkDir, "memory"), { recursive: true });
+  const bulkTotal = 520;
+  for (let i = 1; i <= bulkTotal; i += 1) {
+    db.addFact(bulkDir, { title: `Bulk fact ${i}`, body: `Bulk body ${i}`, tags: ["bulk"] });
+  }
+  const bulkAll = db.listFacts(bulkDir);
+  assert(bulkAll.length === bulkTotal, "listFacts default returns all facts beyond 500: " + bulkAll.length);
+  assert(bulkAll[bulkTotal - 1].title === `Bulk fact ${bulkTotal}`, "listFacts reaches last fact beyond 500");
+  const bulkTagged = db.listFacts(bulkDir, { tag: "bulk" });
+  assert(bulkTagged.length === bulkTotal, "tag-filtered listFacts returns all facts beyond 500: " + bulkTagged.length);
+  const bulkInfo = db.getMemoryIndexInfo(bulkDir);
+  assert(bulkInfo.factCount === bulkTotal && bulkInfo.indexText.includes(`mem-${String(bulkTotal).padStart(3, "0")}`), "memory index count/text accurate beyond 500: " + bulkInfo.factCount);
+  assert(db.listFacts(bulkDir, { limit: 501 }).length === 501, "explicit listFacts limit still bounded");
+  db.closeMemoryDb(bulkDir);
+}
 console.log("MEMORY_DB_FACTS_OK", JSON.stringify({ migrated: r1.migrated, facts: info.factCount, indexBytes: info.indexBytes }));
 
 // Extension prompt + tool test with a fresh agent dir
@@ -147,6 +167,25 @@ const ev2 = { systemPromptOptions: { sections: {} } };
 const snapshots2 = [];
 for (const h of hooks.before_agent_start || []) { const r = await h(ev2, ctx); if (r?.message) snapshots2.push(r.message); }
 assert(snapshots2.map((m) => m.content).join("\n").includes("UPDATED_USER_FULL"), "updated doc in next prompt snapshot");
+// Cache invalidation: external protected-doc edits are reflected on the next turn.
+writeFileSync(path.join(extMem, "soul.md"), "SOUL_EXTERNAL_UPDATE\n", "utf8");
+const ev3 = { systemPromptOptions: { sections: {} } };
+const snapshots3 = [];
+for (const h of hooks.before_agent_start || []) { const r = await h(ev3, ctx); if (r?.message) snapshots3.push(r.message); }
+const section3 = snapshots3.map((m) => m.content).join("\n");
+assert(section3.includes("SOUL_EXTERNAL_UPDATE") && !section3.includes("SOUL_FULL_TEXT"), "external doc change invalidates memory section cache");
+// Cache invalidation: external facts written through the DB layer are reflected on the next turn.
+db.addFact(extDir, { title: "Externally persisted fact", body: "EXTERNAL_FACT_BODY", tags: ["external"] });
+const ev4 = { systemPromptOptions: { sections: {} } };
+const snapshots4 = [];
+for (const h of hooks.before_agent_start || []) { const r = await h(ev4, ctx); if (r?.message) snapshots4.push(r.message); }
+const section4 = snapshots4.map((m) => m.content).join("\n");
+assert(section4.includes("Externally persisted fact") && !section4.includes("EXTERNAL_FACT_BODY"), "external DB fact write invalidates memory section cache");
+// Cached section remains byte-stable across unchanged turns.
+const ev5 = { systemPromptOptions: { sections: {} } };
+const snapshots5 = [];
+for (const h of hooks.before_agent_start || []) { const r = await h(ev5, ctx); if (r?.message) snapshots5.push(r.message); }
+assert(snapshots5.map((m) => m.content).join("\n") === section4, "unchanged memory cache hit is byte-stable");
   const futureDir = path.join(tmp, "future-schema-agent");
   mkdirSync(path.join(futureDir, "memory"), { recursive: true });
   db.addFact(futureDir, { title: "Future fact", body: "FUTURE_BODY", tags: ["future"] });

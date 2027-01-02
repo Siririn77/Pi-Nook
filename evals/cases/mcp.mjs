@@ -268,6 +268,60 @@ try {
   const created = emptyService.ensureConfigFile(project, "user");
   assert(created === path.join(emptyAgent, "mcp.json") && JSON.parse(readFileSync(created, "utf8")).mcpServers, "ensureConfigFile creates mcp.json template");
 
+  // Probe dedupe/cache: concurrent getState calls share one probe, fresh cache
+  // avoids spawning, explicit refresh bypasses, config edits invalidate.
+  const dedupeAgent = path.join(tmp, "agent-dedupe");
+  const dedupeProject = path.join(tmp, "project-dedupe");
+  mkdirSync(dedupeAgent, { recursive: true });
+  mkdirSync(dedupeProject, { recursive: true });
+  const dedupeSpawnLog = path.join(tmp, "dedupe-spawn.log");
+  const dedupeConfig = path.join(dedupeAgent, "mcp.json");
+  writeFileSync(
+    dedupeConfig,
+    JSON.stringify(
+      {
+        mcpServers: {
+          dedupe: {
+            command: process.execPath,
+            args: [stdioScript],
+            env: { MOCK_MCP_LOG: dedupeSpawnLog },
+            exposure: "direct",
+            enabled: true,
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  const dedupeSpawns = () => {
+    try {
+      return readFileSync(dedupeSpawnLog, "utf8")
+        .split("\n")
+        .filter((line) => line === "spawned").length;
+    } catch {
+      return 0;
+    }
+  };
+  const dedupeService = new McpService({ agentDir: dedupeAgent });
+  const [dedupeA, dedupeB, dedupeC] = await Promise.all([
+    dedupeService.getState(dedupeProject, { refresh: true }),
+    dedupeService.getState(dedupeProject, { refresh: true }),
+    dedupeService.getState(dedupeProject),
+  ]);
+  assert(dedupeA === dedupeB && dedupeB === dedupeC, "concurrent getState calls share one in-flight state");
+  assert(dedupeSpawns() === 1, `concurrent getState probes MCP server once (got ${dedupeSpawns()} spawns)`);
+  const dedupeCached = await dedupeService.getState(dedupeProject);
+  assert(dedupeCached === dedupeA && dedupeSpawns() === 1, "fresh cached state is returned without probing");
+  const dedupeRefreshed = await dedupeService.getState(dedupeProject, { refresh: true });
+  assert(dedupeRefreshed !== dedupeA && dedupeSpawns() === 2, `explicit refresh bypasses cache and probes again (got ${dedupeSpawns()} spawns)`);
+  const dedupeConfigObject = JSON.parse(readFileSync(dedupeConfig, "utf8"));
+  dedupeConfigObject.mcpServers.dedupe.exposure = "codemode";
+  writeFileSync(dedupeConfig, JSON.stringify(dedupeConfigObject, null, 2));
+  const dedupeAfterConfig = await dedupeService.getState(dedupeProject);
+  assert(dedupeSpawns() === 3, `config change invalidates cached state without refresh (got ${dedupeSpawns()} spawns)`);
+  assert(dedupeAfterConfig.servers.find((s) => s.name === "dedupe")?.exposure === "codemode", "config change reflected in refreshed state");
+
   // Extension: effective MCP loader parity for trusted project overrides/replacements/auth restriction.
   const savedControl = process.env.PI_NOOK_MCP_CONTROL;
   const savedAgentDir = process.env.PI_CODING_AGENT_DIR;

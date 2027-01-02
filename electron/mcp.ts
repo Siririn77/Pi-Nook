@@ -77,7 +77,7 @@ const MAX_LOG_LINES = 40;
 export const MCP_MAX_CONFIG_BYTES = 2 * 1024 * 1024;
 const PROBE_TIMEOUT_MS = 6000;
 const PROBE_CONNECT_TIMEOUT_MS = 5000;
-const STATE_CACHE_MS = 4000;
+const STATE_CACHE_MS = 15_000;
 const PROBE_CONCURRENCY = 4;
 const ENV_EXPR_RE = /\$\$|\$!|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
 const SECRET_TOKEN_RE = /\b(?:Bearer\s+[A-Za-z0-9._~+/=-]{8,}|sk-[A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/g;
@@ -459,7 +459,8 @@ async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T, index
 
 export class McpService {
   private readonly agentDir: string;
-  private readonly cache = new Map<string, { state: McpState; at: number }>();
+  private readonly cache = new Map<string, { state: McpState; at: number; signature: string }>();
+  private readonly inFlight = new Map<string, Promise<McpState>>();
   private readonly log?: (message: string) => void;
 
   constructor(options: { agentDir: string; log?: (message: string) => void }) {
@@ -476,11 +477,43 @@ export class McpService {
     };
   }
 
+  private configSignature(cwd: string, projectTrusted: boolean): string {
+    const parts = [projectTrusted ? "trusted" : "untrusted"];
+    for (const file of [mcpConfigPath(this.agentDir), projectMcpConfigPath(cwd)]) {
+      try {
+        const info = statSync(file);
+        parts.push(`${info.mtimeMs}:${info.ctimeMs}:${info.size}`);
+      } catch {
+        parts.push("-");
+      }
+    }
+    return parts.join("|");
+  }
+
   async getState(cwd: string, options: { refresh?: boolean } = {}): Promise<McpState> {
     const workspace = canonicalProjectPath(cwd || process.cwd());
-    const cached = this.cache.get(workspace);
-    if (!options.refresh && cached && Date.now() - cached.at < STATE_CACHE_MS) return cached.state;
     const projectTrusted = isCwdTrusted(this.agentDir, workspace);
+    const signature = this.configSignature(workspace, projectTrusted);
+    const cached = this.cache.get(workspace);
+    if (!options.refresh && cached && cached.signature === signature && Date.now() - cached.at < STATE_CACHE_MS) return cached.state;
+    const flightKey = `${workspace}\0${signature}`;
+    const existing = this.inFlight.get(flightKey);
+    if (existing) return existing;
+    const tracked = this.loadState(workspace, projectTrusted, signature).then(
+      (state) => {
+        this.inFlight.delete(flightKey);
+        return state;
+      },
+      (error) => {
+        this.inFlight.delete(flightKey);
+        throw error;
+      },
+    );
+    this.inFlight.set(flightKey, tracked);
+    return tracked;
+  }
+
+  private async loadState(workspace: string, projectTrusted: boolean, signature: string): Promise<McpState> {
     const loaded = loadMcpConfig({
       agentDir: this.agentDir,
       cwd: workspace,
@@ -536,7 +569,7 @@ export class McpService {
       logTail: readMcpLogTail(this.agentDir, secrets),
       checkedAt: Date.now(),
     };
-    this.cache.set(workspace, { state, at: Date.now() });
+    this.cache.set(workspace, { state, at: Date.now(), signature });
     return state;
   }
 

@@ -1,38 +1,116 @@
-import { getI18nMeta } from "./i18n";
+import { getI18nMeta, getI18nRevision } from "./i18n";
+
+const TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+const SAME_YEAR_DATE_OPTIONS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const FULL_DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
+const CLOCK_OPTIONS: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", second: "2-digit" };
+const FULL_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+};
+const COMPACT_NUMBER_OPTIONS: Intl.NumberFormatOptions = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+
+const dateTimeFormats = new Map<string, Map<Intl.DateTimeFormatOptions, Intl.DateTimeFormat | null>>();
+const numberFormats = new Map<string, Map<Intl.NumberFormatOptions | undefined, Intl.NumberFormat | null>>();
+let cachedLocaleRevision = -1;
+let cachedLocale = "en";
 
 /** Active BCP 47 locale tag for Intl formatting; safe outside the DOM. */
 function activeLocale(): string {
   try {
-    return getI18nMeta().locale || "en";
+    const snapshotRevision = getI18nRevision();
+    if (snapshotRevision !== cachedLocaleRevision) {
+      cachedLocaleRevision = snapshotRevision;
+      cachedLocale = getI18nMeta().locale || "en";
+    }
+    return cachedLocale;
   } catch {
     return "en";
   }
 }
 
+function getDateTimeFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat | null {
+  let byLocale = dateTimeFormats.get(locale);
+  if (!byLocale) {
+    byLocale = new Map();
+    dateTimeFormats.set(locale, byLocale);
+  }
+  if (byLocale.has(options)) return byLocale.get(options) ?? null;
+  let formatter: Intl.DateTimeFormat | null = null;
+  try {
+    formatter = new Intl.DateTimeFormat(locale, options);
+  } catch {
+    formatter = null;
+  }
+  byLocale.set(options, formatter);
+  return formatter;
+}
+
+function getNumberFormat(locale: string, options?: Intl.NumberFormatOptions): Intl.NumberFormat | null {
+  let byLocale = numberFormats.get(locale);
+  if (!byLocale) {
+    byLocale = new Map();
+    numberFormats.set(locale, byLocale);
+  }
+  if (byLocale.has(options)) return byLocale.get(options) ?? null;
+  let formatter: Intl.NumberFormat | null = null;
+  try {
+    formatter = new Intl.NumberFormat(locale, options);
+  } catch {
+    formatter = null;
+  }
+  byLocale.set(options, formatter);
+  return formatter;
+}
+
 function formatDateTime(date: Date, options: Intl.DateTimeFormatOptions): string {
   const locale = activeLocale();
-  try {
-    return new Intl.DateTimeFormat(locale, options).format(date);
-  } catch {
+  const formatter = getDateTimeFormat(locale, options);
+  if (formatter) {
     try {
-      return new Intl.DateTimeFormat("en", options).format(date);
+      return formatter.format(date);
     } catch {
-      return date.toISOString();
+      // try the English fallback below, then ISO
     }
   }
+  if (locale !== "en") {
+    const fallback = getDateTimeFormat("en", options);
+    if (fallback) {
+      try {
+        return fallback.format(date);
+      } catch {
+        // fall back to ISO
+      }
+    }
+  }
+  return date.toISOString();
 }
 
 function formatNumberWithOptions(value: number, options?: Intl.NumberFormatOptions): string {
   const locale = activeLocale();
-  try {
-    return new Intl.NumberFormat(locale, options).format(value);
-  } catch {
+  const formatter = getNumberFormat(locale, options);
+  if (formatter) {
     try {
-      return new Intl.NumberFormat("en", options).format(value);
+      return formatter.format(value);
     } catch {
-      return String(value);
+      // try the English fallback below, then String
     }
   }
+  if (locale !== "en") {
+    const fallback = getNumberFormat("en", options);
+    if (fallback) {
+      try {
+        return fallback.format(value);
+      } catch {
+        // fall back to String
+      }
+    }
+  }
+  return String(value);
 }
 
 export function formatTime(iso: string | number): string {
@@ -40,30 +118,23 @@ export function formatTime(iso: string | number): string {
   if (Number.isNaN(date.getTime())) return "";
   const now = new Date();
   const sameDay = date.toDateString() === now.toDateString();
-  if (sameDay) return formatDateTime(date, { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return formatDateTime(date, TIME_OPTIONS);
   const sameYear = date.getFullYear() === now.getFullYear();
-  return formatDateTime(date, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
+  return formatDateTime(date, sameYear ? SAME_YEAR_DATE_OPTIONS : FULL_DATE_OPTIONS);
 }
 
 /** Locale-aware clock with seconds (for timelines and diagnostics). */
 export function formatClockTime(iso: string | number): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return formatDateTime(date, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return formatDateTime(date, CLOCK_OPTIONS);
 }
 
 /** Locale-aware full date + time (for audit trails and metadata). */
 export function formatDateTimeFull(iso: string | number): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return formatDateTime(date, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  return formatDateTime(date, FULL_DATE_TIME_OPTIONS);
 }
 
 export function dayGroup(iso: string): "Today" | "Yesterday" | "Earlier" {
@@ -109,10 +180,10 @@ export function formatDuration(ms?: number): string {
 export function formatNumber(n: number): string {
   if (!Number.isFinite(n)) return "—";
   if (n >= 1_000_000) {
-    return `${formatNumberWithOptions(n / 1_000_000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}M`;
+    return `${formatNumberWithOptions(n / 1_000_000, COMPACT_NUMBER_OPTIONS)}M`;
   }
   if (n >= 10_000) {
-    return `${formatNumberWithOptions(n / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}k`;
+    return `${formatNumberWithOptions(n / 1000, COMPACT_NUMBER_OPTIONS)}k`;
   }
   return formatNumberWithOptions(n);
 }

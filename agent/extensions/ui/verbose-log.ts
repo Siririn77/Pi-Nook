@@ -27,20 +27,48 @@ export function verboseAgentDir(): string {
 	return path.join(xdg, "pi-nook", "agent");
 }
 
-let cachedSettingsEnabled: boolean | null = null;
+interface VerboseSettingsCacheEntry {
+	enabled: boolean;
+	exists: boolean;
+	isFile: boolean;
+	stamp: string;
+}
+
+const verboseSettingsCache = new Map<string, VerboseSettingsCacheEntry>();
+
+function verboseSettingsStamp(stat: { mtimeMs: number; ctimeMs: number; size: number; ino: number }): string {
+	return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}`;
+}
 
 export function isVerboseEnabled(): boolean {
 	const env = process.env.PI_NOOK_VERBOSE_LOG;
 	if (env !== undefined && String(env).trim() !== "") return truthyFlag(env);
-	if (cachedSettingsEnabled !== null) return cachedSettingsEnabled;
+	const settingsFile = path.join(verboseAgentDir(), "settings.json");
+	const cached = verboseSettingsCache.get(settingsFile);
 	try {
-		const settingsFile = path.join(verboseAgentDir(), "settings.json");
-		const settings = existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, "utf8")) : {};
-		cachedSettingsEnabled = settings?.verboseLog === true || settings?.verbose?.enabled === true;
+		const stat = statSync(settingsFile);
+		const isFile = stat.isFile();
+		const stamp = verboseSettingsStamp(stat);
+		if (cached && cached.exists && cached.isFile === isFile && cached.stamp === stamp) {
+			return cached.enabled;
+		}
+		let enabled = false;
+		if (isFile) {
+			try {
+				const settings = JSON.parse(readFileSync(settingsFile, "utf8"));
+				enabled = settings?.verboseLog === true || settings?.verbose?.enabled === true;
+			} catch {
+				enabled = false;
+			}
+		}
+		verboseSettingsCache.set(settingsFile, { enabled, exists: true, isFile, stamp });
+		return enabled;
 	} catch {
-		cachedSettingsEnabled = false;
+		if (!cached || cached.exists) {
+			verboseSettingsCache.set(settingsFile, { enabled: false, exists: false, isFile: false, stamp: "" });
+		}
+		return false;
 	}
-	return cachedSettingsEnabled;
 }
 
 function dateStamp(date: Date): string {

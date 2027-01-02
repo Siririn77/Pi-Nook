@@ -33,6 +33,8 @@ import {
 
 export const MAX_BROWSER_TABS = 8;
 export const BROWSER_UA_VERSION = "136.0.0.0";
+const MAX_NETWORK_ENTRIES = 200;
+const MAX_CONSOLE_ENTRIES = 500;
 
 export interface BrowserSettings {
   homepage: string;
@@ -395,6 +397,7 @@ export class BrowserManager {
   private readonly log?: (message: string) => void;
   private readonly allowPrivateHosts: boolean;
   private window: BrowserWindow | null = null;
+  private windowResizeHandler: (() => void) | null = null;
   private tabs = new Map<string, TabRecord>();
   private activeTabId: string | null = null;
   private settings: BrowserSettings;
@@ -609,13 +612,21 @@ export class BrowserManager {
   // ---------- window / layout ----------
 
   attachWindow(window: BrowserWindow): void {
+    if (this.windowResizeHandler && this.window) {
+      try {
+        this.window.removeListener("resize", this.windowResizeHandler);
+      } catch {}
+      this.windowResizeHandler = null;
+    }
     this.window = window;
-    window.on("resize", () => {
+    const onResize = () => {
       if (this.layout && this.layout.visible && !this.layoutFromRenderer) {
         this.layout = this.fallbackLayout();
         this.applyActiveViewLayout();
       }
-    });
+    };
+    this.windowResizeHandler = onResize;
+    window.on("resize", onResize);
   }
 
   private layoutFromRenderer = false;
@@ -936,9 +947,15 @@ export class BrowserManager {
         startedAt: Date.now(),
         endedAt: null,
       };
-      if (tab.network.length >= 200) tab.network.shift();
+      if (tab.network.length >= MAX_NETWORK_ENTRIES) tab.network.shift();
       tab.network.push(entry);
+      tab.networkByRequest.delete(entry.requestId);
       tab.networkByRequest.set(entry.requestId, entry);
+      while (tab.networkByRequest.size > MAX_NETWORK_ENTRIES) {
+        const oldest = tab.networkByRequest.keys().next().value;
+        if (oldest === undefined) break;
+        tab.networkByRequest.delete(oldest);
+      }
     } else if (method === "Network.responseReceived") {
       const response = params?.response || {};
       const entry = tab.networkByRequest.get(String(params?.requestId || ""));
@@ -949,20 +966,24 @@ export class BrowserManager {
         entry.endedAt = Date.now();
       }
     } else if (method === "Network.loadingFailed") {
-      const entry = tab.networkByRequest.get(String(params?.requestId || ""));
+      const requestId = String(params?.requestId || "");
+      const entry = tab.networkByRequest.get(requestId);
       if (entry) {
         entry.error = String(params?.errorText || "failed");
         entry.endedAt = Date.now();
       }
+      tab.networkByRequest.delete(requestId);
     } else if (method === "Network.loadingFinished") {
-      const entry = tab.networkByRequest.get(String(params?.requestId || ""));
+      const requestId = String(params?.requestId || "");
+      const entry = tab.networkByRequest.get(requestId);
       if (entry && entry.endedAt === null) entry.endedAt = Date.now();
+      tab.networkByRequest.delete(requestId);
     }
   }
 
   private pushConsole(tab: TabRecord, level: string, text: string, url = ""): void {
     if (!text) return;
-    if (tab.console.length >= 500) tab.console.shift();
+    if (tab.console.length >= MAX_CONSOLE_ENTRIES) tab.console.shift();
     tab.console.push({
       id: ++entryCounter,
       tabId: tab.id,
@@ -1877,6 +1898,12 @@ export class BrowserManager {
   stopManager(): void {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.windowResizeHandler && this.window) {
+      try {
+        this.window.removeListener("resize", this.windowResizeHandler);
+      } catch {}
+    }
+    this.windowResizeHandler = null;
     if (this.stateEmitTimer) {
       clearTimeout(this.stateEmitTimer);
       this.stateEmitTimer = null;

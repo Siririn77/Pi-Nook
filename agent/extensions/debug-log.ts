@@ -3,7 +3,7 @@
  * session tree, compaction and the real provider payload. Opt-in via
  * PI_NOOK_VERBOSE_LOG=1 (or settings.json verboseLog: true).
  */
-import { clipText, redactValue, safeJson, shortHash, summarizeText, vlog, vlogPayload } from "./ui/verbose-log.ts";
+import { clipText, isVerboseEnabled, redactValue, safeJson, shortHash, summarizeText, vlog, vlogPayload } from "./ui/verbose-log.ts";
 import { getRuntimeState, renderRuntimeStateBlock } from "./ui/runtime-state.ts";
 import { redactSecretText } from "./ui/secret-redaction.ts";
 
@@ -208,9 +208,10 @@ function payloadSummary(payload: any): Record<string, unknown> {
 }
 
 export default function debugLogExtension(pi: any): void {
-	vlog("extension_loaded", { extension: "debug-log", runtime: getRuntimeState() });
+	if (isVerboseEnabled()) vlog("extension_loaded", { extension: "debug-log", runtime: getRuntimeState() });
 
 	pi.on("session_start", async (event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("session_start", {
 			reason: event?.reason,
 			previousSessionFile: event?.previousSessionFile ?? null,
@@ -221,6 +222,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("session_tree", async (event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("session_tree", {
 			newLeafId: event?.newLeafId ?? null,
 			oldLeafId: event?.oldLeafId ?? null,
@@ -232,6 +234,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("session_shutdown", async (event: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("session_shutdown", {
 			reason: event?.reason,
 			targetSessionFile: event?.targetSessionFile ?? null,
@@ -240,6 +243,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("model_select", async (event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("model_select", {
 			source: event?.source,
 			model: modelInfo(ctx),
@@ -247,6 +251,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("before_agent_start", async (event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		const options = event?.systemPromptOptions || {};
 		const systemPrompt = typeof event?.systemPrompt === "string" ? event.systemPrompt : "";
 		const runtimeBlock = renderRuntimeStateBlock();
@@ -289,10 +294,12 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("agent_start", async (_event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("agent_start", { ...runtimeStateData(ctx), tools: toolNames(pi) });
 	});
 
 	pi.on("agent_end", async (event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		const messages = Array.isArray(event?.messages) ? event.messages : [];
 		vlog("agent_end", {
 			messages: messages.length,
@@ -303,10 +310,12 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("agent_settled", async (event: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("agent_settled", { aborted: Boolean(event?.aborted), runtime: getRuntimeState() });
 	});
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		const input = event?.input;
 		const inputKeys = input && typeof input === "object" ? Object.keys(input) : [];
 		vlog("tool_call", {
@@ -322,6 +331,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("tool_result", async (event: any) => {
+		if (!isVerboseEnabled()) return;
 		const result = event?.content ?? event?.result ?? event?.output;
 		const text = typeof result === "string" ? result : JSON.stringify(result ?? "");
 		vlog("tool_result", {
@@ -333,6 +343,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("session_before_compact", async (event: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("session_before_compact", {
 			reason: event?.reason,
 			willRetry: Boolean(event?.willRetry),
@@ -344,6 +355,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("session_compact", async (event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		const entry = event?.compactionEntry;
 		vlog("session_compact", {
 			reason: event?.reason,
@@ -357,6 +369,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("session_compact_failed", async (event: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("session_compact_failed", {
 			reason: event?.reason,
 			willRetry: Boolean(event?.willRetry),
@@ -367,6 +380,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("before_provider_request", async (event: any, ctx: any) => {
+		if (!isVerboseEnabled()) return;
 		try {
 			vlog("provider_request", {
 				runtime: getRuntimeState(),
@@ -387,6 +401,7 @@ export default function debugLogExtension(pi: any): void {
 	});
 
 	pi.on("after_provider_response", async (event: any) => {
+		if (!isVerboseEnabled()) return;
 		vlog("provider_response", {
 			status: event?.status,
 			headers: event?.headers,

@@ -70,6 +70,29 @@ await hooks.before_agent_start[0]({ systemPromptOptions: nextOptions });
 assert(nextOptions.sections.tools_catalog.includes("## browser_click") && nextOptions.sections.tools_catalog.includes("Parameters: ref (required), tabId"), "catalog updates when active tools change");
 assert(!nextOptions.sections.tools_catalog.includes("## browser_open"), "catalog drops removed active tools");
 
+// hiddenTools invalidates the cached catalog for active tools.
+const hiddenActiveOptions = { selectedTools: [], hiddenTools: ["read"], sections: {} };
+await hooks.before_agent_start[0]({ systemPromptOptions: hiddenActiveOptions });
+assert(!hiddenActiveOptions.sections.tools_catalog.includes("## read") && hiddenActiveOptions.sections.tools_catalog.includes("## browser_click"), "catalog excludes active tool listed in hiddenTools");
+assert(hiddenActiveOptions.sections.tools_catalog.includes("Active tool count: 1."), "hidden active tool lowers active count");
+
+// Tool metadata/schema changes invalidate the cached catalog bytes.
+const changedOptions = { selectedTools: [], hiddenTools: [], sections: {} };
+const originalDescription = allTools[0].description;
+const originalParameters = allTools[0].parameters;
+try {
+  allTools[0].description = "Read file contents CHANGED_MARKER.";
+  await hooks.before_agent_start[0]({ systemPromptOptions: changedOptions });
+  assert(changedOptions.sections.tools_catalog.includes("CHANGED_MARKER"), "catalog rebuilds when tool description changes");
+  const schemaOptions = { selectedTools: [], hiddenTools: [], sections: {} };
+  allTools[0].parameters = { type: "object", properties: { file: { type: "string" } }, required: ["file"] };
+  await hooks.before_agent_start[0]({ systemPromptOptions: schemaOptions });
+  assert(schemaOptions.sections.tools_catalog.includes("Parameters: file (required)"), "catalog rebuilds when tool parameters change");
+} finally {
+  allTools[0].description = originalDescription;
+  allTools[0].parameters = originalParameters;
+}
+
 // Falls back to selectedTools when getActiveTools is unavailable.
 const fallbackHooks = {};
 mod.default({

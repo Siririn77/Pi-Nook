@@ -1190,25 +1190,43 @@ export class SwarmRuntime {
     if (this.stopPromise) return this.stopPromise;
     this.stopping = true;
     this.stopPromise = (async () => {
-      const server = this.server;
-      this.server = null;
-      if (server) {
-        await new Promise<void>((resolve) => {
-          server.close(() => resolve());
-          try {
-            server.closeAllConnections?.();
-          } catch {}
-          setTimeout(resolve, 400);
-        });
-      }
+      // Cancel active groups first so subagent abort/stop requests begin while
+      // the bridge socket is still draining; server close stays bounded at 400ms.
       for (const group of this.groups.values()) {
         if (!group._finished) this.cancelGroupInternal(group, "Pi Nook is shutting down");
       }
+      const server = this.server;
+      this.server = null;
+      if (server) {
+        let closeTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await new Promise<void>((resolve) => {
+            server.close(() => resolve());
+            try {
+              server.closeAllConnections?.();
+            } catch {}
+            closeTimer = setTimeout(resolve, 400);
+            if (typeof closeTimer.unref === "function") closeTimer.unref();
+          });
+        } finally {
+          if (closeTimer) clearTimeout(closeTimer);
+        }
+      }
       const handles = [...this.running.values()];
-      await Promise.race([
-        Promise.allSettled(handles.map((handle) => handle.child.stop())),
-        new Promise((resolve) => setTimeout(resolve, 2500)),
-      ]);
+      if (handles.length > 0) {
+        let childTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.allSettled(handles.map((handle) => handle.child.stop())),
+            new Promise<void>((resolve) => {
+              childTimer = setTimeout(resolve, 2500);
+              if (typeof childTimer.unref === "function") childTimer.unref();
+            }),
+          ]);
+        } finally {
+          if (childTimer) clearTimeout(childTimer);
+        }
+      }
       this.running.clear();
       for (const group of this.groups.values()) {
         if (group._stateTimer) {

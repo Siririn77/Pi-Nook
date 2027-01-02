@@ -541,6 +541,65 @@ try {
     assert(initCount(inflightLog) === inflightInits, "no respawn after shutdown of in-flight session: " + initCount(inflightLog) + " vs " + inflightInits);
   }
 
+  // P2: MAX_SESSIONS eviction prefers closed, then idle sessions; all-busy
+  // workspaces temporarily exceed the cap instead of killing active work.
+  {
+    const evictService = new LspService({ agentDir });
+    const server = { name: "evict", source: "config", command: process.execPath, args: [], extensions: [".x"], enabled: true, scope: "user", env: {} };
+    const closedCalls = [];
+    const fakeSession = (label, spec) => ({
+      isClosed: spec.isClosed,
+      isBusy: spec.isBusy,
+      lastUsedAt: spec.lastUsedAt,
+      close() {
+        closedCalls.push(label);
+        return Promise.resolve();
+      },
+    });
+    const seed = (specs) => {
+      evictService.sessions.clear();
+      evictService.sessionServerMeta.clear();
+      for (const spec of specs) {
+        const workspace = path.join(tmp, spec.workspace);
+        evictService.sessions.set(`${workspace}\0evict`, fakeSession(spec.label, spec));
+      }
+      return (name) => `${path.join(tmp, name)}\0evict`;
+    };
+    try {
+      // Scenario 1: a closed session is evicted even when an idle one is older/newer.
+      let keyOf = seed([
+        ...Array.from({ length: 6 }, (_, i) => ({ label: `busy-${i}`, workspace: `ws-busy-${i}`, isClosed: false, isBusy: true, lastUsedAt: i + 1 })),
+        { label: "idle-500", workspace: "ws-idle", isClosed: false, isBusy: false, lastUsedAt: 500 },
+        { label: "closed-5", workspace: "ws-closed", isClosed: true, isBusy: false, lastUsedAt: 5 },
+      ]);
+      evictService.sessionFor(path.join(tmp, "ws-added-1"), server, true);
+      assert(closedCalls.length === 1 && closedCalls[0] === "closed-5", "eviction prefers closed session: " + JSON.stringify(closedCalls));
+      assert(!evictService.sessions.has(keyOf("ws-closed")) && evictService.sessions.has(keyOf("ws-idle")) && evictService.sessions.has(keyOf("ws-busy-0")), "closed victim removed while busy/idle stay");
+
+      // Scenario 2: with no closed sessions, the oldest idle session is evicted, not a busy one.
+      closedCalls.length = 0;
+      keyOf = seed([
+        ...Array.from({ length: 7 }, (_, i) => ({ label: `busy-${i}`, workspace: `ws-busy-${i}`, isClosed: false, isBusy: true, lastUsedAt: i + 1 })),
+        { label: "idle-500", workspace: "ws-idle", isClosed: false, isBusy: false, lastUsedAt: 500 },
+      ]);
+      evictService.sessionFor(path.join(tmp, "ws-added-2"), server, true);
+      assert(closedCalls.length === 1 && closedCalls[0] === "idle-500", "eviction picks idle session when no closed session exists: " + JSON.stringify(closedCalls));
+      assert(!evictService.sessions.has(keyOf("ws-idle")) && evictService.sessions.has(keyOf("ws-busy-0")), "oldest busy session survives idle eviction");
+
+      // Scenario 3: all sessions busy -> allow temporary over-cap, never close active work.
+      closedCalls.length = 0;
+      keyOf = seed(
+        Array.from({ length: 8 }, (_, i) => ({ label: `busy-${i}`, workspace: `ws-busy-${i}`, isClosed: false, isBusy: true, lastUsedAt: i + 1 })),
+      );
+      const extra = evictService.sessionFor(path.join(tmp, "ws-added-3"), server, true);
+      assert(extra && !extra.isClosed, "new session created when all existing sessions are busy");
+      assert(closedCalls.length === 0 && evictService.sessions.size === 9, "all-busy eviction allows temporary over-cap without closing active sessions: " + evictService.sessions.size);
+      for (let i = 0; i < 8; i += 1) assert(evictService.sessions.has(keyOf(`ws-busy-${i}`)), "busy session retained: " + i);
+    } finally {
+      await evictService.shutdown().catch(() => undefined);
+    }
+  }
+
   console.log("LSP_OK");
 } catch (error) {
   console.error(error);

@@ -29,6 +29,7 @@ try {
   const spec = await bundle("src/lib/locale-spec.ts", "locale-spec.mjs");
   const locales = await bundle("src/locales/index.ts", "locales.mjs");
   const i18n = await bundle("src/lib/i18n.ts", "i18n.mjs");
+  const format = await bundle("src/lib/format.ts", "format.mjs");
   const registry = await bundle("src/lib/settings-registry.ts", "settings-registry.mjs");
 
   // 1. Built-in locale metadata.
@@ -246,6 +247,148 @@ try {
     ok(rejected, "parseUiPrefsPatch rejects invalid language: " + bad);
     ok(registry.normalizeUiPrefs({ uiLanguage: bad }).uiLanguage !== bad, "normalizeUiPrefs ignores invalid language: " + bad);
   }
+
+  // 10. Snapshot caching, translation-cache invalidation and Intl formatter reuse.
+  const enMeta = i18n.getI18nMeta();
+  ok(enMeta === i18n.getI18nMeta(), "meta snapshot is stable while locale state is unchanged");
+  const enLocales = i18n.getAvailableLocales();
+  ok(enLocales === i18n.getAvailableLocales(), "available locales snapshot is stable while pack state is unchanged");
+  i18n.setI18nLanguage("ru");
+  const ruMeta = i18n.getI18nMeta();
+  ok(ruMeta !== enMeta && ruMeta.locale === "ru" && ruMeta.revision > enMeta.revision, "language switch produces a fresh meta snapshot");
+  ok(i18n.getAvailableLocales() === enLocales, "available locales cache is reused across language switches");
+  ok(i18n.t("settings.title") === locales.BUILTIN_STRINGS.ru["settings.title"] && i18n.t("settings.title") === locales.BUILTIN_STRINGS.ru["settings.title"], "cached translation lookup keeps Russian value");
+
+  const cachePackA = {
+    schema: 1,
+    id: "locale-cache-a",
+    locale: "es-MX",
+    name: "Cache A",
+    nativeName: "Cache A",
+    dir: "ltr",
+    base: "en",
+    version: "1.0.0",
+    strings: { "settings.title": "Cache A Title" },
+  };
+  const cachePackB = {
+    schema: 1,
+    id: "locale-cache-b",
+    locale: "fr-CA",
+    name: "Cache B",
+    nativeName: "Cache B",
+    dir: "ltr",
+    base: "en",
+    version: "1.0.0",
+    strings: { "settings.title": "Cache B Title" },
+  };
+  i18n.setCustomLocalePacks([cachePackA, cachePackB]);
+  const withPacks = i18n.getAvailableLocales();
+  ok(withPacks !== enLocales && withPacks.length === 14 && withPacks.some((item) => item.id === "locale-cache-a" && !item.builtin), "custom pack registration refreshes available locales snapshot");
+  i18n.setI18nLanguage("locale-cache-a");
+  ok(i18n.t("settings.title") === "Cache A Title", "custom pack cache lookup uses fresh pack");
+  ok(i18n.t("appearance.title") === locales.BUILTIN_STRINGS.en["appearance.title"], "missing custom pack key falls back to English");
+  const cachePackAUpdated = {
+    ...cachePackA,
+    strings: {
+      ...cachePackA.strings,
+      "settings.title": "Cache A Updated",
+      "appearance.title": "Cache A Appearance",
+    },
+  };
+  i18n.setCustomLocalePacks([cachePackAUpdated, cachePackB]);
+  ok(i18n.t("settings.title") === "Cache A Updated", "same-id pack update invalidates cached translation");
+  ok(i18n.t("appearance.title") === "Cache A Appearance", "pack update invalidates cached English fallback lookup");
+  ok(i18n.getAvailableLocales() !== withPacks, "pack update refreshes available locales snapshot");
+  i18n.setCustomLocalePacks([cachePackA, cachePackB]);
+  ok(i18n.t("appearance.title") === locales.BUILTIN_STRINGS.en["appearance.title"], "removing overridden key invalidates cached translation");
+
+  const originalNumberFormat = Intl.NumberFormat;
+  const originalDateTimeFormat = Intl.DateTimeFormat;
+  const originalPluralRules = Intl.PluralRules;
+  let numberConstructed = 0;
+  let dateConstructed = 0;
+  let pluralConstructed = 0;
+  Intl.NumberFormat = new Proxy(originalNumberFormat, {
+    construct(target, args) {
+      numberConstructed += 1;
+      return new target(...args);
+    },
+  });
+  Intl.DateTimeFormat = new Proxy(originalDateTimeFormat, {
+    construct(target, args) {
+      dateConstructed += 1;
+      return new target(...args);
+    },
+  });
+  Intl.PluralRules = new Proxy(originalPluralRules, {
+    construct(target, args) {
+      pluralConstructed += 1;
+      return new target(...args);
+    },
+  });
+  try {
+    i18n.setI18nLanguage("locale-cache-a");
+    const aNum1 = i18n.formatNumber(1234.5);
+    const aNum2 = i18n.formatNumber(99);
+    ok(aNum1.length > 0 && aNum2.length > 0 && aNum1 !== aNum2, "formatNumber returns localized values");
+    ok(numberConstructed === 1, "formatNumber reuses cached Intl.NumberFormat per locale/options");
+    const aDate1 = i18n.formatDate(new Date("2026-01-15T12:00:00Z"), { month: "long", day: "numeric" });
+    const aDate2 = i18n.formatDate(new Date("2026-02-15T12:00:00Z"), { day: "numeric", month: "long" });
+    ok(aDate1.length > 0 && aDate2.length > 0 && aDate1 !== aDate2, "formatDate returns localized values");
+    ok(dateConstructed === 1, "formatDate caches equivalent option objects");
+    i18n.tPlural("plugins.skillCount", 1);
+    i18n.tPlural("plugins.skillCount", 2);
+    i18n.tPlural("plugins.skillCount", 5);
+    ok(pluralConstructed === 1, "tPlural reuses cached Intl.PluralRules per locale");
+    i18n.setI18nLanguage("locale-cache-b");
+    i18n.formatNumber(1234.5);
+    i18n.formatNumber(55);
+    ok(numberConstructed === 2, "locale switch builds one new number formatter");
+    i18n.formatDate(new Date("2026-01-15T12:00:00Z"), { month: "long", day: "numeric" });
+    i18n.formatDate(new Date("2026-02-15T12:00:00Z"), { month: "long", day: "numeric" });
+    ok(dateConstructed === 2, "locale switch builds one new date formatter");
+    i18n.tPlural("plugins.skillCount", 1);
+    i18n.tPlural("plugins.skillCount", 2);
+    ok(pluralConstructed === 2, "locale switch builds one new plural rules instance");
+  } finally {
+    Intl.NumberFormat = originalNumberFormat;
+    Intl.DateTimeFormat = originalDateTimeFormat;
+    Intl.PluralRules = originalPluralRules;
+  }
+
+  let formatDateConstructed = 0;
+  let formatNumberConstructed = 0;
+  Intl.NumberFormat = new Proxy(originalNumberFormat, {
+    construct(target, args) {
+      formatNumberConstructed += 1;
+      return new target(...args);
+    },
+  });
+  Intl.DateTimeFormat = new Proxy(originalDateTimeFormat, {
+    construct(target, args) {
+      formatDateConstructed += 1;
+      return new target(...args);
+    },
+  });
+  try {
+    const now = Date.now();
+    ok(format.formatTime(now).length > 0 && format.formatTime(now).length > 0, "formatTime returns localized time");
+    ok(formatDateConstructed === 1, "formatTime reuses cached DateTimeFormat");
+    ok(format.formatClockTime(now).length > 0 && formatDateConstructed === 2, "formatClockTime caches its formatter");
+    ok(format.formatDateTimeFull(now).length > 0 && formatDateConstructed === 3, "formatDateTimeFull caches its formatter");
+    const n1 = format.formatNumber(1234);
+    const n2 = format.formatNumber(4321);
+    ok(n1.length > 0 && n2.length > 0 && formatNumberConstructed === 1, "formatNumber reuses cached NumberFormat");
+    const k1 = format.formatNumber(12000);
+    const k2 = format.formatNumber(25000);
+    ok(k1.includes("k") && k2.includes("k") && formatNumberConstructed === 2, "compact formatNumber reuses cached fraction formatter");
+  } finally {
+    Intl.NumberFormat = originalNumberFormat;
+    Intl.DateTimeFormat = originalDateTimeFormat;
+    Intl.PluralRules = originalPluralRules;
+  }
+  i18n.setCustomLocalePacks([]);
+  i18n.resetI18n();
 
   console.log("I18N_OK " + JSON.stringify({ checks, builtins: expectedIds.length, keys: englishKeys.length }));
 } finally {

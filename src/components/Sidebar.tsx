@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   IconPlus,
@@ -26,7 +26,7 @@ import {
   IconClock,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import { useI18n } from "../lib/i18n";
+import { t as translate, tPlural, useI18n } from "../lib/i18n";
 import { basenameOf, formatNumber, formatTime, homeShorten } from "../lib/format";
 import type { SessionInfo } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -35,6 +35,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { isComposingEvent } from "../lib/keyboard";
 
 const PINNED_KEY = "pi-nook-pinned-sessions-v1";
+const SIDEBAR_PAGE_SIZE = 60;
 
 function loadPinned(): string[] {
   try {
@@ -46,8 +47,156 @@ function loadPinned(): string[] {
   }
 }
 
+interface SessionItemProps {
+  session: SessionInfo;
+  active: boolean;
+  working: boolean;
+  pinned: boolean;
+  menuOpen: boolean;
+  menuId: string;
+  menuRef: React.RefObject<HTMLDivElement | null>;
+  languageRevision: number;
+  onOpen: (session: SessionInfo) => void;
+  onToggleMenu: (path: string, trigger: HTMLButtonElement) => void;
+  onCloseMenu: () => void;
+  onPin: (path: string) => void;
+  onRename: (session: SessionInfo) => void;
+  onClone: () => void;
+  onExport: () => void;
+  onDelete: (session: SessionInfo) => void;
+  onMenuKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+}
+
+const SessionItem = React.memo(function SessionItem({
+  session,
+  active,
+  working,
+  pinned,
+  menuOpen,
+  menuId,
+  menuRef,
+  languageRevision,
+  onOpen,
+  onToggleMenu,
+  onCloseMenu,
+  onPin,
+  onRename,
+  onClone,
+  onExport,
+  onDelete,
+  onMenuKeyDown,
+}: SessionItemProps) {
+  const timeLabel = useMemo(() => formatTime(session.updatedAt), [session.updatedAt, languageRevision]);
+  const messageCountLabel = useMemo(
+    () => tPlural("sidebar.msgCount", session.messageCount, { count: formatNumber(session.messageCount) }),
+    [session.messageCount, languageRevision],
+  );
+  return (
+    <div className={`session-item-wrap ${active ? "is-active" : ""} ${working ? "is-working" : ""}`}>
+      <button
+        className="session-item"
+        onClick={() => {
+          if (!active) onOpen(session);
+        }}
+        title={`${session.title}${working ? translate("sidebar.workingSuffix") : ""}\n${session.cwd}`}
+        aria-busy={working || undefined}
+      >
+        <span className="session-item-icon">
+          <IconMessage2 size={15} />
+        </span>
+        <span className="session-item-main">
+          <span className="session-item-title-line">
+            <span className="session-item-title">{session.title}</span>
+            {working && <span className="session-working-tag">{translate("sidebar.working")}</span>}
+            {pinned && <IconPin size={11} className="session-pin-mark" />}
+          </span>
+          <span className="session-item-sub">
+            {timeLabel}
+            <span className="dot-sep">·</span>
+            {messageCountLabel}
+            {session.name ? <span className="session-named-tag">{translate("sidebar.named")}</span> : null}
+          </span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className="icon-btn session-menu-btn"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleMenu(session.path, e.currentTarget);
+        }}
+        aria-label={translate("sidebar.chatActions")}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        aria-controls={menuOpen ? menuId : undefined}
+      >
+        <IconDots size={15} aria-hidden="true" />
+      </button>
+      {menuOpen && (
+        <>
+          <div className="popover-backdrop" aria-hidden="true" onClick={onCloseMenu} />
+          <div
+            ref={menuRef}
+            id={menuId}
+            className="session-menu"
+            role="menu"
+            aria-label={translate("sidebar.chatActions")}
+            onKeyDown={onMenuKeyDown}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => onPin(session.path)}
+            >
+              <IconPin size={14} aria-hidden="true" /> {pinned ? translate("sidebar.unpinChat") : translate("sidebar.pinChat")}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => onRename(session)}
+            >
+              <IconPencil size={14} aria-hidden="true" /> {translate("sidebar.rename")}
+            </button>
+            {active && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={onClone}
+                >
+                  <IconGitBranch size={14} aria-hidden="true" /> {translate("sidebar.cloneSession")}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={onExport}
+                >
+                  <IconDownload size={14} aria-hidden="true" /> {translate("sidebar.exportHtml")}
+                </button>
+              </>
+            )}
+            <div className="popover-divider" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item menu-item-danger"
+              onClick={() => onDelete(session)}
+            >
+              <IconTrash size={14} aria-hidden="true" /> {translate("sidebar.delete")}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+});
+
 export function Sidebar() {
-  const { t, tp } = useI18n();
+  const { t, tp, meta } = useI18n();
   const sessions = useApp((s) => s.sessions);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const cwd = useApp((s) => s.cwd);
@@ -69,6 +218,7 @@ export function Sidebar() {
   const inboxOpen = useApp((s) => s.inboxCounts.open);
   const [importingSessions, setImportingSessions] = useState(false);
 
+  const [visibleLimit, setVisibleLimit] = useState(SIDEBAR_PAGE_SIZE);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [workspaceMenu, setWorkspaceMenu] = useState(false);
   const [workspaceScope, setWorkspaceScope] = useState<string | null>(null);
@@ -80,6 +230,8 @@ export function Sidebar() {
   const workingSet = useMemo(() => new Set(workingSessions), [workingSessions]);
   const sessionMenuRef = useRef<HTMLDivElement | null>(null);
   const sessionMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuForRef = useRef<string | null>(null);
+  menuForRef.current = menuFor;
   const workspaceMenuRef = useRef<HTMLDivElement | null>(null);
   const workspaceTriggerRef = useRef<HTMLButtonElement | null>(null);
   const renameReturnRef = useRef<HTMLElement | null>(null);
@@ -92,7 +244,7 @@ export function Sidebar() {
   const sessionMenuId = `session-menu-${sessionMenuReactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const workspaceMenuId = `workspace-menu-${workspaceMenuReactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
-  const togglePinned = (path: string) => {
+  const togglePinned = useCallback((path: string) => {
     setPinned((prev) => {
       const next = prev.includes(path) ? prev.filter((item) => item !== path) : [...prev, path];
       try {
@@ -102,16 +254,33 @@ export function Sidebar() {
       }
       return next;
     });
-  };
+  }, []);
+
+  const deferredSearch = useDeferredValue(search);
+  const searchQuery = deferredSearch.trim().toLowerCase();
+  const hasSearch = searchQuery.length > 0;
+
+  const sessionHaystacks = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const session of sessions) {
+      map.set(session.path, `${session.title} ${session.name || ""} ${session.cwd} ${session.preview}`.toLowerCase());
+    }
+    return map;
+  }, [sessions]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return sessions;
-    return sessions.filter((s) => {
-      const haystack = `${s.title} ${s.name || ""} ${s.cwd} ${s.preview}`.toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [sessions, search]);
+    if (!searchQuery) return sessions;
+    return sessions.filter((session) => (sessionHaystacks.get(session.path) || "").includes(searchQuery));
+  }, [sessions, searchQuery, sessionHaystacks]);
+
+  const sessionTimestamps = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const session of sessions) {
+      const parsed = Date.parse(session.updatedAt);
+      map.set(session.path, Number.isFinite(parsed) ? parsed : 0);
+    }
+    return map;
+  }, [sessions]);
 
   const workspaceGroups = useMemo(() => {
     const pinnedItems: SessionInfo[] = [];
@@ -125,35 +294,44 @@ export function Sidebar() {
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(session);
     }
-    const stamp = (value: string) => {
-      const parsed = Date.parse(value);
-      return Number.isFinite(parsed) ? parsed : 0;
-    };
+    const stampOf = (session: SessionInfo) => sessionTimestamps.get(session.path) ?? 0;
     const sections = Array.from(map.entries())
       .map(([workspace, items]) => {
-        const sorted = [...items].sort((a, b) => stamp(b.updatedAt) - stamp(a.updatedAt));
+        const sorted = [...items].sort((a, b) => stampOf(b) - stampOf(a));
+        let hasActive = false;
+        let working = false;
+        for (const item of sorted) {
+          if (item.path === activeSessionPath) hasActive = true;
+          if (workingSet.has(item.path)) working = true;
+        }
         return {
           workspace,
           items: sorted,
-          latest: sorted[0] ? stamp(sorted[0].updatedAt) : 0,
+          latest: sorted[0] ? stampOf(sorted[0]) : 0,
           active: workspace === cwd,
-          hasActive: sorted.some((item) => item.path === activeSessionPath),
-          working: sorted.some((item) => workingSet.has(item.path)),
+          hasActive,
+          working,
         };
       })
       .filter((section) => !workspaceScope || section.workspace === workspaceScope)
       .sort((a, b) => Number(b.active) - Number(a.active) || b.latest - a.latest);
     return { pinnedItems, sections };
-  }, [filtered, pinnedSet, cwd, activeSessionPath, workingSet, workspaceScope]);
+  }, [filtered, pinnedSet, cwd, activeSessionPath, workingSet, workspaceScope, sessionTimestamps]);
 
   const sectionIsOpen = (section: { workspace: string; active: boolean; hasActive: boolean }) => {
     const override = workspaceOpen[section.workspace];
     if (override !== undefined) return override;
-    return Boolean(search.trim()) || workspaceScope === section.workspace || section.active || section.hasActive;
+    return hasSearch || workspaceScope === section.workspace || section.active || section.hasActive;
   };
 
-  const activeSession = sessions.find((s) => s.path === activeSessionPath) || null;
-  const recentWorkspaces = Array.from(new Set([cwd, ...(prefs?.recentWorkspaces || []), ...sessions.map((s) => s.cwd)].filter(Boolean))).slice(0, 8);
+  const recentWorkspaces = useMemo(() => {
+    const workspaces = [cwd, ...(prefs?.recentWorkspaces || []), ...sessions.map((session) => session.cwd)];
+    return Array.from(new Set(workspaces.filter((item): item is string => Boolean(item)))).slice(0, 8);
+  }, [cwd, prefs?.recentWorkspaces, sessions]);
+
+  useEffect(() => {
+    setVisibleLimit(SIDEBAR_PAGE_SIZE);
+  }, [deferredSearch, workspaceScope, cwd]);
 
   const handleRenameSubmit = async () => {
     if (!renaming) return;
@@ -164,15 +342,63 @@ export function Sidebar() {
     await useApp.getState().renameSession(value, target.path);
   };
 
-  const closeSessionMenu = (restoreFocus: boolean) => {
+  const closeSessionMenu = useCallback((restoreFocus: boolean) => {
     setMenuFor(null);
     if (restoreFocus) sessionMenuTriggerRef.current?.focus();
-  };
+  }, []);
 
-  const closeWorkspaceMenu = (restoreFocus: boolean) => {
+  const dismissSessionMenu = useCallback(() => setMenuFor(null), []);
+
+  const toggleSessionMenu = useCallback((path: string, trigger: HTMLButtonElement) => {
+    if (menuForRef.current === path) {
+      setMenuFor(null);
+      return;
+    }
+    sessionMenuTriggerRef.current = trigger;
+    setMenuFor(path);
+  }, []);
+
+  const handleOpenSession = useCallback(
+    (session: SessionInfo) => {
+      void openSession(session);
+    },
+    [openSession],
+  );
+
+  const handlePinSession = useCallback(
+    (path: string) => {
+      setMenuFor(null);
+      togglePinned(path);
+    },
+    [togglePinned],
+  );
+
+  const handleRenameSession = useCallback((session: SessionInfo) => {
+    renameReturnRef.current = sessionMenuTriggerRef.current;
+    setMenuFor(null);
+    setRenaming({ session, value: session.name || session.title });
+  }, []);
+
+  const handleCloneSession = useCallback(() => {
+    setMenuFor(null);
+    void cloneSession();
+  }, [cloneSession]);
+
+  const handleExportSession = useCallback(() => {
+    setMenuFor(null);
+    void exportSessionHtml();
+  }, [exportSessionHtml]);
+
+  const handleDeleteSession = useCallback((session: SessionInfo) => {
+    deleteReturnRef.current = sessionMenuTriggerRef.current;
+    setMenuFor(null);
+    setPendingDelete(session);
+  }, []);
+
+  const closeWorkspaceMenu = useCallback((restoreFocus: boolean) => {
     setWorkspaceMenu(false);
     if (restoreFocus) workspaceTriggerRef.current?.focus();
-  };
+  }, []);
 
   useEffect(() => {
     if (!menuFor) return;
@@ -197,9 +423,9 @@ export function Sidebar() {
       document.removeEventListener("mousedown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [menuFor]);
+  }, [menuFor, closeSessionMenu]);
 
-  const onSessionMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  const onSessionMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     const menu = sessionMenuRef.current;
     if (!menu) return;
     const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'));
@@ -219,7 +445,7 @@ export function Sidebar() {
       event.stopPropagation();
       items[next].focus();
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!workspaceMenu) return;
@@ -246,7 +472,7 @@ export function Sidebar() {
       document.removeEventListener("mousedown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [workspaceMenu]);
+  }, [workspaceMenu, closeWorkspaceMenu]);
 
   const onWorkspaceMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const menu = workspaceMenuRef.current;
@@ -281,132 +507,45 @@ export function Sidebar() {
   });
 
 
+  const pinnedVisible = workspaceGroups.pinnedItems.slice(0, visibleLimit);
+  let remainingVisible = Math.max(0, visibleLimit - pinnedVisible.length);
+  const sectionRender = workspaceGroups.sections.map((section) => {
+    const open = sectionIsOpen(section);
+    let items: SessionInfo[] = [];
+    if (open && remainingVisible > 0) {
+      items = section.items.slice(0, remainingVisible);
+      remainingVisible -= items.length;
+    }
+    return { section, open, items, total: open ? section.items.length : 0 };
+  });
+  const totalOpenItems = workspaceGroups.pinnedItems.length + sectionRender.reduce((sum, entry) => sum + entry.total, 0);
+  const renderedItems = pinnedVisible.length + sectionRender.reduce((sum, entry) => sum + entry.items.length, 0);
+  const hasMoreItems = renderedItems < totalOpenItems;
+
   const renderSessionItem = (session: SessionInfo) => {
     const active = session.path === activeSessionPath;
     const working = workingSet.has(session.path) || (active && (busy || compacting));
     return (
-      <div key={session.path} className={`session-item-wrap ${active ? "is-active" : ""} ${working ? "is-working" : ""}`}>
-        <button
-          className="session-item"
-          onClick={() => {
-            if (!active) void openSession(session);
-          }}
-          title={`${session.title}${working ? t("sidebar.workingSuffix") : ""}\n${session.cwd}`}
-          aria-busy={working || undefined}
-        >
-          <span className="session-item-icon">
-            <IconMessage2 size={15} />
-          </span>
-          <span className="session-item-main">
-            <span className="session-item-title-line">
-              <span className="session-item-title">{session.title}</span>
-              {working && <span className="session-working-tag">{t("sidebar.working")}</span>}
-              {pinnedSet.has(session.path) && <IconPin size={11} className="session-pin-mark" />}
-            </span>
-            <span className="session-item-sub">
-              {formatTime(session.updatedAt)}
-              <span className="dot-sep">·</span>
-              {tp("sidebar.msgCount", session.messageCount, { count: formatNumber(session.messageCount) })}
-              {session.name ? <span className="session-named-tag">{t("sidebar.named")}</span> : null}
-            </span>
-          </span>
-        </button>
-        <button
-          type="button"
-          className="icon-btn session-menu-btn"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (menuFor === session.path) {
-              setMenuFor(null);
-              return;
-            }
-            sessionMenuTriggerRef.current = e.currentTarget;
-            setMenuFor(session.path);
-          }}
-          aria-label={t("sidebar.chatActions")}
-          aria-haspopup="menu"
-          aria-expanded={menuFor === session.path}
-          aria-controls={menuFor === session.path ? sessionMenuId : undefined}
-        >
-          <IconDots size={15} aria-hidden="true" />
-        </button>
-        {menuFor === session.path && (
-          <>
-            <div className="popover-backdrop" aria-hidden="true" onClick={() => setMenuFor(null)} />
-            <div
-              ref={sessionMenuRef}
-              id={sessionMenuId}
-              className="session-menu"
-              role="menu"
-              aria-label={t("sidebar.chatActions")}
-              onKeyDown={onSessionMenuKeyDown}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                className="menu-item"
-                onClick={() => {
-                  setMenuFor(null);
-                  togglePinned(session.path);
-                }}
-              >
-                <IconPin size={14} aria-hidden="true" /> {pinnedSet.has(session.path) ? t("sidebar.unpinChat") : t("sidebar.pinChat")}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="menu-item"
-                onClick={() => {
-                  renameReturnRef.current = sessionMenuTriggerRef.current;
-                  setMenuFor(null);
-                  setRenaming({ session, value: session.name || session.title });
-                }}
-              >
-                <IconPencil size={14} aria-hidden="true" /> {t("sidebar.rename")}
-              </button>
-              {active && (
-                <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    onClick={() => {
-                      setMenuFor(null);
-                      void cloneSession();
-                    }}
-                  >
-                    <IconGitBranch size={14} aria-hidden="true" /> {t("sidebar.cloneSession")}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="menu-item"
-                    onClick={() => {
-                      setMenuFor(null);
-                      void exportSessionHtml();
-                    }}
-                  >
-                    <IconDownload size={14} aria-hidden="true" /> {t("sidebar.exportHtml")}
-                  </button>
-                </>
-              )}
-              <div className="popover-divider" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="menu-item menu-item-danger"
-                onClick={() => {
-                  deleteReturnRef.current = sessionMenuTriggerRef.current;
-                  setMenuFor(null);
-                  setPendingDelete(session);
-                }}
-              >
-                <IconTrash size={14} aria-hidden="true" /> {t("sidebar.delete")}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
+      <SessionItem
+        key={session.path}
+        session={session}
+        active={active}
+        working={working}
+        pinned={pinnedSet.has(session.path)}
+        menuOpen={menuFor === session.path}
+        menuId={sessionMenuId}
+        menuRef={sessionMenuRef}
+        languageRevision={meta.revision}
+        onOpen={handleOpenSession}
+        onToggleMenu={toggleSessionMenu}
+        onCloseMenu={dismissSessionMenu}
+        onPin={handlePinSession}
+        onRename={handleRenameSession}
+        onClone={handleCloneSession}
+        onExport={handleExportSession}
+        onDelete={handleDeleteSession}
+        onMenuKeyDown={onSessionMenuKeyDown}
+      />
     );
   };
 
@@ -587,7 +726,7 @@ export function Sidebar() {
       <div className="sidebar-list">
         {!filtered.length && (
           <div className="sidebar-empty">
-            {search ? (
+            {hasSearch ? (
               t("sidebar.noSearchResults")
             ) : (
               <>
@@ -609,11 +748,10 @@ export function Sidebar() {
         {workspaceGroups.pinnedItems.length > 0 && (
           <section className="session-group is-pinned">
             <div className="session-group-label">{t("sidebar.pinned")}</div>
-            {workspaceGroups.pinnedItems.map(renderSessionItem)}
+            {pinnedVisible.map(renderSessionItem)}
           </section>
         )}
-        {workspaceGroups.sections.map((section) => {
-          const open = sectionIsOpen(section);
+        {sectionRender.map(({ section, open, items }) => {
           const label = basenameOf(section.workspace) || t("app.workspace");
           return (
             <section
@@ -633,10 +771,19 @@ export function Sidebar() {
                 <span className="workspace-group-name">{label}</span>
                 <span className="workspace-group-count">{section.items.length}</span>
               </button>
-              {open && section.items.map(renderSessionItem)}
+              {open && items.map(renderSessionItem)}
             </section>
           );
         })}
+        {hasMoreItems && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-small sidebar-load-more"
+            onClick={() => setVisibleLimit((value) => value + SIDEBAR_PAGE_SIZE)}
+          >
+            {t("remote.auditLoadMore")}
+          </button>
+        )}
       </div>
 
       <div className="sidebar-bottom">

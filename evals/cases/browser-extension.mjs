@@ -1,4 +1,5 @@
 import http from "node:http";
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -368,6 +369,47 @@ export class WebContentsView {
         } finally {
           allowedManager.stopManager();
         }
+
+        // Network request map evicts completed/failed requests and stays bounded.
+        const activeRecord = manager.tabs.get(tab.id);
+        assert(activeRecord && activeRecord.networkByRequest instanceof Map, "tab tracks in-flight network map");
+        const emitDebugger = (method, params) => wc.debugger.emit("message", {}, method, params);
+        emitDebugger("Network.requestWillBeSent", { requestId: "req-finish", request: { method: "GET", url: "http://93.184.216.34/asset.json" }, type: "XHR" });
+        assert(activeRecord.networkByRequest.has("req-finish"), "in-flight request enters network map");
+        emitDebugger("Network.responseReceived", { requestId: "req-finish", response: { status: 200, mimeType: "application/json" }, type: "XHR" });
+        emitDebugger("Network.loadingFinished", { requestId: "req-finish" });
+        assert(!activeRecord.networkByRequest.has("req-finish"), "loadingFinished evicts request from network map");
+        const finishedEntry = manager.networkEntries(tab.id).find((entry) => entry.requestId === "req-finish");
+        assert(finishedEntry && finishedEntry.status === 200 && finishedEntry.endedAt !== null, "finished entry stays in bounded network array: " + JSON.stringify(finishedEntry));
+        emitDebugger("Network.requestWillBeSent", { requestId: "req-fail", request: { method: "GET", url: "http://93.184.216.34/fail" }, type: "XHR" });
+        emitDebugger("Network.loadingFailed", { requestId: "req-fail", errorText: "net::ERR_FAILED" });
+        assert(!activeRecord.networkByRequest.has("req-fail"), "loadingFailed evicts request from network map");
+        const failedEntry = manager.networkEntries(tab.id).find((entry) => entry.requestId === "req-fail");
+        assert(failedEntry && failedEntry.error === "net::ERR_FAILED" && failedEntry.endedAt !== null, "failed entry keeps error in bounded network array: " + JSON.stringify(failedEntry));
+        for (let index = 0; index < 230; index++) {
+          emitDebugger("Network.requestWillBeSent", { requestId: `bulk-${index}`, request: { method: "GET", url: `http://93.184.216.34/bulk/${index}` }, type: "XHR" });
+        }
+        assert(activeRecord.networkByRequest.size <= 200, `network request map is bounded (${activeRecord.networkByRequest.size})`);
+        assert(activeRecord.network.length === 200, `network array stays capped at 200 (${activeRecord.network.length})`);
+
+        // Resize listener is bound and removed on re-attach and stopManager.
+        const makeFakeWindow = () =>
+          Object.assign(new EventEmitter(), {
+            isDestroyed: () => false,
+            getContentSize: () => [1200, 800],
+            isVisible: () => true,
+            contentView: { addChildView() {}, removeChildView() {} },
+          });
+        const fakeWindow = makeFakeWindow();
+        manager.attachWindow(fakeWindow);
+        assert(fakeWindow.listenerCount("resize") === 1, "attachWindow registers one resize listener");
+        manager.attachWindow(fakeWindow);
+        assert(fakeWindow.listenerCount("resize") === 1, "re-attaching the same window does not duplicate resize listeners");
+        const nextWindow = makeFakeWindow();
+        manager.attachWindow(nextWindow);
+        assert(fakeWindow.listenerCount("resize") === 0 && nextWindow.listenerCount("resize") === 1, "re-attaching a new window removes the old resize listener");
+        manager.stopManager();
+        assert(nextWindow.listenerCount("resize") === 0, "stopManager removes the bound resize listener");
       } finally {
         manager.stopManager();
       }

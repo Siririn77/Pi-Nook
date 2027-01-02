@@ -20,6 +20,22 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const SECTION_NAME = "tools_catalog";
 
+const CATALOG_INTRO =
+	"Authoritative catalog of every tool currently active in this session: tool name, full description and parameter names. Full JSON Schemas and declarations are sent in the tool definitions; only the tools listed here are available; tools not listed are inactive or not registered for the current mode.";
+
+interface CatalogEntry {
+	name: string;
+	missing: boolean;
+	label: string;
+	description: string;
+	summary: string;
+}
+
+interface CatalogCache {
+	entries: CatalogEntry[];
+	catalog: string;
+}
+
 function parameterSummary(schema: unknown): string {
 	if (!schema || typeof schema !== "object") return "(schema unavailable)";
 	const record = schema as Record<string, unknown>;
@@ -36,7 +52,41 @@ function parameterSummary(schema: unknown): string {
 	return "(none)";
 }
 
-function buildCatalog(pi: ExtensionAPI, options: any): string {
+function sameCatalogEntries(a: CatalogEntry[], b: CatalogEntry[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let index = 0; index < a.length; index += 1) {
+		const left = a[index];
+		const right = b[index];
+		if (
+			left.name !== right.name ||
+			left.missing !== right.missing ||
+			left.label !== right.label ||
+			left.description !== right.description ||
+			left.summary !== right.summary
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function renderCatalog(entries: CatalogEntry[]): string {
+	const lines: string[] = [];
+	lines.push(CATALOG_INTRO);
+	for (const entry of entries) {
+		if (entry.missing) {
+			lines.push(`## ${entry.name}\n(definition unavailable)`);
+			continue;
+		}
+		const header = `## ${entry.name}${entry.label ? ` — ${entry.label}` : ""}`;
+		lines.push([header, entry.description, `Parameters: ${entry.summary}`].join("\n"));
+	}
+	if (entries.length === 0) lines.push("(no active tools)");
+	lines.push(`Active tool count: ${entries.length}.`);
+	return lines.join("\n\n");
+}
+
+function buildCatalog(pi: ExtensionAPI, options: any, cache: { value: CatalogCache | null }): string {
 	const hidden = new Set<string>(Array.isArray(options?.hiddenTools) ? options.hiddenTools.map(String) : []);
 	let activeNames: string[] = [];
 	try {
@@ -49,45 +99,52 @@ function buildCatalog(pi: ExtensionAPI, options: any): string {
 	}
 	activeNames = activeNames.filter((name) => name && !hidden.has(name));
 
+	const names: string[] = [];
+	const seen = new Set<string>();
+	for (const name of activeNames) {
+		if (seen.has(name)) continue;
+		seen.add(name);
+		names.push(name);
+	}
+
 	let allTools: any[] = [];
-	try {
-		if (typeof pi.getAllTools === "function") allTools = pi.getAllTools() as any[];
-	} catch {
-		allTools = [];
+	if (names.length > 0) {
+		try {
+			if (typeof pi.getAllTools === "function") allTools = pi.getAllTools() as any[];
+		} catch {
+			allTools = [];
+		}
 	}
 	const byName = new Map<string, any>();
 	for (const tool of allTools) {
 		if (tool && typeof tool.name === "string") byName.set(tool.name, tool);
 	}
 
-	const lines: string[] = [];
-	lines.push(
-		"Authoritative catalog of every tool currently active in this session: tool name, full description and parameter names. Full JSON Schemas and declarations are sent in the tool definitions; only the tools listed here are available; tools not listed are inactive or not registered for the current mode.",
-	);
-	const seen = new Set<string>();
-	for (const name of activeNames) {
-		if (seen.has(name)) continue;
-		seen.add(name);
+	const entries: CatalogEntry[] = names.map((name) => {
 		const tool = byName.get(name);
-		if (!tool) {
-			lines.push(`## ${name}\n(definition unavailable)`);
-			continue;
-		}
-		const description = String(tool.description || "").trim() || "(no description)";
-		const header = `## ${name}${tool.label ? ` — ${tool.label}` : ""}`;
-		const parts = [header, description, `Parameters: ${parameterSummary(tool.parameters)}`];
-		lines.push(parts.join("\n"));
-	}
-	if (seen.size === 0) lines.push("(no active tools)");
-	lines.push(`Active tool count: ${seen.size}.`);
-	return lines.join("\n\n");
+		if (!tool) return { name, missing: true, label: "", description: "", summary: "" };
+		return {
+			name,
+			missing: false,
+			label: tool.label ? String(tool.label) : "",
+			description: String(tool.description || "").trim() || "(no description)",
+			summary: parameterSummary(tool.parameters),
+		};
+	});
+
+	const cached = cache.value;
+	if (cached && sameCatalogEntries(cached.entries, entries)) return cached.catalog;
+	const catalog = renderCatalog(entries);
+	cache.value = { entries, catalog };
+	return catalog;
 }
 
 export default function toolsCatalogExtension(pi: ExtensionAPI): void {
+	const cache: { value: CatalogCache | null } = { value: null };
 	pi.on("before_agent_start", (event: any) => {
 		const options = event?.systemPromptOptions;
 		if (!options || typeof options !== "object") return;
 		if (!options.sections || typeof options.sections !== "object") options.sections = {};
-		options.sections[SECTION_NAME] = buildCatalog(pi, options);
+		options.sections[SECTION_NAME] = buildCatalog(pi, options, cache);
 	});
 }

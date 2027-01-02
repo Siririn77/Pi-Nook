@@ -106,6 +106,26 @@ export interface ChronicleOptions {
 }
 
 const DEFAULT_MAX_CHRONICLE_BYTES = 12 * 1024 * 1024;
+const MAX_CHRONICLE_CACHE_ENTRIES = 8;
+const chronicleCache = new Map<string, ChronicleResult>();
+
+function chronicleFileStamp(file: string): string {
+  try {
+    const info = statSync(file, { bigint: true });
+    return `${info.size}:${info.mtimeNs}:${info.ctimeNs}:${info.ino}`;
+  } catch {
+    return "";
+  }
+}
+
+function cloneChronicleResult(result: ChronicleResult): ChronicleResult {
+  return {
+    ...result,
+    nodes: result.nodes.map((node) => ({ ...node })),
+    roots: [...result.roots],
+    stats: { ...result.stats },
+  };
+}
 
 function realOrResolved(target: string): string {
   const resolved = path.resolve(target);
@@ -160,6 +180,15 @@ export function buildChronicle(sessionPathInput: string, options: ChronicleOptio
   if (!stat.isFile()) return fail("Session file is not a regular file");
   const maxBytes = Math.max(256, Math.min(DEFAULT_MAX_CHRONICLE_BYTES * 4, Number(options.maxBytes) || DEFAULT_MAX_CHRONICLE_BYTES));
   if (Number(stat.size) > maxBytes) return fail(`Session file is too large (${stat.size} bytes; limit ${maxBytes})`);
+  const cacheKey = `${realOrResolved(sessionPath)}|${chronicleFileStamp(sessionPath)}|${maxBytes}`;
+  const cached = chronicleCache.get(cacheKey);
+  if (cached) {
+    chronicleCache.delete(cacheKey);
+    chronicleCache.set(cacheKey, cached);
+    const copy = cloneChronicleResult(cached);
+    copy.sessionPath = sessionPath;
+    return copy;
+  }
   let raw = "";
   try {
     raw = readFileSync(sessionPath, "utf8");
@@ -405,5 +434,13 @@ export function buildChronicle(sessionPathInput: string, options: ChronicleOptio
     tokensIn: nodes.reduce((sum, n) => sum + (n.tokensIn || 0), 0),
     tokensOut: nodes.reduce((sum, n) => sum + (n.tokensOut || 0), 0),
   };
-  return { ok: true, sessionPath, nodes, roots, stats };
+  const result: ChronicleResult = { ok: true, sessionPath, nodes, roots, stats };
+  if (chronicleCache.has(cacheKey)) chronicleCache.delete(cacheKey);
+  chronicleCache.set(cacheKey, cloneChronicleResult(result));
+  while (chronicleCache.size > MAX_CHRONICLE_CACHE_ENTRIES) {
+    const oldest = chronicleCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    chronicleCache.delete(oldest);
+  }
+  return result;
 }

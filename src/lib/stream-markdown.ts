@@ -21,6 +21,10 @@ interface LineSlice {
 const LIST_ITEM_RE = /^\s{0,3}(?:[-*+]|\d{1,9}[.)])(?:\s+|$)/;
 const INDENTED_RE = /^(?: {2,}|\t)/;
 const FENCE_OPEN_RE = /^\s{0,3}(`{3,}|~{3,})/;
+// Link reference definitions are document-scoped in Markdown, so a block
+// parsed in isolation cannot resolve `[text][ref]` links whose definition
+// lives in another block. Keep such sources in a single parse unit.
+const REFERENCE_DEFINITION_RE = /^[ \t]{0,3}\[[^\]\n]+\]:/;
 
 function sliceLines(source: string): LineSlice[] {
   const lines: LineSlice[] = [];
@@ -77,6 +81,11 @@ export function splitMarkdownBlocks(source: string): MarkdownSplit {
       fence = opened;
       i += 1;
       continue;
+    }
+    if (REFERENCE_DEFINITION_RE.test(line)) {
+      // Reference definitions can be referenced from earlier or later blocks;
+      // fall back to one ReactMarkdown parse for the whole source.
+      return { blocks: [], tail: text };
     }
     if (line.trim() === "") {
       if (blockStart < 0) {
@@ -187,6 +196,7 @@ export function transformStreamWords(
   tracker: StreamWordTracker,
   nowMs: number,
   fadeMs: number = STREAM_WORD_FADE_MS,
+  wrapOld: boolean = true,
 ): HastNode {
   let offset = 0;
   const committed = tracker.committedChars;
@@ -220,6 +230,12 @@ export function transformStreamWords(
           // Every word in a newly revealed block fades together (no stagger):
           // the whole block materialises from transparent to text colour.
           if (isNew) nextActive.set(start, stillActive ? (existingUntil as number) : nowMs + fadeMs);
+          if (!isNew && !wrapOld) {
+            // Growing tail: already-faded words render as plain text instead of
+            // recreating stable spans on every pacing tick.
+            result.push({ type: "text", value: part });
+            continue;
+          }
           result.push({
             type: "element",
             tagName: "span",
@@ -299,14 +315,80 @@ export function segmentStreamText(
   return segments;
 }
 
+export interface StreamTextTail {
+  /** Already-settled plain prefix that keeps its DOM text node stable. */
+  prefix: string;
+  /** Fading tail segments; absolute `start` offsets stay stable across ticks. */
+  segments: StreamTextSegment[];
+}
+
+/**
+ * Streaming plain-text counterpart that only segments the fading suffix.
+ * Everything before the earliest still-active word (and before the committed
+ * offset) is returned as a plain prefix string, so long reasoning blocks do
+ * not rebuild thousands of word spans on every pacing tick.
+ */
+export function segmentStreamTextTail(
+  text: string,
+  tracker: StreamWordTracker,
+  nowMs: number,
+  fadeMs: number = STREAM_WORD_FADE_MS,
+): StreamTextTail {
+  const source = String(text ?? "");
+  const committed = tracker.committedChars;
+  const active = tracker.active;
+  let earliestActive = source.length;
+  for (const [start, until] of active) {
+    if (until > nowMs && start < earliestActive) earliestActive = start;
+  }
+  let limit = Math.min(committed, earliestActive);
+  if (limit > source.length) limit = source.length;
+  if (limit < 0) limit = 0;
+  let prefixLen = limit;
+  // Never slice a word in half: back up unless the cut is at a word edge.
+  while (
+    prefixLen > 0 &&
+    prefixLen < source.length &&
+    !/\s/.test(source[prefixLen - 1]) &&
+    !/\s/.test(source[prefixLen])
+  ) {
+    prefixLen -= 1;
+  }
+  const nextActive = new Map<number, number>();
+  const segments: StreamTextSegment[] = [];
+  const parts = source.slice(prefixLen).match(/\s+|\S+/g) || [];
+  let offset = prefixLen;
+  for (const part of parts) {
+    if (/^\s+$/.test(part)) {
+      segments.push({ text: part, isWord: false, isNew: false, start: offset });
+      offset += part.length;
+      continue;
+    }
+    const start = offset;
+    offset += part.length;
+    const existingUntil = active.get(start);
+    const stillActive = existingUntil !== undefined && existingUntil > nowMs;
+    const isNew = start >= committed || stillActive;
+    if (isNew) nextActive.set(start, stillActive ? (existingUntil as number) : nowMs + fadeMs);
+    segments.push({ text: part, isWord: true, isNew, start });
+  }
+  tracker.nextChars = offset;
+  tracker.nextActive = nextActive;
+  return { prefix: source.slice(0, prefixLen), segments };
+}
+
 /**
  * Build a rehype plugin usable by react-markdown. One tracker belongs to one
- * tail renderer instance; reset it when a new Markdown block becomes the tail.
+ * rendered block instance; reset it when a new Markdown block becomes the tail.
  */
-export function createStreamWordPlugin(tracker: StreamWordTracker, fadeMs: number = STREAM_WORD_FADE_MS) {
+export function createStreamWordPlugin(
+  tracker: StreamWordTracker,
+  fadeMs: number = STREAM_WORD_FADE_MS,
+  wrapOld: boolean = true,
+) {
   return () => (tree: HastNode) => {
     const now = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
-    transformStreamWords(tree, tracker, now, fadeMs);
+    transformStreamWords(tree, tracker, now, fadeMs, wrapOld);
     return tree;
   };
 }

@@ -9,6 +9,9 @@ export interface RpcStartOptions {
   cwd: string;
 }
 
+/** Maximum buffered line (characters) before an unterminated line is dropped. */
+export const MAX_RPC_LINE_CHARS = 64 * 1024 * 1024;
+
 interface PendingCommand {
   resolve: (value: any) => void;
   reject: (error: Error) => void;
@@ -29,6 +32,7 @@ export class PiRpc extends EventEmitter {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private decoder = new StringDecoder("utf8");
   private buffer = "";
+  private droppingLine = false;
   private pending = new Map<string, PendingCommand>();
   private nextId = 1;
   private stopping = false;
@@ -50,6 +54,7 @@ export class PiRpc extends EventEmitter {
     this.stopping = false;
     this.decoder = new StringDecoder("utf8");
     this.buffer = "";
+    this.droppingLine = false;
     this.stderrTail = "";
     this.stopEpoch += 1;
     const epoch = this.stopEpoch;
@@ -139,28 +144,115 @@ export class PiRpc extends EventEmitter {
 
   private onStdout(chunk: Buffer, epoch: number): void {
     if (epoch !== this.stopEpoch) return;
-    this.buffer += this.decoder.write(chunk);
-    let index = this.buffer.indexOf("\n");
-    while (index >= 0) {
-      let line = this.buffer.slice(0, index);
-      this.buffer = this.buffer.slice(index + 1);
-      if (line.endsWith("\r")) line = line.slice(0, -1);
-      if (line.length > 0) this.handleLine(line);
-      index = this.buffer.indexOf("\n");
+    const text = this.decoder.write(chunk);
+    if (!text) return;
+    this.ingestText(text);
+  }
+
+  private ingestText(text: string): void {
+    let start = 0;
+    if (this.droppingLine) {
+      const newline = text.indexOf("\n");
+      if (newline < 0) return;
+      this.droppingLine = false;
+      start = newline + 1;
+      if (start >= text.length) return;
     }
+    let newline = text.indexOf("\n", start);
+    if (this.buffer.length > 0) {
+      if (newline < 0) {
+        const chunkLength = text.length - start;
+        if (this.buffer.length + chunkLength > MAX_RPC_LINE_CHARS) {
+          // Check the cap before concatenating an oversized chunk so an
+          // unterminated giant line cannot allocate a huge string first.
+          const preview =
+            this.buffer.length >= 400
+              ? this.buffer.slice(0, 400)
+              : `${this.buffer}${text.slice(start, start + (400 - this.buffer.length))}`;
+          this.emitParseError(`RPC line exceeded maximum length (${MAX_RPC_LINE_CHARS} chars) and was dropped`, preview);
+          this.buffer = "";
+          this.droppingLine = true;
+          return;
+        }
+        this.buffer += text.slice(start);
+        return;
+      }
+      const headLength = this.buffer.length + (newline - start);
+      if (headLength > MAX_RPC_LINE_CHARS) {
+        const preview =
+          this.buffer.length >= 400
+            ? this.buffer.slice(0, 400)
+            : `${this.buffer}${text.slice(start, start + (400 - this.buffer.length))}`;
+        this.emitParseError(`RPC line exceeded maximum length (${MAX_RPC_LINE_CHARS} chars) and was dropped`, preview);
+      } else {
+        this.handleRawLine(newline > start ? `${this.buffer}${text.slice(start, newline)}` : this.buffer);
+      }
+      this.buffer = "";
+      start = newline + 1;
+      newline = text.indexOf("\n", start);
+    }
+    while (newline >= 0) {
+      if (newline - start > MAX_RPC_LINE_CHARS) {
+        this.emitParseError(`RPC line exceeded maximum length (${MAX_RPC_LINE_CHARS} chars) and was dropped`, text.slice(start, start + 400));
+      } else {
+        this.handleRawLine(text.slice(start, newline));
+      }
+      start = newline + 1;
+      newline = text.indexOf("\n", start);
+    }
+    if (start < text.length) {
+      const remainingLength = text.length - start;
+      if (remainingLength > MAX_RPC_LINE_CHARS) {
+        this.emitParseError(`RPC line exceeded maximum length (${MAX_RPC_LINE_CHARS} chars) and was dropped`, text.slice(start, start + 400));
+        this.buffer = "";
+        this.droppingLine = true;
+      } else {
+        this.buffer = text.slice(start);
+      }
+    }
+  }
+
+  private handleRawLine(rawLine: string): void {
+    let line = rawLine;
+    if (line.endsWith("\r")) line = line.slice(0, -1);
+    if (line.length > 0) this.handleLine(line);
+  }
+
+  private emitParseError(error: string, line: string): void {
+    this.emit("record", { type: "desktop:parse-error", error, line: line.slice(0, 400) });
   }
 
   private flushDecoder(epoch: number): void {
     if (epoch !== this.stopEpoch) return;
     const tail = this.decoder.end();
-    if (tail) this.buffer += tail;
-    if (this.buffer.trim()) {
-      const line = this.buffer.endsWith("\r") ? this.buffer.slice(0, -1) : this.buffer;
-      this.buffer = "";
-      this.handleLine(line);
-    } else {
-      this.buffer = "";
+    if (tail) {
+      if (this.droppingLine) {
+        const newline = tail.indexOf("\n");
+        if (newline >= 0) {
+          this.droppingLine = false;
+          this.ingestText(tail.slice(newline + 1));
+        }
+      } else {
+        this.ingestText(tail);
+      }
     }
+    if (this.droppingLine) {
+      this.droppingLine = false;
+      this.buffer = "";
+      return;
+    }
+    if (this.buffer.length === 0) return;
+    if (!this.buffer.trim()) {
+      this.buffer = "";
+      return;
+    }
+    const line = this.buffer.endsWith("\r") ? this.buffer.slice(0, -1) : this.buffer;
+    this.buffer = "";
+    if (line.length > MAX_RPC_LINE_CHARS) {
+      this.emitParseError(`RPC line exceeded maximum length (${MAX_RPC_LINE_CHARS} chars) and was dropped`, line.slice(0, 400));
+      return;
+    }
+    this.handleLine(line);
   }
 
   private handleLine(line: string): void {
@@ -168,11 +260,7 @@ export class PiRpc extends EventEmitter {
     try {
       record = JSON.parse(line);
     } catch (error) {
-      this.emit("record", {
-        type: "desktop:parse-error",
-        error: error instanceof Error ? error.message : String(error),
-        line: line.slice(0, 400),
-      });
+      this.emitParseError(error instanceof Error ? error.message : String(error), line);
       return;
     }
     if (!record || typeof record !== "object") return;
@@ -205,6 +293,8 @@ export class PiRpc extends EventEmitter {
     this.stopEpoch += 1;
     this.proc = null;
     this.rejectAll(new Error("Pi RPC stopped"));
+    // A fast-exiting child may have exited before the start() exit listener ran.
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
 
     return new Promise<void>((resolve) => {
       let finished = false;

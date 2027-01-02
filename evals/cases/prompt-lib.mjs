@@ -429,6 +429,131 @@ assert(runtimeOf(cycleUnchanged).length === 0, "cycle: unchanged state after cyc
 runtimeMod.setRuntimeAgentMode("build");
 runtimeMod.setRuntimeDelegation("sole");
 
+// --- Shared single getBranch pass per turn across snapshot handlers ---
+const sharedBranch = [];
+let sharedLeafId = null;
+let sharedSeq = 0;
+let sharedBranchCalls = 0;
+const sharedSm = {
+	getBranch() {
+		sharedBranchCalls += 1;
+		return sharedBranch.slice();
+	},
+	getLeafId() {
+		return sharedLeafId;
+	},
+	getEntryCount() {
+		return sharedBranch.length;
+	},
+};
+function sharedAppend(entry) {
+	sharedSeq += 1;
+	const item = { id: `s${sharedSeq}`, parentId: sharedLeafId, ...entry };
+	sharedBranch.push(item);
+	sharedLeafId = item.id;
+	return item;
+}
+const sharedHooks = {};
+const sharedPi = {
+	on(event, handler) { (sharedHooks[event] ||= []).push(handler); },
+	registerCommand() {},
+	registerTool() {},
+	appendEntry(customType, data) {
+		sharedAppend({ type: "custom", customType, data });
+	},
+	getActiveTools() { return ["read", "edit", "todo"]; },
+	getAllTools() { return toolData; },
+};
+promptExtension(sharedPi);
+projectExtension(sharedPi);
+const sharedCtx = { cwd: repo, sessionManager: sharedSm };
+async function sharedTurn(promptText) {
+	sharedBranchCalls = 0;
+	const options = { sections: {}, selectedTools: ["read", "edit", "todo"], hiddenTools: [], toolSnippets: {}, toolGuidelines: {}, promptGuidelines: [], contextFiles: [], skills: [] };
+	const event = { systemPromptOptions: options, messageType: "user", prompt: promptText };
+	const messages = [];
+	for (const handler of sharedHooks.before_agent_start || []) {
+		const result = await handler(event, sharedCtx);
+		if (result?.message) messages.push(result.message);
+	}
+	for (const message of messages) {
+		sharedAppend({ type: "custom_message", customType: message.customType, content: message.content, display: message.display, details: message.details });
+	}
+	return { messages, branchCalls: sharedBranchCalls };
+}
+const sharedTurn1 = await sharedTurn("shared turn 1");
+assert(sharedTurn1.messages.some((m) => m.details?.key === "nook/environment"), "shared branch: environment snapshot on first turn");
+assert(sharedTurn1.messages.some((m) => m.details?.key === "nook/runtime_state"), "shared branch: runtime snapshot on first turn");
+assert(sharedTurn1.messages.some((m) => m.details?.key === "nook/project_context"), "shared branch: project snapshot on first turn");
+assert(sharedTurn1.branchCalls === 1, `shared branch: one getBranch pass for all snapshot handlers (${sharedTurn1.branchCalls})`);
+sharedAppend({ type: "message", message: { role: "user", content: "shared turn 1" } });
+const sharedTurn2 = await sharedTurn("shared turn 2");
+assert(sharedTurn2.messages.length === 0, "shared branch: unchanged snapshots dedupe on next turn");
+assert(sharedTurn2.branchCalls === 1, `shared branch: dedupe turn still uses one getBranch pass (${sharedTurn2.branchCalls})`);
+sharedAppend({ type: "message", message: { role: "user", content: "shared turn 2" } });
+runtimeMod.setRuntimeDelegation("swarm");
+const sharedTurn3 = await sharedTurn("shared turn 3");
+assert(sharedTurn3.messages.length === 1 && sharedTurn3.messages[0].details?.key === "nook/runtime_state", "shared branch: only changed runtime snapshot re-injected");
+assert(sharedTurn3.branchCalls === 1, `shared branch: state change turn uses one getBranch pass (${sharedTurn3.branchCalls})`);
+assert(sharedTurn3.messages[0].content.includes("SWARM MODE"), "shared branch: changed runtime snapshot reflects Swarm");
+runtimeMod.setRuntimeDelegation("sole");
+sharedAppend({ type: "message", message: { role: "user", content: "shared turn 3" } });
+
+// A -> B -> A must re-inject A through the shared branch cache too.
+writeFileSync(path.join(repo, "AGENTS.md"), cycleA);
+const sharedA1 = await sharedTurn("shared A1");
+const sharedA1Project = sharedA1.messages.find((m) => m.details?.key === "nook/project_context");
+assert(typeof sharedA1Project?.details?.hash === "string", "shared cycle: initial snapshot A returned");
+sharedAppend({ type: "message", message: { role: "user", content: "shared A1" } });
+writeFileSync(path.join(repo, "AGENTS.md"), cycleB);
+const sharedB = await sharedTurn("shared B");
+const sharedBProject = sharedB.messages.find((m) => m.details?.key === "nook/project_context");
+assert(typeof sharedBProject?.details?.hash === "string" && sharedBProject.details.hash !== sharedA1Project.details.hash, "shared cycle: snapshot B returned");
+sharedAppend({ type: "message", message: { role: "user", content: "shared B" } });
+writeFileSync(path.join(repo, "AGENTS.md"), cycleA);
+const sharedA2 = await sharedTurn("shared A2");
+const sharedA2Project = sharedA2.messages.find((m) => m.details?.key === "nook/project_context");
+assert(sharedA2Project?.details?.hash === sharedA1Project.details.hash, "shared cycle: returning to A re-injects a fresh snapshot");
+assert(sharedA2.branchCalls === 1, `shared cycle: A->B->A turn still uses one getBranch pass (${sharedA2.branchCalls})`);
+writeFileSync(path.join(repo, "AGENTS.md"), "# Fixture\n\nUse `npm test` before finishing.\n");
+
+// Marker persistence failure must not corrupt the shared branch cache.
+let failureBranchCalls = 0;
+const failureBranch = [];
+let failureLeafId = null;
+const failureSm = {
+	getBranch() {
+		failureBranchCalls += 1;
+		return failureBranch.slice();
+	},
+	getLeafId() {
+		return failureLeafId;
+	},
+	getEntryCount() {
+		return failureBranch.length;
+	},
+};
+const failureHooks = {};
+const failurePi = {
+	on(event, handler) { (failureHooks[event] ||= []).push(handler); },
+	registerCommand() {},
+	registerTool() {},
+	appendEntry() {
+		throw new Error("marker failed");
+	},
+	getActiveTools() { return ["read", "edit", "todo"]; },
+	getAllTools() { return toolData; },
+};
+promptExtension(failurePi);
+projectExtension(failurePi);
+const failureMessages = [];
+for (const handler of failureHooks.before_agent_start || []) {
+	const result = await handler({ systemPromptOptions: { sections: {}, selectedTools: ["read", "edit", "todo"], hiddenTools: [], toolGuidelines: {}, promptGuidelines: [], contextFiles: [] } }, { cwd: repo, sessionManager: failureSm });
+	if (result?.message) failureMessages.push(result.message);
+}
+assert(failureMessages.some((m) => m.details?.key === "nook/environment") && failureMessages.some((m) => m.details?.key === "nook/runtime_state") && failureMessages.some((m) => m.details?.key === "nook/project_context"), "marker failure: snapshots still returned");
+assert(failureBranchCalls === 1, `marker failure: failed marker append keeps a single getBranch pass (${failureBranchCalls})`);
+
 // --- Mode-aware tool guidelines (memory/browser/swarm) in Ask/Plan vs Build ---
 const agentFixtureDir = path.join(temp, "agent-fixture");
 mkdirSync(path.join(agentFixtureDir, "memory"), { recursive: true });

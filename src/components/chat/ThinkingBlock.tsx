@@ -5,7 +5,7 @@ import { useBlockReveal } from "./useBlockReveal";
 import {
   commitStreamWordTracker,
   createStreamWordTracker,
-  segmentStreamText,
+  segmentStreamTextTail,
   type StreamWordTracker,
 } from "../../lib/stream-markdown";
 
@@ -17,20 +17,17 @@ const FadingThinkingText = React.memo(function FadingThinkingText({ text, animat
     if (animate) commitStreamWordTracker(tracker);
   });
   if (!animate) return <>{text}</>;
-  const segments = segmentStreamText(text, tracker, performance.now());
+  const { prefix, segments } = segmentStreamTextTail(text, tracker, performance.now());
   return (
     <>
-      {segments.map((segment, index) =>
-        segment.isWord ? (
-          <span
-            key={index}
-            className={segment.isNew ? "stream-word is-new" : "stream-word"}
-            data-stream-word={segment.isNew ? "new" : "old"}
-          >
+      {prefix}
+      {segments.map((segment) =>
+        segment.isWord && segment.isNew ? (
+          <span key={`w-${segment.start}`} className="stream-word is-new" data-stream-word="new">
             {segment.text}
           </span>
         ) : (
-          segment.text
+          <React.Fragment key={`t-${segment.start}`}>{segment.text}</React.Fragment>
         ),
       )}
     </>

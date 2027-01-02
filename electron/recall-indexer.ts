@@ -393,6 +393,8 @@ export function ensureRecallSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_recall_messages_cwd ON messages(cwd);
     CREATE INDEX IF NOT EXISTS idx_recall_messages_tool ON messages(tool_name);
     CREATE INDEX IF NOT EXISTS idx_recall_messages_kind ON messages(kind);
+    CREATE INDEX IF NOT EXISTS idx_recall_messages_timestamp ON messages(timestamp DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_recall_messages_session_time ON messages(session_path, timestamp DESC, id DESC);
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
       text,
       content='messages',
@@ -833,8 +835,8 @@ export function searchRecallPage(db: DatabaseSync, options: RecallSearchOptions)
     params.push(match);
   }
   if (workspace) {
-    clauses.push("COALESCE(m.cwd, s.cwd) = ?");
-    params.push(workspace);
+    clauses.push("(m.cwd = ? OR (m.cwd IS NULL AND s.cwd = ?))");
+    params.push(workspace, workspace);
   }
   if (role) {
     if (role === "tool") {
@@ -855,23 +857,31 @@ export function searchRecallPage(db: DatabaseSync, options: RecallSearchOptions)
     params.push(sessionPath);
   }
   if (kind) {
-    clauses.push("COALESCE(m.kind, '') = ?");
+    clauses.push("m.kind = ?");
     params.push(kind);
   }
   if (from) {
-    clauses.push("m.timestamp IS NOT NULL AND m.timestamp >= ?");
+    clauses.push("m.timestamp >= ?");
     params.push(from);
   }
   if (to) {
-    clauses.push("m.timestamp IS NOT NULL AND m.timestamp <= ?");
+    clauses.push("m.timestamp <= ?");
     params.push(to);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const countTotal = (fromSql: string): number =>
+    Number((db.prepare(`SELECT COUNT(*) AS count ${fromSql} ${where}`).get(...params) as any)?.count || 0);
+  const deriveTotal = (rowCount: number, fromSql: string): number => {
+    if (offset === 0 && rowCount < limit) return rowCount;
+    if (offset > 0 && rowCount > 0 && rowCount < limit) return offset + rowCount;
+    return countTotal(fromSql);
+  };
   let rows: any[];
   let total = 0;
   if (match) {
-    const fromSql = `FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid LEFT JOIN sessions s ON s.session_path = m.session_path ${where}`;
-    total = Number((db.prepare(`SELECT COUNT(*) AS count ${fromSql}`).get(...params) as any)?.count || 0);
+    const baseFrom = "FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid";
+    const sessionsJoin = "LEFT JOIN sessions s ON s.session_path = m.session_path";
+    const fromSql = `${baseFrom} ${sessionsJoin} ${where}`;
     rows = db
       .prepare(
         `SELECT m.session_path AS sessionPath,
@@ -895,9 +905,12 @@ export function searchRecallPage(db: DatabaseSync, options: RecallSearchOptions)
          LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset) as any[];
+    const countFrom = clauses.length === 1 ? "FROM messages_fts" : workspace ? `${baseFrom} ${sessionsJoin}` : baseFrom;
+    total = deriveTotal(rows.length, countFrom);
   } else {
-    const fromSql = `FROM messages m LEFT JOIN sessions s ON s.session_path = m.session_path ${where}`;
-    total = Number((db.prepare(`SELECT COUNT(*) AS count ${fromSql}`).get(...params) as any)?.count || 0);
+    const baseFrom = "FROM messages m";
+    const sessionsJoin = "LEFT JOIN sessions s ON s.session_path = m.session_path";
+    const fromSql = `${baseFrom} ${sessionsJoin} ${where}`;
     rows = db
       .prepare(
         `SELECT m.session_path AS sessionPath,
@@ -921,6 +934,8 @@ export function searchRecallPage(db: DatabaseSync, options: RecallSearchOptions)
          LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset) as any[];
+    const countFrom = workspace ? `${baseFrom} ${sessionsJoin}` : baseFrom;
+    total = deriveTotal(rows.length, countFrom);
   }
   const results = rows.map((row) => resultFromRow(row, Boolean(match)));
   const nextOffset = offset + results.length;

@@ -29,6 +29,9 @@ import type {
   FlightTimelineResult,
 } from "../types";
 import { formatDateTimeFull, formatTime } from "../lib/format";
+import { useI18n } from "../lib/i18n";
+
+const FLIGHT_RENDER_WINDOW = 80;
 
 const FILTERS: Array<{ id: string; label: string }> = [
   { id: "all", label: "All" },
@@ -63,11 +66,50 @@ function formatFullDate(ts: number): string {
   return formatDateTimeFull(ts) || "—";
 }
 
+interface FlightEventRowProps {
+  event: FlightEventSummary;
+  active: boolean;
+  locale: string;
+  onSelect: (id: string) => void;
+}
+
+const FlightEventRow = React.memo(function FlightEventRow({ event, active, locale, onSelect }: FlightEventRowProps) {
+  const timeLabel = useMemo(() => formatTime(event.timestamp), [event.timestamp, locale]);
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={active}
+      className={`flight-event ${active ? "is-selected" : ""} is-${event.kind}${event.checkpointId ? " has-checkpoint" : ""}`}
+      data-event-kind={event.kind}
+      data-event-tool={event.toolName || ""}
+      onClick={() => onSelect(event.id)}
+      title={`${event.title} · ${event.timestamp}`}
+    >
+      <span className="flight-event-icon">{eventIcon(event)}</span>
+      <span className="flight-event-main">
+        <span className="flight-event-top">
+          <span className="flight-event-title">{event.title}</span>
+          <span className="flight-event-time">{timeLabel}</span>
+        </span>
+        <span className="flight-event-summary">{event.summary}</span>
+        {(event.checkpointId || event.status) && (
+          <span className="flight-event-badges">
+            {event.checkpointId && <span className="flight-badge is-checkpoint">checkpoint</span>}
+            {event.status && <span className={`flight-badge is-${event.status}`}>{event.status}</span>}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+});
+
 export function FlightRecorderModal() {
   const modal = useApp((s) => s.modal);
   const setModal = useApp((s) => s.setModal);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const jumpToRecallResult = useApp((s) => s.jumpToRecallResult);
+  const { meta: i18nMeta } = useI18n();
   const sessionPath =
     typeof modal?.payload?.sessionPath === "string" && modal.payload.sessionPath
       ? modal.payload.sessionPath
@@ -84,6 +126,7 @@ export function FlightRecorderModal() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [renderWindow, setRenderWindow] = useState(FLIGHT_RENDER_WINDOW);
 
   const loadSeq = useRef(0);
   const detailSeq = useRef(0);
@@ -91,6 +134,8 @@ export function FlightRecorderModal() {
   const detailCache = useRef(new Map<string, FlightEventDetailResult>());
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selectedId;
+  const eventsRef = useRef<FlightEventSummary[]>([]);
+  eventsRef.current = events;
 
   const close = useCallback(() => setModal(null), [setModal]);
 
@@ -187,23 +232,36 @@ export function FlightRecorderModal() {
   }, [selectedId, sessionPath]);
 
   useEffect(() => {
+    setRenderWindow(FLIGHT_RENDER_WINDOW);
+  }, [sessionPath, filter]);
+
+  const selectedIndex = useMemo(
+    () => (selectedId ? events.findIndex((event) => event.id === selectedId) : -1),
+    [events, selectedId],
+  );
+  const selected = selectedIndex >= 0 ? events[selectedIndex] : null;
+
+  const windowSize = Math.min(events.length, renderWindow);
+  const maxWindowStart = Math.max(0, events.length - windowSize);
+  const halfWindow = Math.floor(windowSize / 2);
+  const windowStart = selectedIndex >= 0 ? Math.min(maxWindowStart, Math.max(0, selectedIndex - halfWindow)) : 0;
+  const visibleEvents = events.slice(windowStart, windowStart + windowSize);
+
+  useEffect(() => {
     if (!selectedId) return;
     const node = loadRef.current?.querySelector(".flight-event.is-selected");
     node?.scrollIntoView({ block: "nearest" });
-  }, [selectedId, events]);
+  }, [selectedId, events, windowStart, renderWindow]);
 
-  const selected = useMemo(() => events.find((event) => event.id === selectedId) || null, [events, selectedId]);
-  const selectedIndex = useMemo(() => events.findIndex((event) => event.id === selectedId), [events, selectedId]);
+  const selectOffset = useCallback((delta: number) => {
+    const list = eventsRef.current;
+    if (!list.length) return;
+    const index = list.findIndex((event) => event.id === selectedRef.current);
+    const next = list[Math.min(list.length - 1, Math.max(0, (index < 0 ? 0 : index) + delta))];
+    if (next && next.id !== selectedRef.current) setSelectedId(next.id);
+  }, []);
 
-  const selectOffset = useCallback(
-    (delta: number) => {
-      if (!events.length) return;
-      const index = events.findIndex((event) => event.id === selectedRef.current);
-      const next = events[Math.min(events.length - 1, Math.max(0, (index < 0 ? 0 : index) + delta))];
-      if (next && next.id !== selectedRef.current) setSelectedId(next.id);
-    },
-    [events],
-  );
+  const selectEvent = useCallback((id: string) => setSelectedId(id), []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -216,13 +274,13 @@ export function FlightRecorderModal() {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-      if (!events.length) return;
+      if (!eventsRef.current.length) return;
       event.preventDefault();
       selectOffset(event.key === "ArrowDown" ? 1 : -1);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [events, close, selectOffset]);
+  }, [close, selectOffset]);
 
   const copyDetail = async () => {
     const event = detail?.event || selected;
@@ -366,39 +424,28 @@ export function FlightRecorderModal() {
                 </div>
               </div>
             ) : (
-              <div className="flight-list" role="listbox" aria-label="Flight events" ref={loadRef}>
-                {events.map((event) => {
-                  const active = event.id === selectedId;
-                  return (
-                    <button
+              <>
+                <div className="flight-list" role="listbox" aria-label="Flight events" ref={loadRef}>
+                  {visibleEvents.map((event) => (
+                    <FlightEventRow
                       key={event.id}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      className={`flight-event ${active ? "is-selected" : ""} is-${event.kind}${event.checkpointId ? " has-checkpoint" : ""}`}
-                      data-event-kind={event.kind}
-                      data-event-tool={event.toolName || ""}
-                      onClick={() => setSelectedId(event.id)}
-                      title={`${event.title} · ${event.timestamp}`}
-                    >
-                      <span className="flight-event-icon">{eventIcon(event)}</span>
-                      <span className="flight-event-main">
-                        <span className="flight-event-top">
-                          <span className="flight-event-title">{event.title}</span>
-                          <span className="flight-event-time">{formatTime(event.timestamp)}</span>
-                        </span>
-                        <span className="flight-event-summary">{event.summary}</span>
-                        {(event.checkpointId || event.status) && (
-                          <span className="flight-event-badges">
-                            {event.checkpointId && <span className="flight-badge is-checkpoint">checkpoint</span>}
-                            {event.status && <span className={`flight-badge is-${event.status}`}>{event.status}</span>}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      event={event}
+                      active={event.id === selectedId}
+                      locale={i18nMeta.locale}
+                      onSelect={selectEvent}
+                    />
+                  ))}
+                </div>
+                {events.length > visibleEvents.length && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small flight-load-more"
+                    onClick={() => setRenderWindow((value) => Math.min(events.length, value + FLIGHT_RENDER_WINDOW))}
+                  >
+                    Show more events ({events.length - visibleEvents.length} hidden)
+                  </button>
+                )}
+              </>
             )}
           </aside>
 

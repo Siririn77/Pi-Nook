@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
@@ -189,6 +189,25 @@ try {
   const detailCheckpoint = await recorder.event({ sessionPath: sessionFile, eventId: "checkpoint:cp-2" });
   assert(detailCheckpoint?.detail.checkpoint?.id === "cp-2", "checkpoint event detail carries full checkpoint");
   assert((await recorder.event({ sessionPath: sessionFile, eventId: "no-such-event" })) === null, "unknown event returns null");
+  // Lazy detail materialization covers every event kind after the recipe refactor.
+  const detailModel = await recorder.event({ sessionPath: sessionFile, eventId: "entry:e1" });
+  assert(
+    detailModel?.detail.text?.includes("Provider: mock") && detailModel.detail.text?.includes("Model: mock-model"),
+    "model detail materializes lazily: " + JSON.stringify(detailModel?.detail),
+  );
+  const detailThinking = await recorder.event({ sessionPath: sessionFile, eventId: "entry:e2" });
+  assert(detailThinking?.detail.text === "Thinking level: off", "thinking detail materializes lazily");
+  const detailCompaction = await recorder.event({ sessionPath: sessionFile, eventId: "entry:cmp" });
+  assert(detailCompaction?.detail.text?.includes("Compacted summary"), "compaction detail materializes lazily");
+  const detailUser = await recorder.event({ sessionPath: sessionFile, eventId: "entry:u1" });
+  assert(detailUser?.detail.text?.includes("quartz file"), "user message detail materializes lazily");
+  const detailMode = await recorder.event({ sessionPath: sessionFile, eventId: "entry:pm" });
+  assert(
+    detailMode?.detail.mode === "plan" && detailMode.detail.plan?.includes("Step one") && String(detailMode.detail.customData || "").includes("plan"),
+    "plan-mode custom detail materializes lazily",
+  );
+  const detailCustom = await recorder.event({ sessionPath: sessionFile, eventId: "entry:cn" });
+  assert(detailCustom?.detail.customData?.includes("custom marker"), "custom event detail materializes lazily");
 
   // Filters.
   const toolsFilter = await recorder.timeline({ sessionPath: sessionFile, filter: "tools", limit: 100 });
@@ -263,6 +282,36 @@ try {
   const rwDetail = await recorder.event({ sessionPath: rewriteFile, eventId: "entry:rw1" });
   assert(rwSecond.total === 1 && rwDetail?.detail.text?.includes("OMEGA_SECOND"), "same-size rewrite invalidates cache: " + JSON.stringify(rwDetail?.detail.text?.slice(0, 30)));
 
+  // P2: same-millisecond same-size rewrite must still invalidate; the cache fast
+  // path compares exact mtimeMs/ctimeMs (no Math.floor flooring).
+  {
+    const flightSource = readFileSync(new URL("../../electron/flight-recorder.ts", import.meta.url), "utf8");
+    assert(!/Math\.floor\(cache\.mtimeMs\)/.test(flightSource) && /cache\.mtimeMs === mtimeMs/.test(flightSource) && /cache\.ctimeMs === ctimeMs/.test(flightSource), "loadSessionCache fast path compares exact mtime/ctime stamps");
+    const sameMsFile = path.join(sessionRoot, "--ws--", "2026-01-07T00-00-00-000Z_samems.jsonl");
+    const msFirst = `${headerFor("sess-ms")}\n${msgFor("ms1", "FIRST_MS  " + "c".repeat(30))}\n`;
+    const msSecond = `${headerFor("sess-ms")}\n${msgFor("ms1", "SECOND_MS " + "d".repeat(30))}\n`;
+    assert(Buffer.byteLength(msFirst) === Buffer.byteLength(msSecond), "same-ms rewrite fixture equal bytes");
+    let matchedSameMs = false;
+    for (let attempt = 0; attempt < 40 && !matchedSameMs; attempt += 1) {
+      const startMs = Date.now();
+      while (Date.now() === startMs) {}
+      writeFileSync(sameMsFile, msFirst);
+      const before = statSync(sameMsFile);
+      const msRead1 = await recorder.timeline({ sessionPath: sameMsFile, limit: 100 });
+      assert(msRead1.events.some((event) => event.id === "entry:ms1"), "same-ms fixture initial read");
+      writeFileSync(sameMsFile, msSecond);
+      const after = statSync(sameMsFile);
+      matchedSameMs =
+        before.size === after.size &&
+        Math.floor(before.mtimeMs) === Math.floor(after.mtimeMs) &&
+        Math.floor(before.ctimeMs) === Math.floor(after.ctimeMs);
+      const msRead2 = await recorder.timeline({ sessionPath: sameMsFile, limit: 100 });
+      const msDetail = await recorder.event({ sessionPath: sameMsFile, eventId: "entry:ms1" });
+      assert(msRead2.total === 1 && msDetail?.detail.text?.includes("SECOND_MS") && !msDetail?.detail.text?.includes("FIRST_MS"), `same-millisecond same-size rewrite invalidates cache (attempt ${attempt}): ${JSON.stringify(msDetail?.detail.text?.slice(0, 30))}`);
+    }
+    assert(matchedSameMs, "same-millisecond rewrite fixture exercised equal millisecond timestamps");
+  }
+
   const small = `${headerFor("sess-small")}\n${msgFor("s1", "SMALL_CONTENT")}\n`;
   writeFileSync(rewriteFile, small);
   utimesSync(rewriteFile, new Date(Date.now() + 4000), new Date(Date.now() + 4000));
@@ -314,6 +363,80 @@ try {
   mod.resetFlightCache();
   const afterReset = await recorder.timeline({ sessionPath: sessionFile, limit: 100 });
   assert(afterReset.total === afterAppend.total, "cache reset re-reads session correctly");
+
+  // P1 perf: built-event cache reuse, checkpoint revision/append invalidation,
+  // targeted checkpoint lookup and lazy detail cache.
+  const checkpointCalls = { list: 0, session: 0 };
+  let checkpointRevision = 1;
+  const mutableCheckpoints = checkpoints.map((item) => ({ ...item }));
+  const trackedSource = {
+    listCheckpoints: async () => {
+      checkpointCalls.list += 1;
+      return mutableCheckpoints;
+    },
+    listCheckpointsForSession: async (options) => {
+      checkpointCalls.session += 1;
+      const sessionId = options?.sessionId ? String(options.sessionId) : "";
+      const sessionFile = options?.sessionFile ? path.resolve(String(options.sessionFile)) : "";
+      return mutableCheckpoints.filter(
+        (cp) => (cp.sessionFile && path.resolve(String(cp.sessionFile)) === sessionFile) || Boolean(sessionId && cp.sessionId === sessionId),
+      );
+    },
+    getRevision: () => checkpointRevision,
+  };
+  const trackedRecorder = new mod.FlightRecorder({ sessionRoot, checkpoints: trackedSource });
+  const tracked1 = await trackedRecorder.timeline({ sessionPath: sessionFile, limit: 100 });
+  assert(checkpointCalls.session === 1 && checkpointCalls.list === 0, "timeline uses targeted session checkpoint lookup: " + JSON.stringify(checkpointCalls));
+  assert(tracked1.total === afterReset.total, "tracked timeline matches reset timeline");
+  const tracked2 = await trackedRecorder.timeline({ sessionPath: sessionFile, filter: "tools", limit: 100 });
+  assert(checkpointCalls.session === 1 && checkpointCalls.list === 0, "built timeline cache hit skips checkpoint fetch: " + JSON.stringify(checkpointCalls));
+  const trackedDetail = await trackedRecorder.event({ sessionPath: sessionFile, eventId: "entry:a1:call:call-1" });
+  assert(trackedDetail?.detail.checkpoint?.id === "cp-1" && checkpointCalls.session === 1, "event cache hit skips checkpoint fetch and materializes target detail");
+  const trackedDetailAgain = await trackedRecorder.event({ sessionPath: sessionFile, eventId: "entry:a1:call:call-1" });
+  assert(trackedDetailAgain?.detail.checkpoint?.id === "cp-1" && checkpointCalls.session === 1, "repeated event call uses built detail cache");
+  checkpointRevision += 1;
+  mutableCheckpoints.push({
+    ...checkpoints[1],
+    id: "cp-3",
+    label: "Later checkpoint",
+    createdAt: baseTs + 40000,
+    toolCallId: "call-late",
+    entryId: "late-entry",
+  });
+  const tracked3 = await trackedRecorder.timeline({ sessionPath: sessionFile, limit: 100 });
+  assert(checkpointCalls.session === 2 && tracked3.events.some((event) => event.id === "checkpoint:cp-3"), "checkpoint revision change rebuilds timeline: " + JSON.stringify(checkpointCalls));
+  appendFileSync(
+    sessionFile,
+    JSON.stringify({ type: "message", id: "u4", parentId: "u3", timestamp: iso(40), message: { role: "user", content: [{ type: "text", text: "Tracked cache followup" }] } }) + "\n",
+  );
+  const tracked4 = await trackedRecorder.timeline({ sessionPath: sessionFile, limit: 100 });
+  assert(checkpointCalls.session === 2 && tracked4.total === tracked3.total + 1, "session append rebuilds events without refetching checkpoints: " + JSON.stringify(checkpointCalls));
+  const trackedTail = await trackedRecorder.timeline({ sessionPath: sessionFile, limit: 100 });
+  assert(checkpointCalls.session === 2 && trackedTail.total === tracked4.total, "repeated timeline after append is stable");
+
+  // P1 perf: session and built caches are bounded LRU and reset clears both.
+  mod.resetFlightCache();
+  const boundedPaths = [];
+  for (let index = 0; index < 10; index += 1) {
+    const boundedFile = path.join(sessionRoot, "--ws--", `2026-01-06T00-00-${String(index).padStart(2, "0")}-000Z_bounded${index}.jsonl`);
+    writeFileSync(boundedFile, `${headerFor(`sess-bounded-${index}`)}\n${msgFor(`b${index}`, `BOUNDED_${index}`)}\n`);
+    boundedPaths.push(boundedFile);
+    await recorder.timeline({ sessionPath: boundedFile, limit: 10 });
+  }
+  const boundedStats = mod.getFlightCacheStats();
+  assert(
+    typeof boundedStats?.sessions === "number" && boundedStats.sessions > 0 && boundedStats.sessions <= boundedStats.maxSessions && boundedStats.maxSessions <= 8,
+    "session cache is bounded: " + JSON.stringify(boundedStats),
+  );
+  assert(
+    typeof boundedStats?.built === "number" && boundedStats.built > 0 && boundedStats.built <= boundedStats.maxBuilt && boundedStats.maxBuilt <= 8,
+    "built event cache is bounded: " + JSON.stringify(boundedStats),
+  );
+  const evictedReread = await recorder.timeline({ sessionPath: boundedPaths[0], limit: 10 });
+  assert(evictedReread.total === 1 && evictedReread.events[0].id === "entry:b0", "LRU-evicted session re-reads correctly");
+  mod.resetFlightCache();
+  const resetStats = mod.getFlightCacheStats();
+  assert(resetStats.sessions === 0 && resetStats.built === 0, "resetFlightCache clears bounded caches: " + JSON.stringify(resetStats));
   console.log("FLIGHT_RECORDER_OK");
 } finally {
   rmSync(root, { recursive: true, force: true });

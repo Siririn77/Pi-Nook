@@ -8,7 +8,7 @@
  *    keeping the global ~/.pi/agent/AGENTS.md and ancestor files intact.
  */
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, type BigIntStats } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { hasActiveContextSnapshot, buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
@@ -16,20 +16,38 @@ import { hasActiveContextSnapshot, buildContextSnapshot, recordContextSnapshot }
 const MAX_AGENTS_CHARS = 12_000;
 const MAX_MAP_CHARS = 16_000;
 const MAX_TOTAL_CHARS = 26_000;
+const MAX_DOC_CACHE = 64;
+const MAX_SECTION_CACHE = 8;
 
 interface LocalDoc {
 	label: string;
 	path: string;
 	content: string;
 	truncated: boolean;
+	signature: string;
 }
 
-function isRegularFile(file: string): boolean {
+interface DocCacheEntry {
+	label: string;
+	signature: string;
+	content: string;
+	truncated: boolean;
+}
+
+const docCache = new Map<string, DocCacheEntry>();
+const sectionCache = new Map<string, string>();
+
+function statRegular(file: string): BigIntStats | null {
 	try {
-		return existsSync(file) && statSync(file).isFile();
+		const stat = statSync(file, { bigint: true });
+		return stat.isFile() ? stat : null;
 	} catch {
-		return false;
+		return null;
 	}
+}
+
+function statSignature(stat: BigIntStats): string {
+	return `${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}:${stat.ino}`;
 }
 
 function canonical(file: string): string {
@@ -45,8 +63,13 @@ function canonical(file: string): string {
 	}
 }
 
-function readDoc(file: string, label: string): LocalDoc | null {
-	if (!isRegularFile(file)) return null;
+function readDocWithStat(file: string, label: string, stat: BigIntStats): LocalDoc | null {
+	const resolved = path.resolve(file);
+	const signature = statSignature(stat);
+	const cached = docCache.get(resolved);
+	if (cached && cached.label === label && cached.signature === signature) {
+		return { label, path: resolved, content: cached.content, truncated: cached.truncated, signature };
+	}
 	let content: string;
 	try {
 		content = readFileSync(file, "utf8");
@@ -59,14 +82,24 @@ function readDoc(file: string, label: string): LocalDoc | null {
 		content = content.slice(0, limit);
 		truncated = true;
 	}
-	return { label, path: path.resolve(file), content: content.trimEnd(), truncated };
+	const finalContent = content.trimEnd();
+	if (docCache.size >= MAX_DOC_CACHE) docCache.clear();
+	docCache.set(resolved, { label, signature, content: finalContent, truncated });
+	return { label, path: resolved, content: finalContent, truncated, signature };
 }
 
-function findLocalAgents(cwd: string): string | null {
+function readDoc(file: string, label: string): LocalDoc | null {
+	const stat = statRegular(file);
+	if (!stat) return null;
+	return readDocWithStat(file, label, stat);
+}
+
+function findLocalAgents(cwd: string): { file: string; stat: BigIntStats } | null {
 	// Same priority as Pi's built-in context loader for the workspace directory.
 	for (const name of ["AGENTS.override.md", "AGENTS.md"]) {
 		const file = path.join(cwd, name);
-		if (isRegularFile(file)) return file;
+		const stat = statRegular(file);
+		if (stat) return { file, stat };
 	}
 	return null;
 }
@@ -118,6 +151,20 @@ function buildProjectDocsTombstone(): string {
 	].join("\n");
 }
 
+const PROJECT_DOCS_TOMBSTONE = buildProjectDocsTombstone();
+
+function projectDocsSection(docs: LocalDoc[], cwd: string): string {
+	const key = `${cwd}\n${docs
+		.map((doc) => `${doc.label}\t${doc.path}\t${doc.signature}\t${doc.truncated ? "1" : "0"}`)
+		.join("\n")}`;
+	const cached = sectionCache.get(key);
+	if (cached !== undefined) return cached;
+	const body = buildProjectDocsSection(docs);
+	if (sectionCache.size >= MAX_SECTION_CACHE) sectionCache.clear();
+	sectionCache.set(key, body);
+	return body;
+}
+
 export default function projectContextExtension(pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event: any, ctx: any) => {
 		const options = event?.systemPromptOptions;
@@ -125,9 +172,9 @@ export default function projectContextExtension(pi: ExtensionAPI) {
 		const cwd = path.resolve(String(ctx?.cwd || options.cwd || process.cwd()));
 
 		const docs: LocalDoc[] = [];
-		const localAgentsPath = findLocalAgents(cwd);
-		if (localAgentsPath) {
-			const doc = readDoc(localAgentsPath, "AGENTS");
+		const localAgents = findLocalAgents(cwd);
+		if (localAgents) {
+			const doc = readDocWithStat(localAgents.file, "AGENTS", localAgents.stat);
 			if (doc) docs.push(doc);
 		}
 		const mapPath = path.join(cwd, "PROJECT-MAP.md");
@@ -141,23 +188,23 @@ export default function projectContextExtension(pi: ExtensionAPI) {
 		if (docs.length === 0) {
 			// Only supersede an active docs snapshot; fresh sessions with no local docs stay quiet.
 			if (!hasActiveContextSnapshot(ctx as any, projectContextKey)) return;
-			snapshotBody = buildProjectDocsTombstone();
+			snapshotBody = PROJECT_DOCS_TOMBSTONE;
 		} else {
 			// Avoid duplicating the local AGENTS file that Pi's built-in loader already placed
 			// in `contextFiles` (the global agent AGENTS.md and ancestor files stay untouched).
-			const localAgentsCanonical = localAgentsPath ? canonical(localAgentsPath) : null;
+			const localAgentsCanonical = localAgents ? canonical(localAgents.file) : null;
 			if (localAgentsCanonical && Array.isArray(options.contextFiles)) {
 				options.contextFiles = options.contextFiles.filter((file: any) => {
 					if (!file || typeof file.path !== "string") return true;
 					return canonical(file.path) !== localAgentsCanonical;
 				});
 			}
-			snapshotBody = buildProjectDocsSection(docs);
+			snapshotBody = projectDocsSection(docs, cwd);
 		}
 
 		const message = buildContextSnapshot(ctx as any, projectContextKey, snapshotBody);
 		if (message) {
-			recordContextSnapshot(pi as any, message);
+			recordContextSnapshot(pi as any, message, ctx as any);
 			return { message };
 		}
 	});

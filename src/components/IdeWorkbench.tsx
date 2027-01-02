@@ -30,7 +30,7 @@ import {
 } from "@tabler/icons-react";
 import { useI18n } from "../lib/i18n";
 import { isComposingEvent } from "../lib/keyboard";
-import { highlight as highlightIdeCode, languageLabelFor } from "../lib/ide-syntax";
+import { highlight as highlightIdeCode, languageForFile, languageLabelFor } from "../lib/ide-syntax";
 import type { UiIdePrefs } from "../lib/settings-registry";
 import type { IdeChangedPayload, IdeComment, IdeProposal, IdeProposalEvent, IdeTreeEntry } from "../types";
 import { LogoMark } from "./LogoMark";
@@ -286,6 +286,139 @@ function buildDiffRows(oldText: string, newText: string): DiffRow[] {
   return rows;
 }
 
+const HIGHLIGHT_DEBOUNCE_MS = 150;
+const GUTTER_LINE_HEIGHT = 1.6;
+const GUTTER_OVERSCAN = 12;
+const GUTTER_PAD_Y = 10;
+const HIGHLIGHT_EOL_HTML = '<span class="ide-highlight-eol">\u200b</span>';
+
+function countLines(text: string): number {
+  let lines = 1;
+  for (let index = 0; index < text.length; index++) {
+    if (text.charCodeAt(index) === 10) lines += 1;
+  }
+  return lines;
+}
+
+function buildHighlightHtml(html: string, text: string): string {
+  if (html === "") return HIGHLIGHT_EOL_HTML;
+  return text.endsWith("\n") ? `${html}${HIGHLIGHT_EOL_HTML}` : html;
+}
+
+interface IdeEditorMetrics {
+  path: string;
+  padTop: number;
+  contentWidth: number;
+  lineHeight: number;
+  fontSize: number;
+  tabSize: number;
+  wordWrap: boolean;
+  mirrorStyles: {
+    font: string;
+    fontFamily: string;
+    fontSize: string;
+    lineHeight: string;
+    letterSpacing: string;
+    tabSize: string;
+    whiteSpace: string;
+    overflowWrap: string;
+    wordBreak: string;
+  };
+}
+
+interface IdeGutterProps {
+  scrollKey: string;
+  lineCount: number;
+  cursorLine: number;
+  commentLines: Map<number, IdeComment[]>;
+  fontSize: number;
+  gutterDigits: number;
+  commentsTitle: string;
+  onJump: (line: number) => void;
+}
+
+const IdeGutter = React.memo(
+  React.forwardRef<HTMLDivElement, IdeGutterProps>(function IdeGutter(
+    { scrollKey, lineCount, cursorLine, commentLines, fontSize, gutterDigits, commentsTitle, onJump },
+    forwardedRef,
+  ) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const [scrollTop, setScrollTop] = useState(0);
+    const [viewportHeight, setViewportHeight] = useState(0);
+    const setRefs = useCallback(
+      (node: HTMLDivElement | null) => {
+        containerRef.current = node;
+        if (typeof forwardedRef === "function") forwardedRef(node);
+        else if (forwardedRef) forwardedRef.current = node;
+      },
+      [forwardedRef],
+    );
+    useLayoutEffect(() => {
+      const el = containerRef.current;
+      if (!el) return undefined;
+      setViewportHeight(el.clientHeight);
+      if (typeof ResizeObserver === "undefined") return undefined;
+      const observer = new ResizeObserver(() => setViewportHeight(el.clientHeight));
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, []);
+    const lineHeight = Math.max(1, fontSize * GUTTER_LINE_HEIGHT);
+    const viewport = viewportHeight > 0 ? viewportHeight : 800;
+    useLayoutEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
+      const actual = el.scrollTop;
+      setScrollTop((previous) => (previous === actual ? previous : actual));
+    }, [scrollKey, lineCount]);
+    const maxScroll = Math.max(0, lineCount * lineHeight + GUTTER_PAD_Y * 2 - viewport);
+    const effectiveScrollTop = Math.max(0, Math.min(scrollTop, maxScroll));
+    const maxFirst = Math.max(0, lineCount - 1);
+    const first = Math.min(
+      maxFirst,
+      Math.max(0, Math.floor((effectiveScrollTop - GUTTER_PAD_Y) / lineHeight) - GUTTER_OVERSCAN),
+    );
+    const count = Math.ceil(viewport / lineHeight) + GUTTER_OVERSCAN * 2 + 2;
+    const last = Math.min(lineCount, first + count);
+    const topSpacer = first * GUTTER_LINE_HEIGHT;
+    const bottomSpacer = Math.max(0, lineCount - last) * GUTTER_LINE_HEIGHT;
+    const rows: React.ReactNode[] = [];
+    for (let index = first; index < last; index += 1) {
+      const line = index + 1;
+      const hasComment = commentLines.has(line);
+      rows.push(
+        <div
+          key={line}
+          className={`ide-line-num ${line === cursorLine ? "is-current" : ""} ${hasComment ? "has-comment" : ""}`}
+          data-line={line}
+          onClick={() => onJump(line)}
+        >
+          {line}
+          {hasComment ? <span className="ide-line-comment-dot" title={commentsTitle} /> : null}
+        </div>,
+      );
+    }
+    return (
+      <div
+        className="ide-lines"
+        ref={setRefs}
+        dir="ltr"
+        aria-hidden="true"
+        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+        style={
+          {
+            fontSize: `${fontSize}px`,
+            "--ide-gutter-ch": gutterDigits,
+          } as React.CSSProperties
+        }
+      >
+        {topSpacer > 0 ? <div aria-hidden="true" style={{ height: `${topSpacer}em` }} /> : null}
+        {rows}
+        {bottomSpacer > 0 ? <div aria-hidden="true" style={{ height: `${bottomSpacer}em` }} /> : null}
+      </div>
+    );
+  }),
+);
+
 export function IdeWorkbench({
   workspaceRoot,
   initialFile,
@@ -368,6 +501,15 @@ export function IdeWorkbench({
   quickOpenOpenRef.current = quickOpenOpen;
   const resizeDragRef = useRef<{ startX: number; startWidth: number; rtl: boolean } | null>(null);
   const previousProposalIdsRef = useRef<Set<string>>(new Set());
+  const cursorLineRef = useRef(1);
+  cursorLineRef.current = cursorLine;
+  const uiPrefsRef = useRef(uiPrefs);
+  uiPrefsRef.current = uiPrefs;
+  const pendingEditRef = useRef<{ path: string; text: string } | null>(null);
+  const [, setHighlightTick] = useState(0);
+  const editorMetricsRef = useRef<IdeEditorMetrics | null>(null);
+  const lastMirrorKeyRef = useRef("");
+  const scrollbarSizeRef = useRef({ width: 0, height: 0 });
 
   const activeTab = useMemo(() => tabs.find((tab) => tab.path === activePath) || null, [tabs, activePath]);
   const activeComments = useMemo(
@@ -391,20 +533,53 @@ export function IdeWorkbench({
     [proposals, workspaceRoot],
   );
   const dirty = activeTab ? activeTab.text !== activeTab.savedText : false;
-  const lineCount = activeTab ? activeTab.text.split("\n").length : 1;
-  const highlightResult = useMemo(() => {
-    if (!activeTab || activeTab.loading || activeTab.readOnly) return null;
-    const result = highlightIdeCode(activeTab.text, activeTab.path || activeTab.name);
-    // A trailing newline (or empty file) needs a zero-width anchor so the <pre>
-    // overlay keeps the same line count and scroll height as the textarea.
-    const html =
-      result.html === ""
-        ? '<span class="ide-highlight-eol">\u200b</span>'
-        : activeTab.text.endsWith("\n")
-          ? `${result.html}<span class="ide-highlight-eol">\u200b</span>`
-          : result.html;
-    return { ...result, html };
-  }, [activeTab?.text, activeTab?.path, activeTab?.name, activeTab?.loading, activeTab?.readOnly]);
+  const lineCount = useMemo(() => (activeTab ? countLines(activeTab.text) : 1), [activeTab?.text]);
+  const highlightPath = activeTab ? activeTab.path || activeTab.name : "";
+  const highlightReady = Boolean(activeTab && !activeTab.loading && !activeTab.readOnly);
+  const pendingEdit = pendingEditRef.current;
+  const isPendingEdit = Boolean(
+    highlightReady && pendingEdit && pendingEdit.path === highlightPath && pendingEdit.text === activeTab?.text,
+  );
+  // Highlighting is computed immediately for opened/reloaded files, but typing
+  // hides the token overlay for a short debounce window so each keystroke does
+  // not run highlight.js over the whole file. While pending, the native
+  // textarea text is shown instead of rebuilding escaped overlay HTML per key;
+  // the overlay comes back as soon as the debounce fires. A trailing newline
+  // (or empty file) needs a zero-width anchor so the <pre> overlay keeps the
+  // same line count and scroll height as the textarea.
+  const fullHighlight = useMemo(() => {
+    if (!highlightReady || isPendingEdit) return null;
+    const text = activeTab?.text ?? "";
+    const result = highlightIdeCode(text, highlightPath);
+    return { ...result, html: buildHighlightHtml(result.html, text) };
+  }, [highlightReady, isPendingEdit, activeTab?.text, highlightPath]);
+  const interimHighlight = useMemo(() => {
+    if (!highlightReady || !isPendingEdit) return null;
+    const language = languageForFile(highlightPath);
+    return {
+      language: language ? language.id : null,
+      label: languageLabelFor(highlightPath, t("ide.plainText")),
+      html: "",
+      highlighted: false,
+    };
+  }, [highlightReady, isPendingEdit, highlightPath, t]);
+  const highlightResult = isPendingEdit ? interimHighlight : fullHighlight;
+  useEffect(() => {
+    if (!isPendingEdit) return undefined;
+    const timer = window.setTimeout(() => {
+      pendingEditRef.current = null;
+      setHighlightTick((value) => value + 1);
+    }, HIGHLIGHT_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [isPendingEdit, activeTab?.text, highlightPath]);
+  useEffect(() => {
+    if (
+      pendingEditRef.current &&
+      (pendingEditRef.current.path !== highlightPath || pendingEditRef.current.text !== activeTab?.text)
+    ) {
+      pendingEditRef.current = null;
+    }
+  }, [activeTab?.text, highlightPath]);
   const renderedSidebarWidth = narrow ? Math.min(sidebarWidth, SIDEBAR_NARROW) : sidebarWidth;
 
   const treeFiles = useMemo(() => tree.filter((entry) => entry.type === "file"), [tree]);
@@ -778,66 +953,178 @@ export function IdeWorkbench({
     const textarea = textareaRef.current;
     const overlay = highlightRef.current;
     if (!textarea || !overlay) return;
-    const scrollbarWidth = Math.max(0, textarea.offsetWidth - textarea.clientWidth);
-    const scrollbarHeight = Math.max(0, textarea.offsetHeight - textarea.clientHeight);
-    overlay.style.setProperty("--ide-scrollbar-w", `${scrollbarWidth}px`);
-    overlay.style.setProperty("--ide-scrollbar-h", `${scrollbarHeight}px`);
+    const { width, height } = scrollbarSizeRef.current;
+    const widthValue = `${width}px`;
+    const heightValue = `${height}px`;
+    if (overlay.style.getPropertyValue("--ide-scrollbar-w") !== widthValue) {
+      overlay.style.setProperty("--ide-scrollbar-w", widthValue);
+    }
+    if (overlay.style.getPropertyValue("--ide-scrollbar-h") !== heightValue) {
+      overlay.style.setProperty("--ide-scrollbar-h", heightValue);
+    }
     overlay.scrollTop = textarea.scrollTop;
     overlay.scrollLeft = textarea.scrollLeft;
   }, []);
 
-  const measureActiveLine = useCallback(() => {
+  // Keep the overlay aligned after the interim/debounced highlight swap (the
+  // hidden overlay can clamp scrollTop while its HTML is cleared).
+  useLayoutEffect(() => {
     syncHighlight();
+  }, [highlightResult, syncHighlight]);
+
+  const refreshOverlayMetrics = useCallback(() => {
     const textarea = textareaRef.current;
-    if (!textarea || !activeTab || activeTab.loading) return;
+    const overlay = highlightRef.current;
+    if (!textarea || !overlay) return;
+    const width = Math.max(0, textarea.offsetWidth - textarea.clientWidth);
+    const height = Math.max(0, textarea.offsetHeight - textarea.clientHeight);
+    scrollbarSizeRef.current = { width, height };
+    overlay.style.setProperty("--ide-scrollbar-w", `${width}px`);
+    overlay.style.setProperty("--ide-scrollbar-h", `${height}px`);
+    overlay.scrollTop = textarea.scrollTop;
+    overlay.scrollLeft = textarea.scrollLeft;
+  }, []);
+
+  const measureEditorMetrics = useCallback((): IdeEditorMetrics | null => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      editorMetricsRef.current = null;
+      return null;
+    }
     const styles = window.getComputedStyle(textarea);
+    const prefs = uiPrefsRef.current;
     const padTop = parseFloat(styles.paddingTop) || 0;
-    if (!uiPrefs.wordWrap) {
-      const lineHeight = parseFloat(styles.lineHeight) || uiPrefs.fontSize * 1.6;
-      setActiveLineTop(padTop + (cursorLine - 1) * lineHeight);
+    const padLeft = parseFloat(styles.paddingLeft) || 0;
+    const padRight = parseFloat(styles.paddingRight) || 0;
+    const contentWidth = Math.max(40, textarea.clientWidth - padLeft - padRight);
+    const mirrorStyles = {
+      font: styles.font,
+      fontFamily: styles.fontFamily,
+      fontSize: styles.fontSize,
+      lineHeight: styles.lineHeight,
+      letterSpacing: styles.letterSpacing,
+      tabSize: styles.getPropertyValue("tab-size") || String(prefs.tabSize),
+      whiteSpace: styles.whiteSpace,
+      overflowWrap: styles.overflowWrap,
+      wordBreak: styles.wordBreak,
+    };
+    const metrics: IdeEditorMetrics = {
+      path: activePathRef.current || "",
+      padTop,
+      contentWidth,
+      lineHeight: parseFloat(styles.lineHeight) || prefs.fontSize * 1.6,
+      fontSize: prefs.fontSize,
+      tabSize: prefs.tabSize,
+      wordWrap: prefs.wordWrap,
+      mirrorStyles,
+    };
+    editorMetricsRef.current = metrics;
+    const mirror = mirrorRef.current;
+    if (mirror) {
+      mirror.style.width = `${contentWidth}px`;
+      mirror.style.setProperty("font", mirrorStyles.font);
+      mirror.style.setProperty("font-family", mirrorStyles.fontFamily);
+      mirror.style.setProperty("font-size", mirrorStyles.fontSize);
+      mirror.style.setProperty("line-height", mirrorStyles.lineHeight);
+      mirror.style.setProperty("letter-spacing", mirrorStyles.letterSpacing);
+      mirror.style.setProperty("tab-size", mirrorStyles.tabSize);
+      mirror.style.setProperty("white-space", mirrorStyles.whiteSpace);
+      mirror.style.setProperty("overflow-wrap", mirrorStyles.overflowWrap);
+      mirror.style.setProperty("word-break", mirrorStyles.wordBreak);
+      mirror.style.setProperty("text-align", "left");
+      mirror.style.setProperty("direction", "ltr");
+      mirror.style.setProperty("padding", "0");
+      mirror.style.setProperty("border", "0");
+      mirror.style.setProperty("box-sizing", "content-box");
+    }
+    return metrics;
+  }, []);
+
+  const measureActiveLine = useCallback(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const path = activePathRef.current || "";
+    const tab = tabsRef.current.find((item) => item.path === path) || null;
+    if (!tab || tab.loading) {
+      syncHighlight();
+      return;
+    }
+    const prefs = uiPrefsRef.current;
+    let metrics = editorMetricsRef.current;
+    if (
+      !metrics ||
+      metrics.path !== path ||
+      metrics.wordWrap !== prefs.wordWrap ||
+      metrics.fontSize !== prefs.fontSize ||
+      metrics.tabSize !== prefs.tabSize
+    ) {
+      metrics = measureEditorMetrics();
+    }
+    if (!metrics) {
+      syncHighlight();
+      return;
+    }
+    const line = cursorLineRef.current;
+    if (!prefs.wordWrap) {
+      lastMirrorKeyRef.current = "";
+      setActiveLineTop(metrics.padTop + (line - 1) * metrics.lineHeight);
+      syncHighlight();
       return;
     }
     const mirror = mirrorRef.current;
     if (!mirror) {
-      const lineHeight = parseFloat(styles.lineHeight) || uiPrefs.fontSize * 1.6;
-      setActiveLineTop(padTop + (cursorLine - 1) * lineHeight);
+      lastMirrorKeyRef.current = "";
+      setActiveLineTop(metrics.padTop + (line - 1) * metrics.lineHeight);
+      syncHighlight();
       return;
     }
-    const padLeft = parseFloat(styles.paddingLeft) || 0;
-    const padRight = parseFloat(styles.paddingRight) || 0;
-    const contentWidth = Math.max(40, textarea.clientWidth - padLeft - padRight);
-    mirror.style.width = `${contentWidth}px`;
-    mirror.style.setProperty("font", styles.font);
-    mirror.style.setProperty("font-family", styles.fontFamily);
-    mirror.style.setProperty("font-size", styles.fontSize);
-    mirror.style.setProperty("line-height", styles.lineHeight);
-    mirror.style.setProperty("letter-spacing", styles.letterSpacing);
-    mirror.style.setProperty("tab-size", styles.getPropertyValue("tab-size") || String(uiPrefs.tabSize));
-    mirror.style.setProperty("white-space", styles.whiteSpace);
-    mirror.style.setProperty("overflow-wrap", styles.overflowWrap);
-    mirror.style.setProperty("word-break", styles.wordBreak);
-    mirror.style.setProperty("text-align", "left");
-    mirror.style.setProperty("direction", "ltr");
-    mirror.style.setProperty("padding", "0");
-    mirror.style.setProperty("border", "0");
-    mirror.style.setProperty("box-sizing", "content-box");
-    const lines = activeTab.text.split("\n");
-    const before = lines.slice(0, cursorLine - 1).join("\n");
-    mirror.textContent = "";
-    if (before) {
-      mirror.appendChild(document.createTextNode(before));
-      mirror.appendChild(document.createTextNode("\n"));
+    const text = tab.text;
+    const offset = Math.max(0, Math.min(text.length, selectionRef.current.start));
+    const lineStart = offset <= 0 ? 0 : text.lastIndexOf("\n", offset - 1) + 1;
+    // Only the prefix before the active line affects its top offset. Skip the
+    // mirror layout when typing/cursor movement stays on the same line start.
+    const mirrorKey = `${path}\u0000${line}\u0000${lineStart}\u0000${metrics.contentWidth}\u0000${metrics.fontSize}\u0000${metrics.tabSize}\u0000${tab.hash || ""}\u0000${tab.savedText.length}`;
+    if (lastMirrorKeyRef.current === mirrorKey) {
+      syncHighlight();
+      return;
     }
+    lastMirrorKeyRef.current = mirrorKey;
+    mirror.textContent = "";
+    if (lineStart > 0) {
+      mirror.appendChild(document.createTextNode(text.slice(0, lineStart)));
+    }
+    const lineEnd = text.indexOf("\n", lineStart);
+    const lineText = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
     const marker = document.createElement("span");
-    marker.textContent = lines[cursorLine - 1] || " ";
+    marker.textContent = lineText ? lineText.slice(0, 256) : " ";
     mirror.appendChild(marker);
     const top = marker.offsetTop;
-    setActiveLineTop(padTop + (Number.isFinite(top) ? top : 0));
-  }, [activeTab, cursorLine, uiPrefs.fontSize, uiPrefs.tabSize, uiPrefs.wordWrap, syncHighlight]);
+    setActiveLineTop(metrics.padTop + (Number.isFinite(top) ? top : 0));
+    syncHighlight();
+  }, [measureEditorMetrics, syncHighlight]);
 
   useLayoutEffect(() => {
-    syncHighlight();
-  }, [syncHighlight, activeTab?.text, activeTab?.path, activeTab?.loading, activeTab?.readOnly, highlightResult, uiPrefs.fontSize, uiPrefs.tabSize, uiPrefs.wordWrap]);
+    refreshOverlayMetrics();
+    measureEditorMetrics();
+    const raf = requestAnimationFrame(() => {
+      measureActiveLine();
+      const textarea = textareaRef.current;
+      if (activeLineRef.current && textarea) {
+        activeLineRef.current.style.transform = `translateY(${-textarea.scrollTop}px)`;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [
+    refreshOverlayMetrics,
+    measureEditorMetrics,
+    measureActiveLine,
+    activePath,
+    activeTab?.loading,
+    activeTab?.readOnly,
+    uiPrefs.fontSize,
+    uiPrefs.tabSize,
+    uiPrefs.wordWrap,
+  ]);
 
   useEffect(() => {
     if (!activeTab || activeTab.loading || activeTab.readOnly) return;
@@ -849,17 +1136,21 @@ export function IdeWorkbench({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [measureActiveLine, activeTab?.loading, activeTab?.readOnly, activeTab?.text]);
+  }, [measureActiveLine, activeTab?.loading, activeTab?.readOnly, activeTab?.text, cursorLine]);
 
   useEffect(() => {
     if (!activeTab || activeTab.loading || activeTab.readOnly) return;
     if (typeof ResizeObserver === "undefined") return;
     const textarea = textareaRef.current;
     if (!textarea) return;
-    const observer = new ResizeObserver(() => measureActiveLine());
+    const observer = new ResizeObserver(() => {
+      refreshOverlayMetrics();
+      measureEditorMetrics();
+      measureActiveLine();
+    });
     observer.observe(textarea);
     return () => observer.disconnect();
-  }, [measureActiveLine, activeTab?.path, activeTab?.loading, activeTab?.readOnly]);
+  }, [measureActiveLine, measureEditorMetrics, refreshOverlayMetrics, activePath, activeTab?.loading, activeTab?.readOnly]);
 
   const updateActiveTab = useCallback((updater: (tab: EditorTab) => EditorTab) => {
     const path = activePathRef.current;
@@ -956,18 +1247,29 @@ export function IdeWorkbench({
       flushPendingAutoSave();
       return;
     }
+    const tabPath = activeTab?.path || null;
     const pendingPath = autoSavePathRef.current;
-    if (pendingPath && (!activeTab || pendingPath !== activeTab.path)) flushPendingAutoSave();
+    if (pendingPath && (!tabPath || pendingPath !== tabPath)) flushPendingAutoSave();
     else clearPendingAutoSave();
-    if (!activeTab || activeTab.readOnly || activeTab.loading) return;
+    if (!tabPath || !activeTab || activeTab.readOnly || activeTab.loading) return;
     if (activeTab.text === activeTab.savedText) return;
-    autoSavePathRef.current = activeTab.path;
+    autoSavePathRef.current = tabPath;
     autoSaveTimerRef.current = window.setTimeout(() => {
       autoSaveTimerRef.current = null;
       autoSavePathRef.current = null;
-      void saveTab(activeTab.path);
+      void saveTab(tabPath);
     }, 900);
-  }, [uiPrefs.autoSave, activeTab, saveTab, clearPendingAutoSave, flushPendingAutoSave]);
+  }, [
+    uiPrefs.autoSave,
+    activeTab?.path,
+    activeTab?.text,
+    activeTab?.savedText,
+    activeTab?.readOnly,
+    activeTab?.loading,
+    saveTab,
+    clearPendingAutoSave,
+    flushPendingAutoSave,
+  ]);
 
   const performCloseTab = (filePath: string) => {
     setTabs((prev) => prev.filter((tab) => tab.path !== filePath));
@@ -1138,19 +1440,24 @@ export function IdeWorkbench({
     }
   };
 
-  const jumpToLine = (line: number) => {
+  const jumpToLine = useCallback((line: number) => {
     const textarea = textareaRef.current;
-    const tab = activeTab;
+    const tab = tabsRef.current.find((item) => item.path === activePathRef.current) || null;
     if (!textarea || !tab) return;
-    const lines = tab.text.split("\n");
     let offset = 0;
-    for (let index = 0; index < Math.min(line - 1, lines.length); index++) offset += lines[index].length + 1;
+    for (let index = 0; index < line - 1; index++) {
+      const next = tab.text.indexOf("\n", offset);
+      if (next < 0) break;
+      offset = next + 1;
+    }
+    const lineEnd = tab.text.indexOf("\n", offset);
+    const length = lineEnd < 0 ? tab.text.length - offset : lineEnd - offset;
     textarea.focus();
-    textarea.setSelectionRange(offset, offset + (lines[line - 1]?.length || 0));
+    textarea.setSelectionRange(offset, offset + Math.max(0, length));
     selectionRef.current = { start: offset, end: offset };
     setCursorLine(line);
     setCursorColumn(1);
-  };
+  }, []);
 
   const handleEditorKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
@@ -1169,6 +1476,7 @@ export function IdeWorkbench({
       const column = start - lineStart;
       const spaces = " ".repeat(tabSize - (column % tabSize));
       const nextValue = value.slice(0, start) + spaces + value.slice(end);
+      pendingEditRef.current = { path: activeTab.path || activeTab.name, text: nextValue };
       updateActiveTab((tab) => ({ ...tab, text: nextValue }));
       const nextOffset = start + spaces.length;
       selectionRef.current = { start: nextOffset, end: nextOffset };
@@ -2301,36 +2609,17 @@ export function IdeWorkbench({
                   data-tab-size={String(uiPrefs.tabSize)}
                   style={{ "--ide-font-size": `${uiPrefs.fontSize}px` } as React.CSSProperties}
                 >
-                  <div
-                    className="ide-lines"
+                  <IdeGutter
                     ref={gutterRef}
-                    dir="ltr"
-                    aria-hidden="true"
-                    style={
-                      {
-                        fontSize: `${uiPrefs.fontSize}px`,
-                        "--ide-gutter-ch": gutterDigits,
-                      } as React.CSSProperties
-                    }
-                  >
-                    {Array.from({ length: lineCount }, (_, index) => {
-                      const line = index + 1;
-                      const hasComment = commentLines.has(line);
-                      return (
-                        <div
-                          key={line}
-                          className={`ide-line-num ${line === cursorLine ? "is-current" : ""} ${
-                            hasComment ? "has-comment" : ""
-                          }`}
-                          data-line={line}
-                          onClick={() => jumpToLine(line)}
-                        >
-                          {line}
-                          {hasComment ? <span className="ide-line-comment-dot" title={t("ide.comments")} /> : null}
-                        </div>
-                      );
-                    })}
-                  </div>
+                    scrollKey={activePath || ""}
+                    lineCount={lineCount}
+                    cursorLine={cursorLine}
+                    commentLines={commentLines}
+                    fontSize={uiPrefs.fontSize}
+                    gutterDigits={gutterDigits}
+                    commentsTitle={t("ide.comments")}
+                    onJump={jumpToLine}
+                  />
                   <div className="ide-editor-stage">
                     <div
                       ref={activeLineRef}
@@ -2351,6 +2640,7 @@ export function IdeWorkbench({
                         tabSize: String(uiPrefs.tabSize) as any,
                         whiteSpace: uiPrefs.wordWrap ? "pre-wrap" : "pre",
                         overflowWrap: uiPrefs.wordWrap ? "anywhere" : "normal",
+                        visibility: isPendingEdit ? "hidden" : undefined,
                       }}
                     >
                       <code
@@ -2375,6 +2665,9 @@ export function IdeWorkbench({
                         tabSize: String(uiPrefs.tabSize) as any,
                         whiteSpace: uiPrefs.wordWrap ? "pre-wrap" : "pre",
                         overflowWrap: uiPrefs.wordWrap ? "anywhere" : "normal",
+                        ...(isPendingEdit
+                          ? { color: "var(--code-text)", WebkitTextFillColor: "var(--code-text)" }
+                          : null),
                       }}
                       onChange={(event) => {
                         const value = event.target.value;
@@ -2383,6 +2676,7 @@ export function IdeWorkbench({
                         const position = positionAtOffset(value, offset);
                         setCursorLine(position.line);
                         setCursorColumn(position.column);
+                        pendingEditRef.current = { path: activeTab.path || activeTab.name, text: value };
                         updateActiveTab((tab) => ({ ...tab, text: value }));
                       }}
                       onKeyDown={handleEditorKeyDown}

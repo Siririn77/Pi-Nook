@@ -1106,6 +1106,97 @@ function buildFallback(
  * Always returns a deterministic breakdown; read failures fall back to an
  * estimated result with `source: "estimated"` instead of throwing.
  */
+const MAX_CONTEXT_BREAKDOWN_CACHE_ENTRIES = 8;
+const contextBreakdownCache = new Map<string, ContextBreakdownResult>();
+
+function stableJsonKey(value: unknown): string {
+  if (value === undefined) return "undefined";
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJsonKey).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJsonKey(record[key])}`).join(",")}}`;
+}
+
+function sessionFileStamp(sessionPath: string): string {
+  try {
+    const stat = statSync(sessionPath, { bigint: true });
+    return `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}`;
+  } catch {
+    return "-";
+  }
+}
+
+function contextDocsFingerprint(agentDir: string, cwd: string): string {
+  const files: string[] = [];
+  if (agentDir) {
+    files.push(
+      path.join(agentDir, "AGENTS.md"),
+      path.join(agentDir, "memory", "soul.md"),
+      path.join(agentDir, "soul.md"),
+      path.join(agentDir, "SOUL.md"),
+      path.join(agentDir, "memory", "01-user.md"),
+      path.join(agentDir, "01-user.md"),
+      path.join(agentDir, "USER.md"),
+      path.join(agentDir, "settings.json"),
+      path.join(agentDir, "models.json"),
+    );
+  }
+  if (cwd) {
+    files.push(path.join(cwd, "AGENTS.override.md"), path.join(cwd, "AGENTS.md"), path.join(cwd, "PROJECT-MAP.md"));
+  }
+  return files.map((file) => sessionFileStamp(file)).join("|");
+}
+
+function contextBreakdownCacheKey(
+  sessionPath: string,
+  sessionStamp: string,
+  options: ContextBreakdownSessionOptions,
+  agentDir: string,
+  sessionRoot: string,
+): string {
+  const resolvedAgentDir = agentDir ? path.resolve(agentDir) : "";
+  const cwd = typeof options.cwd === "string" && options.cwd.trim() ? path.resolve(options.cwd) : "";
+  const maxBytes = Math.max(
+    256,
+    Math.min(DEFAULT_MAX_SESSION_BYTES * 4, toNonNegativeInt(options.maxBytes) || DEFAULT_MAX_SESSION_BYTES),
+  );
+  return [
+    sessionPath,
+    sessionStamp,
+    maxBytes,
+    resolvedAgentDir,
+    typeof options.baseAgentDir === "string" && options.baseAgentDir ? path.resolve(options.baseAgentDir) : "",
+    sessionRoot,
+    cwd,
+    options.contextWindow ?? "",
+    stableJsonKey(options.model ?? null),
+    stableJsonKey(options.usage ?? null),
+    stableJsonKey(options.compaction ?? null),
+    contextDocsFingerprint(resolvedAgentDir, cwd),
+  ].join("|");
+}
+
+function cloneBreakdownResult(result: ContextBreakdownResult): ContextBreakdownResult {
+  const copy: ContextBreakdownResult = { ...result };
+  copy.buckets = result.buckets.map((bucket) => ({
+    ...bucket,
+    ...(Array.isArray(bucket.items) ? { items: bucket.items.map((item) => ({ ...item })) } : {}),
+  }));
+  if (result.details) {
+    copy.details = {
+      ...(result.details.topTools ? { topTools: result.details.topTools.map((tool) => ({ ...tool })) } : {}),
+      ...(result.details.largestMessages
+        ? { largestMessages: result.details.largestMessages.map((item) => ({ ...item })) }
+        : {}),
+      ...(result.details.counts ? { counts: { ...result.details.counts } } : {}),
+    };
+  }
+  if (result.warnings) copy.warnings = [...result.warnings];
+  if (result.notes) copy.notes = [...result.notes];
+  return copy;
+}
+
 export function buildSessionContextBreakdown(options: ContextBreakdownSessionOptions = {}): ContextBreakdownResult {
   const generatedAt = typeof options.now === "string" && options.now ? options.now : new Date().toISOString();
   const agentDir = typeof options.agentDir === "string" ? options.agentDir : "";
@@ -1140,6 +1231,19 @@ export function buildSessionContextBreakdown(options: ContextBreakdownSessionOpt
   }
 
   let read: SessionBranchReadResult;
+  const sessionStamp = sessionFileStamp(sessionPath);
+  const cacheKey =
+    sessionStamp !== "-" ? contextBreakdownCacheKey(sessionPath, sessionStamp, options, agentDir, sessionRoot) : null;
+  if (cacheKey) {
+    const cached = contextBreakdownCache.get(cacheKey);
+    if (cached) {
+      contextBreakdownCache.delete(cacheKey);
+      contextBreakdownCache.set(cacheKey, cached);
+      const copy = cloneBreakdownResult(cached);
+      copy.generatedAt = generatedAt;
+      return copy;
+    }
+  }
   try {
     read = readSessionBranch(sessionPath, { maxBytes: options.maxBytes, sessionRoot });
   } catch {
@@ -1184,7 +1288,17 @@ export function buildSessionContextBreakdown(options: ContextBreakdownSessionOpt
     if (read.corruptLines > 0) {
       warnings.push(`Ignored ${read.corruptLines} malformed session line${read.corruptLines === 1 ? "" : "s"}.`);
     }
-    return finalizeExtraction(extracted, options, contextWindow, generatedAt, { warnings });
+    const result = finalizeExtraction(extracted, options, contextWindow, generatedAt, { warnings });
+    if (cacheKey) {
+      if (contextBreakdownCache.has(cacheKey)) contextBreakdownCache.delete(cacheKey);
+      contextBreakdownCache.set(cacheKey, cloneBreakdownResult(result));
+      while (contextBreakdownCache.size > MAX_CONTEXT_BREAKDOWN_CACHE_ENTRIES) {
+        const oldest = contextBreakdownCache.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        contextBreakdownCache.delete(oldest);
+      }
+    }
+    return result;
   } catch {
     const contextWindow = resolveContextWindow(options, read.model);
     return buildFallback(

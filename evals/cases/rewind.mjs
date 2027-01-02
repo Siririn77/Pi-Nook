@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   EVAL_CDP_PORT,
@@ -294,6 +295,229 @@ try {
     }, 6000, 150);
     ok(readFileSync(path.join(workspace, "app.txt"), "utf8") === "three\n", "deleting checkpoint leaves files untouched");
   }
+
+  // Windowing regression: seed 200 synthetic checkpoints in the sidecar (>80),
+  // refresh the open modal, and verify clicks, keyboard steps, compare-B and
+  // load-more never shift the slice under the user or hide the selection.
+  const repoRoot = realpathSync(workspace);
+  const sidecarFile = path.join(
+    temp.xdg,
+    "pi-nook",
+    "checkpoints",
+    `${createHash("sha1").update(repoRoot).digest("hex").slice(0, 16)}.json`,
+  );
+  const sidecar = JSON.parse(readFileSync(sidecarFile, "utf8"));
+  const seededCheckpoints = Array.from({ length: 200 }, (_, index) => ({
+    id: `seed-${String(index + 1).padStart(3, "0")}`,
+    sessionId: "seed-session",
+    toolName: "edit",
+    label: `Seed checkpoint ${index + 1}`,
+    cwd: repoRoot,
+    repoRoot,
+    createdAt: 1000000000000 + index * 1000,
+    tree: "0".repeat(40),
+    commit: "0".repeat(40),
+    parentCommit: null,
+    ref: `refs/pi-nook/checkpoints/seed/${index + 1}`,
+    files: [],
+    additions: 0,
+    deletions: 0,
+    fileCount: 0,
+  }));
+  sidecar.checkpoints = [
+    ...(Array.isArray(sidecar.checkpoints) ? sidecar.checkpoints : []),
+    ...seededCheckpoints,
+  ];
+  writeFileSync(sidecarFile, `${JSON.stringify(sidecar)}\n`);
+  await app.evaluate(`(() => {
+    document.querySelector('.rewind-modal button[aria-label="Refresh checkpoints"]')?.click();
+    return true;
+  })()`);
+  const orderedLabels = await waitFor(
+    () =>
+      app.evaluate(`(async () => {
+        const list = await window.piDesktop.checkpoints.list({ cwd: ${JSON.stringify(workspace)} });
+        return Array.isArray(list) && list.length >= 200 ? list.map((cp) => cp.label) : null;
+      })()`),
+    8000,
+    120,
+  );
+  const totalCount = orderedLabels.length;
+  ok(totalCount >= 200, "timeline includes >80 checkpoints for windowing regression: " + totalCount);
+
+  const rowsInfo = () =>
+    app.evaluate(`(() => {
+      const list = document.querySelector('.rewind-modal .rewind-list');
+      const listRect = list?.getBoundingClientRect();
+      const items = Array.from(list?.querySelectorAll('.rewind-item') || []);
+      const selected = list?.querySelector('.rewind-item.is-selected');
+      const selectedRect = selected?.getBoundingClientRect();
+      const labelOf = (el) => el?.querySelector('.rewind-item-label')?.textContent || '';
+      return {
+        count: items.length,
+        firstLabel: items.length ? labelOf(items[0]) : '',
+        lastLabel: items.length ? labelOf(items[items.length - 1]) : '',
+        selectedLabel: labelOf(selected),
+        selectedInView: Boolean(listRect && selectedRect && selectedRect.top >= listRect.top - 1 && selectedRect.bottom <= listRect.bottom + 1),
+        scrolled: list ? Math.round(list.scrollTop) : 0,
+        compareB: list?.querySelector('.rewind-item.is-compare-b .rewind-compare-pill')?.textContent || '',
+        compareBPresent: Boolean(list?.querySelector('.rewind-item.is-compare-b')),
+        compareBar: document.querySelector('.rewind-compare-bar')?.innerText.replace(/\\s+/g, ' ') || '',
+        loadMore: document.querySelector('.rewind-modal .rewind-load-more')?.innerText.replace(/\\s+/g, ' ') || '',
+      };
+    })()`);
+  const waitSelectedLabel = (label) =>
+    waitFor(async () => {
+      const info = await rowsInfo();
+      return info.selectedLabel === label ? info : null;
+    }, 4000, 40);
+
+  const initialWindow = await waitFor(async () => {
+    const info = await rowsInfo();
+    return info.count === 80 && info.firstLabel === orderedLabels[0] && info.selectedLabel === orderedLabels[0] ? info : null;
+  }, 8000, 80);
+  ok(
+    initialWindow.count === 80 &&
+      initialWindow.lastLabel === orderedLabels[79] &&
+      initialWindow.loadMore.includes(`${totalCount - 80} hidden`) &&
+      initialWindow.selectedInView,
+    "initial timeline renders an 80-row window with load-more count and visible selection: " + JSON.stringify({ count: initialWindow.count, loadMore: initialWindow.loadMore, inView: initialWindow.selectedInView }),
+  );
+
+  const clickedRow = await app.evaluate(`(async () => {
+    const list = document.querySelector('.rewind-modal .rewind-list');
+    const items = Array.from(list?.querySelectorAll('.rewind-item') || []);
+    const target = items[50];
+    if (!target || !list) return null;
+    const labelOf = (el) => el?.querySelector('.rewind-item-label')?.textContent || '';
+    target.scrollIntoView({ block: 'center' });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const before = {
+      firstLabel: labelOf(items[0]),
+      targetLabel: labelOf(target),
+      scrollTop: Math.round(list.scrollTop),
+    };
+    target.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return before;
+  })()`);
+  await waitSelectedLabel(orderedLabels[50]);
+  await sleep(120);
+  const afterRowClick = await rowsInfo();
+  ok(
+    clickedRow && clickedRow.firstLabel === orderedLabels[0] && clickedRow.targetLabel === orderedLabels[50],
+    "row 50 is rendered in the initial window before clicking: " + JSON.stringify(clickedRow),
+  );
+  ok(
+    afterRowClick.firstLabel === orderedLabels[0] && afterRowClick.count === 80,
+    "clicking a row inside the window does not recenter the slice: " + JSON.stringify({ first: afterRowClick.firstLabel, count: afterRowClick.count }),
+  );
+  ok(
+    afterRowClick.selectedLabel === orderedLabels[50] && afterRowClick.selectedInView,
+    "clicked row stays selected and visible in the list viewport: " + JSON.stringify({ selected: afterRowClick.selectedLabel, inView: afterRowClick.selectedInView }),
+  );
+  ok(
+    clickedRow && Math.abs(afterRowClick.scrolled - clickedRow.scrollTop) <= 2,
+    "clicking a row keeps the list scroll offset stable: " + JSON.stringify({ before: clickedRow?.scrollTop, after: afterRowClick.scrolled }),
+  );
+
+  await app.evaluate(`(() => {
+    const list = document.querySelector('.rewind-modal .rewind-list');
+    const items = Array.from(list?.querySelectorAll('.rewind-item') || []);
+    items[79]?.scrollIntoView({ block: 'center' });
+    items[79]?.click();
+    return true;
+  })()`);
+  await waitSelectedLabel(orderedLabels[79]);
+  await sleep(80);
+  await app.evaluate(`(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); return true; })()`);
+  await waitSelectedLabel(orderedLabels[80]);
+  await sleep(120);
+  const afterBoundaryDown = await rowsInfo();
+  ok(
+    afterBoundaryDown.count === 80 && afterBoundaryDown.firstLabel === orderedLabels[40] && afterBoundaryDown.selectedInView,
+    "stepping past the 80-row window re-anchors around the selection and scrolls it into view: " + JSON.stringify({ first: afterBoundaryDown.firstLabel, selected: afterBoundaryDown.selectedLabel, inView: afterBoundaryDown.selectedInView }),
+  );
+  await app.evaluate(`(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })); return true; })()`);
+  await waitSelectedLabel(orderedLabels[79]);
+  await sleep(120);
+  const afterBoundaryUp = await rowsInfo();
+  ok(
+    afterBoundaryUp.firstLabel === orderedLabels[40] && afterBoundaryUp.selectedLabel === orderedLabels[79] && afterBoundaryUp.selectedInView,
+    "stepping back inside the anchored window does not recenter it: " + JSON.stringify({ first: afterBoundaryUp.firstLabel, selected: afterBoundaryUp.selectedLabel, inView: afterBoundaryUp.selectedInView }),
+  );
+
+  await app.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('.rewind-detail-actions .btn')).find((el) => /Compare/i.test(el.innerText));
+    btn?.click();
+    return true;
+  })()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.rewind-compare-bar'))`), 4000);
+  await app.evaluate(`(() => {
+    const list = document.querySelector('.rewind-modal .rewind-list');
+    if (list) list.scrollTop = 0;
+    const items = Array.from(list?.querySelectorAll('.rewind-item') || []);
+    items[0]?.click();
+    return true;
+  })()`);
+  await waitFor(async () => {
+    const info = await rowsInfo();
+    return info.compareBPresent && info.compareB === "B" && info.compareBar.includes(`B · ${orderedLabels[40]}`) ? info : null;
+  }, 5000, 60);
+  for (let step = 0; step < 2; step += 1) {
+    await app.evaluate(`(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); return true; })()`);
+    await sleep(90);
+  }
+  await waitSelectedLabel(orderedLabels[81]);
+  await sleep(120);
+  const afterCompareSteps = await rowsInfo();
+  ok(
+    afterCompareSteps.compareBPresent &&
+      afterCompareSteps.compareB === "B" &&
+      afterCompareSteps.compareBar.includes(`B · ${orderedLabels[40]}`),
+    "compare-B marker stays rendered while A steps across the window: " + JSON.stringify({ b: afterCompareSteps.compareB, bar: afterCompareSteps.compareBar.slice(0, 120) }),
+  );
+  ok(
+    afterCompareSteps.firstLabel === orderedLabels[40] &&
+      afterCompareSteps.selectedLabel === orderedLabels[81] &&
+      afterCompareSteps.selectedInView,
+    "window keeps both compare endpoints rendered and the selection visible: " + JSON.stringify({ first: afterCompareSteps.firstLabel, selected: afterCompareSteps.selectedLabel, inView: afterCompareSteps.selectedInView }),
+  );
+  await app.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('.rewind-compare-bar .btn')).find((el) => /Exit compare/i.test(el.innerText));
+    btn?.click();
+    return true;
+  })()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.rewind-compare-bar')`), 4000);
+
+  await app.evaluate(`(() => { document.querySelector('.rewind-modal .rewind-load-more')?.click(); return true; })()`);
+  await waitFor(async () => {
+    const info = await rowsInfo();
+    return info.count === Math.min(totalCount, 160) ? info : null;
+  }, 5000, 60);
+  await sleep(100);
+  const afterLoadMore = await rowsInfo();
+  ok(
+    afterLoadMore.firstLabel === orderedLabels[40] &&
+      afterLoadMore.selectedLabel === orderedLabels[81] &&
+      afterLoadMore.selectedInView,
+    "Show more grows the window without recentering or hiding the selection: " + JSON.stringify({ count: afterLoadMore.count, first: afterLoadMore.firstLabel, selected: afterLoadMore.selectedLabel, inView: afterLoadMore.selectedInView }),
+  );
+  await app.evaluate(`(() => { document.querySelector('.rewind-modal .rewind-load-more')?.click(); return true; })()`);
+  await waitFor(async () => {
+    const info = await rowsInfo();
+    return info.count === totalCount ? info : null;
+  }, 5000, 80);
+  await sleep(120);
+  const afterLoadAll = await rowsInfo();
+  ok(
+    afterLoadAll.count === totalCount &&
+      afterLoadAll.firstLabel === orderedLabels[0] &&
+      afterLoadAll.selectedLabel === orderedLabels[81] &&
+      afterLoadAll.selectedInView &&
+      !afterLoadAll.loadMore,
+    "loading all rows keeps the selection in view and removes load-more: " + JSON.stringify({ count: afterLoadAll.count, selected: afterLoadAll.selectedLabel, inView: afterLoadAll.selectedInView, loadMore: afterLoadAll.loadMore }),
+  );
 
   const errors = app.consoleEvents.filter((e) => e.type === "error" || e.type === "exception" || e.type === "log-error");
   console.log("CONSOLE_ERRORS:", JSON.stringify(errors.slice(0, 5)));

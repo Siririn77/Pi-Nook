@@ -932,6 +932,23 @@ try {
     ok(mainSource.includes("denyPendingForScope") && mainSource.includes("cancelForProfile") && mainSource.includes("deleteProfilePrefs"), "profile delete quiesces pending permissions, swarm groups and prefs");
     ok(mainSource.includes("oldRecall.stopAndWait()") && mainSource.includes("browserManager.stopManager()") && mainSource.includes("--session-dir"), "profile delete closes recall/browser before rm and pins Pi session dir");
     ok(mainSource.includes('broadcastToWindows("prefs:changed", { reason: "import" })') && mainSource.includes('broadcastToWindows("routines:changed", { reason: "import" })'), "backup import broadcasts restored section changes");
+
+    // P2: destructive quit teardown runs only in will-quit after unload is accepted.
+    const beforeQuitStart = mainSource.indexOf('app.on("before-quit"');
+    const willQuitStart = mainSource.indexOf('app.on("will-quit"');
+    ok(beforeQuitStart >= 0 && willQuitStart > beforeQuitStart, "main wires before-quit and will-quit lifecycle handlers");
+    const beforeQuitBlock = mainSource.slice(beforeQuitStart, willQuitStart);
+    ok(!/collectQuitCleanupTasks|boundedQuitCleanup/.test(beforeQuitBlock), "before-quit performs only non-destructive flags (no teardown)");
+    ok(/quitting = true/.test(beforeQuitBlock) && /quittingForUpdate = true/.test(beforeQuitBlock) && /quitCleanupStarted && !quitCleanupDone\) event\.preventDefault\(\)/.test(beforeQuitBlock), "before-quit marks quit state and holds repeated quit while cleanup is pending");
+    const willQuitBlock = mainSource.slice(willQuitStart, mainSource.indexOf('app.on("window-all-closed"', willQuitStart));
+    ok(/collectQuitCleanupTasks\(tasks\)/.test(willQuitBlock) && /event\.preventDefault\(\)/.test(willQuitBlock) && /boundedQuitCleanup\(tasks, QUIT_CLEANUP_TIMEOUT_MS\)/.test(willQuitBlock), "will-quit owns bounded destructive teardown with preventDefault");
+    ok(/quitCleanupStarted = true/.test(willQuitBlock) && /quitCleanupDone = true/.test(willQuitBlock) && /\.finally\(\(\) => \{[\s\S]*app\.quit\(\)/.test(willQuitBlock), "will-quit is re-entrancy guarded and retries quit after cleanup (incl. timeout/reject)");
+    ok(/webContents\.on\("will-prevent-unload"/.test(mainSource) && /isQuittingForUpdate\(\)\) event\.preventDefault\(\)/.test(mainSource) && /else quitting = false/.test(mainSource), "unload guard keeps updater bypass and resets quitting when a dirty tab cancels quit");
+
+    // P3: pi-rpc enforces the line cap before concatenating oversized chunks.
+    const rpcSource = read("electron/pi-rpc.ts");
+    ok(!/this\.buffer \+= text\.slice\(start\);\s*this\.checkBufferOverflow\(\)/.test(rpcSource), "pi-rpc checks line cap before buffer concatenation");
+    ok(/this\.buffer\.length \+ chunkLength > MAX_RPC_LINE_CHARS/.test(rpcSource), "pi-rpc measures pending + chunk length before append");
   }
 
   console.log("RECOVERY_OK checks=" + checks);

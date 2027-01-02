@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
@@ -401,6 +401,153 @@ try {
       capService.writeSidecar(capRepo, capState);
       assert(readFileSync(capSidecar).equals(firstBytes), "repeated sidecar writes are deterministic");
     }
+  }
+
+  // P1 perf: cached sidecar index — targeted lookups, stat invalidation (incl.
+  // same-size rewrite), revision bumps on mutation, and corrupt sidecar fallback
+  // after a warm cache.
+  {
+    const cacheRoot = path.join(tmp, "checkpoints-cache");
+    const cacheRepo = path.join(tmp, "repo-cache");
+    mkdirSync(cacheRoot, { recursive: true });
+    mkdirSync(cacheRepo, { recursive: true });
+    git(cacheRepo, ["init", "-q"]);
+    git(cacheRepo, ["config", "user.name", "Eval"]);
+    git(cacheRepo, ["config", "user.email", "eval@example.com"]);
+    writeFileSync(path.join(cacheRepo, "a.txt"), "a0\n");
+    git(cacheRepo, ["add", "-A"]);
+    git(cacheRepo, ["commit", "-qm", "init"]);
+    const cacheService = new mod.CheckpointService({ checkpointsDir: cacheRoot });
+    const cacheCp1 = await cacheService.createCheckpoint({ cwd: cacheRepo, sessionId: "sess-cache", toolCallId: "cache-call-1", entryId: "entry-1", label: "one", dedupe: false });
+    writeFileSync(path.join(cacheRepo, "a.txt"), "a2\n");
+    const cacheCp2 = await cacheService.createCheckpoint({ cwd: cacheRepo, sessionId: "sess-cache", toolCallId: "cache-call-2", entryId: "entry-2", label: "two", dedupe: false });
+    const callMap = await cacheService.findCheckpointIdsByToolCallIds(["cache-call-1", "cache-call-2", "unknown-call"]);
+    assert(
+      callMap.get("cache-call-1") === cacheCp1.id && callMap.get("cache-call-2") === cacheCp2.id && !callMap.has("unknown-call"),
+      "targeted toolCallId index resolves requested ids only: " + JSON.stringify([...callMap]),
+    );
+    const gotById = await cacheService.getCheckpoint(cacheCp1.id);
+    assert(gotById && gotById.id === cacheCp1.id && gotById.files.length === cacheCp1.files.length, "targeted getCheckpoint works without cwd");
+    const gotByCwd = await cacheService.getCheckpoint(cacheCp2.id, cacheRepo);
+    assert(gotByCwd && gotByCwd.id === cacheCp2.id, "targeted getCheckpoint works with cwd");
+    const sessionIndexed = await cacheService.listCheckpointsForSession({ sessionId: "sess-cache" });
+    assert(sessionIndexed.length === 2 && sessionIndexed.every((item) => item.sessionId === "sess-cache"), "session index returns linked checkpoints: " + sessionIndexed.length);
+    const revWarm = cacheService.getRevision();
+    await cacheService.listCheckpoints();
+    await cacheService.listCheckpoints({ cwd: cacheRepo });
+    await cacheService.getCheckpoint(cacheCp2.id);
+    await cacheService.findCheckpointIdsByToolCallIds(["cache-call-2"]);
+    assert(cacheService.getRevision() === revWarm, "repeated cached reads do not reparse or bump revision");
+    const sidecarName = readdirSync(cacheRoot).find((name) => name.endsWith(".json"));
+    const sidecarPath = path.join(cacheRoot, sidecarName);
+    const rawState = JSON.parse(readFileSync(sidecarPath, "utf8"));
+    rawState.checkpoints.find((item) => item.id === cacheCp2.id).label = "TWO";
+    writeFileSync(sidecarPath, JSON.stringify(rawState) + "\n");
+    utimesSync(sidecarPath, new Date(Date.now() + 2000), new Date(Date.now() + 2000));
+    const afterRewrite = await cacheService.listCheckpoints({ cwd: cacheRepo });
+    assert(afterRewrite.find((item) => item.id === cacheCp2.id)?.label === "TWO", "external sidecar same-size rewrite invalidates cached sidecar");
+    assert((await cacheService.getCheckpoint(cacheCp2.id, cacheRepo))?.label === "TWO", "targeted cache read reflects sidecar rewrite");
+    const revBeforeCreate = cacheService.getRevision();
+    writeFileSync(path.join(cacheRepo, "a.txt"), "a3\n");
+    const cacheCp3 = await cacheService.createCheckpoint({ cwd: cacheRepo, sessionId: "sess-cache", toolCallId: "cache-call-3", label: "three", dedupe: false });
+    assert(cacheService.getRevision() > revBeforeCreate, "createCheckpoint invalidates index revision");
+    await cacheService.deleteCheckpoint(cacheCp1.id);
+    const afterIndexedDelete = await cacheService.findCheckpointIdsByToolCallIds(["cache-call-1", "cache-call-2", "cache-call-3"]);
+    assert(
+      !afterIndexedDelete.has("cache-call-1") && afterIndexedDelete.get("cache-call-2") === cacheCp2.id && afterIndexedDelete.get("cache-call-3") === cacheCp3.id,
+      "deleteCheckpoint updates cached toolCallId index",
+    );
+    writeFileSync(sidecarPath, "{broken-cached-sidecar");
+    const afterCorrupt = await cacheService.listCheckpoints({ cwd: cacheRepo });
+    assert(afterCorrupt.length === 0, "corrupt sidecar after warm cache falls back to empty list");
+    assert(
+      readdirSync(cacheRoot).some((name) => name.startsWith(`${sidecarName}.corrupt-`)),
+      "corrupt sidecar after warm cache is quarantined with backup",
+    );
+  }
+
+  // P1 regression: the bounded parsed-payload LRU must never hide sidecars from
+  // global queries (list/get/toolCallId/session/diff/delete) beyond the cache cap.
+  {
+    const overRoot = path.join(tmp, "checkpoints-overflow");
+    const overRepo = path.join(tmp, "repo-overflow");
+    mkdirSync(overRoot, { recursive: true });
+    mkdirSync(overRepo, { recursive: true });
+    git(overRepo, ["init", "-q"]);
+    git(overRepo, ["config", "user.name", "Eval"]);
+    git(overRepo, ["config", "user.email", "eval@example.com"]);
+    writeFileSync(path.join(overRepo, "o.txt"), "o0\n");
+    git(overRepo, ["add", "-A"]);
+    git(overRepo, ["commit", "-qm", "init"]);
+    const overService = new mod.CheckpointService({ checkpointsDir: overRoot });
+    const realCp = await overService.createCheckpoint({
+      cwd: overRepo,
+      sessionId: "sess-over-real",
+      toolCallId: "over-real-call",
+      label: "real-before-overflow",
+      dedupe: false,
+    });
+    const syntheticCount = 70;
+    for (let i = 0; i < syntheticCount; i += 1) {
+      const synRoot = path.join(tmp, `synthetic-repo-${i}`);
+      const synSessionFile = path.join(tmp, "sessions", `syn-${i}.jsonl`);
+      const state = {
+        version: 1,
+        repoRoot: synRoot,
+        checkpoints: [
+          {
+            id: `cp-syn-${i}`,
+            sessionId: `sess-syn-${i}`,
+            sessionFile: synSessionFile,
+            toolName: "edit",
+            toolCallId: `syn-call-${i}`,
+            label: `synthetic-${i}`,
+            cwd: synRoot,
+            repoRoot: synRoot,
+            createdAt: realCp.createdAt + i + 1,
+            tree: "0".repeat(40),
+            commit: "0".repeat(40),
+            parentCommit: null,
+            ref: `refs/pi-nook/checkpoints/sess-syn-${i}/1`,
+            files: [],
+            additions: 0,
+            deletions: 0,
+            fileCount: 0,
+          },
+        ],
+      };
+      writeFileSync(path.join(overRoot, `synthetic-${String(i).padStart(2, "0")}.json`), JSON.stringify(state) + "\n", "utf8");
+    }
+    const listedAll = await overService.listCheckpoints();
+    assert(listedAll.length === syntheticCount + 1, "global list visits every sidecar beyond LRU cap: " + listedAll.length);
+    assert(listedAll.some((c) => c.id === realCp.id), "global list includes checkpoint from evicted real sidecar");
+    assert(listedAll.some((c) => c.id === "cp-syn-69"), "global list includes last synthetic sidecar");
+    const cacheSize = overService.sidecarCache?.size;
+    assert(typeof cacheSize === "number" && cacheSize <= 64, "parsed sidecar cache remains bounded: " + cacheSize);
+    const revAfterList = overService.getRevision();
+    const listedAgain = await overService.listCheckpoints();
+    assert(listedAgain.length === syntheticCount + 1, "repeated global list over cap stays complete: " + listedAgain.length);
+    assert(overService.getRevision() === revAfterList, "global list over cap does not churn revision on cache misses");
+    const cwdListed = await overService.listCheckpoints({ cwd: overRepo });
+    assert(cwdListed.some((c) => c.id === realCp.id), "cwd-targeted list finds real sidecar beyond cache cap");
+    const fetchedBeyond = await overService.getCheckpoint(realCp.id);
+    assert(fetchedBeyond && fetchedBeyond.id === realCp.id && fetchedBeyond.files.length === realCp.files.length, "getCheckpoint without cwd finds real sidecar beyond cache cap");
+    const fetchedSyn = await overService.getCheckpoint("cp-syn-69");
+    assert(fetchedSyn && fetchedSyn.label === "synthetic-69", "getCheckpoint without cwd finds synthetic sidecar beyond cache cap");
+    const idMap = await overService.findCheckpointIdsByToolCallIds(["over-real-call", "syn-call-0", "syn-call-69", "missing-call"]);
+    assert(idMap.get("over-real-call") === realCp.id, "toolCallId lookup finds real checkpoint beyond cache cap");
+    assert(idMap.get("syn-call-0") === "cp-syn-0" && idMap.get("syn-call-69") === "cp-syn-69" && !idMap.has("missing-call"), "toolCallId lookup reaches both edges beyond cache cap");
+    const sessionFound = await overService.listCheckpointsForSession({ sessionId: "sess-over-real" });
+    assert(sessionFound.length === 1 && sessionFound[0].id === realCp.id, "session lookup finds real checkpoint beyond cache cap");
+    const fileFound = await overService.listCheckpointsForSession({ sessionFile: path.join(tmp, "sessions", "syn-69.jsonl") });
+    assert(fileFound.length === 1 && fileFound[0].id === "cp-syn-69", "sessionFile lookup finds synthetic checkpoint beyond cache cap");
+    writeFileSync(path.join(overRepo, "o.txt"), "o1\n");
+    const overflowDiff = await overService.getCheckpointDiff(realCp.id);
+    assert(overflowDiff.checkpointId === realCp.id && overflowDiff.diff.includes("+o1"), "getCheckpointDiff finds checkpoint sidecar beyond cache cap");
+    const overflowDeleted = await overService.deleteCheckpoint(realCp.id);
+    assert(overflowDeleted === true, "deleteCheckpoint finds checkpoint sidecar beyond cache cap");
+    const afterOverflowDelete = await overService.listCheckpoints();
+    assert(afterOverflowDelete.length === syntheticCount && !afterOverflowDelete.some((c) => c.id === realCp.id), "global list after deleting beyond-cap checkpoint is accurate: " + afterOverflowDelete.length);
   }
 
   console.log("CHECKPOINTS_OK");

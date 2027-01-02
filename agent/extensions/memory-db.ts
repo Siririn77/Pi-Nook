@@ -83,6 +83,11 @@ export interface MemoryIndexInfo {
 	archiveDir: string | null;
 }
 
+export interface MemoryIndexInfoOptions {
+	facts?: MemoryFactSummary[];
+	includeDocs?: boolean;
+}
+
 export interface AddFactInput {
 	title: string;
 	body: string;
@@ -868,17 +873,24 @@ function withDb(agentDir: string): DatabaseSync {
 
 export function listFacts(agentDir: string, options: { tag?: string; limit?: number } = {}): MemoryFactSummary[] {
 	const db = withDb(agentDir);
-	const limit = Math.max(1, Math.min(1000, Number(options.limit) || 500));
+	const hasLimit = options.limit !== undefined && options.limit !== null;
+	const parsedLimit = hasLimit ? Number(options.limit) : 0;
+	const limit = hasLimit && Number.isFinite(parsedLimit) ? Math.max(1, Math.min(1000, Math.floor(parsedLimit))) : 0;
 	const tag = options.tag ? slugTag(options.tag) : "";
+	if (!tag) {
+		const sql = "SELECT id, title, tags, updated_at, length(body) AS body_chars FROM facts ORDER BY id ASC";
+		const rows = (limit > 0 ? db.prepare(`${sql} LIMIT ?`).all(limit) : db.prepare(sql).all()) as any[];
+		return rows.map(rowToSummary);
+	}
 	const rows = db
 		.prepare("SELECT id, title, tags, updated_at, length(body) AS body_chars FROM facts ORDER BY id ASC")
 		.all() as any[];
 	const out: MemoryFactSummary[] = [];
 	for (const row of rows) {
 		const summary = rowToSummary(row);
-		if (tag && !summary.tags.includes(tag)) continue;
+		if (!summary.tags.includes(tag)) continue;
 		out.push(summary);
-		if (out.length >= limit) break;
+		if (limit > 0 && out.length >= limit) break;
 	}
 	return out;
 }
@@ -1118,8 +1130,8 @@ export function buildFactIndexText(facts: MemoryFactSummary[]): string {
 	return lines.join("\n");
 }
 
-export function getMemoryIndexInfo(agentDir: string): MemoryIndexInfo {
-	const facts = listFacts(agentDir);
+export function getMemoryIndexInfo(agentDir: string, options: MemoryIndexInfoOptions = {}): MemoryIndexInfo {
+	const facts = options.facts ?? listFacts(agentDir);
 	const indexText = buildFactIndexText(facts);
 	const indexBytes = Buffer.byteLength(indexText, "utf8");
 	let warning: string | null = null;
@@ -1135,7 +1147,7 @@ export function getMemoryIndexInfo(agentDir: string): MemoryIndexInfo {
 		indexText,
 		warning,
 		updatedAt,
-		docs: listDocs(agentDir),
+		docs: options.includeDocs === false ? [] : listDocs(agentDir),
 		archiveDir: archive || null,
 	};
 }

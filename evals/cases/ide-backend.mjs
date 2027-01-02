@@ -494,6 +494,20 @@ try {
   ok(bigLines.highlighted === false && bigLines.html.includes("const x = 1;"), "files above the line cap fall back to escaped plain text");
   const ideWorkbenchSrc = readFileSync("src/components/IdeWorkbench.tsx", "utf8");
   ok(ideWorkbenchSrc.includes('className={`ide-highlight') && ideWorkbenchSrc.includes('aria-hidden="true"') && ideWorkbenchSrc.includes("dangerouslySetInnerHTML") && ideWorkbenchSrc.includes("syncHighlight") && ideWorkbenchSrc.includes("languageLabelFor"), "IdeWorkbench renders the synchronized aria-hidden highlight overlay and language labels");
+  ok(
+    ideWorkbenchSrc.includes("HIGHLIGHT_DEBOUNCE_MS") &&
+      ideWorkbenchSrc.includes("pendingEditRef") &&
+      ideWorkbenchSrc.includes("const lineCount = useMemo") &&
+      ideWorkbenchSrc.includes("interimHighlight"),
+    "IdeWorkbench debounces syntax highlighting while typing and keeps escaped interim text",
+  );
+  ok(
+    ideWorkbenchSrc.includes("GUTTER_OVERSCAN") &&
+      ideWorkbenchSrc.includes("topSpacer") &&
+      ideWorkbenchSrc.includes("bottomSpacer") &&
+      ideWorkbenchSrc.includes("scrollKey"),
+    "IdeWorkbench virtualizes gutter line numbers with fixed-height spacers",
+  );
   const ideCss = readFileSync("src/styles/ide.css", "utf8");
   ok(ideCss.includes(".ide-highlight") && ideCss.includes(".hljs-keyword") && ideCss.includes(".hljs-string") && ideCss.includes(".hljs-number") && ideCss.includes(".hljs-comment") && ideCss.includes(".hljs-addition") && ideCss.includes(".hljs-deletion"), "ide.css defines syntax overlay and token styles");
   ok(/color-mix\(in srgb, var\(--/.test(ideCss.slice(ideCss.indexOf(".ide-highlight"), ideCss.indexOf(".ide-editor-empty"))), "IDE syntax tokens derive colors from theme variables");

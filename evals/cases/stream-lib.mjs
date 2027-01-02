@@ -10,6 +10,7 @@ const {
   resetStreamWordTracker,
   transformStreamWords,
   segmentStreamText,
+  segmentStreamTextTail,
 } = await import(pathToFileURL("/tmp/stream-markdown-mod.mjs").href);
 const { STREAM_BLOCK_INTERVAL_MS, STREAM_BLOCK_FADE_MS } = await import(pathToFileURL("/tmp/stream-block-mod.mjs").href);
 
@@ -59,6 +60,31 @@ ok(splitMarkdownBlocks("").blocks.length === 0 && splitMarkdownBlocks("").tail =
   const a = splitMarkdownBlocks("A\n\nB\n\nC");
   const b = splitMarkdownBlocks("A\n\nB\n\nC more");
   ok(a.blocks.length === 2 && b.blocks.length === 2 && a.blocks[0] === b.blocks[0] && a.blocks[1] === b.blocks[1] && a.tail === "C" && b.tail === "C more", "append keeps stable blocks identical");
+}
+{
+  const source = "See [docs][d].\n\n[d]: https://example.com";
+  const r = splitMarkdownBlocks(source);
+  ok(r.blocks.length === 0 && r.tail === source, "reference definition after paragraph keeps whole source in one parse unit " + JSON.stringify(r));
+}
+{
+  const source = "[d]: https://example.com\n\nSee [docs][d].\n\nTail";
+  const r = splitMarkdownBlocks(source);
+  ok(r.blocks.length === 0 && r.tail === source, "reference definition before reference keeps whole source in one parse unit " + JSON.stringify(r));
+}
+{
+  const source = "Intro\n\n  [d]: https://example.com\n\nSee [docs][d].";
+  const r = splitMarkdownBlocks(source);
+  ok(r.blocks.length === 0 && r.tail === source, "indented reference definition disables block splitting " + JSON.stringify(r));
+}
+{
+  const source = "Intro\n\n```\n[d]: https://example.com\n```\n\nAfter";
+  const r = splitMarkdownBlocks(source);
+  ok(r.blocks.length === 2 && r.blocks[0] === "Intro" && r.blocks[1] === "```\n[d]: https://example.com\n```" && r.tail === "After", "reference-like text inside a fence keeps normal splitting " + JSON.stringify(r));
+}
+{
+  const source = "See [docs](https://example.com).\n\nNext para";
+  const r = splitMarkdownBlocks(source);
+  ok(r.blocks.length === 1 && r.blocks[0] === "See [docs](https://example.com)." && r.tail === "Next para", "inline links still split normally " + JSON.stringify(r));
 }
 
 // --- Block fade timing + word spans ----------------------------------------
@@ -144,6 +170,54 @@ ok(STREAM_BLOCK_FADE_MS === 500 && STREAM_WORD_FADE_MS === 500, "block fade last
   segments = segmentStreamText("Think step one two three", tracker, 1400, 500);
   const freshWords = segments.filter((seg) => seg.isWord && seg.isNew);
   ok(freshWords.length === 1 && freshWords[0].text === "three", "only newly revealed thinking words fade in: " + JSON.stringify(freshWords));
+  commitStreamWordTracker(tracker);
+}
+
+{
+  // Growing Markdown tail with wrapOld=false renders settled words as plain text.
+  const tracker = createStreamWordTracker();
+  const makeTree = (text) => ({
+    type: "root",
+    children: [{ type: "element", tagName: "p", children: [{ type: "text", value: text }] }],
+  });
+  const spans = (tree) => tree.children[0].children.filter((node) => node.type === "element" && node.tagName === "span");
+  let tree = makeTree("Hello world");
+  transformStreamWords(tree, tracker, 0, 500, false);
+  ok(spans(tree).length === 2, "tail wraps fresh words in spans");
+  commitStreamWordTracker(tracker);
+  tree = makeTree("Hello world again");
+  transformStreamWords(tree, tracker, 600, 500, false);
+  ok(spans(tree).length === 1 && spans(tree)[0].children[0].value === "again", "tail re-wraps only the fading suffix");
+  const oldText = tree.children[0].children.filter((node) => node.type === "text").map((node) => node.value).join("");
+  ok(oldText === "Hello world ", "tail keeps the committed prefix as plain text: " + JSON.stringify(oldText));
+  commitStreamWordTracker(tracker);
+}
+
+{
+  // Plain-text tail segmenter returns a stable plain prefix and offsets the fading suffix.
+  const tracker = createStreamWordTracker();
+  let tail = segmentStreamTextTail("Think step one", tracker, 0, 500);
+  ok(
+    tail.prefix === "" && tail.segments.filter((seg) => seg.isWord && seg.isNew).length === 3,
+    "reasoning tail starts with the full fading block",
+  );
+  commitStreamWordTracker(tracker);
+  tail = segmentStreamTextTail("Think step one two", tracker, 300, 500);
+  ok(
+    tail.prefix === "" && tail.segments.filter((seg) => seg.isWord && seg.isNew).length === 4,
+    "reasoning tail keeps in-flight words fading together",
+  );
+  commitStreamWordTracker(tracker);
+  tail = segmentStreamTextTail("Think step one two three", tracker, 1400, 500);
+  const fresh = tail.segments.filter((seg) => seg.isWord && seg.isNew);
+  const expectedPrefix = "Think step one two";
+  ok(
+    tail.prefix === expectedPrefix &&
+      fresh.length === 1 &&
+      fresh[0].text === "three" &&
+      fresh[0].start === expectedPrefix.length + 1,
+    "reasoning tail emits plain committed prefix and offsets only the new suffix: " + JSON.stringify({ prefix: tail.prefix, fresh }),
+  );
   commitStreamWordTracker(tracker);
 }
 

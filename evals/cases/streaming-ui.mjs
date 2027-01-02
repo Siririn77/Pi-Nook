@@ -78,6 +78,27 @@ try {
       res.on("close", () => clearInterval(timer));
       return;
     }
+    if (last.includes("REF_LINK_TEST")) {
+      helpers.startStream(res);
+      res.write(helpers.chunk(payload, { role: "assistant", content: "" }));
+      res.write(helpers.chunk(payload, { content: "See [docs][d].\n\n" }));
+      setTimeout(() => {
+        if (res.destroyed || res.writableEnded) return;
+        res.write(helpers.chunk(payload, { content: "[d]: https://example.com\n\n" }));
+        setTimeout(() => {
+          if (res.destroyed || res.writableEnded) return;
+          res.write(helpers.chunk(payload, { content: "Reference done." }));
+          res.write(helpers.chunk(payload, {}, "stop", { prompt_tokens: 50, completion_tokens: 20, total_tokens: 70 }));
+          setTimeout(() => {
+            if (!res.destroyed && !res.writableEnded) {
+              res.write("data: [DONE]\n\n");
+              res.end();
+            }
+          }, 30);
+        }, 1100);
+      }, 400);
+      return;
+    }
     if (!last.includes("STREAM_BLOCK_TEST")) {
       const lastUserIndex = record.messages.map((m) => m.role).lastIndexOf("user");
       const hasToolResult = record.messages.slice(lastUserIndex + 1).some((m) => m.role === "tool");
@@ -607,6 +628,66 @@ try {
   console.log("PERSISTED_TOOL_CARD", JSON.stringify(persistedTool));
   ok(persistedTool && persistedTool.isOpen && persistedTool.dataCollapsed === "false", "user-expanded tool stays expanded across a new settled turn");
   await app.screenshot(artifactPath("streaming-ui-tool-error-collapsed.png"));
+
+  // Reference-style links stay resolved across blank-line blocks while streaming.
+  await typeIntoComposer(app, "REF_LINK_TEST please");
+  await app.key("Enter", "Enter", 13, "\r");
+  const streamingRefLink = await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const rows = document.querySelectorAll('.message-assistant');
+        const last = rows[rows.length - 1];
+        const md = last?.querySelector('.markdown');
+        if (!md) return null;
+        const link = md.querySelector('a[href="https://example.com"]');
+        if (!link) return null;
+        if (/\\[docs\\]\\[d\\]/.test(md.innerText || '')) return null;
+        return {
+          label: (link.textContent || '').trim(),
+          streaming: md.classList.contains('is-streaming') || Boolean(last.classList.contains('is-streaming')),
+        };
+      })()`),
+    8000,
+    20,
+  ).catch(() => null);
+  ok(
+    Boolean(streamingRefLink) && streamingRefLink.label === "docs" && streamingRefLink.streaming,
+    "reference-style link resolves to an anchor while the reply is still streaming: " + JSON.stringify(streamingRefLink),
+  );
+  await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const rows = document.querySelectorAll('.message-assistant');
+        const last = rows[rows.length - 1];
+        const md = last?.querySelector('.markdown');
+        return Boolean(
+          md &&
+            !md.classList.contains('is-streaming') &&
+            (md.textContent || '').includes('Reference done.') &&
+            md.querySelector('a[href="https://example.com"]') &&
+            !md.querySelector('.stream-word') &&
+            document.querySelectorAll('.message-row.is-streaming').length === 0,
+        );
+      })()`),
+    10000,
+    30,
+  ).catch(() => null);
+  const settledRefLink = await app.evaluate(`(() => {
+    const rows = document.querySelectorAll('.message-assistant');
+    const last = rows[rows.length - 1];
+    const md = last?.querySelector('.markdown');
+    const link = md?.querySelector('a[href="https://example.com"]');
+    return {
+      label: (link?.textContent || '').trim(),
+      raw: /\\[docs\\]\\[d\\]/.test(md?.innerText || ''),
+      spans: md?.querySelectorAll('.stream-word').length || 0,
+      rowsStreaming: document.querySelectorAll('.message-row.is-streaming').length,
+    };
+  })()`);
+  ok(
+    settledRefLink.label === "docs" && !settledRefLink.raw && settledRefLink.spans === 0 && settledRefLink.rowsStreaming === 0,
+    "reference link stays resolved after settle and flattens to plain DOM: " + JSON.stringify(settledRefLink),
+  );
 
   const errors = app.consoleEvents.filter((entry) => entry.type === "error" || entry.type === "exception" || entry.type === "log-error");
   ok(errors.length === 0, "no renderer errors during streaming: " + JSON.stringify(errors.slice(0, 3)));

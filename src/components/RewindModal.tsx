@@ -19,7 +19,10 @@ import {
 import { useApp } from "../state/store";
 import type { CheckpointDiff, CheckpointInfo, CheckpointPairDiff } from "../types";
 import { formatDateTimeFull, formatTime } from "../lib/format";
+import { useI18n } from "../lib/i18n";
 import { DiffViewer } from "./GitPanel";
+
+const REWIND_RENDER_WINDOW = 80;
 
 function toolIcon(toolName?: string) {
   if (toolName === "edit") return <IconPencil size={14} />;
@@ -31,7 +34,7 @@ function toolIcon(toolName?: string) {
 }
 
 function formatClock(ts: number): string {
-  return formatTime(new Date(ts).toISOString());
+  return formatTime(ts);
 }
 
 function fullDate(ts: number): string {
@@ -42,6 +45,55 @@ function statusLabel(status: string): string {
   return status === "A" ? "added" : status === "D" ? "deleted" : status === "R" ? "renamed" : status === "C" ? "copied" : "modified";
 }
 
+interface RewindItemRowProps {
+  checkpoint: CheckpointInfo;
+  active: boolean;
+  showAPill: boolean;
+  compareB: boolean;
+  showBPill: boolean;
+  locale: string;
+  onSelect: (id: string) => void;
+}
+
+const RewindItemRow = React.memo(function RewindItemRow({
+  checkpoint: cp,
+  active,
+  showAPill,
+  compareB,
+  showBPill,
+  locale,
+  onSelect,
+}: RewindItemRowProps) {
+  const dates = useMemo(
+    () => ({ clock: formatClock(cp.createdAt), full: fullDate(cp.createdAt) }),
+    [cp.createdAt, locale],
+  );
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={active}
+      className={`rewind-item ${active ? "is-selected" : ""}${compareB ? " is-compare-b" : ""}`}
+      onClick={() => onSelect(cp.id)}
+      title={`${cp.label} · ${dates.full}${cp.restoredFromLabel ? ` · safety snapshot before restoring ${cp.restoredFromLabel}` : ""}`}
+    >
+      <span className="rewind-item-icon">{toolIcon(cp.toolName)}</span>
+      <span className="rewind-item-main">
+        <span className="rewind-item-label">{cp.label}</span>
+        <span className="rewind-item-meta">
+          {dates.clock} · {cp.fileCount} file{cp.fileCount === 1 ? "" : "s"}
+          {cp.additions > 0 && <span className="rewind-stat-add">+{cp.additions}</span>}
+          {cp.deletions > 0 && <span className="rewind-stat-del">-{cp.deletions}</span>}
+        </span>
+      </span>
+      {showAPill ? <span className="rewind-compare-pill">A</span> : null}
+      {showBPill ? <span className="rewind-compare-pill">B</span> : null}
+      {cp.restoredFromId ? <span className="rewind-item-pill" title={`Safety snapshot before restoring ${cp.restoredFromLabel || cp.restoredFromId}`}>safety</span> : null}
+      {cp.fileCount === 0 ? <span className="rewind-item-pill">base</span> : null}
+    </button>
+  );
+});
+
 export function RewindModal() {
   const modal = useApp((s) => s.modal);
   const setModal = useApp((s) => s.setModal);
@@ -50,6 +102,7 @@ export function RewindModal() {
   const compacting = useApp((s) => s.compacting);
   const restoreCheckpoint = useApp((s) => s.restoreCheckpoint);
   const deleteCheckpoint = useApp((s) => s.deleteCheckpoint);
+  const { meta: i18nMeta } = useI18n();
   const initialCheckpointId = typeof modal?.payload?.checkpointId === "string" ? modal.payload.checkpointId : null;
 
   const [checkpoints, setCheckpoints] = useState<CheckpointInfo[]>([]);
@@ -68,14 +121,21 @@ export function RewindModal() {
   const [pairDiff, setPairDiff] = useState<CheckpointPairDiff | null>(null);
   const [pairLoading, setPairLoading] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
+  const [renderWindow, setRenderWindow] = useState(REWIND_RENDER_WINDOW);
+  const [windowStart, setWindowStart] = useState(0);
 
+  const listRef = useRef<HTMLDivElement>(null);
   const loadSeq = useRef(0);
   const diffSeq = useRef(0);
   const pairSeq = useRef(0);
   const preferredRef = useRef<string | null>(initialCheckpointId);
   const selectedRef = useRef<string | null>(initialCheckpointId);
+  const checkpointsRef = useRef<CheckpointInfo[]>([]);
+  const compareModeRef = useRef(false);
 
   selectedRef.current = selectedId;
+  checkpointsRef.current = checkpoints;
+  compareModeRef.current = compareMode;
 
   const close = useCallback(() => setModal(null), [setModal]);
 
@@ -132,6 +192,11 @@ export function RewindModal() {
   useEffect(() => {
     setSelectedFiles(new Set());
   }, [selectedId]);
+
+  useEffect(() => {
+    setRenderWindow(REWIND_RENDER_WINDOW);
+    setWindowStart(0);
+  }, [cwd]);
 
   useEffect(() => {
     if (compareId && checkpoints.length && !checkpoints.some((item) => item.id === compareId)) {
@@ -191,6 +256,28 @@ export function RewindModal() {
       });
   }, [selectedId]);
 
+  const stepSelection = useCallback((delta: number) => {
+    const list = checkpointsRef.current;
+    if (!list.length) return;
+    const index = list.findIndex((item) => item.id === selectedRef.current);
+    const next = list[Math.min(list.length - 1, Math.max(0, (index < 0 ? 0 : index) + delta))];
+    if (next && next.id !== selectedRef.current) {
+      setSelectedId(next.id);
+      setConfirming(false);
+      setSelectedFiles(new Set());
+    }
+  }, []);
+
+  const handleTimelineClick = useCallback((id: string) => {
+    if (compareModeRef.current) {
+      if (id === selectedRef.current) return;
+      setCompareId(id);
+      return;
+    }
+    setSelectedId(id);
+    setConfirming(false);
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -202,25 +289,25 @@ export function RewindModal() {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-      if (!checkpoints.length) return;
+      if (!checkpointsRef.current.length) return;
       event.preventDefault();
-      const index = checkpoints.findIndex((item) => item.id === selectedRef.current);
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      const next = checkpoints[Math.min(checkpoints.length - 1, Math.max(0, (index < 0 ? 0 : index) + delta))];
-      if (next && next.id !== selectedRef.current) {
-        setSelectedId(next.id);
-        setConfirming(false);
-        setSelectedFiles(new Set());
-      }
+      stepSelection(event.key === "ArrowDown" ? 1 : -1);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [checkpoints, close]);
+  }, [close, stepSelection]);
 
-  const selected = useMemo(() => checkpoints.find((item) => item.id === selectedId) || null, [checkpoints, selectedId]);
-  const selectedIndex = useMemo(() => checkpoints.findIndex((item) => item.id === selectedId), [checkpoints, selectedId]);
+  const selectedIndex = useMemo(
+    () => (selectedId ? checkpoints.findIndex((item) => item.id === selectedId) : -1),
+    [checkpoints, selectedId],
+  );
+  const selected = selectedIndex >= 0 ? checkpoints[selectedIndex] : null;
   const compareCheckpoint = useMemo(
     () => (compareId ? checkpoints.find((item) => item.id === compareId) || null : null),
+    [checkpoints, compareId],
+  );
+  const compareIndex = useMemo(
+    () => (compareId ? checkpoints.findIndex((item) => item.id === compareId) : -1),
     [checkpoints, compareId],
   );
   const blockedReason = compacting ? "Compacting context — wait for it to finish" : busy ? "Stop the current run to restore files" : null;
@@ -229,26 +316,41 @@ export function RewindModal() {
     selected && selected.files.length > 0 && selected.files.every((file) => selectedFiles.has(file.path)),
   );
 
-  const stepSelection = (delta: number) => {
-    if (!checkpoints.length) return;
-    const index = checkpoints.findIndex((item) => item.id === selectedRef.current);
-    const next = checkpoints[Math.min(checkpoints.length - 1, Math.max(0, (index < 0 ? 0 : index) + delta))];
-    if (next && next.id !== selectedRef.current) {
-      setSelectedId(next.id);
-      setConfirming(false);
-      setSelectedFiles(new Set());
-    }
-  };
+  // Keep the sliced window anchored where it is while the selection moves
+  // inside it (clicks, arrow keys, load-more); only re-anchor when the
+  // selection or compare-B marker leaves the visible range. The window also
+  // grows to cover both compare endpoints so the B marker never unmounts.
+  const baseWindowSize = Math.min(checkpoints.length, renderWindow);
+  const compareSpan =
+    selectedIndex >= 0 && compareIndex >= 0 ? Math.abs(compareIndex - selectedIndex) + 1 : 1;
+  const windowSize = Math.min(checkpoints.length, Math.max(baseWindowSize, compareSpan));
+  const maxWindowStart = Math.max(0, checkpoints.length - windowSize);
+  const halfWindow = Math.floor(windowSize / 2);
+  const resolvedWindowStart = (() => {
+    const current = Math.min(maxWindowStart, Math.max(0, windowStart));
+    const indexes = [selectedIndex, compareIndex].filter((index) => index >= 0);
+    if (!indexes.length) return current;
+    const low = Math.min(...indexes);
+    const high = Math.max(...indexes);
+    if (low >= current && high <= current + windowSize - 1) return current;
+    const anchor = selectedIndex >= 0 ? selectedIndex : low;
+    let next = Math.min(maxWindowStart, Math.max(0, anchor - halfWindow));
+    if (next > low) next = Math.min(maxWindowStart, Math.max(0, low));
+    if (next + windowSize - 1 < high) next = Math.min(maxWindowStart, Math.max(0, high - windowSize + 1));
+    return Math.min(maxWindowStart, Math.max(0, next));
+  })();
 
-  const handleTimelineClick = (id: string) => {
-    if (compareMode) {
-      if (id === selectedRef.current) return;
-      setCompareId(id);
-      return;
-    }
-    setSelectedId(id);
-    setConfirming(false);
-  };
+  useEffect(() => {
+    setWindowStart((current) => (current === resolvedWindowStart ? current : resolvedWindowStart));
+  }, [resolvedWindowStart]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    const node = listRef.current?.querySelector(".rewind-item.is-selected");
+    node?.scrollIntoView({ block: "nearest" });
+  }, [selectedId, checkpoints, resolvedWindowStart, renderWindow, windowSize]);
+
+  const visibleCheckpoints = checkpoints.slice(resolvedWindowStart, resolvedWindowStart + windowSize);
 
   const toggleCompare = () => {
     setCompareMode((active) => {
@@ -377,37 +479,31 @@ export function RewindModal() {
                 </div>
               </div>
             ) : (
-              <div className="rewind-list" role="listbox" aria-label="Checkpoints">
-                {checkpoints.map((cp) => {
-                  const active = cp.id === selectedId;
-                  const counts = cp.fileCount;
-                  return (
-                    <button
+              <>
+                <div className="rewind-list" role="listbox" aria-label="Checkpoints" ref={listRef}>
+                  {visibleCheckpoints.map((cp) => (
+                    <RewindItemRow
                       key={cp.id}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      className={`rewind-item ${active ? "is-selected" : ""}${cp.id === compareId ? " is-compare-b" : ""}`}
-                      onClick={() => handleTimelineClick(cp.id)}
-                      title={`${cp.label} · ${fullDate(cp.createdAt)}${cp.restoredFromLabel ? ` · safety snapshot before restoring ${cp.restoredFromLabel}` : ""}`}
-                    >
-                      <span className="rewind-item-icon">{toolIcon(cp.toolName)}</span>
-                      <span className="rewind-item-main">
-                        <span className="rewind-item-label">{cp.label}</span>
-                        <span className="rewind-item-meta">
-                          {formatClock(cp.createdAt)} · {cp.fileCount} file{cp.fileCount === 1 ? "" : "s"}
-                          {cp.additions > 0 && <span className="rewind-stat-add">+{cp.additions}</span>}
-                          {cp.deletions > 0 && <span className="rewind-stat-del">-{cp.deletions}</span>}
-                        </span>
-                      </span>
-                      {compareMode && active ? <span className="rewind-compare-pill">A</span> : null}
-                      {compareMode && cp.id === compareId ? <span className="rewind-compare-pill">B</span> : null}
-                      {cp.restoredFromId ? <span className="rewind-item-pill" title={`Safety snapshot before restoring ${cp.restoredFromLabel || cp.restoredFromId}`}>safety</span> : null}
-                      {counts === 0 ? <span className="rewind-item-pill">base</span> : null}
-                    </button>
-                  );
-                })}
-              </div>
+                      checkpoint={cp}
+                      active={cp.id === selectedId}
+                      showAPill={compareMode && cp.id === selectedId}
+                      compareB={cp.id === compareId}
+                      showBPill={compareMode && cp.id === compareId}
+                      locale={i18nMeta.locale}
+                      onSelect={handleTimelineClick}
+                    />
+                  ))}
+                </div>
+                {checkpoints.length > visibleCheckpoints.length && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small rewind-load-more"
+                    onClick={() => setRenderWindow((value) => Math.min(checkpoints.length, value + REWIND_RENDER_WINDOW))}
+                  >
+                    Show more checkpoints ({checkpoints.length - visibleCheckpoints.length} hidden)
+                  </button>
+                )}
+              </>
             )}
           </aside>
 

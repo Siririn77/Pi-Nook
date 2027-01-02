@@ -146,6 +146,53 @@ try {
   const firstPage = recall.searchRecallPage(db, { query: "quartz", limit: 2 });
   assert(firstPage.results.length === 2 && firstPage.results.length < firstPage.total && firstPage.nextCursor === "offset:2", "first page has nextCursor offset:2");
 
+  // P2 perf: timestamp/order indexes exist, totals stay exact across structured
+  // pagination, workspace predicate matches session fallback when m.cwd is NULL,
+  // and FTS bm25 ordering is preserved.
+  const indexNames = (db.prepare("PRAGMA index_list(messages)").all() || []).map((row) => String(row?.name || ""));
+  assert(
+    indexNames.includes("idx_recall_messages_timestamp") && indexNames.includes("idx_recall_messages_session_time"),
+    "timestamp/order indexes exist: " + indexNames.join(","),
+  );
+  assert(
+    firstPage.results.every((row, index, rows) => index === 0 || rows[index - 1].score <= row.score),
+    "FTS bm25 ordering preserved: " + JSON.stringify(firstPage.results.map((row) => row.score)),
+  );
+  const readToolAll = recall.searchRecallPage(db, { query: "", tool: "read", limit: 10 });
+  assert(
+    readToolAll.results.length === 2 && readToolAll.total === 2 && readToolAll.nextCursor === null,
+    "structured total derived correctly when page is short: " + JSON.stringify({ total: readToolAll.total, rows: readToolAll.results.length }),
+  );
+  const structuredIds = [];
+  let structuredCursor = null;
+  let structuredTotal = 0;
+  let structuredLoops = 0;
+  do {
+    const page = recall.searchRecallPage(db, { query: "", sessionPath: sessionFile, limit: 2, cursor: structuredCursor });
+    structuredTotal = page.total;
+    structuredIds.push(...page.results.map((row) => row.entryId));
+    structuredCursor = page.nextCursor;
+    structuredLoops += 1;
+  } while (structuredCursor && structuredLoops < 20);
+  assert(
+    structuredLoops > 1 && structuredIds.length === structuredTotal && structuredTotal === 10 && new Set(structuredIds).size === structuredIds.length,
+    "structured cursor pagination walks all rows exactly once: " + JSON.stringify({ rows: structuredIds.length, total: structuredTotal, loops: structuredLoops }),
+  );
+  const beyondPage = recall.searchRecallPage(db, { query: "", sessionPath: sessionFile, limit: 5, cursor: "offset:999" });
+  assert(
+    beyondPage.results.length === 0 && beyondPage.total === 10 && beyondPage.nextCursor === null,
+    "cursor beyond end reports exact total: " + JSON.stringify({ total: beyondPage.total, next: beyondPage.nextCursor }),
+  );
+  db.prepare(
+    "INSERT INTO messages(session_path, entry_id, role, timestamp, text, cwd, kind) VALUES(?, ?, ?, ?, ?, NULL, ?)",
+  ).run(sessionFile, "null-cwd-row", "user", "2026-01-01T00:00:10.000Z", "workspace null cwd marker", "user");
+  const nullCwdHit = recall.searchRecallPage(db, { query: "workspace null cwd marker", workspace: "/tmp/proj", limit: 10 });
+  assert(
+    nullCwdHit.results.length === 1 && nullCwdHit.results[0].entryId === "null-cwd-row" && nullCwdHit.total === 1,
+    "workspace predicate matches session fallback when message cwd is NULL: " + JSON.stringify({ total: nullCwdHit.total, rows: nullCwdHit.results.map((r) => r.entryId) }),
+  );
+  db.prepare("DELETE FROM messages WHERE entry_id = ?").run("null-cwd-row");
+
   // Redaction and export (JSON/Markdown).
   const secretText = recall.redactSensitiveText(
     "Authorization: Bearer abcdef123456 api_key=supersecret password: hunter2 https://user:pass@example.com sk-abcdefghijk123456 ghp_abcdefgh12345678",

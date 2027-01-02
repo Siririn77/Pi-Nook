@@ -23,17 +23,78 @@ export function resolveVerboseAgentDir(agentDir?: string): string {
   return path.join(xdg, "pi-nook", "agent");
 }
 
+interface VerboseEnabledCacheEntry {
+  enabled: boolean;
+  exists: boolean;
+  isFile: boolean;
+  mtimeMs: number;
+  ctimeMs: number;
+  size: number;
+}
+
+const verboseEnabledCache = new Map<string, VerboseEnabledCacheEntry>();
+
+function verboseSettingsCacheKey(agentDir?: string): string {
+  return path.join(resolveVerboseAgentDir(agentDir), "settings.json");
+}
+
+function readVerboseEnabled(settingsFile: string): boolean {
+  try {
+    const settings = JSON.parse(readFileSync(settingsFile, "utf8"));
+    return settings?.verboseLog === true || settings?.verbose?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Drop cached verboseLog settings so the next call re-reads settings.json.
+ * Omit agentDir to clear all agent directories (e.g. after settings writes).
+ */
+export function invalidateVerboseLogCache(agentDir?: string): void {
+  if (agentDir === undefined) {
+    verboseEnabledCache.clear();
+    return;
+  }
+  verboseEnabledCache.delete(verboseSettingsCacheKey(agentDir));
+}
+
 export function isVerboseLogEnabled(agentDir?: string): boolean {
   const env = process.env.PI_NOOK_VERBOSE_LOG;
   if (env !== undefined && String(env).trim() !== "") {
     return truthyFlag(env);
   }
+  const settingsFile = verboseSettingsCacheKey(agentDir);
+  const cached = verboseEnabledCache.get(settingsFile);
   try {
-    const settingsFile = path.join(resolveVerboseAgentDir(agentDir), "settings.json");
-    if (!existsSync(settingsFile)) return false;
-    const settings = JSON.parse(readFileSync(settingsFile, "utf8"));
-    return settings?.verboseLog === true || settings?.verbose?.enabled === true;
+    // Stat-only validation keeps disabled hot paths free of content reads and
+    // JSON parsing while still noticing runtime creation/deletion/edits.
+    const stat = statSync(settingsFile);
+    const isFile = stat.isFile();
+    if (
+      cached &&
+      cached.exists &&
+      cached.isFile === isFile &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.ctimeMs === stat.ctimeMs &&
+      cached.size === stat.size
+    ) {
+      return cached.enabled;
+    }
+    const enabled = isFile ? readVerboseEnabled(settingsFile) : false;
+    verboseEnabledCache.set(settingsFile, {
+      enabled,
+      exists: true,
+      isFile,
+      mtimeMs: stat.mtimeMs,
+      ctimeMs: stat.ctimeMs,
+      size: stat.size,
+    });
+    return enabled;
   } catch {
+    if (!cached || cached.exists) {
+      verboseEnabledCache.set(settingsFile, { enabled: false, exists: false, isFile: false, mtimeMs: 0, ctimeMs: 0, size: 0 });
+    }
     return false;
   }
 }

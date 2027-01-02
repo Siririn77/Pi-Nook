@@ -2,7 +2,7 @@
  * verbose-log — redaction, summaries, 0600 JSONL output and extension logger wiring.
  */
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
-import { mkdtempSync, mkdirSync, readFileSync, statSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, statSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -151,6 +151,106 @@ try {
   assert(recall.redactSensitiveText("token=abcdef123456").includes("••••"), "recall redaction style preserved");
   assert(messages.toolSummary("mystery", { note: "hello world" }) === "hello world", "benign tool summary unchanged");
   assert(messages.toolSummary("mystery", { maxTokens: "4096" }) === "4096", "benign non-secret metadata preserved");
+
+  // --- debug-log short-circuit when verbose is disabled ---
+  const debugMod = await jiti.import(new URL("../../agent/extensions/debug-log.ts", import.meta.url).pathname, { default: true });
+  const debugExtension = debugMod.default ?? debugMod;
+  const originalAgentDir = process.env.PI_NOOK_AGENT_DIR;
+  process.env.PI_NOOK_VERBOSE_LOG = "0";
+  const debugDir = path.join(temp, "debug-agent");
+  process.env.PI_NOOK_AGENT_DIR = debugDir;
+  const debugHooks = {};
+  const debugPi = {
+    on(event, handler) { (debugHooks[event] ||= []).push(handler); },
+    registerCommand() {},
+    registerTool() {},
+    registerShortcut() {},
+    getActiveTools() { return ["read"]; },
+    getAllTools() { return [{ name: "read", description: "Read files." }]; },
+  };
+  debugExtension(debugPi);
+  let debugBranchCalls = 0;
+  let debugEventReads = 0;
+  const debugCtx = {
+    cwd: temp,
+    get model() { debugEventReads += 1; return null; },
+    sessionManager: { getBranch() { debugBranchCalls += 1; return []; } },
+  };
+  const debugEvent = {};
+  Object.defineProperty(debugEvent, "systemPrompt", { get() { debugEventReads += 1; return "x".repeat(4000); } });
+  Object.defineProperty(debugEvent, "systemPromptOptions", { get() { debugEventReads += 1; return { sections: { a: "b" }, contextFiles: [] }; } });
+  Object.defineProperty(debugEvent, "prompt", { get() { debugEventReads += 1; return "hello secret sk-abcdefghijklmnop"; } });
+  await debugHooks.before_agent_start[0](debugEvent, debugCtx);
+  await debugHooks.before_agent_start[0](debugEvent, debugCtx);
+  assert(debugBranchCalls === 0, "verbose-disabled debug-log does not walk session branch");
+  assert(debugEventReads === 0, "verbose-disabled debug-log does not read event diagnostics");
+  assert(!existsSync(path.join(debugDir, "logs")), "verbose-disabled debug-log writes no log files");
+  delete process.env.PI_NOOK_VERBOSE_LOG;
+  await debugHooks.before_agent_start[0](debugEvent, debugCtx);
+  assert(debugBranchCalls === 0 && debugEventReads === 0, "settings-disabled debug-log skips diagnostics too");
+  assert(!existsSync(path.join(debugDir, "logs")), "settings-disabled debug-log writes no log files");
+
+  // Verbose-enabled debug-log still records the same event diagnostics.
+  process.env.PI_NOOK_VERBOSE_LOG = "1";
+  process.env.PI_NOOK_AGENT_DIR = debugDir;
+  const enabledEvent = { systemPromptOptions: { sections: { rules: "rule text" }, contextFiles: [] }, prompt: "hello" };
+  debugBranchCalls = 0;
+  const enabledCtx = { cwd: temp, model: null, sessionManager: { getBranch() { debugBranchCalls += 1; return [{ type: "message", id: "m1" }]; } } };
+  await debugHooks.before_agent_start[0](enabledEvent, enabledCtx);
+  assert(debugBranchCalls === 1, "verbose-enabled debug-log still walks session branch for diagnostics");
+  const debugLogFile = extLog.verboseLogFile(new Date(), debugDir);
+  assert(existsSync(debugLogFile), "verbose-enabled debug-log writes the event log");
+  const debugLines = readFileSync(debugLogFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const debugEventLine = debugLines.find((line) => line.event === "before_agent_start");
+  assert(debugEventLine && debugEventLine.data?.session?.branchEntries === 1 && debugEventLine.data?.sections?.rules?.preview === "rule text", "verbose-enabled debug-log keeps full diagnostics payload");
+
+  // isVerboseEnabled settings cache is stat-validated per settings file (live toggles, create/delete/corrupt).
+  delete process.env.PI_NOOK_VERBOSE_LOG;
+  const settingsDirA = path.join(temp, "settings-a");
+  const settingsDirB = path.join(temp, "settings-b");
+  mkdirSync(settingsDirA, { recursive: true });
+  mkdirSync(settingsDirB, { recursive: true });
+  writeFileSync(path.join(settingsDirB, "settings.json"), JSON.stringify({ verboseLog: true }), "utf8");
+  process.env.PI_NOOK_AGENT_DIR = settingsDirA;
+  assert(extLog.isVerboseEnabled() === false, "settings-based verbose off for empty agent dir");
+  process.env.PI_NOOK_AGENT_DIR = settingsDirB;
+  assert(extLog.isVerboseEnabled() === true, "settings-based verbose re-read when agent dir changes");
+
+  // P2: long-lived extension process notices create / same-size rewrite / delete / corrupt edits.
+  const liveDir = path.join(temp, "verbose-live");
+  mkdirSync(liveDir, { recursive: true });
+  process.env.PI_NOOK_AGENT_DIR = liveDir;
+  const liveSettings = path.join(liveDir, "settings.json");
+  assert(extLog.isVerboseEnabled() === false, "missing settings disables verbose");
+  writeFileSync(liveSettings, JSON.stringify({ verboseLog: true }), "utf8");
+  assert(extLog.isVerboseEnabled() === true, "newly created settings enables verbose live");
+  writeFileSync(liveSettings, '{"verboseLog":false}', "utf8");
+  utimesSync(liveSettings, new Date(Date.now() + 2000), new Date(Date.now() + 2000));
+  assert(extLog.isVerboseEnabled() === false, "settings rewrite disables verbose live");
+  // Same-size rewrite with only timestamp change must invalidate the cache.
+  writeFileSync(liveSettings, '{"verboseLog":true }', "utf8");
+  utimesSync(liveSettings, new Date(Date.now() + 4000), new Date(Date.now() + 4000));
+  assert(extLog.isVerboseEnabled() === true, "same-size settings rewrite re-enables verbose live");
+  writeFileSync(liveSettings, "{corrupt-json", "utf8");
+  utimesSync(liveSettings, new Date(Date.now() + 6000), new Date(Date.now() + 6000));
+  assert(extLog.isVerboseEnabled() === false, "corrupt settings fail closed");
+  writeFileSync(liveSettings, JSON.stringify({ verbose: { enabled: true } }), "utf8");
+  utimesSync(liveSettings, new Date(Date.now() + 8000), new Date(Date.now() + 8000));
+  assert(extLog.isVerboseEnabled() === true, "repaired nested verbose.enabled enables live");
+  rmSync(liveSettings);
+  assert(extLog.isVerboseEnabled() === false, "deleted settings disables verbose live");
+  writeFileSync(liveSettings, JSON.stringify({ verboseLog: true }), "utf8");
+  assert(extLog.isVerboseEnabled() === true, "recreated settings enables verbose live");
+
+  // P2: main must not bake PI_NOOK_VERBOSE_LOG=1 into spawned RPC env; only an
+  // explicit process.env value is forwarded, while the extension reads settings live.
+  const mainSource = readFileSync(new URL("../../electron/main.ts", import.meta.url), "utf8");
+  assert(!/PI_NOOK_VERBOSE_LOG:\s*"1"/.test(mainSource), "main does not bake PI_NOOK_VERBOSE_LOG=1 into child env");
+  assert(!/isVerboseLogEnabled\(agentDir\)[\s\S]{0,40}PI_NOOK_VERBOSE_LOG/.test(mainSource), "main does not derive child verbose env from runtime settings");
+  assert(/process\.env\.PI_NOOK_VERBOSE_LOG/.test(mainSource) && /PI_NOOK_VERBOSE_LOG:\s*String\(explicitVerbose\)/.test(mainSource), "main forwards explicit PI_NOOK_VERBOSE_LOG only");
+
+  process.env.PI_NOOK_VERBOSE_LOG = "1";
+  process.env.PI_NOOK_AGENT_DIR = originalAgentDir;
   console.log("VERBOSE_LOG_OK");
 } finally {
   rmSync(temp, { recursive: true, force: true });

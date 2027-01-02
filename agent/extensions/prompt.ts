@@ -152,7 +152,7 @@ export default function promptExtension(pi: ExtensionAPI): void {
 
 		const message = buildContextSnapshot(ctx, "nook/environment", buildEnvironmentSnapshot(ctx));
 		if (message) {
-			recordContextSnapshot(pi as any, message);
+			recordContextSnapshot(pi as any, message, ctx);
 			return { message };
 		}
 	});
@@ -174,7 +174,7 @@ export default function promptExtension(pi: ExtensionAPI): void {
 		}
 		const message = buildContextSnapshot(ctx, "nook/runtime_state", renderLiveModeReminder(activeTools));
 		if (message) {
-			recordContextSnapshot(pi as any, message);
+			recordContextSnapshot(pi as any, message, ctx);
 			return { message };
 		}
 	});

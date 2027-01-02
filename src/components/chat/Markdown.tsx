@@ -5,10 +5,10 @@ import hljs from "highlight.js";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { isMermaidLanguage } from "../../lib/rich-media";
 import {
+  STREAM_WORD_FADE_MS,
   commitStreamWordTracker,
   createStreamWordPlugin,
   createStreamWordTracker,
-  resetStreamWordTracker,
   splitMarkdownBlocks,
   type StreamWordTracker,
 } from "../../lib/stream-markdown";
@@ -181,20 +181,42 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ markdown }: { markdown
   );
 });
 
-function AnimatedMarkdownChunk({ markdown, resetToken }: { markdown: string; resetToken: number }) {
+function AnimatedMarkdownBlock({ markdown, completed }: { markdown: string; completed: boolean }) {
   const trackerRef = useRef<StreamWordTracker | null>(null);
   if (!trackerRef.current) trackerRef.current = createStreamWordTracker();
   const tracker = trackerRef.current;
-  const resetRef = useRef(resetToken);
-  if (resetRef.current !== resetToken) {
-    resetRef.current = resetToken;
-    resetStreamWordTracker(tracker);
-  }
-  const rehypePlugins = useMemo(() => [createStreamWordPlugin(tracker) as any], [tracker]);
+  const [, setExpireTick] = useState(0);
+  const timerRef = useRef<number | null>(null);
+  // Completed blocks keep their committed spans (old words drop `.is-new`
+  // once the shared fade ends); the growing tail renders faded words as plain
+  // text so each pacing tick only re-wraps the active suffix.
+  const rehypePlugins = useMemo(
+    () => [createStreamWordPlugin(tracker, STREAM_WORD_FADE_MS, completed) as any],
+    [tracker, completed],
+  );
   // Commit the staged offset/set only after React mounts this tree, so an
   // interrupted render never marks never-displayed words as old.
   useLayoutEffect(() => {
     commitStreamWordTracker(tracker);
+    if (!completed) return undefined;
+    let maxUntil = 0;
+    for (const until of tracker.active.values()) {
+      if (until > maxUntil) maxUntil = until;
+    }
+    if (maxUntil <= performance.now()) return undefined;
+    // Re-render this completed block once when its shared fade finishes so
+    // `.is-new` drops without re-parsing the memoized block on every tick.
+    const wait = Math.max(0, maxUntil - performance.now()) + 16;
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setExpireTick((value) => value + 1);
+    }, wait);
+    return () => {
+      if (timerRef.current != null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   });
   return (
     <ReactMarkdown
@@ -207,6 +229,8 @@ function AnimatedMarkdownChunk({ markdown, resetToken }: { markdown: string; res
     </ReactMarkdown>
   );
 }
+
+const MemoAnimatedMarkdownBlock = React.memo(AnimatedMarkdownBlock);
 
 export const Markdown = React.memo(function Markdown({
   children,
@@ -223,7 +247,10 @@ export const Markdown = React.memo(function Markdown({
 }) {
   const source = children || "";
   const bionicReading = useApp((s) => s.uiPrefs.bionicReading);
-  const split = streaming && !animateWords ? splitMarkdownBlocks(source) : null;
+  const split = useMemo(
+    () => (streaming || animateWords ? splitMarkdownBlocks(source) : null),
+    [streaming, animateWords, source],
+  );
   return (
     <div
       className={`markdown ${compact ? "markdown-compact" : ""} ${showCaret ? "is-streaming" : ""}`}
@@ -232,8 +259,15 @@ export const Markdown = React.memo(function Markdown({
     >
       <MarkdownBionicContext.Provider value={bionicReading}>
         <MarkdownStreamingContext.Provider value={streaming}>
-          {animateWords ? (
-            <AnimatedMarkdownChunk key="stream" markdown={source} resetToken={0} />
+          {split && animateWords ? (
+            <>
+              {split.blocks.map((block, index) => (
+                <MemoAnimatedMarkdownBlock key={index} markdown={block} completed />
+              ))}
+              {split.tail ? (
+                <MemoAnimatedMarkdownBlock key={split.blocks.length} markdown={split.tail} completed={false} />
+              ) : null}
+            </>
           ) : split ? (
             <>
               {split.blocks.map((block, index) => (
