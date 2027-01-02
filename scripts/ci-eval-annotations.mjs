@@ -169,6 +169,8 @@ try {
       if (streamPerf) parts.push(`stream task=${Math.round(Number(streamPerf.TaskDuration) || 0)}ms script=${Math.round(Number(streamPerf.ScriptDuration) || 0)}ms layout=${streamPerf.LayoutCount ?? "?"}`);
       if (scrollFrames) parts.push(`scroll max=${scrollFrames.max}ms over50=${scrollFrames.over50} frames=${scrollFrames.frames} longtasks=${perf.metrics?.scroll?.longtaskCount ?? "?"}`);
       if (perf.metrics?.typing) parts.push(`typing max=${perf.metrics.typing.frames?.max ?? "?"}ms longtasks=${perf.metrics.typing.longtaskCount ?? "?"}`);
+      const idle = perf.metrics?.idle;
+      if (idle) parts.push(`idle cpu renderer=${idle.cpu?.renderer ?? "?"}% gpu=${idle.cpu?.gpu ?? "?"}% main=${idle.cpu?.main ?? "?"}% animations=${idle.runningAnimations ?? "?"}`);
       if (perf.externalLoad) parts.push(`externalLoad: ${summarizeExternalLoad(perf.externalLoad)}`);
       const evalFailed = report?.totals && Number.isFinite(Number(report.totals.failed)) ? Number(report.totals.failed) : 0;
       if (evalFailed > 0) parts.push(`eval failures: ${evalFailed}`);

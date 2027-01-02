@@ -979,6 +979,28 @@ async function main() {
       })()`,
     );
 
+    // Let startup/background settling finish before the official idle sample.
+    // CI runners can be much slower than local machines, so poll quiet short
+    // windows until CPU/animations stay within the active profile's limits
+    // (the official sample below still fails if real steady-state idle busy).
+    const idleSettleDeadline = Date.now() + 15000;
+    let idleSettleQuiet = 0;
+    while (Date.now() < idleSettleDeadline && idleSettleQuiet < 2) {
+      const sample = await measureIdleCpu(450, 50);
+      let animations = 1;
+      try {
+        animations = await evalT(
+          `document.getAnimations?.().filter((a) => a.playState === "running").length ?? 0`,
+        );
+      } catch {}
+      const quiet =
+        sample.renderer <= thresholds.idleRendererMaxPct &&
+        sample.gpu <= thresholds.idleGpuMaxPct &&
+        sample.main <= thresholds.idleMainMaxPct &&
+        animations <= thresholds.idleAnimationsMax;
+      idleSettleQuiet = quiet ? idleSettleQuiet + 1 : 0;
+      if (!quiet) await sleep(250);
+    }
     const idleCpu = await measureIdleCpu();
     const idleAnimations = await evalT(
       `document.getAnimations?.().filter((a) => a.playState === "running").length ?? 0`,
