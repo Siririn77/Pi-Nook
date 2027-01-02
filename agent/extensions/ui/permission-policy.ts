@@ -682,6 +682,7 @@ export const TOOL_RISK_CATALOG: ToolCatalogEntry[] = [
 	catalogEntry("find", "Files & Shell", "Find files by glob pattern", "read", "allow"),
 	catalogEntry("ls", "Files & Shell", "List directory contents", "read", "allow"),
 	catalogEntry("lsp", "Files & Shell", "Read-only language intelligence", "read", "allow"),
+	catalogEntry("attach_file", "Files & Shell", "Attach a workspace file to the assistant reply", "read", "allow"),
 	catalogEntry("bash", "Files & Shell", "Run a shell command", "shell", "ask"),
 	catalogEntry("edit", "Files & Shell", "Edit a file in place", "write", "allow"),
 	catalogEntry("write", "Files & Shell", "Create or overwrite a file", "write", "allow"),

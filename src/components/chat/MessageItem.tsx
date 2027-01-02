@@ -24,6 +24,7 @@ import { PacedMarkdown } from "./PacedMarkdown";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { TodoGroupCard, ToolCard } from "./ToolCard";
 import { ModalShell } from "../ModalShell";
+import { FileAttachmentCard } from "../FileAttachmentCard";
 
 interface MessageItemProps {
   message: UIMessage;
@@ -269,6 +270,35 @@ function AssistantMessage({
     }
     if (block.type === "toolCall") {
       const toolName = String(block.name || toolExec[String(block.id || "")]?.name || "");
+      if (toolName === "attach_file") {
+        const toolId = String(block.id || "");
+        const execution = toolExec[toolId];
+        const result = toolResults[toolId];
+        const args = execution?.args ?? (block as any).arguments ?? {};
+        const details = execution?.details ?? result?.details;
+        const attachment = details?.attachment ?? {};
+        const status: "running" | "done" | "error" =
+          execution?.status ?? (result?.isError ? "error" : message.streaming ? "running" : "done");
+        const errorText =
+          status === "error"
+            ? String(execution?.resultText || contentToText(result?.content) || "Could not attach this file.").trim()
+            : undefined;
+        renderedBlocks.push(
+          <FileAttachmentCard
+            key={block.id || idx}
+            path={String(attachment.path || args.path || "")}
+            name={String(attachment.name || "")}
+            title={String(attachment.title || args.title || "")}
+            mimeType={String(attachment.mimeType || "")}
+            size={Number(attachment.size) || undefined}
+            kind={String(attachment.kind || "")}
+            state={status}
+            error={errorText}
+            streaming={Boolean(message.streaming)}
+          />,
+        );
+        continue;
+      }
       if (toolName === "todo") {
         const group: any[] = [block];
         let next = idx + 1;

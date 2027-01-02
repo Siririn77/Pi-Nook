@@ -1983,6 +1983,18 @@ export interface WorkspaceFileReadResult {
   truncated?: boolean;
 }
 
+export interface WorkspaceAudioReadResult {
+  name: string;
+  relativePath: string;
+  mimeType: string;
+  size: number;
+  dataBase64: string;
+}
+
+export interface WorkspaceFileOpenResult {
+  ok: boolean;
+}
+
 export interface StagedAttachment {
   path: string;
   name: string;
@@ -2784,6 +2796,8 @@ declare global {
         list: (cwd: string) => Promise<WorkspaceFileList>;
         read: (payload: { cwd: string; path: string }) => Promise<WorkspaceFileReadResult>;
         stage: (payload: { name: string; mimeType: string; dataBase64: string }) => Promise<StagedAttachment>;
+        open: (payload: { cwd: string; path: string }) => Promise<WorkspaceFileOpenResult>;
+        readAudio: (payload: { cwd: string; path: string }) => Promise<WorkspaceAudioReadResult>;
       };
       media: {
         fetchImage: (payload: { url: string }) => Promise<RemoteImageFetchResult>;

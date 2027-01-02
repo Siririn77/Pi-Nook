@@ -54,7 +54,7 @@ import { ensurePiNookAgentDir, importSessionsFromPi, legacyPiAgentDir, legacyPiS
 import { getGitCommit, getGitFileDiff, getGitInfo, getGitQuick } from "./git.ts";
 import { SwarmRuntime } from "./swarm.ts";
 import { TerminalManager } from "./terminal.ts";
-import { listWorkspaceFiles, readWorkspaceFile, stageAttachment } from "./files.ts";
+import { listWorkspaceFiles, readWorkspaceAudio, readWorkspaceFile, resolveWorkspaceFilePath, stageAttachment } from "./files.ts";
 import { applyCompactionSettings, getCompactionSettings } from "./compaction.ts";
 import { buildSessionContextBreakdown } from "./context-breakdown.ts";
 import { RecallService } from "./recall.ts";
@@ -2942,6 +2942,15 @@ function registerIpc(): void {
         mimeType: typeof payload?.mimeType === "string" ? payload.mimeType : undefined,
         dataBase64: typeof payload?.dataBase64 === "string" ? payload.dataBase64 : undefined,
       }),
+  );
+  ipcMain.handle("files:open", async (_event, payload: { cwd?: string; path?: string } = {}) => {
+    const abs = resolveWorkspaceFilePath(String(payload?.cwd || ""), String(payload?.path || ""));
+    const error = await shell.openPath(abs);
+    if (error) throw new Error("Failed to open file");
+    return { ok: true };
+  });
+  ipcMain.handle("files:read-audio", (_event, payload: { cwd?: string; path?: string } = {}) =>
+    readWorkspaceAudio(String(payload?.cwd || ""), String(payload?.path || "")),
   );
 
   ipcMain.handle("media:fetch-image", async (_event, payload: { url?: string } = {}) => {

@@ -59,8 +59,21 @@ const IMAGE_MIME: Record<string, string> = {
   ".bmp": "image/bmp",
 };
 
+export const AUDIO_MIME_BY_EXT: Record<string, string> = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".opus": "audio/ogg",
+  ".weba": "audio/webm",
+};
+
 const MIME_BY_EXT: Record<string, string> = {
   ...IMAGE_MIME,
+  ...AUDIO_MIME_BY_EXT,
   ".svg": "image/svg+xml",
   ".txt": "text/plain",
   ".md": "text/markdown",
@@ -87,8 +100,24 @@ const MIME_BY_EXT: Record<string, string> = {
   ".zsh": "text/x-shellscript",
   ".pdf": "application/pdf",
   ".zip": "application/zip",
+  ".gz": "application/gzip",
+  ".tgz": "application/gzip",
+  ".tar": "application/x-tar",
+  ".bz2": "application/x-bzip2",
+  ".xz": "application/x-xz",
+  ".7z": "application/x-7z-compressed",
+  ".rar": "application/vnd.rar",
+  ".doc": "application/msword",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".odt": "application/vnd.oasis.opendocument.text",
+  ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+  ".odp": "application/vnd.oasis.opendocument.presentation",
+  ".rtf": "application/rtf",
+  ".epub": "application/epub+zip",
   ".wasm": "application/wasm",
 };
 
@@ -108,6 +137,71 @@ export interface WorkspaceFileReadResult {
   data?: string;
   preview?: string;
   truncated?: boolean;
+}
+
+export interface WorkspaceAudioReadResult {
+  name: string;
+  relativePath: string;
+  mimeType: string;
+  size: number;
+  dataBase64: string;
+}
+
+/** Resolve a workspace-relative path to its real absolute path, rejecting escapes. */
+export function resolveWorkspaceFilePath(cwd: string, relPath: string): string {
+  const root = assertDirectory(cwd);
+  const rootReal = realpathSync(root);
+  const requested = String(relPath || "").trim();
+  if (isSensitiveWorkspacePath(requested)) throw new Error("Access to sensitive files is not allowed");
+  const file = resolveInsideWorkspace(rootReal, relPath);
+  const realRelative = path.relative(rootReal, file).split(path.sep).join("/");
+  if (isSensitiveWorkspacePath(realRelative)) throw new Error("Access to sensitive files is not allowed");
+  const st = statSync(file);
+  if (!st.isFile()) throw new Error("Not a file");
+  return file;
+}
+
+const SENSITIVE_BASENAME_PATTERNS = [
+  /^\.env($|\.)/i,
+  /^auth\.json$/i,
+  /^credentials/i,
+  /^secrets/i,
+  /\.(pem|key|p12|pfx)$/i,
+  /^id_rsa/i,
+  /^id_ed25519/i,
+];
+const SENSITIVE_PATH_SEGMENTS = new Set([".ssh", ".gnupg", ".git"]);
+
+function isSensitiveWorkspacePath(relPath: string): boolean {
+  const segments = String(relPath || "").replace(/\\/g, "/").split("/").filter(Boolean);
+  if (segments.some((segment) => SENSITIVE_PATH_SEGMENTS.has(segment.toLowerCase()))) return true;
+  const base = segments[segments.length - 1] || "";
+  return SENSITIVE_BASENAME_PATTERNS.some((pattern) => pattern.test(base));
+}
+
+/** Read audio bytes from a workspace file for the native inline audio player. */
+export async function readWorkspaceAudio(cwd: string, relPath: string): Promise<WorkspaceAudioReadResult> {
+  const root = assertDirectory(cwd);
+  const rootReal = realpathSync(root);
+  const requested = String(relPath || "").trim();
+  if (isSensitiveWorkspacePath(requested)) throw new Error("Access to sensitive files is not allowed");
+  const file = resolveInsideWorkspace(rootReal, relPath);
+  const realRelative = path.relative(rootReal, file).split(path.sep).join("/");
+  if (isSensitiveWorkspacePath(realRelative)) throw new Error("Access to sensitive files is not allowed");
+  const st = statSync(file);
+  if (!st.isFile()) throw new Error("Not a file");
+  const relativePath = realRelative;
+  const name = path.basename(file);
+  const requestedExt = path.extname(path.basename(requested)).toLowerCase();
+  const ext = path.extname(name).toLowerCase();
+  const mimeForExt = AUDIO_MIME_BY_EXT[ext] || AUDIO_MIME_BY_EXT[requestedExt];
+  const mapped = mimeForName(name);
+  const isAudio = Boolean(mimeForExt) || mapped.startsWith("audio/");
+  if (!isAudio) throw new Error("Not an audio file");
+  if (st.size > MAX_STAGE_BYTES) throw new Error(`Audio is too large (max ${Math.round(MAX_STAGE_BYTES / 1024 / 1024)} MB)`);
+  const mimeType = mimeForExt || mapped;
+  const dataBase64 = (await readFileSafe(file)).toString("base64");
+  return { name, relativePath, mimeType, size: st.size, dataBase64 };
 }
 
 export interface StagedAttachment {

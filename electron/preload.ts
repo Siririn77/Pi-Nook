@@ -214,6 +214,8 @@ const api = {
     list: (cwd: string) => ipcRenderer.invoke("files:list", { cwd }),
     read: (payload: { cwd: string; path: string }) => ipcRenderer.invoke("files:read", payload),
     stage: (payload: { name: string; mimeType: string; dataBase64: string }) => ipcRenderer.invoke("files:stage", payload),
+    open: (payload: { cwd: string; path: string }) => ipcRenderer.invoke("files:open", payload),
+    readAudio: (payload: { cwd: string; path: string }) => ipcRenderer.invoke("files:read-audio", payload),
   },
   media: {
     fetchImage: (payload: { url: string }) => ipcRenderer.invoke("media:fetch-image", payload),

@@ -1,5 +1,5 @@
 import { build } from "../../node_modules/esbuild/lib/main.js";
-import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync, realpathSync, truncateSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 await build({ entryPoints: ["electron/files.ts"], bundle: true, format: "esm", outfile: "/tmp/files-mod.mjs", platform: "node" });
@@ -62,5 +62,88 @@ ok(missing, "missing file");
 const staged = mod.stageAttachment(agent, { name: "../evil name.bin", mimeType: "application/octet-stream", dataBase64: Buffer.from("hello").toString("base64") });
 ok(existsSync(staged.path) && staged.path.includes(path.join(agent, "attachments")) && staged.path.endsWith("evil_name.bin"), "stage sanitized path");
 ok(staged.size === 5, "stage size");
+
+// ----- audio MIME mappings, workspace file resolution and audio read -----
+ok(
+  mod.mimeForName("tone.wav") === "audio/wav" &&
+    mod.mimeForName("clip.mp3") === "audio/mpeg" &&
+    mod.mimeForName("voice.ogg") === "audio/ogg" &&
+    mod.mimeForName("voice.oga") === "audio/ogg" &&
+    mod.mimeForName("song.m4a") === "audio/mp4" &&
+    mod.mimeForName("sfx.aac") === "audio/aac" &&
+    mod.mimeForName("master.flac") === "audio/flac" &&
+    mod.mimeForName("memo.opus") === "audio/ogg" &&
+    mod.mimeForName("clip.weba") === "audio/webm",
+  "audio MIME mapping",
+);
+ok(mod.AUDIO_MIME_BY_EXT?.[".wav"] === "audio/wav" && mod.AUDIO_MIME_BY_EXT?.[".mp3"] === "audio/mpeg", "audio MIME map exported");
+
+const outsideAudioDir = "/tmp/files-test-outside-audio";
+rmSync(outsideAudioDir, { recursive: true, force: true });
+mkdirSync(outsideAudioDir, { recursive: true });
+const wavBytes = Buffer.concat([
+  Buffer.from("RIFF"),
+  Buffer.from([36, 0, 0, 0]),
+  Buffer.from("WAVEfmt "),
+  Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x44, 0xac, 0, 0, 0x88, 0x58, 1, 0, 2, 0, 16, 0]),
+  Buffer.from("data"),
+  Buffer.from([8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+]);
+writeFileSync(path.join(root, "tone.wav"), wavBytes);
+writeFileSync(path.join(root, ".env"), "SECRET=1\n");
+writeFileSync(path.join(root, "auth.json"), "{}\n");
+writeFileSync(path.join(outsideAudioDir, "outside.wav"), wavBytes);
+symlinkSync(path.join(outsideAudioDir, "outside.wav"), path.join(root, "escape.wav"));
+writeFileSync(path.join(root, "huge.wav"), "");
+truncateSync(path.join(root, "huge.wav"), mod.MAX_STAGE_BYTES + 1);
+
+const rootReal = realpathSync(root);
+const resolvedInside = mod.resolveWorkspaceFilePath(root, "src/hello.ts");
+ok(resolvedInside === path.join(rootReal, "src", "hello.ts") && path.isAbsolute(resolvedInside), "resolveWorkspaceFilePath accepts inside file");
+for (const [bad, label] of [
+  ["/etc/passwd", "absolute path"],
+  ["../files-test-root2/nested/a.txt", "parent traversal"],
+  ["nope.txt", "missing file"],
+  ["src", "directory"],
+  ["escape.wav", "symlink outside workspace"],
+  [".env", "sensitive"],
+  ["auth.json", "sensitive"],
+]) {
+  let rejected = false;
+  try {
+    mod.resolveWorkspaceFilePath(root, bad);
+  } catch {
+    rejected = true;
+  }
+  ok(rejected, `resolveWorkspaceFilePath rejects ${label}`);
+}
+
+const audio = await mod.readWorkspaceAudio(root, "tone.wav");
+ok(
+  audio.name === "tone.wav" &&
+    audio.relativePath === "tone.wav" &&
+    audio.mimeType === "audio/wav" &&
+    audio.size === wavBytes.length &&
+    Buffer.from(audio.dataBase64, "base64").equals(wavBytes),
+  "readWorkspaceAudio returns base64/mime/size for WAV",
+);
+for (const [bad, needle, label] of [
+  ["README.md", "not an audio", "non-audio file"],
+  ["missing.wav", "not found", "missing audio"],
+  ["/etc/passwd", "relative", "absolute audio path"],
+  ["../files-test-root2/nested/a.txt", "outside", "audio traversal"],
+  ["escape.wav", "outside", "audio symlink escape"],
+  [".env", "sensitive", "sensitive audio path"],
+  ["huge.wav", "too large", "oversized audio"],
+]) {
+  let message = "";
+  try {
+    await mod.readWorkspaceAudio(root, bad);
+  } catch (error) {
+    message = String(error?.message || error).toLowerCase();
+  }
+  ok(message.includes(needle), `readWorkspaceAudio rejects ${label}: ${message}`);
+}
+rmSync(outsideAudioDir, { recursive: true, force: true });
 console.log(fail ? `FAILED ${fail}` : "FILES_OK");
 process.exit(fail ? 1 : 0);

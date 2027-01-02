@@ -1,4 +1,7 @@
 import http from "node:http";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { build } from "../../node_modules/esbuild/lib/main.js";
 import { pathToFileURL } from "node:url";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
@@ -71,6 +74,32 @@ ok(lru.get("b") === undefined && lru.keys().join(",") === "c,a,d", "lru evicts l
 lru.set("a", 9); ok(lru.get("a") === 9 && lru.keys().join(",") === "c,d,a", "lru set refreshes order");
 ok(lru.delete("c") && lru.size === 2, "lru delete");
 lru.clear(); ok(lru.size === 0, "lru clear");
+
+// ----- attachment classifier -----
+const audioMimeExpect = [
+  [".mp3", "audio/mpeg"],
+  [".wav", "audio/wav"],
+  [".ogg", "audio/ogg"],
+  [".oga", "audio/ogg"],
+  [".m4a", "audio/mp4"],
+  [".aac", "audio/aac"],
+  [".flac", "audio/flac"],
+  [".opus", "audio/ogg"],
+  [".weba", "audio/webm"],
+];
+for (const [ext, mime] of audioMimeExpect) {
+  const result = lib.classifyAttachmentFile(`clips/sample${ext}`);
+  ok(result.kind === "audio" && result.isAudio === true && result.mimeType === mime, `classify audio ${ext} -> ${mime}: ${JSON.stringify(result)}`);
+}
+ok(lib.isAudioAttachment("dir/song.MP3") && lib.isAudioAttachment("blob.bin", "audio/wav") && !lib.isAudioAttachment("notes.txt") && !lib.isAudioAttachment("pic.png", "image/png"), "isAudioAttachment audio/mime detection");
+ok(lib.classifyAttachmentFile("pic.png").kind === "image" && lib.classifyAttachmentFile("pic.png").mimeType === "image/png", "classify image");
+ok(lib.classifyAttachmentFile("report.pdf").kind === "pdf" && lib.classifyAttachmentFile("report.pdf").mimeType === "application/pdf", "classify pdf");
+ok(lib.classifyAttachmentFile("bundle.zip").kind === "archive" && lib.classifyAttachmentFile("data.tar.gz").kind === "archive" && lib.classifyAttachmentFile("archive.7z").kind === "archive", "classify archive");
+ok(lib.classifyAttachmentFile("index.ts").kind === "code" && lib.classifyAttachmentFile("README.md").kind === "code" && lib.classifyAttachmentFile("notes.txt").kind === "code", "classify code/common text");
+ok(lib.classifyAttachmentFile("report.docx").kind === "document" && lib.classifyAttachmentFile("sheet.ods").kind === "document" && lib.classifyAttachmentFile("deck.pptx").kind === "document", "classify document");
+const fallbackAttachment = lib.classifyAttachmentFile("mystery.xyz");
+ok(fallbackAttachment.kind === "file" && fallbackAttachment.isAudio === false && fallbackAttachment.mimeType === "application/octet-stream", "classify fallback file");
+ok(lib.AUDIO_MIME_BY_EXT[".wav"] === "audio/wav" && lib.ATTACHMENT_MIME_BY_EXT[".pdf"] === "application/pdf", "attachment MIME maps exported");
 
 // ----- media.ts + fixture server -----
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -205,9 +234,70 @@ try {
   const guide = app.sections.rich_media;
   ok(typeof guide === "string" && guide.includes("![short alt](relative/path.png)") && guide.includes("```mermaid") && guide.includes("security") === false, "embedded guide written");
   ok(guide.includes("10 MB") && guide.includes("file://") && guide.includes("flowchart LR"), "guide documents images, limits and mermaid");
+  ok(guide.includes("attach_file") && /audio/i.test(guide) && /player/i.test(guide) && /workspace-relative/i.test(guide), "guide documents attach_file cards and audio player");
   ok(app.sections.keep === "me", "guide preserves other sections");
   if (previous === undefined) delete process.env.PI_NOOK_EMBEDDED;
   else process.env.PI_NOOK_EMBEDDED = previous;
+
+  // ----- attach_file tool (embedded runtime only) -----
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "nook-attach-"));
+  const outsideDir = mkdtempSync(path.join(os.tmpdir(), "nook-attach-out-"));
+  const previousCwd = process.cwd();
+  const previousToolEnv = process.env.PI_NOOK_EMBEDDED;
+  try {
+    mkdirSync(path.join(tmp, "nested"), { recursive: true });
+    writeFileSync(path.join(tmp, "report.pdf"), "%PDF-1.4\n");
+    writeFileSync(path.join(tmp, "tone.wav"), Buffer.from("RIFF0000WAVEfmt "));
+    writeFileSync(path.join(tmp, "nested", "notes.txt"), "hello\n");
+    writeFileSync(path.join(tmp, ".env"), "SECRET=1\n");
+    writeFileSync(path.join(outsideDir, "leak.txt"), "outside\n");
+    symlinkSync(path.join(outsideDir, "leak.txt"), path.join(tmp, "escape.txt"));
+    const registered = [];
+    process.env.PI_NOOK_EMBEDDED = "1";
+    process.chdir(tmp);
+    ext.default({ on() {}, registerTool(definition) { registered.push(definition); } });
+    const tool = registered.find((entry) => entry.name === "attach_file");
+    ok(Boolean(tool) && tool.label === "Attach file" && tool.defaultActive === true && tool.executionMode === "sequential", "attach_file tool registered in embedded runtime");
+    ok(tool?.parameters?.properties?.path?.type === "string" && tool?.parameters?.required?.includes("path") && tool?.parameters?.properties?.title?.type === "string", "attach_file schema has path and optional title");
+    ok(typeof tool.description === "string" && tool.description.length > 20 && Array.isArray(tool.promptGuidelines) && tool.promptGuidelines.length >= 2 && typeof tool.promptSnippet === "string", "attach_file has prompt metadata");
+    const pdf = await tool.execute("c1", { path: "./report.pdf", title: "Quarterly report" });
+    const pdfAtt = pdf?.details?.attachment;
+    ok(pdfAtt?.path === "report.pdf" && pdfAtt?.name === "report.pdf" && pdfAtt?.title === "Quarterly report" && pdfAtt?.mimeType === "application/pdf" && pdfAtt?.kind === "file" && pdfAtt?.size > 0, "attach_file pdf metadata: " + JSON.stringify(pdfAtt));
+    ok(!JSON.stringify(pdf).includes(tmp), "attach_file result omits absolute workspace path");
+    const wav = await tool.execute("c2", { path: "tone.wav" });
+    ok(wav?.details?.attachment?.kind === "audio" && wav?.details?.attachment?.mimeType === "audio/wav" && /audio/i.test(wav?.content?.[0]?.text || ""), "attach_file detects audio metadata");
+    const nested = await tool.execute("c3", { path: "nested/notes.txt" });
+    ok(nested?.details?.attachment?.path === "nested/notes.txt" && nested?.details?.attachment?.kind === "file", "attach_file nested relative path");
+    for (const [bad, needle, label] of [
+      ["", "required", "empty path"],
+      ["/etc/passwd", "relative", "absolute path"],
+      ["../outside.txt", "escapes", "parent traversal"],
+      ["nested/../../outside.txt", "escapes", "nested traversal"],
+      ["nested\\notes.txt", "forward slashes", "backslash path"],
+      ["missing.pdf", "not found", "missing file"],
+      ["nested", "regular file", "directory"],
+      [".env", "sensitive", "sensitive .env"],
+      ["nested/.git/config", "sensitive", "sensitive .git internals"],
+      ["escape.txt", "outside", "symlink escape"],
+    ]) {
+      try {
+        await tool.execute("bad", { path: bad });
+        ok(false, `attach_file rejects ${label}`);
+      } catch (error) {
+        ok(String(error?.message || error).toLowerCase().includes(needle), `attach_file rejects ${label}: ${error}`);
+      }
+    }
+    delete process.env.PI_NOOK_EMBEDDED;
+    const tuiTools = [];
+    ext.default({ on() {}, registerTool(definition) { tuiTools.push(definition); } });
+    ok(tuiTools.length === 0, "attach_file tool not registered outside Pi Nook");
+  } finally {
+    process.chdir(previousCwd);
+    if (previousToolEnv === undefined) delete process.env.PI_NOOK_EMBEDDED;
+    else process.env.PI_NOOK_EMBEDDED = previousToolEnv;
+    rmSync(tmp, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  }
 } finally {
   await new Promise((resolve) => server.close(() => resolve()));
 }

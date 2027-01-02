@@ -107,10 +107,36 @@ function buildStreamMarkdown() {
   return ["Streaming check:", "", "```mermaid", "flowchart TD", "  S[Start] --> E[End]", "```"].join("\n");
 }
 
+function makeWavBuffer() {
+  const sampleRate = 8000;
+  const samples = 4000;
+  const dataSize = samples;
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write("RIFF", 0, "ascii");
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write("WAVE", 8, "ascii");
+  buffer.write("fmt ", 12, "ascii");
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate, 28);
+  buffer.writeUInt16LE(1, 32);
+  buffer.writeUInt16LE(8, 34);
+  buffer.write("data", 36, "ascii");
+  buffer.writeUInt32LE(dataSize, 40);
+  for (let index = 0; index < samples; index++) buffer[44 + index] = 128;
+  return buffer;
+}
+
 try {
   mkdirSync(path.join(temp.workspace, "assets"), { recursive: true });
   writeFileSync(path.join(temp.workspace, "assets", "local.png"), PNG);
   writeFileSync(path.join(temp.workspace, "README.md"), "# rich media\n");
+  const reportBytes = Buffer.from("%PDF-1.4\n% Pi Nook attachment fixture\n");
+  const wavBytes = makeWavBuffer();
+  writeFileSync(path.join(temp.workspace, "report.pdf"), reportBytes);
+  writeFileSync(path.join(temp.workspace, "tone.wav"), wavBytes);
   writeMockModelFiles(temp.agentDir, "http://127.0.0.1:9/v1");
   const session = writeSessionFixture({
     agentDir: temp.agentDir,
@@ -142,6 +168,59 @@ try {
     },
   };
   appendFileSync(session.file, JSON.stringify(imageLine) + "\n");
+  // Append settled attach_file tool calls + results to verify file cards and the inline audio player.
+  const attachmentUsage = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const attachAssistantLine = {
+    type: "message",
+    id: "e91",
+    parentId: "e90",
+    timestamp: new Date(now + 1).toISOString(),
+    message: {
+      role: "assistant",
+      model: "mock-model",
+      provider: "mock",
+      api: "openai-completions",
+      stopReason: "toolUse",
+      timestamp: now + 1,
+      usage: attachmentUsage,
+      content: [
+        { type: "text", text: "Preloaded attachments:" },
+        { type: "toolCall", id: "call_attach_file", name: "attach_file", arguments: { path: "report.pdf", title: "Quarterly report" } },
+        { type: "toolCall", id: "call_attach_audio", name: "attach_file", arguments: { path: "tone.wav" } },
+      ],
+    },
+  };
+  const attachFileResultLine = {
+    type: "message",
+    id: "e92",
+    parentId: "e91",
+    timestamp: new Date(now + 2).toISOString(),
+    message: {
+      role: "toolResult",
+      toolCallId: "call_attach_file",
+      toolName: "attach_file",
+      isError: false,
+      timestamp: now + 2,
+      content: [{ type: "text", text: "Attached report.pdf (file) as a Pi Nook attachment." }],
+      details: { attachment: { path: "report.pdf", name: "report.pdf", title: "Quarterly report", mimeType: "application/pdf", size: reportBytes.length, kind: "file" } },
+    },
+  };
+  const attachAudioResultLine = {
+    type: "message",
+    id: "e93",
+    parentId: "e92",
+    timestamp: new Date(now + 3).toISOString(),
+    message: {
+      role: "toolResult",
+      toolCallId: "call_attach_audio",
+      toolName: "attach_file",
+      isError: false,
+      timestamp: now + 3,
+      content: [{ type: "text", text: "Attached tone.wav (audio) as a Pi Nook attachment." }],
+      details: { attachment: { path: "tone.wav", name: "tone.wav", title: "", mimeType: "audio/wav", size: wavBytes.length, kind: "audio" } },
+    },
+  };
+  for (const line of [attachAssistantLine, attachFileResultLine, attachAudioResultLine]) appendFileSync(session.file, JSON.stringify(line) + "\n");
   writePrefs(temp.xdg, { sessionPath: session.file, workspace: temp.workspace });
 
   mock = await startMockProvider(({ res, payload, record, helpers }) => {
@@ -187,6 +266,56 @@ try {
   })()`);
   ok(preloaded.exists && preloaded.w > 0, "assistant image block renders as a decoded image: " + JSON.stringify(preloaded));
   ok(preloaded.caption === "Assistant image", "assistant image has caption");
+
+  // Preloaded attach_file tool calls render as FileAttachmentCards (+ inline audio player).
+  await waitFor(
+    () =>
+      app.evaluate(`(() => {
+        const fileCard = document.querySelector('.message-assistant .md-file-card[data-file-kind="pdf"]');
+        const audioCard = document.querySelector('.message-assistant .md-file-card[data-file-kind="audio"]');
+        const audio = audioCard?.querySelector('audio.md-audio-player');
+        return Boolean(fileCard) && fileCard.dataset.fileState === 'done' && Boolean(audioCard) && audioCard.dataset.fileState === 'done' && Boolean(audio) && (audio.getAttribute('src') || '').startsWith('blob:');
+      })()`),
+    15000,
+    120,
+  );
+  await sleep(300);
+  const attachments = await app.evaluate(`(() => {
+    const cards = [...document.querySelectorAll('.message-assistant .md-file-card')].map((card) => {
+      const audio = card.querySelector('audio.md-audio-player');
+      return {
+        kind: card.dataset.fileKind || '',
+        state: card.dataset.fileState || '',
+        path: card.dataset.filePath || '',
+        name: card.dataset.fileName || '',
+        nameText: card.querySelector('.md-file-name')?.textContent || '',
+        meta: card.querySelector('.md-file-meta')?.textContent || '',
+        caption: card.querySelector('.md-file-caption')?.textContent || '',
+        openLabel: card.querySelector('.md-file-open')?.getAttribute('aria-label') || '',
+        openTitle: card.querySelector('.md-file-open')?.getAttribute('title') || '',
+        openDisabled: Boolean(card.querySelector('.md-file-open')?.disabled),
+        audio: audio ? {
+          controls: audio.controls,
+          preload: audio.getAttribute('preload') || '',
+          srcPrefix: (audio.getAttribute('src') || '').slice(0, 5),
+          error: Boolean(card.querySelector('.md-audio-error')),
+          loading: Boolean(card.querySelector('.md-audio-loading')),
+        } : null,
+      };
+    });
+    return { cards };
+  })()`);
+  console.log("ATTACH_INFO", JSON.stringify(attachments));
+  const pdfCard = attachments.cards.find((card) => card.kind === "pdf");
+  const audioCard = attachments.cards.find((card) => card.kind === "audio");
+  ok(Boolean(pdfCard) && pdfCard.state === "done" && pdfCard.path === "report.pdf" && pdfCard.name === "report.pdf", "attach_file PDF renders a file card: " + JSON.stringify(pdfCard));
+  ok(pdfCard?.nameText === "report.pdf" && /PDF/.test(pdfCard?.meta || "") && pdfCard?.caption === "Quarterly report", "PDF card shows name, kind meta and title caption");
+  ok(pdfCard?.openLabel === "Open file: report.pdf" && pdfCard?.openTitle === "Open report.pdf" && pdfCard?.openDisabled === false, "PDF card has an accessible open button");
+  ok(Boolean(audioCard) && audioCard.state === "done" && audioCard.path === "tone.wav" && audioCard.name === "tone.wav", "attach_file WAV renders an audio card: " + JSON.stringify(audioCard));
+  ok(audioCard?.nameText === "tone.wav" && /AUDIO/.test(audioCard?.meta || ""), "audio card shows name and AUDIO meta");
+  ok(audioCard?.audio?.controls === true && audioCard?.audio?.preload === "metadata" && audioCard?.audio?.srcPrefix === "blob:", "audio card renders native <audio controls> with blob URL");
+  ok(audioCard?.audio?.error === false && audioCard?.audio?.loading === false, "audio loads without error or stuck loading state");
+  ok(pdfCard?.audio === null, "non-audio card has no audio player");
 
   // Send the rich-markdown prompt.
   await typeIntoComposer(app, "show rich media");

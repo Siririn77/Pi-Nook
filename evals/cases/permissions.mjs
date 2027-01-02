@@ -84,6 +84,11 @@ try {
   eq(missingDefaults.mode, "smart", "null config -> defaults");
   ok(missingDefaults.bash.presets.length === 3, "null config keeps builtin presets");
   ok(policy.TOOL_RISK_CATALOG.length > 15, "tool risk catalog populated");
+  const attachCatalogEntry = policy.TOOL_RISK_CATALOG.find((entry) => entry.name === "attach_file");
+  ok(
+    attachCatalogEntry?.group === "Files & Shell" && attachCatalogEntry?.risk === "read" && attachCatalogEntry?.defaultDecision === "allow",
+    "attach_file catalogued as read-only Files & Shell tool",
+  );
   const catalog = policy.buildToolCatalog(["web_search", "mystery_extra", "browser_custom", "mcp__github__list"]);
   ok(catalog.some((e) => e.name === "web_search" && e.group === "Browser & Web" && e.risk === "read"), "web_search catalogued as read-only web tool");
   ok(catalog.some((e) => e.name === "mystery_extra" && e.group === "Other"), "unknown extra tool classified as Other");
@@ -93,9 +98,11 @@ try {
 
   /* ---------------- tool resolution: modes, globs, guards ---------------- */
   const smart = policy.normalizePermissionsConfig(policy.DEFAULT_PERMISSIONS);
-  for (const name of ["read", "grep", "find", "ls", "lsp", "todo", "memory", "plan", "ask_user_question", "context", "tools-catalog", "subagent", "swarm", "swarm_control", "edit", "write"]) {
+  for (const name of ["read", "grep", "find", "ls", "lsp", "todo", "memory", "plan", "ask_user_question", "context", "tools-catalog", "attach_file", "subagent", "swarm", "swarm_control", "edit", "write"]) {
     eq(policy.resolveToolDecision(name, smart).decision, "allow", `smart allows ${name}`);
   }
+  eq(policy.resolveToolDecision("attach_file", smart, { phase: "plan" }).decision, "allow", "plan phase allows attach_file");
+  eq(policy.resolveToolDecision("attach_file", smart, { phase: "ask" }).decision, "allow", "ask phase allows attach_file");
   eq(policy.resolveToolDecision("bash", smart).decision, "ask", "smart tool-level bash asks (evaluated per command)");
   eq(policy.resolveToolDecision("background_process", smart).decision, "ask", "smart background_process asks");
   eq(policy.resolveToolDecision("browser_navigate", smart).decision, "ask", "smart browser asks");
@@ -724,7 +731,8 @@ try {
   ok(preloadSrc.includes("isTrustedAppLocation") && /if \(isTrustedAppLocation\(\)\) \{[\s\S]{0,80}exposeInMainWorld/.test(preloadSrc), "preload only exposes API on trusted app location");
   const htmlSrc = readFileSync("index.html", "utf8");
   ok(!htmlSrc.includes("localhost:5173"), "production CSP has no dev localhost endpoints");
-  ok(htmlSrc.includes("connect-src 'self';") && htmlSrc.includes("object-src 'none'") && htmlSrc.includes("base-uri 'none'") && htmlSrc.includes("frame-src 'none'"), "production CSP tightens connect/object/base/frame");
+  ok(htmlSrc.includes("connect-src 'self';") && htmlSrc.includes("media-src 'self' blob:;") && htmlSrc.includes("object-src 'none'") && htmlSrc.includes("base-uri 'none'") && htmlSrc.includes("frame-src 'none'"), "production CSP tightens connect/object/base/frame and allows blob media");
+  ok(!htmlSrc.includes("media-src 'self' blob: data:") && !/media-src[^;]*https?:/.test(htmlSrc), "production CSP media-src stays limited to self and blob");
   const viteSrc = readFileSync("vite.config.ts", "utf8");
   ok(viteSrc.includes("devServerCspPlugin") && viteSrc.includes("ws://localhost:5173"), "Vite dev server injects dev CSP only in serve mode");
 
@@ -1323,7 +1331,7 @@ try {
       eq(toolPolicy.isToolBlockedInReadOnlyMode(name), true, `mutating/MCP/unknown tool blocked in Ask/Plan: ${name}`);
       eq(runtimeMod.filterToolsForMode([name], "ask", "swarm").includes(name), false, `ask filter hides mutating/MCP/unknown tool: ${name}`);
     }
-    for (const name of ["read", "grep", "find", "ls", "memory", "todo"]) {
+    for (const name of ["read", "grep", "find", "ls", "memory", "todo", "attach_file"]) {
       eq(toolPolicy.isToolBlockedInReadOnlyMode(name), false, `read-only built-in allowed in Ask/Plan: ${name}`);
       eq(runtimeMod.filterToolsForMode([name], "ask", "sole").includes(name), true, `ask filter keeps read-only built-in: ${name}`);
     }

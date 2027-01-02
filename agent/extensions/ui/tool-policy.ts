@@ -85,6 +85,7 @@ const READ_ONLY_MODE_ALLOWED_TOOLS = new Set<string>([
 	"context",
 	"tools-catalog",
 	"tools_catalog",
+	"attach_file",
 	...DELEGATION_TOOL_NAMES,
 	...READ_ONLY_WEB_TOOL_NAMES,
 ]);
