@@ -17,6 +17,8 @@ export function resolveVerboseAgentDir(agentDir?: string): string {
   if (agentDir && agentDir.trim()) return agentDir;
   if (process.env.PI_NOOK_AGENT_DIR) return process.env.PI_NOOK_AGENT_DIR;
   if (process.env.PI_CODING_AGENT_DIR) return process.env.PI_CODING_AGENT_DIR;
+  const explicitConfig = process.env.PI_NOOK_CONFIG_DIR?.trim();
+  if (explicitConfig) return path.join(path.resolve(explicitConfig), "agent");
   const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
   return path.join(xdg, "pi-nook", "agent");
 }

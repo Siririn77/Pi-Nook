@@ -29,6 +29,35 @@ import "./styles/updater.css";
 import "./styles/rtl.css";
 import "./styles/theme-coverage.css";
 
+const IS_DETACHED_IDE_ROUTE = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get("ide") === "1";
+  } catch {
+    return false;
+  }
+})();
+
+// Register lifecycle/prompt listeners synchronously in the main window so a
+// pending app:open-request flushed on did-finish-load cannot race the locale
+// preload before attachMainWindowListeners() runs.
+if (!IS_DETACHED_IDE_ROUTE) {
+  try {
+    window.piDesktop?.app?.onOpenRequest?.((request) => {
+      void handleAppOpenRequest(request);
+    });
+  } catch {
+    // App open-request bridge is optional in older preloads.
+  }
+  try {
+    window.piDesktop?.rpc?.onPromptRequest?.((request) => {
+      void handlePromptRequest(request);
+    });
+  } catch {
+    // Detached-window prompt bridge is optional in older preloads.
+  }
+}
+
+function attachMainWindowListeners(): void {
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));
 window.piDesktop.rpc.onExit((info) => useApp.getState().handleRpcExit(info));
 try {
@@ -202,6 +231,59 @@ try {
 } catch {
   // Updater bridge is optional in older preloads.
 }
+}
+
+async function waitForAppReady(): Promise<boolean> {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    if (useApp.getState().appReady) return true;
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+  }
+  return useApp.getState().appReady;
+}
+
+async function handleAppOpenRequest(request: any): Promise<void> {
+  try {
+    if (!request || typeof request !== "object") return;
+    if (request.kind === "workspace" && typeof request.path === "string" && request.path) {
+      if (!(await waitForAppReady())) return;
+      await useApp.getState().newChat(request.path);
+      return;
+    }
+    if (
+      request.kind === "file" &&
+      typeof request.workspaceRoot === "string" &&
+      request.workspaceRoot &&
+      typeof request.filePath === "string" &&
+      request.filePath
+    ) {
+      if (!(await waitForAppReady())) return;
+      const state = useApp.getState();
+      if (state.cwd !== request.workspaceRoot) {
+        await state.newChat(request.workspaceRoot);
+      }
+      useApp.getState().openIde(request.filePath);
+    }
+  } catch {
+    // Malformed or stale open requests must never break the renderer.
+  }
+}
+
+async function handlePromptRequest(request: { id?: unknown; text?: unknown }): Promise<void> {
+  const id = typeof request?.id === "string" ? request.id : "";
+  const text = typeof request?.text === "string" ? request.text : "";
+  if (!id || !text) return;
+  let ok = false;
+  try {
+    ok = Boolean(await useApp.getState().sendPrompt(text));
+  } catch {
+    ok = false;
+  }
+  try {
+    await window.piDesktop?.rpc?.respondPromptRequest?.(id, ok);
+  } catch {
+    // main window may be shutting down
+  }
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {
@@ -278,8 +360,7 @@ async function renderDetachedIde(): Promise<void> {
           }}
           onSendPrompt={async (text) => {
             try {
-              await window.piDesktop.rpc.command({ type: "prompt", message: text });
-              return true;
+              return Boolean(await window.piDesktop.rpc.sendPrompt?.(text));
             } catch {
               return false;
             }
@@ -292,11 +373,11 @@ async function renderDetachedIde(): Promise<void> {
 }
 
 void preloadUiLocale().finally(() => {
-  const isIdeRoute = new URLSearchParams(window.location.search).get("ide") === "1";
-  if (isIdeRoute) {
+  if (IS_DETACHED_IDE_ROUTE) {
     void renderDetachedIde();
     return;
   }
+  attachMainWindowListeners();
   createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <App />

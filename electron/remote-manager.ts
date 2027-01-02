@@ -56,6 +56,7 @@ import {
 } from "../src/lib/remote-spec.ts";
 import {
   isSessionWorkspaceAllowed,
+  loadRemoteAdapterState,
   loadRemoteConfig,
   normalizeExistingWorkspaceRoot,
   resolveAllowedWorkspace,
@@ -63,6 +64,7 @@ import {
   remoteAuditFile,
   remoteConfigFile,
   remoteSecretsFile,
+  saveRemoteAdapterState,
   saveRemoteConfig,
   updateRemoteConfig,
   type RemoteConfigUpdateResult,
@@ -168,6 +170,7 @@ export class RemoteManager {
   private readonly rateMaxRequests: number;
   private readonly rateLog = new Map<string, number[]>();
   private started = false;
+  private reconcileChain: Promise<void> = Promise.resolve();
   constructor(options: RemoteManagerOptions) {
     this.baseAgentDir = options.baseAgentDir;
     this.now = options.now || (() => Date.now());
@@ -298,6 +301,7 @@ export class RemoteManager {
   updateConfig(patch: RemoteConfigPatch | unknown): RemoteConfigUpdateResponse {
     const keys = patch && typeof patch === "object" && !Array.isArray(patch) ? Object.keys(patch as Record<string, unknown>).slice(0, 16) : [];
     try {
+      const before = loadRemoteConfig(this.baseAgentDir);
       const result: RemoteConfigUpdateResult = updateRemoteConfig(this.baseAgentDir, patch);
       this.audit({
         action: "config.update",
@@ -310,6 +314,7 @@ export class RemoteManager {
           adapters: Object.keys(result.config.adapters),
         },
       });
+      this.scheduleReconcile(before, result.record);
       this.notify();
       return { ok: true, config: result.config, status: this.getStatus() };
     } catch (error) {
@@ -318,6 +323,42 @@ export class RemoteManager {
       this.audit({ action: "config.update", ok: false, errorCode: code, meta: { fields: keys } });
       throw err;
     }
+  }
+
+  /** Await pending config reconciliation (adapter stops/starts); used by tests and shutdown. */
+  waitForReconcile(): Promise<void> {
+    return this.reconcileChain;
+  }
+
+  /** Apply lifecycle transitions after a config change: master OFF stops all, adapter disable stops it. */
+  private scheduleReconcile(before: ReturnType<typeof loadRemoteConfig>, after: ReturnType<typeof loadRemoteConfig>): void {
+    const jobs: Promise<void>[] = [];
+    const masterFlippedOff = Boolean(before.enabled) && !after.enabled;
+    const masterFlippedOn = !before.enabled && Boolean(after.enabled);
+    for (const adapter of this.registry.list()) {
+      const platform = adapter.id;
+      const wasEnabled = before.adapters[platform]?.enabled === true;
+      const isEnabled = after.adapters[platform]?.enabled === true;
+      if (masterFlippedOff) {
+        jobs.push(this.registry.stopAdapter(adapter));
+        continue;
+      }
+      if (wasEnabled && !isEnabled) {
+        jobs.push(this.registry.stopAdapter(adapter));
+        continue;
+      }
+      if (after.enabled && isEnabled && (masterFlippedOn || (!wasEnabled && isEnabled))) {
+        if (this.started) jobs.push(this.registry.startAdapter(adapter, this.adapterContext(adapter)));
+      }
+    }
+    if (jobs.length === 0) return;
+    this.reconcileChain = this.reconcileChain
+      .then(async () => {
+        await Promise.all(jobs);
+      })
+      .catch((error) => {
+        this.logSafe(`adapter reconcile failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
   }
 
   /* ------------------------------- pairing ------------------------------ */
@@ -397,10 +438,12 @@ export class RemoteManager {
   }
 
   private getAdapterConfigFor(platform: RemotePlatform): RemoteAdapterConfig {
-    const config = loadRemoteConfig(this.baseAgentDir).adapters[platform];
+    const globalConfig = loadRemoteConfig(this.baseAgentDir);
+    const config = globalConfig.adapters[platform];
     if (!config) return { enabled: false, allowedUserIds: [], allowedChatIds: [] };
     const out: RemoteAdapterConfig = {
-      enabled: Boolean(config.enabled),
+      // The master switch gates adapters: OFF means every adapter sees disabled.
+      enabled: Boolean(globalConfig.enabled && config.enabled),
       allowedUserIds: [...config.allowedUserIds],
       allowedChatIds: [...config.allowedChatIds],
     };
@@ -421,6 +464,22 @@ export class RemoteManager {
     }
   }
 
+  private loadAdapterStateFor(platform: RemotePlatform): unknown {
+    try {
+      return loadRemoteAdapterState(this.baseAgentDir, platform);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private saveAdapterStateFor(platform: RemotePlatform, state: unknown): void {
+    try {
+      saveRemoteAdapterState(this.baseAgentDir, platform, state);
+    } catch (error) {
+      this.logSafe(`adapter state save failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   private adapterContext(adapter: RemoteAdapter): RemoteAdapterContext {
     return {
       platform: adapter.id,
@@ -431,6 +490,8 @@ export class RemoteManager {
       getSecret: (key) => this.getAdapterSecret(adapter.id, key),
       getDeviceToken: (remoteUserId, chatId) => this.resolveAdapterDeviceTokenFor(adapter.id, remoteUserId, chatId),
       notifyChanged: () => this.notify(),
+      loadState: () => this.loadAdapterStateFor(adapter.id),
+      saveState: (state) => this.saveAdapterStateFor(adapter.id, state),
     };
   }
 
@@ -606,6 +667,10 @@ export class RemoteManager {
       throw new RemoteError("ADAPTER_NOT_REGISTERED", `Remote adapter "${platform}" is not registered`);
     }
     const config = loadRemoteConfig(this.baseAgentDir);
+    if (!config.enabled) {
+      this.audit({ action: "adapter.start", ok: false, platform, errorCode: "REMOTE_DISABLED" });
+      throw new RemoteError("REMOTE_DISABLED", "Remote Access is disabled in Pi Nook");
+    }
     if (!config.adapters[platform].enabled) {
       this.audit({ action: "adapter.start", ok: false, platform, errorCode: "ADAPTER_DISABLED" });
       throw new RemoteError("ADAPTER_DISABLED", `Remote platform "${platform}" is disabled`);
@@ -703,7 +768,12 @@ export class RemoteManager {
   registerAdapter(adapter: RemoteAdapter): void {
     this.registry.register(adapter);
     this.audit({ action: "adapter.register", ok: true, platform: adapter.id });
-    if (this.started) void this.registry.startAdapter(adapter, this.adapterContext(adapter));
+    if (this.started) {
+      const config = loadRemoteConfig(this.baseAgentDir);
+      if (config.enabled && config.adapters[adapter.id]?.enabled === true) {
+        void this.registry.startAdapter(adapter, this.adapterContext(adapter));
+      }
+    }
     this.notify();
   }
 
@@ -720,15 +790,24 @@ export class RemoteManager {
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
-    await this.registry.startAll((adapter) => this.adapterContext(adapter));
-    this.audit({ action: "manager.start", ok: true, meta: { adapters: this.registry.list().length } });
+    const config = loadRemoteConfig(this.baseAgentDir);
+    if (config.enabled) {
+      await this.registry.startAll(
+        (adapter) => this.adapterContext(adapter),
+        (adapter) => config.adapters[adapter.id]?.enabled === true,
+      );
+    }
+    this.audit({ action: "manager.start", ok: true, meta: { adapters: this.registry.list().length, enabled: Boolean(config.enabled) } });
     this.notify();
   }
 
   async stop(): Promise<void> {
     if (!this.started) return;
-    await this.registry.stopAll();
     this.started = false;
+    // Let any in-flight config reconciliation settle, then stop every adapter so
+    // a pending reconcile start cannot leave an adapter running after stop().
+    await this.reconcileChain;
+    await this.registry.stopAll();
     this.audit({ action: "manager.stop", ok: true });
     this.notify();
   }

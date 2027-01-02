@@ -11,8 +11,10 @@
  * - No CORS headers, any `Origin` header is rejected, and the `Host` header
  *   must match `127.0.0.1:<port>`/`localhost:<port>` to prevent DNS rebinding.
  * - Method/path allowlist, 1 MB JSON body cap with timeout, fixed-window rate
- *   limit (120 req/min, 429 + Retry-After), structured JSON errors without
- *   stack traces or secrets.
+ *   limit (120 req/min per authenticated token after auth; unauthenticated /
+ *   invalid requests use a separate higher failure bucket so 401 storms cannot
+ *   starve authorized CLI/MCP), 429 + Retry-After, structured JSON errors
+ *   without stack traces or secrets.
  * - Control surface only: maps to injected services (inbox, focus, routines,
  *   router, safe session summaries). No raw RPC/shell/exec/FS endpoints, no
  *   prompt-body persistence or logging, no renderer access.
@@ -21,6 +23,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { readJsonStore, writeTextAtomic } from "./safe-json-store.ts";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 
 export const LOCAL_API_SCHEMA_VERSION = 1;
@@ -30,6 +33,8 @@ export const LOCAL_API_MAX_BODY_BYTES = 1024 * 1024;
 export const LOCAL_API_BODY_TIMEOUT_MS = 10_000;
 export const LOCAL_API_RATE_LIMIT_MAX = 120;
 export const LOCAL_API_RATE_LIMIT_WINDOW_MS = 60_000;
+export const LOCAL_API_ROUTINE_IDEMPOTENCY_TTL_MS = 60_000;
+export const LOCAL_API_ROUTINE_IN_FLIGHT_MAX = 64;
 
 export interface LocalApiInfo {
   version: 1;
@@ -164,6 +169,15 @@ function cleanString(value: unknown, max = 300): string {
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
 }
 
+/** Stable Pi Nook config root: PI_NOOK_CONFIG_DIR > $XDG_CONFIG_HOME/pi-nook > ~/.config/pi-nook. */
+export function resolveStableConfigRoot(env: NodeJS.ProcessEnv = process.env, home?: string): string {
+  const explicit = typeof env.PI_NOOK_CONFIG_DIR === "string" ? env.PI_NOOK_CONFIG_DIR.trim() : "";
+  if (explicit) return path.resolve(explicit);
+  const xdg = typeof env.XDG_CONFIG_HOME === "string" ? env.XDG_CONFIG_HOME.trim() : "";
+  if (xdg) return path.resolve(xdg, "pi-nook");
+  return path.resolve(home || os.homedir(), ".config", "pi-nook");
+}
+
 function normalizeRoot(configRoot: unknown): string {
   if (typeof configRoot !== "string" || !configRoot.trim() || configRoot.includes("\0")) {
     throw new Error("Local API config root is unavailable");
@@ -257,22 +271,15 @@ function normalizeErrorCode(value: unknown, fallback = "EAPI"): string {
   return typeof value === "string" && ERROR_CODE_PATTERN.test(value) ? value : fallback;
 }
 
-function ensurePrivateDir(dir: string): void {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    fs.chmodSync(dir, 0o700);
-  } catch {
-    // best effort
-  }
-}
-
 function writePrivateJsonAtomic(file: string, payload: unknown): void {
   // Preserve corrupt/oversized token files before replacing them; refuse symlinks.
   readJsonStore(file, { maxBytes: LOCAL_API_INFO_MAX_BYTES, rejectSymlink: true });
+  // Never chmod an existing parent/config root we do not own (e.g. dirname(custom PI_NOOK_AGENT_DIR)).
+  // Newly created directories still get 0700 from mkdirSync({ recursive, mode: 0700 }).
   writeTextAtomic(file, JSON.stringify(payload, null, 2) + "\n", {
     mode: 0o600,
     dirMode: 0o700,
-    chmodDir: true,
+    chmodDir: false,
     rejectSymlink: true,
   });
 }
@@ -348,18 +355,49 @@ function sanitizeHistoryEntry(value: unknown): JsonRecord | null {
   };
 }
 
-function stripPromptFromValue(value: unknown, prompt: string): unknown {
+const ROUTER_PRESERVE_FIELDS = new Set([
+  "decision",
+  "reasonCode",
+  "task",
+  "status",
+  "action",
+  "period",
+  "guardStatus",
+  "source",
+  "provider",
+  "modelId",
+  "thinking",
+  "matchedRuleId",
+  "type",
+]);
+
+/**
+ * Field-aware router preview sanitizer: enums/status/decision/task/guard fields
+ * are never substring-corrupted by short prompts; free-text values only redact
+ * long prompt echoes (>= 8 chars) and prompt-named keys are dropped entirely.
+ */
+function sanitizeRouterPreviewValue(value: unknown, prompt: string, key = "", depth = 0): unknown {
+  if (depth > 8) return null;
   if (typeof value === "string") {
-    if (prompt && value.includes(prompt)) return value.split(prompt).join("[redacted]");
-    return value;
+    const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 2000);
+    if (!ROUTER_PRESERVE_FIELDS.has(key) && prompt.length >= 8 && cleaned.includes(prompt)) {
+      return cleaned.split(prompt).join("[redacted]");
+    }
+    return cleaned;
   }
-  if (Array.isArray(value)) return value.map((item) => stripPromptFromValue(item, prompt));
+  if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 200).map((item) => sanitizeRouterPreviewValue(item, prompt, "", depth + 1));
+  }
   if (isPlainObject(value)) {
     const out: JsonRecord = {};
-    for (const [key, item] of Object.entries(value)) out[key] = stripPromptFromValue(item, prompt);
+    for (const [itemKey, item] of Object.entries(value)) {
+      if (/^prompt(body|text)?$/i.test(itemKey)) continue;
+      out[itemKey] = sanitizeRouterPreviewValue(item, prompt, itemKey, depth + 1);
+    }
     return out;
   }
-  return value;
+  return null;
 }
 
 export class LocalApiServer {
@@ -378,14 +416,16 @@ export class LocalApiServer {
   private server: http.Server | null = null;
   private sockets = new Set<any>();
   private info: LocalApiInfo | null = null;
+  private infoFile: string | null = null;
   private tokenValue = "";
   private port = 0;
   private url = "";
   private startedAtMs = 0;
   private state: LocalApiServerStatus["state"] = "stopped";
   private lastError: string | undefined;
-  private rateWindowStart = 0;
-  private rateCount = 0;
+  private rateBuckets = new Map<string, { windowStart: number; count: number }>();
+  private routineInFlight = new Map<string, Promise<JsonRecord>>();
+  private routineCompleted = new Map<string, { expiresAt: number; payload: JsonRecord }>();
 
   constructor(options: LocalApiServerOptions) {
     if (!options || !options.services) throw new Error("Local API services are required");
@@ -395,7 +435,9 @@ export class LocalApiServer {
     this.getConfigRoot =
       typeof rootOption === "function"
         ? () => normalizeRoot(rootOption())
-        : () => normalizeRoot(rootOption);
+        : rootOption === undefined
+          ? () => resolveStableConfigRoot()
+          : () => normalizeRoot(rootOption);
     this.now = typeof options.now === "function" ? options.now : () => Date.now();
     this.pid = typeof options.pid === "number" && Number.isInteger(options.pid) && options.pid > 0 ? options.pid : process.pid;
     const preferred = Number(options.port);
@@ -468,8 +510,9 @@ export class LocalApiServer {
     const now = this.now();
     this.startedAtMs = now;
     this.tokenValue = crypto.randomBytes(32).toString("base64url");
-    this.rateWindowStart = now;
-    this.rateCount = 0;
+    this.rateBuckets.clear();
+    this.routineInFlight.clear();
+    this.routineCompleted.clear();
     this.sockets.clear();
 
     let bound: { server: http.Server; port: number };
@@ -494,6 +537,7 @@ export class LocalApiServer {
     };
     try {
       writePrivateJsonAtomic(localApiInfoPath(configRoot), info);
+      this.infoFile = localApiInfoPath(configRoot);
     } catch (error) {
       this.closeServerSync();
       this.failStart(error instanceof Error ? error.message : "failed to write connection info");
@@ -607,7 +651,8 @@ export class LocalApiServer {
     if (!info) return;
     let file: string;
     try {
-      file = localApiInfoPath(this.getConfigRoot());
+      // Remove from the path written at start, even if the injected config root changed at runtime.
+      file = this.infoFile || localApiInfoPath(this.getConfigRoot());
     } catch {
       return;
     }
@@ -629,6 +674,7 @@ export class LocalApiServer {
     const info = this.info;
     this.info = null;
     this.removeOwnInfo(info);
+    this.infoFile = null;
     const server = this.server;
     for (const socket of this.sockets) {
       try {
@@ -672,23 +718,42 @@ export class LocalApiServer {
     });
   }
 
-  private consumeRate(now: number): boolean {
-    if (!Number.isFinite(now) || now < this.rateWindowStart) {
-      this.rateWindowStart = now;
-      this.rateCount = 0;
+  private consumeRateBucket(key: string, max: number, now: number): { ok: boolean; retryAfterSeconds: number } {
+    let bucket = this.rateBuckets.get(key);
+    const inWindow = bucket && Number.isFinite(now) && now >= bucket.windowStart && now - bucket.windowStart < this.rateWindowMs;
+    if (!inWindow) {
+      bucket = { windowStart: Number.isFinite(now) ? now : 0, count: 0 };
+      this.rateBuckets.set(key, bucket);
     }
-    if (now - this.rateWindowStart >= this.rateWindowMs) {
-      this.rateWindowStart = now;
-      this.rateCount = 0;
+    const entry = bucket as { windowStart: number; count: number };
+    if (entry.count >= max) {
+      const remaining = entry.windowStart + this.rateWindowMs - now;
+      return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil(remaining / 1000)) };
     }
-    if (this.rateCount >= this.rateMax) return false;
-    this.rateCount += 1;
-    return true;
+    entry.count += 1;
+    if (this.rateBuckets.size > 64) this.pruneRateBuckets(now);
+    return { ok: true, retryAfterSeconds: 1 };
   }
 
-  private retryAfterSeconds(now: number): number {
-    const remaining = this.rateWindowStart + this.rateWindowMs - now;
-    return Math.max(1, Math.ceil(remaining / 1000));
+  private pruneRateBuckets(now: number): void {
+    for (const [key, bucket] of this.rateBuckets) {
+      if (!Number.isFinite(now) || now < bucket.windowStart || now - bucket.windowStart >= this.rateWindowMs) {
+        this.rateBuckets.delete(key);
+      }
+    }
+    while (this.rateBuckets.size > 512) {
+      const first = this.rateBuckets.keys().next().value;
+      if (typeof first !== "string") break;
+      this.rateBuckets.delete(first);
+    }
+  }
+
+  private authBucketKey(token: string): string {
+    return `auth:${crypto.createHash("sha256").update(token, "utf8").digest("hex").slice(0, 24)}`;
+  }
+
+  private unauthenticatedRateMax(): number {
+    return Math.max(this.rateMax * 5, 20);
   }
 
   private isAllowedHost(hostHeader: string): boolean {
@@ -849,15 +914,7 @@ export class LocalApiServer {
       this.sendError(res, 403, "FORBIDDEN_ORIGIN", "Cross-origin requests are not allowed");
       return;
     }
-    if (!this.consumeRate(now)) {
-      this.sendError(res, 429, "RATE_LIMITED", "Too many requests", { "Retry-After": String(this.retryAfterSeconds(now)) });
-      return;
-    }
     const method = (req.method || "GET").toUpperCase();
-    if (method !== "GET" && method !== "POST") {
-      this.sendError(res, 405, "METHOD_NOT_ALLOWED", "Method not allowed", { Allow: "GET, POST" });
-      return;
-    }
     let parsedUrl: URL;
     try {
       parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
@@ -866,22 +923,46 @@ export class LocalApiServer {
       return;
     }
     const pathname = parsedUrl.pathname;
-    if (pathname === "/v1" || pathname.startsWith("/v1/")) {
+    const isV1Path = pathname === "/v1" || pathname.startsWith("/v1/");
+    if (isV1Path) {
       const provided = this.extractBearer(req.headers.authorization);
       if (!timingSafeTokenEqual(provided, this.tokenValue)) {
+        // Separate, higher failure bucket: 401 storms cannot exhaust authorized CLI/MCP quota.
+        const failureRate = this.consumeRateBucket("unauthenticated", this.unauthenticatedRateMax(), now);
+        if (!failureRate.ok) {
+          this.sendError(res, 429, "RATE_LIMITED", "Too many requests", { "Retry-After": String(failureRate.retryAfterSeconds) });
+          return;
+        }
         this.sendError(res, 401, "UNAUTHORIZED", "Unauthorized", { "WWW-Authenticate": "Bearer" });
         return;
       }
-    } else {
-      this.sendError(res, 404, "NOT_FOUND", "Not found");
+      // Per-token bucket after authentication so authorized clients do not share a global quota.
+      const authRate = this.consumeRateBucket(this.authBucketKey(this.tokenValue), this.rateMax, now);
+      if (!authRate.ok) {
+        this.sendError(res, 429, "RATE_LIMITED", "Too many requests", { "Retry-After": String(authRate.retryAfterSeconds) });
+        return;
+      }
+      if (method !== "GET" && method !== "POST") {
+        this.sendError(res, 405, "METHOD_NOT_ALLOWED", "Method not allowed", { Allow: "GET, POST" });
+        return;
+      }
+      try {
+        await this.dispatchRoute(req, res, method, pathname, parsedUrl);
+      } catch (error) {
+        this.handleServiceError(res, error);
+      }
       return;
     }
-
-    try {
-      await this.dispatchRoute(req, res, method, pathname, parsedUrl);
-    } catch (error) {
-      this.handleServiceError(res, error);
+    const failureRate = this.consumeRateBucket("unauthenticated", this.unauthenticatedRateMax(), now);
+    if (!failureRate.ok) {
+      this.sendError(res, 429, "RATE_LIMITED", "Too many requests", { "Retry-After": String(failureRate.retryAfterSeconds) });
+      return;
     }
+    if (method !== "GET" && method !== "POST") {
+      this.sendError(res, 405, "METHOD_NOT_ALLOWED", "Method not allowed", { Allow: "GET, POST" });
+      return;
+    }
+    this.sendError(res, 404, "NOT_FOUND", "Not found");
   }
 
   private handleServiceError(res: http.ServerResponse, error: unknown): void {
@@ -1268,12 +1349,30 @@ export class LocalApiServer {
   private async handleRoutinesRun(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const body = await this.parseBodyOrError(req, res);
     if (!body) return;
-    const keyError = allowedKeysCheck(body, ["id"]);
+    const keyError = allowedKeysCheck(body, ["id", "idempotencyKey"]);
     if (keyError) return this.sendError(res, 400, "EINVAL", keyError);
     if (typeof body.id !== "string" || !ID_PATTERN.test(body.id)) {
       return this.sendError(res, 400, "EINVAL", "Invalid routine id");
     }
-    const rawResult = asRecord(await Promise.resolve(this.services.routines.run(body.id)));
+    const headerKeyRaw = req.headers["idempotency-key"];
+    const headerKey = typeof headerKeyRaw === "string" ? headerKeyRaw.trim() : "";
+    let idempotencyKey = "";
+    if (body.idempotencyKey !== undefined) {
+      if (typeof body.idempotencyKey !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(body.idempotencyKey.trim())) {
+        return this.sendError(res, 400, "EINVAL", "Invalid idempotencyKey");
+      }
+      idempotencyKey = body.idempotencyKey.trim();
+    } else if (headerKey) {
+      if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(headerKey)) {
+        return this.sendError(res, 400, "EINVAL", "Invalid Idempotency-Key header");
+      }
+      idempotencyKey = headerKey;
+    }
+    const result = await this.runRoutineOnce(body.id, idempotencyKey);
+    return this.sendJson(res, 200, { ok: true, result });
+  }
+
+  private sanitizeRoutineRunResult(rawResult: JsonRecord): JsonRecord {
     const safe: JsonRecord = {
       ok: rawResult.ok === true,
       routineId: cleanString(rawResult.routineId, 80),
@@ -1290,7 +1389,44 @@ export class LocalApiServer {
       const routine = sanitizeRoutine(rawResult.routine);
       if (routine) safe.routine = routine;
     }
-    return this.sendJson(res, 200, { ok: true, result: safe });
+    return safe;
+  }
+
+  /**
+   * In-flight coalescing by routine id (retry after client timeout joins the
+   * still-running run) plus optional idempotency-key result cache for 60s.
+   */
+  private async runRoutineOnce(id: string, idempotencyKey: string): Promise<JsonRecord> {
+    const cacheKey = idempotencyKey ? `${id}\u0000${idempotencyKey}` : "";
+    if (cacheKey) {
+      const cached = this.routineCompleted.get(cacheKey);
+      if (cached) {
+        if (cached.expiresAt > this.now()) return cached.payload;
+        this.routineCompleted.delete(cacheKey);
+      }
+    }
+    let pending = this.routineInFlight.get(id);
+    if (!pending) {
+      pending = Promise.resolve()
+        .then(async () => {
+          const rawResult = asRecord(await Promise.resolve(this.services.routines.run(id)));
+          return this.sanitizeRoutineRunResult(rawResult);
+        })
+        .finally(() => {
+          this.routineInFlight.delete(id);
+        });
+      this.routineInFlight.set(id, pending);
+    }
+    const payload = await pending;
+    if (cacheKey) {
+      this.routineCompleted.set(cacheKey, { expiresAt: this.now() + LOCAL_API_ROUTINE_IDEMPOTENCY_TTL_MS, payload });
+      while (this.routineCompleted.size > 256) {
+        const first = this.routineCompleted.keys().next().value;
+        if (typeof first !== "string") break;
+        this.routineCompleted.delete(first);
+      }
+    }
+    return payload;
   }
 
   private async handleRouterPreview(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -1327,9 +1463,9 @@ export class LocalApiServer {
     if (!isPlainObject(raw)) return this.sendError(res, 500, "EINTERNAL", "Internal error");
     let safe: unknown;
     try {
-      safe = stripPromptFromValue(JSON.parse(JSON.stringify(raw)), body.prompt);
+      safe = sanitizeRouterPreviewValue(JSON.parse(JSON.stringify(raw)), body.prompt);
     } catch {
-      safe = stripPromptFromValue(raw, body.prompt);
+      safe = sanitizeRouterPreviewValue(raw, body.prompt);
     }
     return this.sendJson(res, 200, { ok: true, ...asRecord(safe) });
   }

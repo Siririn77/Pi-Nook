@@ -115,6 +115,17 @@ function parseWavHeader(file) {
 }
 
 try {
+  // Static PLAT-07: renderer path validation accepts Windows drive/UNC paths.
+  const voiceSettingsSrc = readFileSync("src/components/VoiceSettings.tsx", "utf8");
+  ok(
+    voiceSettingsSrc.includes("isAbsoluteLocalPathForPlatform") &&
+      voiceSettingsSrc.includes("export function pathError") &&
+      voiceSettingsSrc.includes("isDrive") &&
+      voiceSettingsSrc.includes("isUnc") &&
+      !voiceSettingsSrc.includes('!raw.startsWith("/")'),
+    "VoiceSettings accepts platform-absolute Windows drive/UNC paths instead of POSIX-only startsWith('/')",
+  );
+
   // Fake local tinyasr binary: never touches the network, records its argv and
   // copies the WAV it receives so the test can prove format + temp cleanup.
   mkdirSync(fakeModelsDir, { recursive: true });

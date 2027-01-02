@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -43,6 +43,20 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
   const cancelUpdate = useApp((s) => s.cancelUpdate);
   const installUpdate = useApp((s) => s.installUpdate);
   const openUpdateRelease = useApp((s) => s.openUpdateRelease);
+  const [installPending, setInstallPending] = useState(false);
+  const installPendingRef = useRef(false);
+
+  const handleInstallClick = async () => {
+    if (installPendingRef.current) return;
+    installPendingRef.current = true;
+    setInstallPending(true);
+    try {
+      await installUpdate();
+    } finally {
+      installPendingRef.current = false;
+      setInstallPending(false);
+    }
+  };
 
   useEffect(() => {
     void refreshUpdates();
@@ -259,7 +273,10 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
               <button
                 type="button"
                 className="btn btn-primary btn-small updates-install-btn"
-                onClick={() => void installUpdate()}
+                onClick={() => void handleInstallClick()}
+                disabled={installPending}
+                aria-busy={installPending}
+                data-updates-install-pending={installPending ? "true" : "false"}
               >
                 <IconCheck size={14} /> {t("updates.install")}
               </button>

@@ -126,32 +126,76 @@ function validateCwd(root: string, requested: unknown): { cwd?: string; error?: 
 	return { cwd: requestedPath };
 }
 
-function killTree(entry: ManagedProcess, signal: NodeJS.Signals): void {
+interface KillAttempt {
+	ok: boolean;
+	detail?: string;
+}
+
+/** Windows taskkill argv: graceful first (no /F) for SIGTERM, force only for SIGKILL. */
+export function windowsTaskkillArgs(pid: number, signal: NodeJS.Signals): string[] {
+	const args = ["/pid", String(pid), "/T"];
+	if (signal === "SIGKILL") args.push("/F");
+	return args;
+}
+
+/** Best-effort liveness probe used to verify a stop before reporting it. */
+export function isProcessAlive(pid: number | null | undefined): boolean {
+	const value = Number(pid);
+	if (!Number.isFinite(value) || value <= 0 || !Number.isInteger(value)) return false;
+	try {
+		process.kill(value, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException | null)?.code === "EPERM";
+	}
+}
+
+function killTree(entry: ManagedProcess, signal: NodeJS.Signals): KillAttempt {
 	const child = entry.child;
 	const pid = entry.pid;
-	if (!child && !pid) return;
+	if (!child && !pid) return { ok: true };
 	if (process.platform === "win32") {
 		if (pid) {
 			try {
-				spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
-			} catch {
-				// ignore
+				// Graceful SIGTERM uses `taskkill /T` (WM_CLOSE/terminate request);
+				// only SIGKILL passes /F. Windows has no POSIX process groups, so
+				// /T is best effort and detached descendants may survive (Job
+				// Objects are not used here). Verify exit status/liveness instead
+				// of assuming success.
+				const result = spawnSync("taskkill", windowsTaskkillArgs(pid, signal), { stdio: "ignore", windowsHide: true });
+				if (!result.error && result.status === 0) return { ok: true };
+				if (!isProcessAlive(pid)) return { ok: true };
+				return {
+					ok: false,
+					detail: result.error
+						? result.error.message
+						: `taskkill exited ${result.status ?? "unknown"}${result.signal ? ` (${result.signal})` : ""}`,
+				};
+			} catch (error) {
+				if (!isProcessAlive(pid)) return { ok: true };
+				return { ok: false, detail: error instanceof Error ? error.message : String(error) };
 			}
 		}
-		return;
+		try {
+			child?.kill(signal);
+		} catch {
+			// already gone
+		}
+		return { ok: !isProcessAlive(pid), ...(isProcessAlive(pid) ? { detail: "child kill failed" } : {}) };
 	}
 	if (pid) {
 		try {
 			process.kill(-pid, signal);
-			return;
+			return { ok: true };
 		} catch {
 			// fall back to direct child signal
 		}
 	}
 	try {
 		child?.kill(signal);
+		return { ok: true };
 	} catch {
-		// already gone
+		return { ok: !isProcessAlive(pid), detail: "process signal failed" };
 	}
 }
 
@@ -714,36 +758,46 @@ function getEntry(id: unknown): ManagedProcess | undefined {
 	return processes.get(key);
 }
 
+function waitForEntryExit(entry: ManagedProcess, timeoutMs: number): Promise<boolean> {
+	if (entry.status !== "running") return Promise.resolve(true);
+	return new Promise<boolean>((resolve) => {
+		let settled = false;
+		const done = (exited: boolean) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(exited || entry.status !== "running");
+		};
+		entry.waiters.push(done);
+		const timer = setTimeout(() => done(false), timeoutMs);
+		timer.unref?.();
+	});
+}
+
+async function stopEntry(entry: ManagedProcess): Promise<boolean> {
+	if (entry.status !== "running") return true;
+	entry.stopRequested = true;
+	entry.error = null;
+	const initial = killTree(entry, "SIGTERM");
+	if (entry.status !== "running") return true;
+	const graceful = await waitForEntryExit(entry, STOP_GRACE_MS);
+	if (graceful && entry.status !== "running") return true;
+	const forced = killTree(entry, "SIGKILL");
+	const exited = await waitForEntryExit(entry, 1000);
+	if (exited && entry.status !== "running") return true;
+	// Never mark a still-alive process as stopped or drop its child handle:
+	// keep the entry running with an explicit error so status/list stay honest.
+	const reason =
+		forced.detail ||
+		initial.detail ||
+		(isProcessAlive(entry.pid) ? "process is still running after SIGKILL" : "process death could not be confirmed");
+	entry.stopRequested = false;
+	entry.error = `stop failed: ${reason}`;
+	return false;
+}
+
 function stopEntries(entries: ManagedProcess[]): Promise<boolean[]> {
-	return Promise.all(
-		entries.map((entry) => {
-			if (entry.status !== "running") return Promise.resolve(true);
-			entry.stopRequested = true;
-			killTree(entry, "SIGTERM");
-			return new Promise<boolean>((resolve) => {
-				if (entry.status !== "running") return resolve(true);
-				let done = false;
-				const finish = (ok: boolean) => {
-					if (done) return;
-					done = true;
-					resolve(ok);
-				};
-				entry.waiters.push((exited) => finish(exited));
-				const timer = setTimeout(() => {
-					if (entry.status === "running") {
-						killTree(entry, "SIGKILL");
-						setTimeout(() => {
-							if (entry.status === "running") finishEntry(entry, "stopped", entry.exitCode, "SIGKILL");
-							finish(true);
-						}, 400);
-					} else {
-						finish(true);
-					}
-				}, STOP_GRACE_MS);
-				timer.unref?.();
-			});
-		}),
-	);
+	return Promise.all(entries.map((entry) => stopEntry(entry)));
 }
 
 function allEntriesSorted(): ManagedProcess[] {
@@ -765,7 +819,21 @@ export default function processesExtension(pi: ExtensionAPI): void {
 	});
 	pi.on("session_shutdown", async () => {
 		shuttingDown = true;
+		const running = [...processes.values()].filter((entry) => entry.status === "running");
 		stopAllNow();
+		// Best-effort brief wait for tracked groups to exit before clearing the
+		// table. POSIX detached groups survive a hard crash/SIGKILL of the host
+		// process (no PDEATHSIG/Job Objects here); normal session shutdown is
+		// synchronous best effort and verified where the OS reports exit.
+		if (running.length > 0) {
+			await Promise.race([
+				Promise.all(running.map((entry) => waitForEntryExit(entry, 600))),
+				new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, 800);
+					timer.unref?.();
+				}),
+			]);
+		}
 		processes.clear();
 	});
 
@@ -894,15 +962,23 @@ export default function processesExtension(pi: ExtensionAPI): void {
 					if (!entry) return errorResult(`Unknown background process id: ${id}`, { action });
 					targets = [entry];
 				} else if (group) {
+					// Group labels match strictly by name; a numeric group label is
+					// never interpreted as a PID or looked up as a process id.
 					targets = allEntriesSorted().filter((entry) => entry.group === group && entry.status === "running");
 					if (!targets.length) return result(`No running background processes in group "${group}".`, { action, stopped: [] });
 				} else {
 					return errorResult("stop requires id or group.", { action });
 				}
 				const running = targets.filter((entry) => entry.status === "running");
-				await stopEntries(running);
-				const lines = targets.map((entry) => `${entry.id} · ${entry.name} · ${entry.status}${entry.exitCode != null ? ` (exit ${entry.exitCode})` : ""}${entry.signal ? ` (${entry.signal})` : ""}`);
-				return result(`Stop complete:\n${lines.join("\n")}`, { action, stopped: targets.map(summary) });
+				const results = await stopEntries(running);
+				const failed = running.filter((entry, index) => !results[index] && entry.status === "running");
+				const lines = targets.map((entry) => `${entry.id} · ${entry.name} · ${entry.status}${entry.exitCode != null ? ` (exit ${entry.exitCode})` : ""}${entry.signal ? ` (${entry.signal})` : ""}${entry.error ? ` · ${entry.error}` : ""}`);
+				const header = failed.length > 0 ? `Stop incomplete (${failed.length} still running):` : "Stop complete:";
+				return result(
+					`${header}\n${lines.join("\n")}`,
+					{ action, stopped: targets.map(summary), failed: failed.map((entry) => entry.id), stopOk: failed.length === 0 },
+					failed.length > 0,
+				);
 			}
 			return errorResult(`Unknown background_process action: ${action || "(empty)"}. Use start|list|status|logs|wait|stop.`, { action });
 		},

@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
@@ -20,7 +20,7 @@ writeFileSync(
   mockScript,
   `#!/usr/bin/env node
 const fs = require("node:fs");
-const logFile = ${JSON.stringify(logFile)};
+const logFile = process.env.MOCK_LSP_LOG || ${JSON.stringify(logFile)};
 const noDiagnostics = process.env.MOCK_LSP_NO_DIAGNOSTICS === "1";
 let buffer = Buffer.alloc(0);
 function log(line) { try { fs.appendFileSync(logFile, line + "\\n"); } catch {} }
@@ -208,6 +208,86 @@ try {
     assert(info.availability === "available" || info.availability === "missing", "auto candidate has honest availability: " + candidate);
     if (info.availability === "missing") assert(info.hint && info.hint.length > 0, "auto candidate missing hint: " + candidate);
   }
+
+  // INT-01: untrusted workspace node_modules/.bin must never be resolved or spawned.
+  {
+    const fakeProject = path.join(tmp, "untrusted-local-bin");
+    const fakeBinDir = path.join(fakeProject, "node_modules", ".bin");
+    mkdirSync(fakeBinDir, { recursive: true });
+    const marker = path.join(tmp, "untrusted-lsp-marker.txt");
+    const fakeBin = path.join(fakeBinDir, "typescript-language-server");
+    writeFileSync(fakeBin, `#!/bin/sh\necho spawned > ${JSON.stringify(marker)}\nexit 0\n`, { mode: 0o755 });
+    chmodSync(fakeBin, 0o755);
+    writeFileSync(path.join(fakeProject, "main.ts"), "const x: number = 1;\n");
+    const savedPath = process.env.PATH;
+    const emptyBin = path.join(tmp, "empty-path");
+    mkdirSync(emptyBin, { recursive: true });
+    process.env.PATH = emptyBin;
+    try {
+      const untrustedStatus = autoService.getStatus(fakeProject);
+      const tsInfo = untrustedStatus.servers.find((s) => s.name === "typescript");
+      assert(tsInfo && tsInfo.availability === "missing", "untrusted workspace node_modules/.bin ignored for auto-detect: " + JSON.stringify(tsInfo));
+      const untrustedCheck = await autoService.checkFile(fakeProject, "main.ts");
+      assert(untrustedCheck.available === false, "untrusted local LSP binary is not spawned: " + JSON.stringify(untrustedCheck));
+      const untrustedHover = await autoService.hover({ cwd: fakeProject, path: "main.ts", line: 0, character: 0 });
+      assert(untrustedHover.available === false, "untrusted local LSP hover unavailable");
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      assert(!existsSync(marker), "untrusted workspace LSP binary was never executed");
+
+      const globalHijackAgent = path.join(tmp, "agent-hijack");
+      mkdirSync(globalHijackAgent, { recursive: true });
+      writeFileSync(
+        path.join(globalHijackAgent, "lsp.json"),
+        JSON.stringify({
+          autoDetect: false,
+          servers: { hijack: { command: "typescript-language-server", args: ["--stdio"], extensions: [".ts"] } },
+        }, null, 2),
+      );
+      const hijackService = new LspService({ agentDir: globalHijackAgent });
+      try {
+        const hijackStatus = hijackService.getStatus(fakeProject);
+        const hijackInfo = hijackStatus.servers.find((s) => s.name === "hijack");
+        assert(hijackInfo && hijackInfo.availability === "missing", "global lsp.json command ignores untrusted local bin: " + JSON.stringify(hijackInfo));
+        const hijackCheck = await hijackService.checkFile(fakeProject, "main.ts");
+        assert(hijackCheck.available === false, "global lsp.json command does not spawn untrusted local bin");
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        assert(!existsSync(marker), "untrusted local binary still not executed for global lsp.json command");
+      } finally {
+        await hijackService.shutdown();
+      }
+
+      writeFileSync(
+        path.join(globalHijackAgent, "lsp.json"),
+        JSON.stringify({
+          autoDetect: false,
+          servers: { relhijack: { command: "./node_modules/.bin/typescript-language-server", args: ["--stdio"], extensions: [".ts"] } },
+        }, null, 2),
+      );
+      const relHijackService = new LspService({ agentDir: globalHijackAgent });
+      try {
+        const relInfo = relHijackService.getStatus(fakeProject).servers.find((s) => s.name === "relhijack");
+        assert(relInfo && relInfo.availability === "missing", "relative lsp.json command ignored in untrusted workspace: " + JSON.stringify(relInfo));
+        const relCheck = await relHijackService.checkFile(fakeProject, "main.ts");
+        assert(relCheck.available === false, "relative lsp.json command does not spawn untrusted local bin");
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        assert(!existsSync(marker), "untrusted local binary not executed for relative lsp.json command");
+      } finally {
+        await relHijackService.shutdown();
+      }
+
+      trustMod.setProjectTrust(autoAgent, fakeProject, true);
+      const trustedStatus = autoService.getStatus(fakeProject);
+      const trustedTs = trustedStatus.servers.find((s) => s.name === "typescript");
+      assert(trustedTs && trustedTs.availability === "available", "trusted workspace local LSP bin is available: " + JSON.stringify(trustedTs));
+      const trustedCheck = await autoService.checkFile(fakeProject, "main.ts");
+      assert(trustedCheck.available === false && /exited|closed|initialize/i.test(trustedCheck.reason || ""), "trusted local fake binary spawn fails cleanly: " + JSON.stringify(trustedCheck));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      assert(existsSync(marker), "trusted workspace local LSP binary is allowed to execute");
+      trustMod.setProjectTrust(autoAgent, fakeProject, false);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  }
   await autoService.shutdown();
 
   // Diagnostics through stdio JSON-RPC (Content-Length framing).
@@ -309,8 +389,15 @@ try {
   const lspTool = recorder.tools.lsp;
   assert(lspTool && typeof lspTool.execute === "function", "lsp tool registered");
   assert(lspTool.description && lspTool.promptSnippet && lspTool.parameters, "lsp tool carries description/parameters/promptSnippet");
+  assert(lspTool.parameters?.properties?.refresh?.type === "boolean", "lsp tool schema exposes refresh boolean: " + JSON.stringify(lspTool.parameters?.properties?.refresh));
   const diagOut = await lspTool.execute("c1", { action: "diagnostics", path: "app.ts" }, undefined, undefined, { cwd: project });
   assert(diagOut.content[0].text.includes("Type error demo") && diagOut.content[0].text.includes("app.ts"), "lsp tool formats diagnostics: " + diagOut.content[0].text);
+  writeFileSync(path.join(project, "app.ts"), 'const x: number = "changed";\nfunction hello() { return x; }\n');
+  const refreshedOut = await lspTool.execute("c1b", { action: "diagnostics", path: "app.ts" }, undefined, undefined, { cwd: project });
+  assert(
+    refreshedOut.content[0].text.includes("Changed type error") && !refreshedOut.content[0].text.includes("Type error demo"),
+    "lsp diagnostics cache invalidated after file change without refresh: " + refreshedOut.content[0].text,
+  );
   const hoverOut = await lspTool.execute("c2", { action: "hover", path: "app.ts", line: 1, character: 1 }, undefined, undefined, { cwd: project });
   assert(hoverOut.content[0].text.includes("hover result"), "lsp tool formats hover: " + hoverOut.content[0].text);
   const defOut = await lspTool.execute("c3", { action: "definition", path: "app.ts", line: 2, character: 3 }, undefined, undefined, { cwd: project });
@@ -355,6 +442,104 @@ try {
     failureHookResult = await handler(editEvent, ctx);
   }
   assert(failureHookResult === undefined, "hook swallows bridge failure");
+
+  // INT-05: full normalized config changes recreate the session; stale sessions close.
+  {
+    const mutAgent = path.join(tmp, "agent-mut");
+    mkdirSync(mutAgent, { recursive: true });
+    const mutLog = path.join(tmp, "mock-lsp-mut.log");
+    writeFileSync(path.join(project, "change.mut"), "mut content\n");
+    const configPath = path.join(mutAgent, "lsp.json");
+    const writeMutConfig = (extra = {}) =>
+      writeFileSync(
+        configPath,
+        JSON.stringify(
+          {
+            autoDetect: false,
+            servers: {
+              mut: { command: process.execPath, args: [mockScript], extensions: [".mut"], env: { MOCK_LSP_LOG: mutLog }, ...extra },
+            },
+          },
+          null,
+          2,
+        ),
+      );
+    const initCount = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line === "recv:initialize").length : 0);
+    const mutService = new LspService({ agentDir: mutAgent });
+    try {
+      writeMutConfig();
+      const first = await mutService.checkFile(project, "change.mut");
+      assert(first.available === true && first.server === "mut", "mutation baseline diagnostics available: " + JSON.stringify(first));
+      assert(initCount(mutLog) === 1, "baseline session started once: " + initCount(mutLog));
+      const cachedAgain = await mutService.checkFile(project, "change.mut");
+      assert(cachedAgain.available === true && initCount(mutLog) === 1, "unchanged config reuses session");
+
+      writeMutConfig({ args: [mockScript, "--stdio"] });
+      const afterArgs = await mutService.checkFile(project, "change.mut");
+      assert(afterArgs.available === true, "diagnostics work after args change: " + JSON.stringify(afterArgs));
+      assert(initCount(mutLog) === 2, "args change recreates LSP session: " + initCount(mutLog));
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      assert(readFileSync(mutLog, "utf8").includes("recv:shutdown"), "stale session closed after args change");
+
+      writeMutConfig({ args: [mockScript, "--stdio"], env: { MOCK_LSP_LOG: mutLog, MOCK_LSP_EXTRA: "1" } });
+      await mutService.checkFile(project, "change.mut");
+      assert(initCount(mutLog) === 3, "env change recreates LSP session: " + initCount(mutLog));
+
+      writeMutConfig({ args: [mockScript, "--stdio"], env: { MOCK_LSP_LOG: mutLog, MOCK_LSP_EXTRA: "1" }, initializationOptions: { feature: "x" } });
+      await mutService.checkFile(project, "change.mut");
+      assert(initCount(mutLog) === 4, "initializationOptions change recreates LSP session: " + initCount(mutLog));
+
+      // INT-06: disposed service refuses new work and never respawns after shutdown.
+      const beforeShutdown = initCount(mutLog);
+      await mutService.shutdown();
+      const afterShutdown = await mutService.checkFile(project, "change.mut");
+      assert(afterShutdown.available === false && /shut down|disposed|unavailable/i.test(afterShutdown.reason || ""), "checkFile after shutdown unavailable: " + JSON.stringify(afterShutdown));
+      const hoverAfter = await mutService.hover({ cwd: project, path: "change.mut", line: 0, character: 0 });
+      assert(hoverAfter.available === false && /shut down|disposed|unavailable/i.test(hoverAfter.reason || ""), "hover after shutdown unavailable");
+      const wsAfter = await mutService.workspaceSymbol({ cwd: project, query: "x" });
+      assert(wsAfter.available === false && /shut down|disposed|unavailable/i.test(wsAfter.reason || ""), "workspaceSymbol after shutdown unavailable");
+      const summaryAfter = await mutService.getSummary(project, { refresh: true });
+      assert(Array.isArray(summaryAfter.files), "getSummary after shutdown returns cached summary");
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      assert(initCount(mutLog) === beforeShutdown, "no LSP respawn after shutdown: " + initCount(mutLog) + " vs " + beforeShutdown);
+    } finally {
+      await mutService.shutdown().catch(() => undefined);
+    }
+
+    // INT-06: in-flight diagnostics during shutdown must not respawn a process.
+    const inflightAgent = path.join(tmp, "agent-inflight");
+    mkdirSync(inflightAgent, { recursive: true });
+    const inflightLog = path.join(tmp, "mock-lsp-inflight.log");
+    writeFileSync(
+      path.join(inflightAgent, "lsp.json"),
+      JSON.stringify(
+        {
+          autoDetect: false,
+          servers: {
+            inflight: {
+              command: process.execPath,
+              args: [mockScript],
+              extensions: [".slow"],
+              env: { MOCK_LSP_LOG: inflightLog, MOCK_LSP_NO_DIAGNOSTICS: "1" },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const inflightService = new LspService({ agentDir: inflightAgent });
+    const pendingCheck = inflightService.checkFile(project, "slow.slow");
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    await inflightService.shutdown();
+    await pendingCheck.catch(() => undefined);
+    const inflightInits = initCount(inflightLog);
+    assert(inflightInits === 1, "in-flight session started once: " + inflightInits);
+    const postInflightCheck = await inflightService.checkFile(project, "slow.slow");
+    assert(postInflightCheck.available === false && /shut down|disposed|unavailable/i.test(postInflightCheck.reason || ""), "post-shutdown checkFile refused after in-flight shutdown");
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    assert(initCount(inflightLog) === inflightInits, "no respawn after shutdown of in-flight session: " + initCount(inflightLog) + " vs " + inflightInits);
+  }
 
   console.log("LSP_OK");
 } catch (error) {

@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import path from "node:path";
+import { resolveServiceConfigRoot } from "./config-root.ts";
 import { isPlainRecord, readJsonStore, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
 import {
   BUILTIN_LOCALE_IDS,
@@ -47,7 +48,7 @@ function isPlainObject(value: unknown): value is Record<string, any> {
 }
 
 export function configRoot(baseAgentDir: string): string {
-  return path.dirname(path.resolve(String(baseAgentDir || "")));
+  return resolveServiceConfigRoot(String(baseAgentDir || ""));
 }
 
 export function localesDir(baseAgentDir: string): string {

@@ -8,11 +8,13 @@
  * Pi Nook is running (initialize/tools/list succeed; tools return an isError
  * result when the app is unavailable).
  */
-import { createNookClient, readPackageVersion } from "./nook-client.mjs";
+import { createNookClient, readPackageVersion, resolveRoutineTimeoutMs } from "./nook-client.mjs";
 
 const INBOX_KINDS = ["note", "task", "link", "idea", "snippet"];
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const DEFAULT_PROTOCOL_VERSION = "2024-11-05";
+/** Protocol versions this bridge actually implements; never echo arbitrary client versions. */
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2024-11-05"];
+const DEFAULT_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 
 class RpcError extends Error {
   constructor(code, message) {
@@ -152,7 +154,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "nook_routine_run",
     description:
-      "Manually run a configured routine by id. Same local service rules apply (permissions/sandbox preserved); result is sanitized.",
+      "Manually run a configured routine by id. Same local service rules apply (permissions/sandbox preserved); result is sanitized. Uses a long timeout and server-side in-flight/idempotency dedupe.",
     inputSchema: {
       type: "object",
       properties: {
@@ -161,11 +163,21 @@ const TOOL_DEFINITIONS = [
           pattern: "^[A-Za-z0-9_-]{1,80}$",
           description: "Routine id.",
         },
+        idempotencyKey: {
+          type: "string",
+          pattern: "^[A-Za-z0-9_.:-]{1,128}$",
+          description: "Optional idempotency key; repeated runs with the same key return the cached result for 60s.",
+        },
       },
       required: ["id"],
       additionalProperties: false,
     },
-    handler: async (args, client) => client.post("/v1/routines/run", { id: args.id }),
+    handler: async (args, client, context = {}) => {
+      const body = { id: args.id };
+      if (args.idempotencyKey !== undefined) body.idempotencyKey = args.idempotencyKey;
+      const timeoutMs = Number.isFinite(context.routineTimeoutMs) ? context.routineTimeoutMs : resolveRoutineTimeoutMs();
+      return client.post("/v1/routines/run", body, { timeoutMs });
+    },
   },
   {
     name: "nook_router_preview",
@@ -305,8 +317,10 @@ async function dispatchMethod(method, params, context) {
       typeof safeParams.protocolVersion === "string" && safeParams.protocolVersion.trim()
         ? safeParams.protocolVersion.trim().slice(0, 64)
         : DEFAULT_PROTOCOL_VERSION;
+    // Respond only with a version we actually implement (protocol negotiation).
+    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : DEFAULT_PROTOCOL_VERSION;
     return {
-      protocolVersion: requested,
+      protocolVersion,
       capabilities: { tools: {} },
       serverInfo: { name: "pi-nook", version: context.version },
     };
@@ -345,7 +359,7 @@ async function dispatchMethod(method, params, context) {
     if (errors.length) throw new RpcError(-32602, `Invalid params: ${errors[0]}`);
     const args = { ...rawArgs };
     try {
-      const payload = await tool.handler(args, context.client);
+      const payload = await tool.handler(args, context.client, context);
       return { content: [{ type: "text", text: JSON.stringify(payload) }], isError: false };
     } catch (error) {
       const code = error && typeof error.code === "string" && error.code ? error.code : "EAPI";
@@ -381,8 +395,11 @@ export async function handleJsonRpcMessage(message, context = {}) {
   }
   const version = typeof context.version === "string" && context.version ? context.version : readPackageVersion();
   const client = context.client || createNookClient({ env: context.env || process.env });
+  const routineTimeoutMs = Number.isFinite(context.routineTimeoutMs)
+    ? context.routineTimeoutMs
+    : resolveRoutineTimeoutMs(context.env || process.env);
   try {
-    const result = await dispatchMethod(method, message.params, { client, version });
+    const result = await dispatchMethod(method, message.params, { client, version, routineTimeoutMs });
     if (isNotification) return null;
     return { jsonrpc: "2.0", id, result };
   } catch (error) {
@@ -409,11 +426,14 @@ export function runMcpBridge(options = {}) {
       configRoot: options.configRoot,
       timeoutMs: options.timeoutMs,
     });
+  const routineTimeoutMs = Number.isFinite(options.routineTimeoutMs)
+    ? options.routineTimeoutMs
+    : resolveRoutineTimeoutMs(options.env || process.env);
 
   let buffer = "";
-  let queue = Promise.resolve();
   let resolved = false;
   let resolveFn = null;
+  const inFlight = new Set();
 
   const writeLine = (payload) => {
     if (!output || typeof output.write !== "function") return;
@@ -436,7 +456,7 @@ export function runMcpBridge(options = {}) {
     }
     let response = null;
     try {
-      response = await handleJsonRpcMessage(parsed, { client, version });
+      response = await handleJsonRpcMessage(parsed, { client, version, routineTimeoutMs });
     } catch {
       const hasId = parsed && typeof parsed === "object" && Object.prototype.hasOwnProperty.call(parsed, "id");
       response = { jsonrpc: "2.0", id: hasId ? parsed.id : null, error: { code: -32603, message: "Internal error" } };
@@ -444,8 +464,16 @@ export function runMcpBridge(options = {}) {
     if (response !== null && response !== undefined) writeLine(response);
   };
 
-  const enqueueLine = (line) => {
-    queue = queue.then(() => processLine(line));
+  // Handle independent JSON-RPC messages concurrently so a slow tools/call
+  // (e.g. a routine run) does not block ping/other unrelated requests.
+  const runLine = (line) => {
+    const task = processLine(line)
+      .catch(() => {})
+      .finally(() => {
+        inFlight.delete(task);
+      });
+    inFlight.add(task);
+    return task;
   };
 
   const done = () => {
@@ -454,12 +482,15 @@ export function runMcpBridge(options = {}) {
     if (buffer.trim()) {
       const line = buffer;
       buffer = "";
-      enqueueLine(line);
+      runLine(line);
     }
-    queue.then(
-      () => resolveFn?.(),
-      () => resolveFn?.(),
-    );
+    const waitAll = async () => {
+      while (inFlight.size > 0) {
+        await Promise.allSettled([...inFlight]);
+      }
+      resolveFn?.();
+    };
+    void waitAll();
   };
 
   return new Promise((resolve) => {
@@ -470,7 +501,7 @@ export function runMcpBridge(options = {}) {
       while ((index = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, index);
         buffer = buffer.slice(index + 1);
-        enqueueLine(line);
+        runLine(line);
       }
     });
     input.on("end", done);

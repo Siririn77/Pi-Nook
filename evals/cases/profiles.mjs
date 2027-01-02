@@ -17,7 +17,8 @@ await build({ entryPoints: ["electron/profiles.ts"], bundle: true, format: "esm"
 const mod = await import(pathToFileURL("/tmp/profiles-mod.mjs").href);
 const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT: " + msg); };
 const tmp = mkdtempSync(path.join(os.tmpdir(), "nook-profiles-"));
-const base = path.join(tmp, "agent");
+const configRoot = path.join(tmp, "pi-nook");
+const base = path.join(configRoot, "agent");
 mkdirSync(path.join(base, "memory"), { recursive: true });
 // Legacy root docs (v1) must stay readable and migrate into memory/ canonically.
 writeFileSync(path.join(base, "soul.md"), "# Soul\nCore values\n");
@@ -45,7 +46,7 @@ try {
   assert(list.profiles[0].docs.soul && list.profiles[0].docs.user && list.profiles[0].docs.agents, "default docs detected via legacy root fallback");
   assert(list.profiles[0].hasMemory && list.profiles[0].sessionCount === 0, "default memory + sessionCount");
   assert(mod.resolveActiveAgentDir(base) === path.resolve(base), "resolve default dir");
-  assert(mod.checkpointsDirForProfile(base, "default") === path.join(tmp, "checkpoints"), "default checkpoints dir");
+  assert(mod.checkpointsDirForProfile(base, "default") === path.join(configRoot, "checkpoints"), "default checkpoints dir");
 
   // prepareProfileRuntime for default migrates legacy root docs to memory/ without deleting originals.
   const preparedDefault = mod.prepareProfileRuntime(base, "default");
@@ -210,7 +211,7 @@ try {
   } catch (error) { badNookImport = error; }
   assert(badNookImport && /Invalid Nook theme/.test(String(badNookImport?.message || badNookImport)), "import rejects invalid nook: " + String(badNookImport?.message || badNookImport));
   // Import validates the palette after creating the profile directory; clean up the rejected partial dir.
-  rmSync(path.join(tmp, "profiles", "bad-nook-persona"), { recursive: true, force: true });
+  rmSync(path.join(configRoot, "profiles", "bad-nook-persona"), { recursive: true, force: true });
   const imported2 = mod.importProfile(base, { schema: 1, profile: { id: "custom-persona", name: "Imported Persona", description: "From export" }, docs: { "SOUL.md": "# Soul\nImported\n" } });
   assert(imported2.id === "custom-persona" && imported2.description === "From export" && imported2.docs.agents, "import with explicit id fills defaults");
   let badImport = false;
@@ -247,7 +248,7 @@ try {
   }
 
   // Symlinked profile directories are never listed or usable.
-  const linkPath = path.join(tmp, "profiles", "link");
+  const linkPath = path.join(configRoot, "profiles", "link");
   symlinkSync(path.join("..", "agent"), linkPath);
   assert(!mod.listProfiles(base).profiles.some((profile) => profile.id === "link"), "symlinked profile dir hidden from listProfiles");
   for (const [label, invoke] of [
@@ -301,7 +302,7 @@ try {
   assert(existsSync(path.join(normProfile.agentDir, "sessions")) && !existsSync(path.join(tmp, "shared-sessions")), "inherited profile sessions stay isolated under profile dir");
 
   // profiles.json preserves unknown top-level keys and future version markers.
-  const stateFile = path.join(tmp, "profiles.json");
+  const stateFile = path.join(configRoot, "profiles.json");
   writeFileSync(stateFile, JSON.stringify({ version: 2, activeId: "default", futureTop: { keep: true } }, null, 2));
   mod.setActiveProfile(base, "inherit-norm");
   let stateRaw = JSON.parse(readFileSync(stateFile, "utf8"));
@@ -320,7 +321,7 @@ try {
     const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT: " + msg); };
     const tmp = mkdtempSync(path.join(os.tmpdir(), "profiles-collision-"));
     try {
-      const base = path.join(tmp, "agent");
+      const base = path.join(tmp, "pi-nook", "agent");
       mkdirSync(base, { recursive: true });
       const id32 = "a".repeat(32);
       mod.createProfile(base, { id: id32, name: "Long Id 32" });

@@ -14,7 +14,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 let checks = 0;
 const ok = (cond, msg) => {
@@ -38,6 +38,7 @@ const eq = (actual, expected, msg) => {
 };
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "local-api-"));
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const bundleFile = path.join(tmp, "local-api.mjs");
 const modeOf = (file) => statSync(file).mode & 0o777;
 const allServers = [];
@@ -272,6 +273,7 @@ function makeMockServices() {
         calls.push({ method: "routines.run", id });
         if (id === "missing") throw Object.assign(new Error("Routine not found"), { code: "ENOENT" });
         if (id === "boom") throw new Error("raw secret stack /internal/path");
+        if (id === "rtn_slow") await new Promise((resolve) => setTimeout(resolve, 80));
         return {
           ok: id !== "rtn_err",
           routineId: id,
@@ -297,6 +299,21 @@ function makeMockServices() {
     router: {
       preview(input) {
         calls.push({ method: "router.preview", input });
+        if (["allow", "ok", "Router"].includes(input.prompt)) {
+          return {
+            decision: "allow",
+            target: { provider: "mock", modelId: "m1" },
+            routedTarget: { provider: "mock", modelId: "m1", thinking: "high" },
+            reasonCode: "router_disabled",
+            reason: "Router disabled — current model unchanged",
+            matchedRuleId: null,
+            task: "general",
+            fallbackUsed: false,
+            candidates: [],
+            guard: { status: "ok", enabled: false },
+            estimatedCostUsd: 0,
+          };
+        }
         return {
           decision: "allow",
           target: { provider: "mock", modelId: "m1" },
@@ -380,6 +397,13 @@ try {
   ok(LOCAL_API_MAX_BODY_BYTES === 1024 * 1024, "body cap is 1 MB");
   ok(LOCAL_API_BODY_TIMEOUT_MS === 10000, "body timeout is 10s");
   ok(LOCAL_API_RATE_LIMIT_MAX === 120 && LOCAL_API_RATE_LIMIT_WINDOW_MS === 60000, "rate limit is 120 req/min");
+  // P2-1: stable config-root resolution ignores PI_NOOK_AGENT_DIR and matches main.ts order.
+  ok(typeof localApi.resolveStableConfigRoot === "function", "resolveStableConfigRoot exported");
+  ok(localApi.resolveStableConfigRoot({ PI_NOOK_CONFIG_DIR: path.join(tmp, "explicit-root"), XDG_CONFIG_HOME: path.join(tmp, "xdg") }, path.join(tmp, "home")) === path.resolve(tmp, "explicit-root"), "config root honors PI_NOOK_CONFIG_DIR first");
+  ok(localApi.resolveStableConfigRoot({ XDG_CONFIG_HOME: path.join(tmp, "xdg") }, path.join(tmp, "home")) === path.resolve(tmp, "xdg", "pi-nook"), "config root honors XDG_CONFIG_HOME/pi-nook second");
+  ok(localApi.resolveStableConfigRoot({}, path.join(tmp, "home")) === path.resolve(tmp, "home", ".config", "pi-nook"), "config root defaults to ~/.config/pi-nook");
+  ok(localApi.resolveStableConfigRoot({ PI_NOOK_AGENT_DIR: path.join(tmp, "agent-only") }, path.join(tmp, "home")) === path.resolve(tmp, "home", ".config", "pi-nook"), "config root ignores PI_NOOK_AGENT_DIR");
+  ok(!/chmodDir:\s*true/.test(readFileSync(path.join(repoRoot, "electron", "local-api.ts"), "utf8")), "local-api never opts into chmodding arbitrary config roots");
   ok(timingSafeTokenEqual("abc", "abc") === true && timingSafeTokenEqual("abc", "abd") === false, "timing-safe compare matches equal tokens only");
   ok(timingSafeTokenEqual("", "abc") === false && timingSafeTokenEqual(null, "abc") === false, "timing-safe compare rejects empty/non-string");
   const corruptRoot = path.join(tmp, "corrupt-config");
@@ -610,6 +634,28 @@ try {
   ok(runMissing.status === 404 && runMissing.json.error.code === "ENOENT", "missing routine maps ENOENT to 404");
   const runBoom = await api("POST", "/v1/routines/run", { body: { id: "boom" } });
   ok(runBoom.status === 500 && runBoom.json.error.code === "EINTERNAL" && runBoom.json.error.message === "Internal error", "unexpected error returns generic 500 with no stack/path");
+  // P2-5: idempotency key coalesces in-flight runs + caches completed result; concurrent same-routine runs coalesce.
+  mock.calls.length = 0;
+  const slowCount = () => mock.calls.filter((c) => c.method === "routines.run" && c.id === "rtn_slow").length;
+  const [slowA, slowB] = await Promise.all([
+    api("POST", "/v1/routines/run", { body: { id: "rtn_slow", idempotencyKey: "idem-1" } }),
+    api("POST", "/v1/routines/run", { body: { id: "rtn_slow", idempotencyKey: "idem-1" } }),
+  ]);
+  ok(slowA.status === 200 && slowB.status === 200 && slowA.json.result.status === "ok" && slowB.json.result.status === "ok", "slow routine concurrent same idempotency key succeeds");
+  ok(slowCount() === 1, "idempotency key coalesces concurrent slow routine runs");
+  const slowCached = await api("POST", "/v1/routines/run", { body: { id: "rtn_slow", idempotencyKey: "idem-1" } });
+  ok(slowCached.status === 200 && slowCached.json.result.status === "ok" && slowCount() === 1, "completed idempotent routine run is cached");
+  const slowHeader = await api("POST", "/v1/routines/run", { body: { id: "rtn_slow" }, headers: { "Idempotency-Key": "idem-1" } });
+  ok(slowHeader.status === 200 && slowHeader.json.result.status === "ok" && slowCount() === 1, "Idempotency-Key header maps to same idempotency key");
+  const slowNewKey = await api("POST", "/v1/routines/run", { body: { id: "rtn_slow", idempotencyKey: "idem-2" } });
+  ok(slowNewKey.status === 200 && slowCount() === 2, "new idempotency key executes routine again");
+  ok((await api("POST", "/v1/routines/run", { body: { id: "rtn_1", idempotencyKey: "bad key!" } })).status === 400, "invalid idempotencyKey rejected");
+  mock.calls.length = 0;
+  const [slowF, slowG] = await Promise.all([
+    api("POST", "/v1/routines/run", { body: { id: "rtn_slow", idempotencyKey: "idem-a" } }),
+    api("POST", "/v1/routines/run", { body: { id: "rtn_slow", idempotencyKey: "idem-b" } }),
+  ]);
+  ok(slowF.status === 200 && slowG.status === 200 && slowCount() === 1, "concurrent runs of same routine coalesce in-flight even with distinct keys");
   ok(!runBoom.text.includes("/internal/path"), "unexpected error never leaks raw message");
   ok((await api("POST", "/v1/routines/run", { body: {} })).status === 400, "routine run requires id");
   ok((await api("POST", "/v1/routines/run", { body: { id: "../bad" } })).status === 400, "routine run rejects invalid id");
@@ -659,6 +705,14 @@ try {
   ok(configFiles.every((file) => !readFileSync(file, "utf8").includes(secretPrompt)), "preview prompt is never persisted to config files");
   ok((await api("POST", "/v1/router/preview", { body: {} })).status === 400, "router preview requires prompt");
   ok((await api("POST", "/v1/router/preview", { body: { prompt: "hi", secret: "x" } })).status === 400, "router preview rejects unknown fields");
+  // P2-3: field-aware redaction must not corrupt enums/decision/reason/status for short prompts.
+  for (const shortPrompt of ["allow", "ok", "Router"]) {
+    const shortRes = await api("POST", "/v1/router/preview", { body: { prompt: shortPrompt } });
+    ok(shortRes.status === 200, `router preview short prompt '${shortPrompt}' succeeds`);
+    ok(shortRes.json.decision === "allow" && shortRes.json.reasonCode === "router_disabled" && shortRes.json.task === "general", `router preview short prompt '${shortPrompt}' preserves decision/reasonCode/task enums`);
+    ok(shortRes.json.guard?.status === "ok" && shortRes.json.reason === "Router disabled — current model unchanged", `router preview short prompt '${shortPrompt}' preserves reason/guard status`);
+    ok(!shortRes.text.includes("[redacted]"), `router preview short prompt '${shortPrompt}' is not over-redacted`);
+  }
 
   const usageRes = await api("GET", "/v1/router/usage?sessionId=ses_1");
   ok(usageRes.status === 200 && usageRes.json.ok === true && usageRes.json.today.costUsd === 0.5, "router usage summary returned");
@@ -704,6 +758,27 @@ try {
   await main.server.stop();
   ok(existsSync(infoPath) && JSON.parse(readFileSync(infoPath, "utf8")).token === newerInfo.token, "stop keeps connection info owned by a newer instance");
   rmSync(mainRoot, { recursive: true, force: true });
+  // P2-1: existing non-0700 config root is never chmodded; only our own info file is 0600.
+  const parentModeRoot = path.join(tmp, "parent-mode", "srv");
+  mkdirSync(parentModeRoot, { recursive: true });
+  chmodSync(parentModeRoot, 0o755);
+  const pm = createServer({ configRoot: parentModeRoot, rateLimit: { max: 50 } });
+  await pm.server.start();
+  ok(modeOf(parentModeRoot) === 0o755, "existing config root dir mode is preserved (no arbitrary chmod)");
+  ok(modeOf(path.join(parentModeRoot, LOCAL_API_INFO_FILENAME)) === 0o600, "info file mode 0600 under pre-existing config root");
+  await pm.server.stop();
+  // P2-1: removeOwnInfo targets the path written at start even if configRoot resolver changes.
+  const dynamicRootA = path.join(tmp, "dynamic-root-a", "pi-nook");
+  const dynamicRootB = path.join(tmp, "dynamic-root-b", "pi-nook");
+  let dynamicRoot = dynamicRootA;
+  const dyn = createServer({ configRoot: () => dynamicRoot, rateLimit: { max: 50 } });
+  const dynInfo = await dyn.server.start();
+  const dynInfoPath = path.join(dynamicRootA, LOCAL_API_INFO_FILENAME);
+  ok(existsSync(dynInfoPath), "dynamic-root info written at start root");
+  dynamicRoot = dynamicRootB;
+  await dyn.server.stop();
+  ok(!existsSync(dynInfoPath), "stop removes own info at original start path after configRoot changes");
+  ok(dynInfo.port === dyn.server.status.port || dyn.server.status.running === false, "dynamic-root server stopped");
 
   // 9. Rate limit: 429 + Retry-After, window reset with injected clock.
   const rlRoot = path.join(tmp, "ratelimit-config", "pi-nook");
@@ -723,6 +798,23 @@ try {
   ok(afterWindow.status === 200, "rate limit window resets after windowMs");
   await rl.server.stop();
   rmSync(rlRoot, { recursive: true, force: true });
+  // P2-9: 401/invalid-request storm must not starve authorized CLI/MCP quota.
+  const rlAuthRoot = path.join(tmp, "ratelimit-auth-config", "pi-nook");
+  const rlAuth = createServer({ configRoot: rlAuthRoot, rateLimit: { max: 2, windowMs: 60000 } });
+  const rlAuthInfo = await rlAuth.server.start();
+  for (let i = 0; i < 20; i += 1) {
+    const res = await request(rlAuthInfo.port, "GET", "/v1/health", { token: "wrong-token-value-1234567890" });
+    ok(res.status === 401, `unauthenticated request ${i + 1} rejected 401 before failure cap`);
+  }
+  const unauthOver = await request(rlAuthInfo.port, "GET", "/v1/health", { token: "wrong-token-value-1234567890" });
+  ok(unauthOver.status === 429 && unauthOver.json?.error?.code === "RATE_LIMITED", "unauthenticated failure bucket caps 401 storms at 429");
+  const authAfterStorm1 = await request(rlAuthInfo.port, "GET", "/v1/health", { token: rlAuthInfo.token });
+  const authAfterStorm2 = await request(rlAuthInfo.port, "GET", "/v1/health", { token: rlAuthInfo.token });
+  ok(authAfterStorm1.status === 200 && authAfterStorm2.status === 200, "authorized quota unaffected by prior 401 storm");
+  const authAfterStorm3 = await request(rlAuthInfo.port, "GET", "/v1/health", { token: rlAuthInfo.token });
+  ok(authAfterStorm3.status === 429, "authorized quota still enforced per token");
+  await rlAuth.server.stop();
+  rmSync(rlAuthRoot, { recursive: true, force: true });
 
   // 10. Body timeout (slow body) and chunked body cap.
   const timeoutRoot = path.join(tmp, "timeout-config", "pi-nook");

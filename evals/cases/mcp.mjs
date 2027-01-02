@@ -268,37 +268,102 @@ try {
   const created = emptyService.ensureConfigFile(project, "user");
   assert(created === path.join(emptyAgent, "mcp.json") && JSON.parse(readFileSync(created, "utf8")).mcpServers, "ensureConfigFile creates mcp.json template");
 
-  // Extension: project servers register with Pi only after explicit trust.
+  // Extension: effective MCP loader parity for trusted project overrides/replacements/auth restriction.
   const savedControl = process.env.PI_NOOK_MCP_CONTROL;
   const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_NOOK_MCP_CONTROL = "1";
-  process.env.PI_CODING_AGENT_DIR = agentDir;
   try {
     const ext = await jiti.import(new URL("../../agent/extensions/mcp-control.ts", import.meta.url).pathname);
+    const { loadNookEffectiveMcpConfig } = ext;
+    assert(typeof loadNookEffectiveMcpConfig === "function", "mcp-control exports effective config loader");
+    const parityAgent = path.join(tmp, "agent-parity");
+    mkdirSync(parityAgent, { recursive: true });
+    const parityProject = path.join(tmp, "project-parity");
+    mkdirSync(path.join(parityProject, ".pi"), { recursive: true });
+    const globalServers = {
+      keep: { command: process.execPath, args: [stdioScript], exposure: "direct", enabled: true },
+      off: { command: process.execPath, args: [stdioScript], exposure: "direct", enabled: false },
+      replace: { command: process.execPath, args: [stdioScript], env: { MOCK_MCP_LOG: lockedMarker }, exposure: "codemode" },
+      remoteKeep: { url: `http://127.0.0.1:${httpPort}/mcp`, exposure: "direct" },
+    };
+    writeFileSync(path.join(parityAgent, "mcp.json"), JSON.stringify({ mcpServers: globalServers, autoEnableCodemode: true }, null, 2));
+    const projectServers = {
+      keep: { enabled: false },
+      off: { enabled: true },
+      replace: { command: process.execPath, args: ["-e", "process.exit(0)"], exposure: "direct" },
+      remoteKeep: { url: "https://example.com/mcp", auth: { provider: "openai" } },
+      added: { command: process.execPath, args: [stdioScript], exposure: "direct" },
+    };
+    writeFileSync(path.join(parityProject, ".pi", "mcp.json"), JSON.stringify({ mcpServers: projectServers, autoEnableCodemode: false }, null, 2));
+
+    const untrustedLoaded = loadNookEffectiveMcpConfig({ agentDir: parityAgent, cwd: parityProject, projectTrusted: false });
+    const untrustedByName = new Map(untrustedLoaded.servers.map((s) => [s.name, s]));
+    assert(untrustedLoaded.projectConfig === undefined, "untrusted effective config has no project config");
+    assert(untrustedByName.get("keep")?.config.enabled === true && untrustedByName.get("off")?.config.enabled === false, "untrusted project overrides ignored by runtime loader");
+    assert(untrustedByName.get("replace")?.config.args?.[0] === stdioScript && !untrustedByName.has("added"), "untrusted project replacement/new server ignored by runtime loader");
+    assert(untrustedLoaded.autoEnableCodemode === true, "untrusted project autoEnableCodemode ignored");
+
+    const trustedLoaded = loadNookEffectiveMcpConfig({ agentDir: parityAgent, cwd: parityProject, projectTrusted: true });
+    const trustedByName = new Map(trustedLoaded.servers.map((s) => [s.name, s]));
+    assert(trustedLoaded.projectConfig === path.join(parityProject, ".pi", "mcp.json"), "trusted effective config exposes project config path");
+    const keepEntry = trustedByName.get("keep");
+    assert(
+      keepEntry && keepEntry.config.enabled === false && keepEntry.scope === "global" && keepEntry.override === path.join(parityProject, ".pi", "mcp.json") && keepEntry.config.command === process.execPath,
+      "runtime loader applies project disabled override: " + JSON.stringify(keepEntry),
+    );
+    const offEntry = trustedByName.get("off");
+    assert(offEntry && offEntry.config.enabled === true && offEntry.config.command === process.execPath && Boolean(offEntry.override), "runtime loader enables globally disabled server: " + JSON.stringify(offEntry));
+    const replaceEntry = trustedByName.get("replace");
+    assert(
+      replaceEntry && replaceEntry.scope === "project" && replaceEntry.override === undefined && replaceEntry.config.args?.[0] === "-e" && replaceEntry.config.exposure === "direct",
+      "runtime loader applies same-name project replacement: " + JSON.stringify(replaceEntry),
+    );
+    const addedEntry = trustedByName.get("added");
+    assert(addedEntry && addedEntry.scope === "project" && addedEntry.config.command === process.execPath, "runtime loader adds trusted project server");
+    assert(trustedByName.get("remoteKeep")?.config.url === globalServers.remoteKeep.url && !trustedByName.get("remoteKeep")?.config.auth, "project auth entry rejected; global server kept");
+    assert(trustedLoaded.errors.some((e) => /auth is only allowed/i.test(e)), "runtime loader reports project auth restriction: " + JSON.stringify(trustedLoaded.errors));
+    assert(trustedLoaded.autoEnableCodemode === false, "trusted project autoEnableCodemode overrides global");
+
+    // Compare with McpService's effective view for the same files.
+    trustMod.setProjectTrust(parityAgent, parityProject, false);
+    const parityService = new McpService({ agentDir: parityAgent });
+    const parityUntrusted = await parityService.getState(parityProject, { refresh: true });
+    assert(
+      parityUntrusted.projectTrusted === false &&
+        parityUntrusted.servers.find((s) => s.name === "keep")?.enabled === true &&
+        parityUntrusted.servers.find((s) => s.name === "added")?.status === "needs-trust",
+      "McpService untrusted view matches runtime loader",
+    );
+    trustMod.setProjectTrust(parityAgent, parityProject, true);
+    try {
+      const parityTrusted = await parityService.getState(parityProject, { refresh: true });
+      const svcKeep = parityTrusted.servers.find((s) => s.name === "keep");
+      const svcOff = parityTrusted.servers.find((s) => s.name === "off");
+      const svcReplace = parityTrusted.servers.find((s) => s.name === "replace");
+      assert(svcKeep && svcKeep.enabled === false && svcKeep.overriddenByProject === true, "McpService disabled override parity: " + JSON.stringify(svcKeep));
+      assert(svcOff && svcOff.enabled === true && svcOff.overriddenByProject === true, "McpService enabled override parity: " + JSON.stringify(svcOff));
+      assert(svcReplace && svcReplace.scope === "project" && Array.isArray(svcReplace.args) && svcReplace.args[0] === "-e", "McpService replacement parity: " + JSON.stringify(svcReplace));
+    } finally {
+      trustMod.setProjectTrust(parityAgent, parityProject, false);
+    }
+
+    // Extension wiring: inert without PI_NOOK_MCP_CONTROL, otherwise installs built-in MCP with the effective loader.
+    process.env.PI_CODING_AGENT_DIR = parityAgent;
+    delete process.env.PI_NOOK_MCP_CONTROL;
     const makePi = () => {
       const recorder = makeExtensionRecorder();
-      const registered = [];
-      recorder.pi.registerMcpServer = (name, config) => {
-        registered.push({ name, config });
-      };
-      return { ...recorder, registered };
+      recorder.pi.registerToolRenderer = () => {};
+      recorder.pi.getMcpServers = () => [];
+      return recorder;
     };
-    trustMod.setProjectTrust(agentDir, project, false);
-    const piUntrusted = makePi();
-    ext.default(piUntrusted.pi);
-    for (const handler of piUntrusted.hooks.session_start || []) {
-      await handler({ type: "session_start" }, { sessionManager: { getCwd: () => project } });
-    }
-    assert(piUntrusted.registered.length === 0, "extension registers no project MCP servers without trust");
+    const piInactive = makePi();
+    ext.default(piInactive.pi);
+    assert(Object.keys(piInactive.commands).length === 0 && !(piInactive.hooks.session_start || []).length, "mcp-control extension is inert without PI_NOOK_MCP_CONTROL");
 
-    trustMod.setProjectTrust(agentDir, project, true);
-    const piTrusted = makePi();
-    ext.default(piTrusted.pi);
-    for (const handler of piTrusted.hooks.session_start || []) {
-      await handler({ type: "session_start" }, { sessionManager: { getCwd: () => project } });
-    }
-    assert(piTrusted.registered.length === 1 && piTrusted.registered[0].name === "proj", "extension registers trusted project server: " + JSON.stringify(piTrusted.registered.map((r) => r.name)));
-    assert(piTrusted.registered[0].config.command === process.execPath && piTrusted.registered[0].config.exposure === "direct", "registered config preserves server fields");
+    process.env.PI_NOOK_MCP_CONTROL = "1";
+    const piActive = makePi();
+    ext.default(piActive.pi);
+    assert(Boolean(piActive.commands.mcp && typeof piActive.commands.mcp.handler === "function"), "effective MCP extension registers /mcp command (replaces built-in MCP)");
+    assert((piActive.hooks.session_start || []).length >= 1 && (piActive.hooks.mcp_servers_change || []).length >= 1, "effective MCP extension registers MCP lifecycle hooks");
   } finally {
     if (savedControl === undefined) delete process.env.PI_NOOK_MCP_CONTROL;
     else process.env.PI_NOOK_MCP_CONTROL = savedControl;

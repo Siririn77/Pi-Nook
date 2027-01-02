@@ -994,6 +994,9 @@ try {
     const wb = document.querySelector('.ide-workbench');
     const ta = document.querySelector('.ide-editor-textarea');
     const rect = wb?.getBoundingClientRect();
+    const header = document.querySelector('.ide-header');
+    const minBtn = document.querySelector('.ide-minimize-btn');
+    const maxBtn = document.querySelector('.ide-maximize-btn');
     return {
       detached: Boolean(document.querySelector('.ide-workbench.is-detached')),
       hasTree: Boolean(document.querySelector('.ide-tree-row[data-path="src/hello.ts"]')),
@@ -1002,10 +1005,27 @@ try {
       overflowX: document.documentElement.scrollWidth - window.innerWidth,
       rect: rect ? { w: Math.round(rect.width), h: Math.round(rect.height) } : null,
       hasClose: Boolean(document.querySelector('.ide-close-btn')),
+      hasMinimize: Boolean(minBtn),
+      hasMaximize: Boolean(maxBtn),
+      minLabel: minBtn?.getAttribute('aria-label') || '',
+      maxLabel: maxBtn?.getAttribute('aria-label') || '',
+      minApi: typeof window.piDesktop?.window?.minimize,
+      maxApi: typeof window.piDesktop?.window?.maximize,
+      dragRegion: Boolean(header?.classList.contains('ide-drag-region')),
       tabs: document.querySelectorAll('.ide-tab').length,
     };
   })()`);
   ok(detachedState.detached && detachedState.hasTree && detachedState.hasClose && detachedState.tabs === 1, "detached window renders full IDE workbench with workspace tree and one tab per file");
+  ok(
+    detachedState.hasMinimize &&
+      detachedState.hasMaximize &&
+      detachedState.minLabel === "Minimize" &&
+      detachedState.maxLabel === "Maximize" &&
+      detachedState.minApi === "function" &&
+      detachedState.maxApi === "function" &&
+      detachedState.dragRegion,
+    "detached IDE exposes minimize/maximize controls wired to window API and keeps drag region: " + JSON.stringify(detachedState),
+  );
   ok(/export const x = 200;/.test(detachedState.value) && detachedState.direction === "ltr", "detached window opens the active file in LTR editor");
   ok(detachedState.overflowX <= 0 && detachedState.rect && detachedState.rect.w <= 1024 && detachedState.rect.h <= 600, "detached window fits 1024×600 without horizontal overflow: " + JSON.stringify(detachedState));
   const detachedShot = artifactPath("ide-detached-1024.png");
@@ -1014,6 +1034,20 @@ try {
   ok(existsSync(detachedShot), "ide-detached-1024.png captured");
   ok(await app.evaluate(`Boolean(document.querySelector('.ide-workbench'))`), "main window stays alive while detached editor is open");
   detachedConsole = [...detached.consoleEvents];
+  // Reusing an already-open detached window honors a new initialFile (after
+  // the hello.ts 1024x600 screenshot so the artifact reflects the initial open).
+  const reuseResult = await app.evaluate(
+    `window.piDesktop.ide.openWindow({ workspaceRoot: ${JSON.stringify(temp.workspace)}, filePath: 'notes.md' })`,
+  );
+  await waitFor(() => detached.evaluate(`(document.querySelector('.ide-editor-textarea')?.value || '').includes('# Notes')`), 6000);
+  const reuseState = await detached.evaluate(`(() => ({
+    tabs: document.querySelectorAll('.ide-tab').length,
+    value: document.querySelector('.ide-editor-textarea')?.value || '',
+  }))()`);
+  ok(
+    reuseResult && reuseResult.reused === true && reuseState.tabs >= 2 && reuseState.value.includes("# Notes"),
+    "reusing the detached IDE window opens the requested initialFile: " + JSON.stringify({ reuseResult, reuseState }),
+  );
   // Closing the window destroys the CDP target before the evaluate reply arrives.
   detached.send("Runtime.evaluate", { expression: "window.piDesktop.window.close()" }).catch(() => {});
   await waitFor(async () => {

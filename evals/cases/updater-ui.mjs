@@ -293,6 +293,20 @@ try {
   ok(componentSrc.includes('data-updates-status') && componentSrc.includes('aria-live="polite"') && componentSrc.includes('role="progressbar"'), "UpdatesSettings exposes status/progress semantics");
   ok(!/<select\b/i.test(componentSrc), "UpdatesSettings uses no native select");
   ok(
+    componentSrc.includes("handleInstallClick") &&
+      componentSrc.includes("installPendingRef") &&
+      componentSrc.includes("disabled={installPending}") &&
+      componentSrc.includes("aria-busy={installPending}"),
+    "UpdatesSettings disables the Install button while the install invoke is pending (single-flight UI guard)",
+  );
+  const updaterSrc = readFileSync("electron/updater.ts", "utf8");
+  ok(
+    updaterSrc.includes("installInFlight") &&
+      updaterSrc.includes("export function isQuittingForUpdate") &&
+      updaterSrc.includes("recoverStrayAppImageFiles"),
+    "updater service exposes single-flight lock, quit-for-update signal and AppImage recovery",
+  );
+  ok(
     titlebarSrc.includes('className="titlebar-version"') &&
       titlebarSrc.includes('dir="ltr"') &&
       titlebarSrc.includes("data-titlebar-update") &&

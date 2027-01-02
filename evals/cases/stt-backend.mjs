@@ -176,6 +176,7 @@ try {
     STT_TRANSCRIBE_TIMEOUT_MS,
     STT_TINYASR_WASM_COMMIT,
     STT_TINYASR_WASM_URL,
+    STT_TINYASR_MODEL_REVISION,
     STT_TINYASR_DEFAULT_PACK,
     STT_TINYASR_HELPER_PACKS,
     STT_TINYASR_BINARY_ALLOWED_HOSTS,
@@ -401,6 +402,75 @@ try {
   ok(whisperOk.whisper.modelPath === whisperModel, "whisper model path reported");
   const whisperOnlyMain = buildSttStatus(detectRoot, defaultSttConfig(), envFor(path.join(tmp, "bin-main-only")));
   ok(whisperOnlyMain.whisper.binFound === false, "missing PATH candidates -> unavailable");
+
+  // PLAT-07: Windows resolveOnPath uses case-insensitive Path/PATH and PATHEXT/.exe.
+  {
+    const candidates = [];
+    const found = stt.resolveOnPath(
+      "tinyasr",
+      { Path: '"C:\\Program Files\\TinyASR";D:\\Tools', PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+      "win32",
+      (file) => {
+        candidates.push(file);
+        return file.toLowerCase() === "d:\\tools\\tinyasr.exe";
+      },
+    );
+    eq(found, "D:\\Tools\\tinyasr.EXE", "win32 resolveOnPath finds .exe from PATHEXT via case-insensitive Path");
+    ok(
+      candidates.includes("C:\\Program Files\\TinyASR\\tinyasr.COM") && candidates.includes("C:\\Program Files\\TinyASR\\tinyasr.EXE"),
+      "win32 PATHEXT candidates applied in each quoted PATH dir",
+    );
+    const explicit = stt.resolveOnPath("whisper-cli.EXE", { PATH: "C:\\bin", PATHEXT: ".EXE" }, "win32", (file) => file === "C:\\bin\\whisper-cli.EXE");
+    ok(explicit === "C:\\bin\\whisper-cli.EXE", "win32 keeps explicit executable extension");
+    const fallbackExe = stt.resolveOnPath("tinyasr", { PATH: "C:\\bin" }, "win32", (file) => file.toLowerCase() === "c:\\bin\\tinyasr.exe");
+    ok(fallbackExe === "C:\\bin\\tinyasr.EXE", "win32 always tries .exe when PATHEXT is missing");
+    ok(stt.resolveOnPath("tinyasr", { Path: "C:\\empty" }, "win32", () => false) === undefined, "win32 resolveOnPath returns undefined when nothing matches");
+    ok(stt.resolveOnPath("tinyasr", { PATH: "" }, "linux", () => true) === undefined, "empty PATH resolves nothing");
+  }
+
+  // PLAT-15: installed TinyASR runner readiness requires ALL helper packs.
+  {
+    const helperRoot = path.join(tmp, "helpers", "pi-nook");
+    const runnerBinDir = sttBinDir(helperRoot);
+    const helperModelsDir = sttModelsDir(helperRoot);
+    mkdirSync(runnerBinDir, { recursive: true, mode: 0o700 });
+    mkdirSync(helperModelsDir, { recursive: true, mode: 0o700 });
+    const runnerPath = path.join(runnerBinDir, STT_TINYASR_RUNNER_FILENAME);
+    writeFileSync(runnerPath, "// runner\n", { mode: 0o700 });
+    writeFileSync(path.join(runnerBinDir, STT_TINYASR_WASM_FILENAME), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0, 0, 0]), { mode: 0o600 });
+    writeFileSync(path.join(helperModelsDir, "en-ru-uk.tzf.gz"), Buffer.from([0x1f, 0x8b, 1]), { mode: 0o600 });
+    writeFileSync(path.join(helperModelsDir, "silero_vad.onnx.gz"), Buffer.from([0x1f, 0x8b, 1]), { mode: 0o600 });
+    const helperConfig = normalizeSttConfig({
+      provider: "telegram-tinyasr",
+      tinyasr: { binPath: runnerPath, modelDir: helperModelsDir, modelPack: "en-ru-uk.tzf.gz" },
+    });
+    const missingTinylid = buildSttStatus(helperRoot, helperConfig, envFor(emptyBinDir));
+    ok(
+      missingTinylid.tinyasr.available === false && missingTinylid.tinyasr.modelFound === false && missingTinylid.tinyasr.errorCode === "MODEL_MISSING",
+      "installed runner missing tinylid.bin.gz reports not ready",
+    );
+    writeFileSync(path.join(helperModelsDir, "tinylid.bin.gz"), Buffer.from([0x1f, 0x8b, 1]), { mode: 0o600 });
+    const allHelpers = buildSttStatus(helperRoot, helperConfig, envFor(emptyBinDir));
+    ok(allHelpers.tinyasr.available === true && allHelpers.tinyasr.modelFound === true, "installed runner ready once all helper packs exist");
+  }
+
+  // PLAT-14: stale STT temp files are swept on service init and explicitly.
+  {
+    const sweepRoot = path.join(tmp, "sweep", "pi-nook");
+    const sweepTmp = sttTmpDir(sweepRoot);
+    mkdirSync(sweepTmp, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(sweepTmp, "stt-stale.wav"), Buffer.from("stale-wav"), { mode: 0o600 });
+    mkdirSync(path.join(sweepTmp, "whisper-stale"), { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(sweepTmp, "whisper-stale", "out.json"), "{}", { mode: 0o600 });
+    const sweepService = createSttService({ configRoot: sweepRoot, env: envFor(emptyBinDir), exec: makeExec(() => ({ stdout: "" })), fetch: noFetch });
+    eq(readdirSync(sweepTmp), [], "service init sweeps stale WAV and whisper temp leftovers");
+    ok(sweepService.status().localOnly === true, "service remains functional after sweep");
+    eq(stt.sweepStaleSttTmpFiles(path.join(tmp, "sweep-missing", "pi-nook")), 0, "sweep tolerates missing tmp dir");
+    mkdirSync(sweepTmp, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(sweepTmp, "stt-late.wav"), Buffer.from("late"), { mode: 0o600 });
+    eq(stt.sweepStaleSttTmpFiles(sweepRoot), 1, "explicit sweep removes late stale file");
+    eq(readdirSync(sweepTmp), [], "tmp dir empty after explicit sweep");
+  }
 
   // Chain selection by provider + fallbackEnabled.
   eq(buildSttStatus(detectRoot, normalizeSttConfig({ fallbackEnabled: false }), envFor(emptyBinDir)).chain, ["telegram-tinyasr"], "fallback disabled -> tinyasr only");
@@ -769,7 +839,9 @@ try {
   const dlRoot = path.join(tmp, "download", "pi-nook");
   const dlModelsDir = sttModelsDir(dlRoot);
   const packName = "en-int4.tzf.gz";
-  ok(tinyasrModelUrl(packName) === `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/${packName}`, "official Hugging Face model URL");
+  ok(/^[0-9a-f]{40}$/.test(STT_TINYASR_MODEL_REVISION), "TinyASR model revision is pinned to a commit SHA");
+  ok(tinyasrModelUrl(packName) === `https://huggingface.co/TelegramMessenger/TinyASR/resolve/${STT_TINYASR_MODEL_REVISION}/models/${packName}`, "official pinned Hugging Face model URL");
+  ok(!tinyasrModelUrl(packName).includes("/resolve/main/"), "model URL avoids mutable main ref");
   ok(isAllowedModelPack(packName) && !isAllowedModelPack("../evil.tzf.gz") && !isAllowedModelPack("ENV.tzf.gz"), "model pack allowlist regex");
   ok(isAllowedModelHost("huggingface.co") && isAllowedModelHost("cdn-lfs-us-1.hf.co") && !isAllowedModelHost("evil.example"), "download host allowlist");
   for (const bad of ["../evil.tzf.gz", "ENV.tzf.gz", "foo/bar.tzf.gz", "a".repeat(33) + ".tzf.gz", "model.tzf", "", null, 42]) {
@@ -804,7 +876,7 @@ try {
   ok(modeOf(dlModelsDir) === 0o700, "models dir mode 0700");
   eq(readdirSync(dlModelsDir), [packName], "no temp artifacts after atomic download");
   eq(fetchCalls.length, 1, "single explicit download request");
-  eq(fetchCalls[0].url, `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/${packName}`, "download uses official URL");
+  eq(fetchCalls[0].url, `https://huggingface.co/TelegramMessenger/TinyASR/resolve/${STT_TINYASR_MODEL_REVISION}/models/${packName}`, "download uses official pinned URL");
   ok(fetchCalls[0].init?.redirect === "manual", "redirects handled manually for host validation");
   const afterDownloadStatus = dlService.status();
   ok(afterDownloadStatus.tinyasr.modelFound === true && afterDownloadStatus.tinyasr.modelPack === packName, "downloaded pack detected locally for status");
@@ -1037,7 +1109,7 @@ try {
   ok(STT_TINYASR_DEFAULT_PACK === "en-ru-uk.tzf.gz" && isAllowedModelPack(STT_TINYASR_DEFAULT_PACK), "default pack is a real official model pack");
   eq([...STT_TINYASR_HELPER_PACKS], ["silero_vad.onnx.gz", "tinylid.bin.gz"], "official helper model allowlist");
   ok(isAllowedHelperPack("silero_vad.onnx.gz") && isAllowedHelperPack("tinylid.bin.gz") && !isAllowedHelperPack("../evil.gz") && !isAllowedHelperPack("en-ru-uk.tzf.gz"), "helper pack allowlist is exact");
-  ok(tinyasrHelperUrl("silero_vad.onnx.gz") === "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz", "official helper URL");
+  ok(tinyasrHelperUrl("silero_vad.onnx.gz") === `https://huggingface.co/TelegramMessenger/TinyASR/resolve/${STT_TINYASR_MODEL_REVISION}/models/silero_vad.onnx.gz`, "official pinned helper URL");
   ok(isAllowedModelHost("us.aws.cdn.hf.co") && STT_MODEL_ALLOWED_HOSTS.includes("us.aws.cdn.hf.co"), "verified official HF CDN host allowlisted");
   ok(STT_MAX_BINARY_BYTES === 4 * 1024 * 1024 && STT_MAX_HELPER_BYTES === 8 * 1024 * 1024, "binary/helper size caps");
   ok(sttBinDir(dlRoot) === path.join(dlRoot, "stt", "bin"), "bin dir helper under <config>/stt/bin");
@@ -1364,6 +1436,13 @@ try {
   ok(voiceSettings.includes('t("voice.privacy.note")') && voiceSettings.includes('t("voice.heroTitle")'), "VoiceSettings renders the local-only hero and privacy copy from en.ts");
   ok(voiceSettings.includes("TinyASR") && voiceSettings.includes("whisper.cpp"), "VoiceSettings surfaces TinyASR primary and whisper.cpp local fallback");
   ok(voiceSettings.includes("dkaraush/tinyasr") && voiceSettings.includes("TelegramMessenger/TinyASR"), "VoiceSettings links TinyASR source and model repo");
+  ok(
+    voiceSettings.includes("isAbsoluteLocalPathForPlatform") &&
+      voiceSettings.includes("/^[A-Za-z]:[\\\\/]/") &&
+      voiceSettings.includes("isUnc") &&
+      !voiceSettings.includes('!raw.startsWith("/")'),
+    "VoiceSettings accepts Windows drive and UNC absolute paths",
+  );
   const voiceCss = readFileSync("src/styles/voice.css", "utf8");
   for (const selector of [".voice-settings", ".voice-hero", ".voice-provider-card", ".voice-status-pill", ".voice-model-card", ".voice-privacy-note", ".voice-install-row", ".voice-install-btn", ".voice-install-status", ".voice-install-hint"]) {
     ok(voiceCss.includes(selector), `voice.css covers ${selector}`);

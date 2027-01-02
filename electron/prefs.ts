@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { isPlainRecord, readJsonStore, withFileLockSync, writeTextAtomic } from "./safe-json-store.ts";
+import { resolvePiNookConfigRoot } from "./config-root.ts";
 import {
   isValidUiThemeId,
   normalizeUiPrefs,
@@ -19,6 +20,86 @@ export interface WindowBounds {
   width: number;
   height: number;
   maximized?: boolean;
+}
+
+export interface WindowWorkArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function isValidWorkArea(area: unknown): area is WindowWorkArea {
+  if (!area || typeof area !== "object") return false;
+  const value = area as Record<string, unknown>;
+  return (
+    typeof value.x === "number" && Number.isFinite(value.x) &&
+    typeof value.y === "number" && Number.isFinite(value.y) &&
+    typeof value.width === "number" && Number.isFinite(value.width) && value.width > 0 &&
+    typeof value.height === "number" && Number.isFinite(value.height) && value.height > 0
+  );
+}
+
+/**
+ * Keep restored window bounds usable across display layout changes.
+ *
+ * If the saved rectangle still has a meaningful visible intersection with a
+ * display work area, it is clamped inside that work area (and resized down if
+ * it is larger than the display). If no display intersects meaningfully (e.g.
+ * a secondary monitor was disconnected), the window is centered on the primary
+ * display. Without display data the position is dropped so the OS can center.
+ */
+export function clampWindowBoundsToDisplays(
+  bounds: WindowBounds | undefined,
+  workAreas: WindowWorkArea[],
+  primaryWorkArea?: WindowWorkArea | null,
+): WindowBounds | undefined {
+  if (!bounds) return undefined;
+  const width = Number.isFinite(bounds.width) ? Math.max(1, Math.round(bounds.width)) : bounds.width;
+  const height = Number.isFinite(bounds.height) ? Math.max(1, Math.round(bounds.height)) : bounds.height;
+  const maximized = bounds.maximized !== undefined ? { maximized: bounds.maximized } : {};
+  const areas = (Array.isArray(workAreas) ? workAreas : []).filter(isValidWorkArea);
+  const hasPosition = typeof bounds.x === "number" && Number.isFinite(bounds.x) && typeof bounds.y === "number" && Number.isFinite(bounds.y);
+  if (!hasPosition || areas.length === 0) {
+    return { width, height, ...maximized };
+  }
+  const savedX = Math.round(bounds.x as number);
+  const savedY = Math.round(bounds.y as number);
+  let bestArea: WindowWorkArea | null = null;
+  let bestOverlap = 0;
+  for (const area of areas) {
+    const overlapWidth = Math.max(0, Math.min(savedX + width, area.x + area.width) - Math.max(savedX, area.x));
+    const overlapHeight = Math.max(0, Math.min(savedY + height, area.y + area.height) - Math.max(savedY, area.y));
+    const meaningful = overlapWidth >= Math.min(120, width) && overlapHeight >= Math.min(80, height);
+    if (!meaningful) continue;
+    const overlapArea = overlapWidth * overlapHeight;
+    if (!bestArea || overlapArea > bestOverlap) {
+      bestArea = area;
+      bestOverlap = overlapArea;
+    }
+  }
+  const primary = isValidWorkArea(primaryWorkArea) ? primaryWorkArea : areas[0];
+  if (!bestArea) {
+    const nextWidth = Math.min(width, primary.width);
+    const nextHeight = Math.min(height, primary.height);
+    return {
+      width: nextWidth,
+      height: nextHeight,
+      x: primary.x + Math.max(0, Math.round((primary.width - nextWidth) / 2)),
+      y: primary.y + Math.max(0, Math.round((primary.height - nextHeight) / 2)),
+      ...maximized,
+    };
+  }
+  const nextWidth = Math.min(width, bestArea.width);
+  const nextHeight = Math.min(height, bestArea.height);
+  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+  return {
+    width: nextWidth,
+    height: nextHeight,
+    x: clamp(savedX, bestArea.x, Math.max(bestArea.x, bestArea.x + bestArea.width - nextWidth)),
+    y: clamp(savedY, bestArea.y, Math.max(bestArea.y, bestArea.y + bestArea.height - nextHeight)),
+    ...maximized,
+  };
 }
 
 export interface ProfilePrefs {
@@ -127,8 +208,7 @@ function mergeKnownPrefs(raw: Record<string, unknown>, merged: Prefs): Record<st
 }
 
 export function prefsFile(): string {
-  const base = process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config");
-  return path.join(base, "pi-nook", "prefs.json");
+  return path.join(resolvePiNookConfigRoot(), "prefs.json");
 }
 
 export function loadPrefs(): Prefs {

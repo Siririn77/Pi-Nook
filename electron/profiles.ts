@@ -25,6 +25,7 @@ import {
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveSessionRoot } from "./pi-binary.ts";
+import { resolveServiceConfigRoot } from "./config-root.ts";
 
 export interface NookTheme {
   primary: string;
@@ -149,7 +150,7 @@ function attachSymbolExtra<T extends object>(target: T, symbol: symbol, extra: R
 }
 
 function configRoot(baseAgentDir: string): string {
-  return path.dirname(path.resolve(baseAgentDir));
+  return resolveServiceConfigRoot(baseAgentDir);
 }
 
 function profilesRoot(baseAgentDir: string): string {

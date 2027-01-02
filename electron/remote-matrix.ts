@@ -27,14 +27,21 @@ import {
   adapterConfigFromContext,
   adapterLog,
   adapterOptionsFromContext,
+  boundRecentIds,
   clampText,
   formatRemoteReply,
+  loadAdapterState,
   normalizeChatCommand,
   readAdapterSecret,
   redactWithSecrets,
   resolveInboundDeviceToken,
   safeErrorText,
+  saveAdapterState,
 } from "./remote-adapter-util.ts";
+
+const MAX_SEEN_EVENT_IDS = 1000;
+/** Events older than adapter start minus this skew are initial-sync history, not live. */
+const HISTORICAL_SKEW_MS = 30_000;
 
 export interface MatrixAdapterOptions {
   /** Mock/injected SDK loader; defaults to lazy `import("matrix-js-sdk")`. */
@@ -48,6 +55,8 @@ export interface MatrixTimelineHandleResult {
   processed: boolean;
   refused?: boolean;
   ignored?: boolean;
+  duplicate?: boolean;
+  historical?: boolean;
   errorCode?: string;
 }
 
@@ -66,11 +75,14 @@ export interface MatrixEventLike {
   content?: Record<string, any>;
   encrypted?: boolean;
   room_id?: string;
+  event_id?: string;
+  ts?: number;
   getType?: () => string;
   getSender?: () => string;
   getContent?: () => Record<string, any>;
   getId?: () => string;
   getRoomId?: () => string;
+  getTs?: () => number;
   isEncrypted?: () => boolean;
   isDecryptionFailure?: () => boolean;
 }
@@ -106,6 +118,33 @@ function eventContent(event: MatrixEventLike | null | undefined): Record<string,
     // fall through
   }
   return event.content && typeof event.content === "object" ? event.content : {};
+}
+
+function eventId(event: MatrixEventLike | null | undefined): string {
+  if (!event) return "";
+  try {
+    if (typeof event.getId === "function") {
+      const id = String(event.getId() || "").trim();
+      if (id) return id;
+    }
+  } catch {
+    // fall through
+  }
+  return typeof event.event_id === "string" ? event.event_id.trim() : "";
+}
+
+function eventTimestamp(event: MatrixEventLike | null | undefined): number {
+  if (!event) return NaN;
+  try {
+    if (typeof event.getTs === "function") {
+      const ts = Number(event.getTs());
+      if (Number.isFinite(ts)) return ts;
+    }
+  } catch {
+    // fall through
+  }
+  const ts = Number(event.ts);
+  return Number.isFinite(ts) ? ts : NaN;
 }
 
 function roomIdOf(room: MatrixRoomLike | null | undefined, event?: MatrixEventLike | null): string {
@@ -163,6 +202,8 @@ export class MatrixAdapter implements RemoteAdapter {
   private roomAllowlist: string[] = [];
   private cryptoAvailable = false;
   private cryptoError: string | undefined;
+  private startedAtMs = 0;
+  private seenEventIds = new Set<string>();
   private state: RemoteAdapterRuntimeState = "stopped";
   private detail: string | undefined;
   private lastError: string | undefined;
@@ -210,17 +251,20 @@ export class MatrixAdapter implements RemoteAdapter {
     }
   }
 
-  private async initCrypto(client: any): Promise<boolean> {
-    this.cryptoError = undefined;
-    if (!client || typeof client !== "object") return false;
+  private async initCryptoOn(
+    client: any,
+    secrets: string[],
+  ): Promise<{ available: boolean; error?: string }> {
+    if (!client || typeof client !== "object") return { available: false };
+    let error: string | undefined;
     try {
       if (typeof client.initRustCrypto === "function") {
         await client.initRustCrypto();
       } else if (typeof client.initCrypto === "function") {
         await client.initCrypto();
       }
-    } catch (error) {
-      this.cryptoError = safeErrorText(error, this.secrets());
+    } catch (caught) {
+      error = safeErrorText(caught, secrets);
     }
     let cryptoObject: any = null;
     try {
@@ -229,11 +273,18 @@ export class MatrixAdapter implements RemoteAdapter {
     } catch {
       cryptoObject = null;
     }
-    if (this.cryptoError) {
-      this.log(`matrix E2EE unavailable: ${this.cryptoError}`);
-      return false;
+    if (error) {
+      adapterLog(this.ctx, `matrix E2EE unavailable: ${error}`, secrets);
+      return { available: false, error };
     }
-    return Boolean(cryptoObject);
+    return { available: Boolean(cryptoObject) };
+  }
+
+  private async initCrypto(client: any): Promise<boolean> {
+    this.cryptoError = undefined;
+    const result = await this.initCryptoOn(client, this.secrets());
+    this.cryptoError = result.error;
+    return result.available;
   }
 
   private attachListeners(client: any): void {
@@ -310,6 +361,12 @@ export class MatrixAdapter implements RemoteAdapter {
     this.token = token;
     this.userId = options.userId;
     this.roomAllowlist = Array.isArray(options.roomAllowlist) ? [...options.roomAllowlist] : [];
+    const persisted = loadAdapterState<{ seenEventIds?: unknown }>(ctx);
+    if (persisted && Array.isArray(persisted.seenEventIds)) {
+      const ids = persisted.seenEventIds.filter((id): id is string => typeof id === "string" && id.length > 0);
+      this.seenEventIds = new Set(boundRecentIds(ids, MAX_SEEN_EVENT_IDS));
+    }
+    this.startedAtMs = this.now();
     const sdk = await this.loadSdk();
     let client: any;
     try {
@@ -371,9 +428,29 @@ export class MatrixAdapter implements RemoteAdapter {
     this.roomAllowlist = [];
     this.cryptoAvailable = false;
     this.cryptoError = undefined;
+    this.startedAtMs = 0;
+    // Keep seen event ids (persisted) so reconnect/initial sync cannot replay.
+    this.persistState();
     this.state = "stopped";
     this.detail = undefined;
     delete this.lastError;
+  }
+
+  private rememberEventId(id: string): void {
+    if (!id) return;
+    this.seenEventIds.add(id);
+    while (this.seenEventIds.size > MAX_SEEN_EVENT_IDS) {
+      const first = this.seenEventIds.values().next().value;
+      if (typeof first !== "string") break;
+      this.seenEventIds.delete(first);
+    }
+    this.persistState();
+  }
+
+  private persistState(): void {
+    saveAdapterState(this.ctx, {
+      seenEventIds: boundRecentIds(this.seenEventIds, MAX_SEEN_EVENT_IDS),
+    });
   }
 
   status(): RemoteAdapterStatusDetail {
@@ -402,6 +479,16 @@ export class MatrixAdapter implements RemoteAdapter {
     if (this.roomAllowlist.length > 0 && !this.roomAllowlist.includes(roomId)) {
       return { processed: false, ignored: true };
     }
+    const id = eventId(event);
+    if (id && this.seenEventIds.has(id)) {
+      return { processed: false, ignored: true, duplicate: true };
+    }
+    const ts = eventTimestamp(event);
+    if (Number.isFinite(ts) && this.startedAtMs > 0 && ts < this.startedAtMs - HISTORICAL_SKEW_MS) {
+      // Initial-sync / reconnect historical event: record for dedupe but never dispatch.
+      if (id) this.rememberEventId(id);
+      return { processed: false, ignored: true, historical: true };
+    }
     if (isEncryptedEvent(event, room) && !this.cryptoAvailable) {
       this.lastError = "Encrypted room refused: E2EE crypto is unavailable";
       this.detail = "Matrix sync active (E2EE unavailable: encrypted rooms refused)";
@@ -423,6 +510,7 @@ export class MatrixAdapter implements RemoteAdapter {
     }
     const normalized = normalizeChatCommand(text);
     if (!normalized) return { processed: false, ignored: true };
+    if (id) this.rememberEventId(id);
     const deviceToken = resolveInboundDeviceToken(ctx, sender, roomId);
     let result: RemoteDispatchResult;
     try {
@@ -496,25 +584,30 @@ export class MatrixAdapter implements RemoteAdapter {
       const code = remoteErrorCode(error) || "MISSING_DEPENDENCY";
       return { ok: false, errorCode: code, error: safeErrorText(error, [token]) };
     }
+    let client: any = null;
     try {
-      const client = sdk.createClient({ baseUrl: options.homeserverUrl, userId: options.userId, accessToken: token });
-      const previousClient = this.client;
-      const previousCrypto = this.cryptoAvailable;
-      const previousToken = this.token;
-      this.client = client;
-      this.token = token;
-      const cryptoReady = await this.initCrypto(client);
-      this.client = previousClient;
-      this.cryptoAvailable = previousCrypto;
-      this.token = previousToken;
+      client = sdk.createClient({ baseUrl: options.homeserverUrl, userId: options.userId, accessToken: token });
+      if (!client || typeof client !== "object") {
+        return { ok: false, errorCode: "ADAPTER_ERROR", error: "Matrix SDK did not return a client" };
+      }
+      // Disposable connectivity/crypto check: never touch live adapter fields across await.
+      const crypto = await this.initCryptoOn(client, [token]);
       return {
         ok: true,
-        detail: cryptoReady
+        detail: crypto.available
           ? "Matrix SDK available (E2EE ready)"
           : "Matrix SDK available; E2EE unavailable: encrypted rooms will be refused",
       };
     } catch (error) {
       return { ok: false, errorCode: "ADAPTER_ERROR", error: safeErrorText(error, [token]) };
+    } finally {
+      if (client && typeof client.stopClient === "function") {
+        try {
+          await client.stopClient();
+        } catch {
+          // cleanup errors are non-fatal
+        }
+      }
     }
   }
 }

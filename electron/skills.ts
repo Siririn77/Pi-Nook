@@ -965,3 +965,23 @@ export class SkillsService {
     this.lastByCwd.clear();
   }
 }
+
+/**
+ * Resolve enabled trusted project skill files for the embedded Pi runtime
+ * (`--skill` args): `<cwd>/.pi/skills` and ancestor `.agents/skills`, using the
+ * same project-trust, symlink-escape and settings exclusion logic as the Skills
+ * catalog. Untrusted projects contribute nothing.
+ */
+export function projectRuntimeSkillPaths(options: { agentDir: string; cwd: string }): string[] {
+  try {
+    const workspace = canonicalProjectPath(options.cwd || process.cwd());
+    if (!isCwdTrusted(options.agentDir, workspace)) return [];
+    const service = new SkillsService({ agentDir: options.agentDir });
+    const state = service.listSkills(workspace);
+    return state.skills
+      .filter((skill) => skill.source === "project" && skill.scope === "project" && skill.enabled && skill.status === "ok")
+      .map((skill) => skill.path);
+  } catch {
+    return [];
+  }
+}

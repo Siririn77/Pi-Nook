@@ -98,7 +98,15 @@ export const STT_MODEL_PACK_RE = /^[a-z0-9][a-z0-9-]{0,31}\.tzf\.gz$/;
 export const STT_LANGUAGE_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/;
 export const STT_TINYASR_REPO_URL = "https://github.com/dkaraush/tinyasr";
 export const STT_TINYASR_MODEL_REPO_URL = "https://huggingface.co/TelegramMessenger/TinyASR";
-export const STT_TINYASR_MODEL_BASE_URL = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/";
+/**
+ * Pinned Hugging Face repo revision for official TinyASR model/helper artifacts.
+ * Pinning the commit makes `resolve/<revision>` immutable (no mutable `main`
+ * ref). Per-file SHA-256 manifest verification is not implemented yet because
+ * upstream does not publish stable hashes for arbitrary model packs; downloads
+ * remain restricted to allowlisted HTTPS hosts + gzip magic + size caps.
+ */
+export const STT_TINYASR_MODEL_REVISION = "688bb321efd4609a4ff1378647faba0a6ce4e48e";
+export const STT_TINYASR_MODEL_BASE_URL = `https://huggingface.co/TelegramMessenger/TinyASR/resolve/${STT_TINYASR_MODEL_REVISION}/models/`;
 /**
  * Pinned official TinyASR WebAssembly build (dkaraush/tinyasr commit
  * caecfc07cc1ebc5cc13337642ae7641c56455a6d, web/tinyasr.wasm). Upstream does
@@ -358,6 +366,37 @@ export function sttConfigPath(configRoot: string): string {
 
 export function sttTmpDir(configRoot: string): string {
   return path.join(sttDir(configRoot), STT_TMP_DIRNAME);
+}
+
+/**
+ * Remove crash-leftover temporary WAV/whisper files under `<configRoot>/stt/tmp`.
+ * Called on service startup/init and before each transcription. Best effort:
+ * errors and locked/foreign entries are ignored and never throw.
+ */
+export function sweepStaleSttTmpFiles(configRoot: string): number {
+  let dir: string;
+  try {
+    dir = sttTmpDir(configRoot);
+  } catch {
+    return 0;
+  }
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of entries) {
+    if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) continue;
+    try {
+      rmSync(path.join(dir, name), { recursive: true, force: true });
+      removed += 1;
+    } catch {
+      // best effort; stale entries must never break local STT startup
+    }
+  }
+  return removed;
 }
 
 export function sttModelsDir(configRoot: string): string {
@@ -636,12 +675,62 @@ function isReadableModelFile(file: string | undefined): boolean {
   }
 }
 
-function resolveOnPath(name: string, env: Record<string, string | undefined>): string | undefined {
-  const pathEnv = env.PATH || "";
-  for (const dir of pathEnv.split(path.delimiter)) {
+function getEnvCaseInsensitive(env: Record<string, string | undefined>, key: string): string {
+  const direct = env[key];
+  if (typeof direct === "string") return direct;
+  const lower = key.toLowerCase();
+  for (const entryKey of Object.keys(env)) {
+    if (entryKey.toLowerCase() === lower && typeof env[entryKey] === "string") return env[entryKey] as string;
+  }
+  return "";
+}
+
+function windowsExecutableCandidateNames(name: string, env: Record<string, string | undefined>): string[] {
+  const rawExts = getEnvCaseInsensitive(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD";
+  const exts: string[] = [];
+  for (const token of rawExts.split(";")) {
+    const ext = token.trim();
+    if (!/^\.[A-Za-z0-9]+$/.test(ext)) continue;
+    if (!exts.some((existing) => existing.toLowerCase() === ext.toLowerCase())) exts.push(ext);
+  }
+  if (!exts.some((ext) => ext.toLowerCase() === ".exe")) exts.push(".exe");
+  const lowerName = name.toLowerCase();
+  const hasKnownExt = exts.some((ext) => lowerName.endsWith(ext.toLowerCase()));
+  if (hasKnownExt) return [name];
+  const names: string[] = [];
+  for (const ext of exts) {
+    const candidate = `${name}${ext}`;
+    if (!names.some((existing) => existing.toLowerCase() === candidate.toLowerCase())) names.push(candidate);
+  }
+  return names;
+}
+
+/**
+ * Resolve an executable on PATH. On Windows this is case-insensitive for the
+ * `Path`/`PATH` key, splits on `;`, strips optional quotes and iterates PATHEXT
+ * (always including `.exe`). Injectable platform/existence predicate for tests.
+ */
+export function resolveOnPath(
+  name: string,
+  env: Record<string, string | undefined>,
+  platform: string = process.platform,
+  isExecutable: (file: string) => boolean = isExecutableFile,
+): string | undefined {
+  const trimmed = String(name || "").trim();
+  if (!trimmed) return undefined;
+  const isWindows = platform === "win32";
+  const pathApi = isWindows ? path.win32 : path;
+  const pathEnv = isWindows ? getEnvCaseInsensitive(env, "PATH") : env.PATH || "";
+  if (!pathEnv) return undefined;
+  const candidates = isWindows ? windowsExecutableCandidateNames(trimmed, env) : [trimmed];
+  const delimiter = isWindows ? ";" : path.delimiter;
+  for (const rawDir of pathEnv.split(delimiter)) {
+    const dir = isWindows ? rawDir.trim().replace(/^"(.*)"$/, "$1") : rawDir;
     if (!dir) continue;
-    const candidate = path.join(dir, name);
-    if (isExecutableFile(candidate)) return candidate;
+    for (const candidateName of candidates) {
+      const candidate = pathApi.join(dir, candidateName);
+      if (isExecutable(candidate)) return candidate;
+    }
   }
   return undefined;
 }
@@ -685,7 +774,12 @@ function providerChainFor(config: SttConfig): SttConcreteProvider[] {
   return ["whisper-cpp"];
 }
 
-function detectTinyasr(configRoot: string, config: SttConfig, env: Record<string, string | undefined>): SttProviderStatus {
+function detectTinyasr(
+  configRoot: string,
+  config: SttConfig,
+  env: Record<string, string | undefined>,
+  platform: string = process.platform,
+): SttProviderStatus {
   let binPath: string | undefined;
   let binSource: SttProviderStatus["binSource"];
   const envBin = (env.PI_NOOK_TINYASR_BIN || "").trim();
@@ -696,7 +790,7 @@ function detectTinyasr(configRoot: string, config: SttConfig, env: Record<string
     binPath = config.tinyasr.binPath;
     binSource = "config";
   } else {
-    const found = resolveOnPath("tinyasr", env);
+    const found = resolveOnPath("tinyasr", env, platform);
     if (found) {
       binPath = found;
       binSource = "path";
@@ -717,7 +811,8 @@ function detectTinyasr(configRoot: string, config: SttConfig, env: Record<string
   }
   const pack = config.tinyasr.modelPack || installedModels[0];
   const modelPath = pack ? path.join(modelsDir, pack) : undefined;
-  const helperFound = !runnerActive || isReadableModelFile(path.join(modelsDir, STT_TINYASR_HELPER_PACKS[0]));
+  const helperFound =
+    !runnerActive || STT_TINYASR_HELPER_PACKS.every((helperName) => isReadableModelFile(path.join(modelsDir, helperName)));
   const modelFound = Boolean(modelPath && isReadableModelFile(modelPath)) && helperFound;
   const runtimeFound = binFound && runnerWasmFound;
 
@@ -746,7 +841,11 @@ function detectTinyasr(configRoot: string, config: SttConfig, env: Record<string
   return status;
 }
 
-function detectWhisper(config: SttConfig, env: Record<string, string | undefined>): SttProviderStatus {
+function detectWhisper(
+  config: SttConfig,
+  env: Record<string, string | undefined>,
+  platform: string = process.platform,
+): SttProviderStatus {
   let binPath: string | undefined;
   let binSource: SttProviderStatus["binSource"];
   if (config.whisper.binPath && isExecutableFile(config.whisper.binPath)) {
@@ -759,7 +858,7 @@ function detectWhisper(config: SttConfig, env: Record<string, string | undefined
       binSource = "env";
     } else {
       for (const name of STT_WHISPER_BIN_NAMES) {
-        const found = resolveOnPath(name, env);
+        const found = resolveOnPath(name, env, platform);
         if (found) {
           binPath = found;
           binSource = "path";
@@ -797,9 +896,10 @@ export function buildSttStatus(
   configRoot: string,
   config: SttConfig = loadSttConfig(configRoot),
   env: Record<string, string | undefined> = process.env,
+  platform: string = process.platform,
 ): SttStatus {
-  const tinyasr = detectTinyasr(configRoot, config, env);
-  const whisper = detectWhisper(config, env);
+  const tinyasr = detectTinyasr(configRoot, config, env, platform);
+  const whisper = detectWhisper(config, env, platform);
   const chain = providerChainFor(config);
   const activeChain = chain.filter((id) => (id === "telegram-tinyasr" ? tinyasr.available : whisper.available));
   return {
@@ -1566,10 +1666,19 @@ export class SttService {
     this.exec = options.exec || defaultExec;
     this.fetchImpl = options.fetch;
     this.now = options.now || (() => Date.now());
+    this.sweepTmp();
   }
 
   private root(): string {
     return this.getRoot();
+  }
+
+  private sweepTmp(): void {
+    try {
+      sweepStaleSttTmpFiles(this.root());
+    } catch {
+      // stale-temp sweep must never prevent service startup
+    }
   }
 
   getConfig(): SttConfig {
@@ -1666,6 +1775,7 @@ export class SttService {
 
   async transcribe(input: unknown): Promise<SttTranscribeResult> {
     if (this.active) throw new SttError("Speech recognition is already running", "STT_BUSY");
+    this.sweepTmp();
     const normalized = normalizeTranscribeInput(input);
 
     let wavBytes: Uint8Array;

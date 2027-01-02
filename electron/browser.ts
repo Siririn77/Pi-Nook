@@ -23,7 +23,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { scrapePage, extractReadable } from "./scrape.ts";
+import { validateAgentBrowserUrl } from "./browser-bridge.ts";
+import { isPrivateAddress, scrapePage, extractReadable } from "./scrape.ts";
 import {
   cancelElementPickerScript,
   pickBrowserElement,
@@ -190,6 +191,8 @@ export interface BrowserManagerOptions {
   onState?: (state: BrowserState) => void;
   onOpenRequested?: () => void;
   log?: (message: string) => void;
+  /** Explicit opt-in for private/loopback hosts (defaults to PI_NOOK_BROWSER_ALLOW_PRIVATE=1). */
+  allowPrivateHosts?: boolean;
 }
 
 interface TabRecord {
@@ -208,6 +211,7 @@ interface TabRecord {
   network: BrowserNetworkEntry[];
   networkByRequest: Map<string, BrowserNetworkEntry>;
   refs: Map<string, string>;
+  navigationSeq: number;
 }
 
 let tabCounter = 0;
@@ -217,6 +221,25 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function navigationErrorMessage(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return /^Blocked navigation/i.test(text) ? text : `Blocked navigation: ${text.slice(0, 160)}`;
+}
+
+function isSynchronouslyBlockedNavigation(rawUrl: string, allowPrivateHosts: boolean): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
+    if (parsed.username || parsed.password) return true;
+    if (allowPrivateHosts) return false;
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+    return isPrivateAddress(host);
+  } catch {
+    return true;
+  }
 }
 
 function sanitizeProfile(profile: unknown): string {
@@ -370,6 +393,7 @@ export class BrowserManager {
   private readonly onState?: (state: BrowserState) => void;
   private readonly onOpenRequested?: () => void;
   private readonly log?: (message: string) => void;
+  private readonly allowPrivateHosts: boolean;
   private window: BrowserWindow | null = null;
   private tabs = new Map<string, TabRecord>();
   private activeTabId: string | null = null;
@@ -388,6 +412,7 @@ export class BrowserManager {
     this.onState = options.onState;
     this.onOpenRequested = options.onOpenRequested;
     this.log = options.log;
+    this.allowPrivateHosts = options.allowPrivateHosts === true || process.env.PI_NOOK_BROWSER_ALLOW_PRIVATE === "1";
     this.settings = loadBrowserSettings(options.agentDir);
     this.openHistoryDb();
     this.certificateHandler = (event: any, webContents: any, _url: string, _error: string, _cert: any, callback: (ok: boolean) => void) => {
@@ -770,10 +795,42 @@ export class BrowserManager {
 
   private ensureSessionSettings(session: any, partition: string): void {
     if (this.settingsApplied.has(partition)) return;
-    this.settingsApplied.add(partition);
     try {
       session.setPermissionRequestHandler((_wc: any, _permission: string, callback: (granted: boolean) => void) => callback(false));
       session.setPermissionCheckHandler?.(() => false);
+      // Validate frame navigations (including subframes, whose redirects cannot be
+      // resumed after async validation in will-navigate/will-redirect) before the
+      // request is sent, using the same SSRF + DNS policy as the agent bridge.
+      try {
+        session.webRequest?.onBeforeRequest?.(
+          { urls: ["<all_urls>"], types: ["mainFrame", "subFrame"] },
+          (details: any, callback: (response: { cancel?: boolean }) => void) => {
+            const target = String(details?.url || "");
+            if (target === "about:blank") {
+              callback({});
+              return;
+            }
+            if (!/^https?:\/\//i.test(target)) {
+              callback({ cancel: true });
+              this.recordBlockedNavigation(
+                typeof details?.webContentsId === "number" ? details.webContentsId : undefined,
+                `Blocked navigation: ${target.slice(0, 80)}`,
+              );
+              return;
+            }
+            void this.validateNavigationUrl(target).then(
+              () => callback({}),
+              (error) => {
+                callback({ cancel: true });
+                this.recordBlockedNavigation(
+                  typeof details?.webContentsId === "number" ? details.webContentsId : undefined,
+                  navigationErrorMessage(error),
+                );
+              },
+            );
+          },
+        );
+      } catch {}
       session.on("will-download", (event: any, item: any) => {
         if (!this.settings.downloads) {
           event.preventDefault();
@@ -792,6 +849,7 @@ export class BrowserManager {
       } else {
         void session.setProxy({ mode: "direct" }).catch(() => {});
       }
+      this.settingsApplied.add(partition);
     } catch (error) {
       this.log?.(`session settings failed: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -915,11 +973,50 @@ export class BrowserManager {
     });
   }
 
+  private async validateNavigationUrl(rawUrl: string): Promise<string> {
+    return await validateAgentBrowserUrl(rawUrl, { allowPrivateHosts: this.allowPrivateHosts });
+  }
+
+  private recordBlockedNavigation(webContentsId: number | undefined, message: string): void {
+    let target: TabRecord | undefined;
+    if (typeof webContentsId === "number") {
+      for (const tab of this.tabs.values()) {
+        if ((tab.view.webContents as any).id === webContentsId) {
+          target = tab;
+          break;
+        }
+      }
+    }
+    const tab = target || (this.activeTabId ? this.tabs.get(this.activeTabId) : undefined) || [...this.tabs.values()][0];
+    if (!tab) return;
+    tab.error = message;
+    tab.loading = false;
+    this.emitState();
+  }
+
+  private async loadUrlInTab(tab: TabRecord, safeUrl: string): Promise<BrowserTabInfo> {
+    tab.navigationSeq += 1;
+    tab.error = null;
+    tab.loading = true;
+    tab.url = safeUrl;
+    this.emitState();
+    try {
+      await tab.view.webContents.loadURL(safeUrl);
+    } catch (error) {
+      // did-fail-load usually reports details; keep a readable fallback.
+      if (!tab.error) tab.error = error instanceof Error ? error.message : String(error);
+      tab.loading = false;
+      this.emitState();
+    }
+    return this.tabInfo(tab);
+  }
+
   async createTab(options: { url?: string; activate?: boolean } = {}): Promise<BrowserTabInfo> {
     if (this.stopped) throw new Error("Browser is stopped");
     if (this.tabs.size >= MAX_BROWSER_TABS) {
       throw new Error(`Maximum ${MAX_BROWSER_TABS} browser tabs are open`);
     }
+    const initialUrl = options.url ? await this.validateNavigationUrl(normalizeBrowserUrl(options.url)) : undefined;
     const id = `tab-${++tabCounter}`;
     const partition = partitionForProfile(this.settings.profile);
     const view = new WebContentsView({
@@ -963,6 +1060,7 @@ export class BrowserManager {
       network: [],
       networkByRequest: new Map(),
       refs: new Map(),
+      navigationSeq: 0,
     };
     this.tabs.set(id, tab);
 
@@ -1017,22 +1115,66 @@ export class BrowserManager {
       tab.title = title || tab.title;
       this.emitState();
     });
-    const onNavigation = (event: any, url: string) => {
-      if (url === "about:blank") return;
+    const blockTabNavigation = (message: string) => {
+      tab.error = message;
+      tab.loading = false;
+      this.emitState();
+    };
+    const onNavigation = (event: any, legacyUrl?: string, _isInPlace?: boolean, legacyIsMainFrame?: boolean) => {
+      const url = String(event?.url ?? legacyUrl ?? "");
+      if (!url || url === "about:blank") return;
       if (!/^https?:\/\//i.test(url)) {
         event.preventDefault();
-        tab.error = `Blocked navigation: ${url.slice(0, 80)}`;
-        this.emitState();
+        blockTabNavigation(`Blocked navigation: ${url.slice(0, 80)}`);
+        return;
       }
+      if (event?.isMainFrame === false || legacyIsMainFrame === false) {
+        // Subframe navigation cannot be resumed after async validation without
+        // hijacking the main frame; session.webRequest validates the request with
+        // the full SSRF/DNS policy before it is sent. Block obvious literal/private
+        // targets synchronously as well so stubs without webRequest stay safe.
+        if (isSynchronouslyBlockedNavigation(url, this.allowPrivateHosts)) {
+          event.preventDefault();
+          blockTabNavigation(`Blocked navigation: ${url.slice(0, 80)}`);
+        }
+        return;
+      }
+      // Validate every main-frame page-initiated navigation/redirect (links, forms, JS
+      // location changes, server redirects) with the same SSRF + DNS policy as the
+      // agent bridge. Electron does not await async handlers, so prevent the
+      // navigation synchronously and load the validated URL afterwards.
+      event.preventDefault();
+      const seq = ++tab.navigationSeq;
+      void (async () => {
+        try {
+          const safeUrl = await this.validateNavigationUrl(url);
+          if (tab.navigationSeq !== seq || !this.tabs.has(tab.id)) return;
+          if (tab.view.webContents.isDestroyed?.()) return;
+          await this.loadUrlInTab(tab, safeUrl);
+        } catch (error) {
+          if (tab.navigationSeq !== seq || !this.tabs.has(tab.id)) return;
+          if (tab.view.webContents.isDestroyed?.()) return;
+          blockTabNavigation(navigationErrorMessage(error));
+        }
+      })();
     };
     wc.on("will-navigate", onNavigation);
     wc.on("will-redirect", onNavigation);
     wc.setWindowOpenHandler((details: any) => {
       const target = String(details?.url || "");
       if (/^https?:\/\//i.test(target)) {
-        if (this.tabs.size < MAX_BROWSER_TABS) {
-          void this.createTab({ url: target, activate: true }).catch(() => {});
-        }
+        void (async () => {
+          try {
+            const safeUrl = await this.validateNavigationUrl(target);
+            if (this.tabs.size < MAX_BROWSER_TABS) {
+              await this.createTab({ url: safeUrl, activate: true });
+            }
+          } catch (error) {
+            blockTabNavigation(navigationErrorMessage(error));
+          }
+        })();
+      } else if (target && target !== "about:blank") {
+        blockTabNavigation(`Blocked navigation: ${target.slice(0, 80)}`);
       }
       return { action: "deny" };
     });
@@ -1060,8 +1202,8 @@ export class BrowserManager {
     } catch {}
     await this.attachDebugger(tab);
     this.emitStateNow();
-    if (options.url) {
-      await this.navigate(id, options.url);
+    if (initialUrl) {
+      await this.navigate(id, initialUrl);
     }
     return this.tabInfo(tab);
   }
@@ -1111,28 +1253,26 @@ export class BrowserManager {
   async navigate(tabId: string | null | undefined, rawUrl: string): Promise<BrowserTabInfo> {
     const tab = this.resolveTab(tabId);
     const url = normalizeBrowserUrl(rawUrl);
-    tab.error = null;
-    tab.loading = true;
-    tab.url = url;
-    this.emitState();
+    let safeUrl: string;
     try {
-      await tab.view.webContents.loadURL(url);
+      safeUrl = await this.validateNavigationUrl(url);
     } catch (error) {
-      // did-fail-load usually reports details; keep a readable fallback.
-      if (!tab.error) tab.error = error instanceof Error ? error.message : String(error);
+      tab.error = navigationErrorMessage(error);
       tab.loading = false;
       this.emitState();
+      throw new Error(tab.error);
     }
-    return this.tabInfo(tab);
+    return await this.loadUrlInTab(tab, safeUrl);
   }
 
   async openUrl(rawUrl: string, options: { newTab?: boolean } = {}): Promise<BrowserTabInfo> {
     const url = normalizeBrowserUrl(rawUrl);
+    const safeUrl = await this.validateNavigationUrl(url);
     let tab: BrowserTabInfo;
     if (options.newTab || this.tabs.size === 0 || !this.activeTabId) {
-      tab = await this.createTab({ url, activate: true });
+      tab = await this.createTab({ url: safeUrl, activate: true });
     } else {
-      tab = await this.navigate(this.activeTabId, url);
+      tab = await this.navigate(this.activeTabId, safeUrl);
     }
     await this.ensureShown();
     this.applyActiveViewLayout();
@@ -1205,8 +1345,25 @@ export class BrowserManager {
     } catch {}
   }
 
+  private async validateHistoryTarget(tab: TabRecord, offset: -1 | 1): Promise<boolean> {
+    try {
+      const history = (tab.view.webContents as any).navigationHistory;
+      if (!history) return true;
+      const index = Number(history.getActiveIndex?.()) + offset;
+      const entry = Number.isFinite(index) ? history.getEntryAtIndex?.(index) : null;
+      const target = String(entry?.url || "");
+      if (target && target !== "about:blank") await this.validateNavigationUrl(target);
+      return true;
+    } catch (error) {
+      tab.error = navigationErrorMessage(error);
+      this.emitState();
+      return false;
+    }
+  }
+
   async goBack(tabId?: string | null): Promise<BrowserTabInfo> {
     const tab = this.resolveTab(tabId);
+    if (!(await this.validateHistoryTarget(tab, -1))) return this.tabInfo(tab);
     try {
       (tab.view.webContents as any).navigationHistory?.goBack?.();
     } catch {}
@@ -1215,6 +1372,7 @@ export class BrowserManager {
 
   async goForward(tabId?: string | null): Promise<BrowserTabInfo> {
     const tab = this.resolveTab(tabId);
+    if (!(await this.validateHistoryTarget(tab, 1))) return this.tabInfo(tab);
     try {
       (tab.view.webContents as any).navigationHistory?.goForward?.();
     } catch {}
@@ -1224,8 +1382,13 @@ export class BrowserManager {
   async reload(tabId?: string | null): Promise<BrowserTabInfo> {
     const tab = this.resolveTab(tabId);
     try {
+      const current = String(tab.view.webContents.getURL?.() || tab.url || "");
+      if (current && current !== "about:blank") await this.validateNavigationUrl(current);
       tab.view.webContents.reload();
-    } catch {}
+    } catch (error) {
+      tab.error = navigationErrorMessage(error);
+      this.emitState();
+    }
     return this.tabInfo(tab);
   }
 

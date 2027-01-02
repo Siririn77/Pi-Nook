@@ -9,7 +9,7 @@
  *
  * Exit codes: 0 success, 1 request/connection error, 2 usage error.
  */
-import { createNookClient, readPackageVersion, NookClientError } from "./lib/nook-client.mjs";
+import { createNookClient, readPackageVersion, resolveRoutineTimeoutMs, NookClientError } from "./lib/nook-client.mjs";
 
 class UsageError extends Error {
   constructor(message) {
@@ -36,7 +36,7 @@ Commands:
   focus start [minutes]          Start a focus session
   focus pause|resume|finish|stop Control the active focus session
   routines [list]                List routines (sanitized)
-  routines run <id>              Manually run a routine
+  routines run <id>              Manually run a routine (long timeout; dedupes in-flight runs)
   router preview <prompt>        Preview the router decision (in-memory only)
   usage                          Show router usage/cost summary
   mcp                            Run the MCP stdio bridge (JSON-RPC over stdio)
@@ -51,6 +51,7 @@ List options:
                    --done <true|false|all> --limit <n> --query <text>
   inbox add:       --title <title> --kind <kind> --tags <a,b>
   focus start:     --minutes <n> --label <label>
+  routines run:    --timeout-ms <n> --idempotency-key <key>
   router preview:  --provider <id> --model <id> --thinking <level>
                    --session <id> --context-tokens <n> --has-images
   usage:           --session <id>
@@ -379,9 +380,21 @@ async function runCommand(args, client, streams, json) {
       return success(data, renderRoutines);
     }
     if (sub === "run") {
-      const opts = parseOptions(args.slice(2));
+      const opts = parseOptions(args.slice(2), { value: new Set(["timeout-ms", "idempotency-key"]) });
       if (opts._.length !== 1) throw new UsageError("routines run requires exactly one id");
-      const data = await client.post("/v1/routines/run", { id: opts._[0] });
+      const body = { id: opts._[0] };
+      if (opts["idempotency-key"] !== undefined) {
+        const key = String(opts["idempotency-key"]).trim();
+        if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(key)) throw new UsageError("--idempotency-key must be 1-128 chars of [A-Za-z0-9_.:-]");
+        body.idempotencyKey = key;
+      }
+      let timeoutMs = resolveRoutineTimeoutMs(streams.env || process.env);
+      if (opts["timeout-ms"] !== undefined) {
+        const parsed = parseOptionalInt(opts["timeout-ms"], "--timeout-ms");
+        if (parsed < 50 || parsed > 600000) throw new UsageError("--timeout-ms must be between 50 and 600000");
+        timeoutMs = parsed;
+      }
+      const data = await client.post("/v1/routines/run", body, { timeoutMs });
       return success(data, renderRoutineRun);
     }
     throw new UsageError(`Unknown routines subcommand: ${sub}`);

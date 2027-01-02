@@ -52,7 +52,22 @@ interface ImportSummary {
   error?: string;
 }
 
+type PluginConfirmState =
+  | { mode: "enable"; plugin: PluginRecord }
+  | { mode: "save"; name: string };
+
 const MAX_IMPORT_BYTES = 1024 * 1024;
+
+// Backend PluginConfirmationRequiredError message (electron/plugins.ts) arrives over IPC as text:
+// `Updating enabled plugin "..." runs local extension code inside the Pi runtime. ...
+// requires explicit confirmation: pass confirmExtension: true to proceed. ...`
+function isPluginSaveConfirmationRequired(message: string): boolean {
+  return (
+    /runs local extension code inside the Pi runtime/i.test(message) &&
+    /requires explicit confirmation/i.test(message) &&
+    /confirmExtension:\s*true/i.test(message)
+  );
+}
 
 function blankDraft(defaultName: string): PluginDraft {
   return {
@@ -182,7 +197,7 @@ export function PluginsSettings() {
   const [busy, setBusy] = useState(false);
   const [restartNotice, setRestartNotice] = useState(false);
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
-  const [confirmPlugin, setConfirmPlugin] = useState<PluginRecord | null>(null);
+  const [confirmState, setConfirmState] = useState<PluginConfirmState | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -206,13 +221,13 @@ export function PluginsSettings() {
   }, []);
 
   useEffect(() => {
-    if (!confirmPlugin) return;
+    if (!confirmState) return;
     const timer = window.setTimeout(() => cancelRef.current?.focus(), 0);
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      setConfirmPlugin(null);
+      setConfirmState(null);
       const target = confirmReturnRef.current;
       if (target && target.isConnected) target.focus();
     };
@@ -221,7 +236,7 @@ export function PluginsSettings() {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [confirmPlugin]);
+  }, [confirmState]);
 
   const enabledCount = useMemo(
     () => plugins.filter((plugin) => plugin.enabled || enabledPlugins.includes(plugin.id)).length,
@@ -339,7 +354,7 @@ export function PluginsSettings() {
     setDraft((previous) => (previous ? { ...previous, entryPath: "", entryContent: "" } : previous));
   };
 
-  const saveEditor = async () => {
+  const saveEditor = async (confirmExtension = false) => {
     if (!draft || busy) return;
     if (!draft.name.trim()) {
       setEditorError(t("plugins.errNameRequired"));
@@ -370,13 +385,37 @@ export function PluginsSettings() {
       ...(skillPaths.length > 0 ? { skills: skillPaths } : {}),
       ...(commands.length > 0 ? { commands } : {}),
       ...(entryPath ? { entry: entryPath } : {}),
+      ...(confirmExtension ? { confirmExtension: true } : {}),
       files,
     };
     const result = await savePlugin(payload);
     setBusy(false);
     if (!result) {
-      setEditorError(useApp.getState().pluginError || t("plugins.errSave"));
+      const message = useApp.getState().pluginError || t("plugins.errSave");
+      if (!confirmExtension && isPluginSaveConfirmationRequired(message)) {
+        confirmReturnRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setEditorError("");
+        setConfirmState({ mode: "save", name: draft.name.trim() || draft.id || t("plugins.defaultName") });
+        return;
+      }
+      if (confirmExtension) {
+        setConfirmState(null);
+        const target = confirmReturnRef.current;
+        if (target && target.isConnected) target.focus();
+      }
+      setEditorError(message);
       return;
+    }
+    if (confirmExtension) {
+      setConfirmState(null);
+      const target = confirmReturnRef.current;
+      if (target && target.isConnected) target.focus();
+      const savedEnabled =
+        Boolean(result.plugin.enabled) || (Array.isArray(result.enabled) && result.enabled.includes(result.plugin.id));
+      if (!savedEnabled) {
+        setEditorError(t("plugins.errSave"));
+        return;
+      }
     }
     setDraft(draftFromRecord(result.plugin, files));
     if (result.restartRequired) setRestartNotice(true);
@@ -401,7 +440,7 @@ export function PluginsSettings() {
     }
     if (plugin.runsCode || plugin.hasEntry) {
       confirmReturnRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setConfirmPlugin(plugin);
+      setConfirmState({ mode: "enable", plugin });
       return;
     }
     setBusy(true);
@@ -416,19 +455,23 @@ export function PluginsSettings() {
   };
 
   const cancelConfirm = () => {
-    setConfirmPlugin(null);
+    setConfirmState(null);
     const target = confirmReturnRef.current;
     if (target && target.isConnected) target.focus();
   };
 
-  const confirmEnableCode = async () => {
-    if (!confirmPlugin || busy) return;
-    const plugin = confirmPlugin;
+  const confirmCodeAction = async () => {
+    if (!confirmState || busy) return;
+    if (confirmState.mode === "save") {
+      await saveEditor(true);
+      return;
+    }
+    const plugin = confirmState.plugin;
     setBusy(true);
     setSectionError("");
     const result = await setPluginEnabled(plugin.id, true, true);
     setBusy(false);
-    setConfirmPlugin(null);
+    setConfirmState(null);
     const target = confirmReturnRef.current;
     if (target && target.isConnected) target.focus();
     if (!result) {
@@ -1069,7 +1112,7 @@ export function PluginsSettings() {
         </div>
       )}
 
-      {confirmPlugin
+      {confirmState
         ? createPortal(
             <div
               className="plugin-confirm-overlay"
@@ -1084,19 +1127,22 @@ export function PluginsSettings() {
                 aria-modal="true"
                 aria-labelledby="plugin-confirm-title"
                 aria-describedby="plugin-confirm-desc"
+                data-confirm-mode={confirmState.mode}
                 onKeyDown={onConfirmKeyDown}
               >
                 <div className="plugin-confirm-head">
                   <IconShieldExclamation size={20} />
                   <div className="plugin-confirm-title" id="plugin-confirm-title">
-                    {t("plugins.confirmTitle", { name: confirmPlugin.name })}
+                    {confirmState.mode === "enable"
+                      ? t("plugins.confirmTitle", { name: confirmState.plugin.name })
+                      : `${t("plugins.addEntry")} · ${t("plugins.runsLocalCode")} · ${confirmState.name}`}
                   </div>
                 </div>
                 <p className="plugin-confirm-warning" id="plugin-confirm-desc">
-                  {warningFor(confirmPlugin.warning)}
+                  {warningFor(confirmState.mode === "enable" ? confirmState.plugin.warning : undefined)}
                 </p>
                 <p className="plugin-confirm-note">
-                  {t("plugins.confirmNote")}
+                  {confirmState.mode === "enable" ? t("plugins.confirmNote") : t("plugins.restartNotice")}
                 </p>
                 <div className="plugin-confirm-actions">
                   <button
@@ -1110,11 +1156,11 @@ export function PluginsSettings() {
                   </button>
                   <button
                     type="button"
-                    className="btn btn-danger plugin-confirm-enable"
-                    onClick={() => void confirmEnableCode()}
+                    className={`btn btn-danger plugin-confirm-enable ${confirmState.mode === "save" ? "plugin-confirm-save" : ""}`}
+                    onClick={() => void confirmCodeAction()}
                     disabled={busy}
                   >
-                    {t("plugins.confirmEnable")}
+                    {confirmState.mode === "enable" ? t("plugins.confirmEnable") : t("studio.save")}
                   </button>
                 </div>
               </div>

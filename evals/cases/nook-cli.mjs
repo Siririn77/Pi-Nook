@@ -186,6 +186,7 @@ function makeMockServices() {
         async run(id) {
           calls.push({ method: "routines.run", id });
           if (id === "missing") throw Object.assign(new Error("Routine not found"), { code: "ENOENT" });
+          if (id === "rtn_slow") await new Promise((resolve) => setTimeout(resolve, 300));
           const failed = id === "rtn_err";
           return {
             ok: !failed,
@@ -252,6 +253,7 @@ for (const key of [
   "PI_NOOK_API_URL",
   "PI_NOOK_API_TOKEN",
   "PI_NOOK_CONFIG_DIR",
+  "PI_NOOK_AGENT_DIR",
   "XDG_CONFIG_HOME",
   "ELECTRON_RUN_AS_NODE",
   "PI_NOOK_ONBOARDING",
@@ -335,7 +337,7 @@ try {
   const help = await runCli(["--help"]);
   ok(help.code === 0 && help.stderr === "", "--help exits 0 with empty stderr");
   ok(help.stdout.includes("Usage:") && help.stdout.includes("nook [--json] <command>"), "help prints usage");
-  for (const needle of ["status", "sessions", "inbox", "focus", "routines", "router preview", "usage", "mcp", "PI_NOOK_API_URL", "local-api.json", "127.0.0.1", "--json"]) {
+  for (const needle of ["status", "sessions", "inbox", "focus", "routines", "router preview", "usage", "mcp", "PI_NOOK_API_URL", "local-api.json", "127.0.0.1", "--json", "--timeout-ms", "--idempotency-key"]) {
     ok(help.stdout.includes(needle), `help mentions ${needle}`);
   }
   ok(!help.stdout.includes(info.token), "help never prints the token");
@@ -376,6 +378,14 @@ try {
   copyFileSync(infoFile, path.join(xdg, "pi-nook", "local-api.json"));
   const xdgStatus = await runCli(["status", "--json"], { PI_NOOK_CONFIG_DIR: undefined, XDG_CONFIG_HOME: xdg });
   ok(xdgStatus.code === 0 && parseJson(xdgStatus.stdout, "xdg json").ok === true, "XDG_CONFIG_HOME/pi-nook connection file resolved");
+  const agentDirXdg = await runCli(["status", "--json"], {
+    PI_NOOK_CONFIG_DIR: undefined,
+    XDG_CONFIG_HOME: xdg,
+    PI_NOOK_AGENT_DIR: path.join(tmp, "custom-agent"),
+  });
+  ok(agentDirXdg.code === 0 && parseJson(agentDirXdg.stdout, "agent dir ignored xdg json").ok === true, "PI_NOOK_AGENT_DIR does not change CLI config root (XDG)");
+  const agentDirExplicit = await runCli(["status", "--json"], { PI_NOOK_AGENT_DIR: path.join(tmp, "custom-agent") });
+  ok(agentDirExplicit.code === 0 && parseJson(agentDirExplicit.stdout, "agent dir ignored explicit json").ok === true, "PI_NOOK_CONFIG_DIR takes precedence over PI_NOOK_AGENT_DIR in CLI");
 
   const home2 = path.join(tmp, "home2");
   mkdirSync(path.join(home2, ".config", "pi-nook"), { recursive: true });
@@ -521,6 +531,16 @@ try {
   const runMissingErr = parseJson(routineRunMissingJson.stderr, "routine run missing json error");
   ok(runMissingErr.ok === false && runMissingErr.error.code === "ENOENT", "API error with --json is structured on stderr");
   ok((await runCli(["routines", "run"])).code === 2, "routines run without id is a usage error");
+  const routineRunSlowTimeout = await runCli(["routines", "run", "rtn_slow", "--timeout-ms", "50"]);
+  ok(routineRunSlowTimeout.code === 1 && /timed out/i.test(routineRunSlowTimeout.stderr), "routines run respects --timeout-ms and reports timeout error");
+  ok(!routineRunSlowTimeout.stdout.includes("SECRET ROUTINE PROMPT") && !routineRunSlowTimeout.stderr.includes(info.token), "routine timeout output safe");
+  const routineRunSlowLong = await runCli(["routines", "run", "rtn_slow", "--json"], { PI_NOOK_TIMEOUT_MS: "50", PI_NOOK_ROUTINE_TIMEOUT_MS: "2000" });
+  ok(routineRunSlowLong.code === 0 && parseJson(routineRunSlowLong.stdout, "routine slow json").result.status === "ok", "routines run uses longer routine timeout instead of general default timeout");
+  const routineRunIdem = await runCli(["routines", "run", "rtn_1", "--idempotency-key", "cli-key-1", "--json"]);
+  ok(routineRunIdem.code === 0 && parseJson(routineRunIdem.stdout, "routine idem json").result.status === "ok", "routines run accepts --idempotency-key");
+  ok((await runCli(["routines", "run", "rtn_1", "--timeout-ms", "10"])).code === 2, "routines run rejects --timeout-ms below 50");
+  ok((await runCli(["routines", "run", "rtn_1", "--timeout-ms", "9999999"])).code === 2, "routines run rejects --timeout-ms above max");
+  ok((await runCli(["routines", "run", "rtn_1", "--idempotency-key", "bad key"])).code === 2, "routines run rejects invalid --idempotency-key");
 
   // 8. Router preview and usage.
   mock.calls.length = 0;

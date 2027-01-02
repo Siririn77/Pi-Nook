@@ -6,7 +6,7 @@
  * codes, passwords, API tokens and prompt/message bodies are deep-redacted or
  * rejected before writing. Corrupt lines are ignored on read. Pure Node.
  */
-import { chmodSync, closeSync, existsSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants as fsConstants, existsSync, fchmodSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import crypto from "node:crypto";
 import {
   AUDIT_MAX_FILE_BYTES,
@@ -149,18 +149,28 @@ export function appendAudit(baseAgentDir: string, input: AppendRemoteAuditInput,
   const lineBytes = Buffer.byteLength(line, "utf8");
   ensureRemoteDir(baseAgentDir);
   const file = remoteAuditFile(baseAgentDir);
+  // Fail closed on symlink/non-regular audit files (consistent with read/rotate).
+  try {
+    const existing = lstatSync(file);
+    if (existing.isSymbolicLink()) throw new RemoteError("AUDIT_ERROR", "Remote audit log must not be a symbolic link");
+    if (!existing.isFile()) throw new RemoteError("AUDIT_ERROR", "Remote audit log must be a regular file");
+  } catch (error: any) {
+    if (error instanceof RemoteError) throw error;
+    if (error?.code !== "ENOENT") throw new RemoteError("AUDIT_ERROR", "Remote audit log path is unsafe");
+  }
   rotateIfNeeded(baseAgentDir, lineBytes, maxFileBytes);
   let fd: number | null = null;
   try {
-    fd = openSync(file, "a", 0o600);
+    const openFlags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0);
+    fd = openSync(file, openFlags, 0o600);
     writeFileSync(fd, line, { encoding: "utf8" });
+    try {
+      fchmodSync(fd, 0o600);
+    } catch {
+      // best effort on platforms without fchmod
+    }
     closeSync(fd);
     fd = null;
-    try {
-      chmodSync(file, 0o600);
-    } catch {
-      // best effort
-    }
   } catch (error) {
     if (fd !== null) {
       try {

@@ -305,7 +305,8 @@ try {
   ok(parsedPair.ok && parsedPair.command.type === "pair" && parsedPair.command.code === "ABCD2345" && parsedPair.command.displayName === "Phone", "pair structured command normalized");
   ok(spec.parseRemoteCommand({ command: "sessions" }).command?.type === "list_sessions", "sessions alias");
   ok(spec.parseRemoteCommand({ type: "session", id: "s-1" }).command?.sessionId === "s-1", "session alias + id field");
-  ok(spec.parseRemoteCommand({ type: "new", workspace: rootA }).command?.type === "new_session", "new alias");
+  ok(spec.parseRemoteCommand({ type: "new", workspace: rootA }).errorCode === "UNKNOWN_COMMAND", "new_session alias removed (not implemented by production host)");
+  ok(spec.parseRemoteCommand({ type: "new_session", workspace: rootA }).errorCode === "UNKNOWN_COMMAND", "new_session command not accepted");
   ok(spec.parseRemoteCommand({ type: "send", sessionId: "s-1", text: "hello" }).command?.text === "hello", "send alias");
   ok(spec.parseRemoteCommand({ type: "stop", sessionId: "s-1" }).command?.type === "stop_run", "stop alias");
   ok(spec.parseRemoteCommand({ type: "respond_permission", requestId: "r-1", decision: "allow_once" }).command?.decision === "allow-once", "respond permission decision normalized");
@@ -315,7 +316,7 @@ try {
   ok(spec.parseRemoteCommand("sessions").command?.type === "list_sessions", "text sessions command");
   ok(spec.parseRemoteCommand("session s-1").command?.sessionId === "s-1", "text session command");
   ok(spec.parseRemoteCommand("send s-1 hello there\nsecond line").command?.text === "hello there\nsecond line", "text send keeps multiline prompt");
-  ok(spec.parseRemoteCommand(`new ${rootA}`).command?.workspace === rootA, "text new workspace command");
+  ok(spec.parseRemoteCommand(`new ${rootA}`).errorCode === "UNKNOWN_COMMAND", "text new workspace command removed");
   ok(spec.parseRemoteCommand("respond r-1 deny").command?.decision === "deny", "text respond command");
   const shellCases = ["rm -rf /", "sudo ls", "bash -c 'echo hi'", "$(cat /etc/passwd)", "status; rm -rf /", "echo hi | sh", { type: "bash", command: "rm -rf /" }, { type: "exec", argv: ["ls"] }, { type: "shell", cmd: "id" }];
   for (const shellCase of shellCases) {
@@ -330,7 +331,7 @@ try {
   ok(spec.parseRemoteCommand({ type: "pair", code: "IIII0000" }).errorCode === "PAIRING_CODE_INVALID", "ambiguous pairing code rejected");
   ok(spec.parseRemoteCommand({ type: "send_prompt", sessionId: "s-1", text: "   " }).errorCode === "PROMPT_EMPTY", "empty prompt rejected");
   ok(spec.parseRemoteCommand({ type: "send_prompt", sessionId: "s-1", text: "x".repeat(spec.MAX_PROMPT_CHARS + 1) }).errorCode === "PROMPT_TOO_LARGE", "too large prompt rejected");
-  ok(spec.parseRemoteCommand({ type: "new_session", workspace: "../relative" }).errorCode === "WORKSPACE_INVALID", "relative workspace rejected in command");
+  ok(spec.parseRemoteCommand({ type: "new_session", workspace: "../relative" }).errorCode === "UNKNOWN_COMMAND", "removed new_session rejected before workspace validation");
   ok(spec.parseRemoteCommand(null).errorCode === "COMMAND_INVALID", "non-object/non-string rejected");
   ok(spec.parseRemoteCommand({ type: "respond_permission", requestId: "r", decision: "always" }).errorCode === "COMMAND_INVALID", "bad permission decision rejected");
 
@@ -524,6 +525,17 @@ try {
   const rotQuery = auditMod.queryAudit(rotBase, { limit: 500 }, rotOpts);
   ok(rotQuery.entries.length >= 8 && rotQuery.entries.length <= 24, "rotated audit query reads current + rotated bounded: " + rotQuery.entries.length);
   ok(rotQuery.entries[0].meta.sessionId.startsWith("rot-"), "rotated audit newest first");
+  // P2-7: append must fail closed on a symlinked audit.jsonl and leave target untouched.
+  const symBase = makeBase("audit-symlink");
+  const symRemoteDir = path.join(tmp, "audit-symlink", "pi-nook", "remote");
+  mkdirSync(symRemoteDir, { recursive: true });
+  const symTarget = path.join(tmp, "audit-symlink", "target.txt");
+  writeFileSync(symTarget, "UNTOUCHED\n", { mode: 0o644 });
+  chmodSync(symTarget, 0o644);
+  symlinkSync(symTarget, path.join(symRemoteDir, "audit.jsonl"));
+  expectRemote(() => auditMod.appendAudit(symBase, { action: "command.status", ok: true }, auditOpts), "AUDIT_ERROR", "symlinked audit.jsonl append fails closed");
+  ok(readFileSync(symTarget, "utf8") === "UNTOUCHED\n" && modeOf(symTarget) === 0o644, "symlinked audit target untouched (content + mode)");
+  ok(lstatSync(path.join(symRemoteDir, "audit.jsonl")).isSymbolicLink(), "audit symlink remains untouched");
 
   // ------------------------------------------------------------------
   // 7. Manager: dispatch, unpaired restrictions, approvals, workspace, host.
@@ -642,17 +654,12 @@ try {
   ok(!getOut.ok && getOut.errorCode === "SESSION_NOT_ALLOWED", "get_session outside root rejected");
   const getMissing = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, command: { type: "get_session", sessionId: "nope" } });
   ok(!getMissing.ok && getMissing.errorCode === "SESSION_NOT_FOUND", "get_session missing session");
-  // Workspace containment on new_session.
+  // Removed new_session is not advertised or executed (production host never implemented it).
   const newOutside = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, command: { type: "new_session", workspace: realOutside } });
-  ok(!newOutside.ok && newOutside.errorCode === "WORKSPACE_NOT_ALLOWED", "new_session outside roots rejected");
+  ok(!newOutside.ok && newOutside.errorCode === "UNKNOWN_COMMAND", "new_session structured command rejected");
   const newRelative = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, text: "new ../relative" });
-  ok(!newRelative.ok && newRelative.errorCode === "WORKSPACE_INVALID", "new_session relative workspace rejected");
-  const newMissing = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, command: { type: "new_session", workspace: path.join(rootA, "missing") } });
-  ok(!newMissing.ok && newMissing.errorCode === "WORKSPACE_INVALID", "new_session missing workspace rejected");
+  ok(!newRelative.ok && newRelative.errorCode === "UNKNOWN_COMMAND", "new_session text command rejected");
   hostState.calls.length = 0;
-  const newOk = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, command: { type: "new_session", workspace: rootA } });
-  ok(newOk.ok && newOk.data.sessionId && newOk.data.workspace === realRootA, "new_session inside root creates session");
-  ok(hostState.calls.some((c) => c.method === "createSession" && c.workspace === realRootA), "host.createSession invoked with canonical workspace");
   // send_prompt + stop_run + audit prompt body not logged.
   const promptSentinel = "SECRET_PROMPT_SENTINEL_do_not_log_me";
   hostState.calls.length = 0;
@@ -707,10 +714,6 @@ try {
   const hostError = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, command: { type: "send_prompt", sessionId: "sess-a", text: "hi" } });
   ok(!hostError.ok && hostError.errorCode === "HOST_ERROR" && !String(hostError.message).includes("abc123"), "host error mapped + message redacted");
   hostState.failSend = null;
-  hostState.failCreate = new Error("createSession not available");
-  const createUnavailable = await manager.dispatch({ platform: "telegram", remoteUserId: "u1", chatId: "c1", deviceToken, command: { type: "new_session", workspace: rootA } });
-  ok(!createUnavailable.ok && createUnavailable.errorCode === "HOST_UNAVAILABLE", "createSession host error mapped");
-  hostState.failCreate = null;
   // Adapter allowlist.
   manager.updateConfig({ adapters: { telegram: { allowedUserIds: ["u1"], allowedChatIds: ["c1"] } } });
   const allowlisted = await manager.dispatch({ platform: "telegram", remoteUserId: "u2", chatId: "c1", text: "status" });
@@ -721,8 +724,6 @@ try {
   const narrowedPair = await manager.dispatch({ platform: "telegram", remoteUserId: "u2", chatId: "c2", command: { type: "pair", code: narrowCode.code, workspaceRoot: rootAChild } });
   ok(narrowedPair.ok && narrowedPair.data.device.workspaceRoot === realRootAChild, "pair with narrowing workspaceRoot");
   const narrowToken = manager.getDeviceToken(narrowedPair.data.device.id);
-  const narrowNew = await manager.dispatch({ platform: "telegram", remoteUserId: "u2", chatId: "c2", deviceToken: narrowToken, command: { type: "new_session", workspace: realRootB } });
-  ok(!narrowNew.ok && narrowNew.errorCode === "WORKSPACE_NOT_ALLOWED", "device workspaceRoot narrows allowed workspaces");
   const narrowList = await manager.dispatch({ platform: "telegram", remoteUserId: "u2", chatId: "c2", deviceToken: narrowToken, text: "sessions" });
   ok(narrowList.ok && narrowList.data.sessions.some((s) => s.id === "sess-child") && !narrowList.data.sessions.some((s) => s.id === "sess-a" || s.id === "sess-b"), "narrowed device lists only its workspace sessions");
   // Revocation through manager invalidates access.
@@ -744,6 +745,7 @@ try {
   // Help + devices commands still work for active narrowed device.
   const help = await manager.dispatch({ platform: "telegram", remoteUserId: "u2", chatId: "c2", deviceToken: narrowToken, text: "help" });
   ok(help.ok && Array.isArray(help.data.commands) && help.data.commands.some((c) => c.type === "send_prompt"), "help lists structured commands only");
+  ok(!help.data.commands.some((c) => c.type === "new_session" || /new <workspace>/i.test(c.usage || "")), "help does not advertise unsupported new_session");
   const devicesCmd = await manager.dispatch({ platform: "telegram", remoteUserId: "u2", chatId: "c2", deviceToken: narrowToken, text: "devices" });
   ok(devicesCmd.ok && devicesCmd.data.devices.every((d) => d.platform === "telegram" && d.remoteUserId === "u2"), "devices command scoped to sender");
   // Adapter start/stop lifecycle + registry.
@@ -787,11 +789,63 @@ try {
     },
     stop() {},
   };
+  manager.updateConfig({ adapters: { matrix: { enabled: true } } });
+  await manager.waitForReconcile();
   manager.registerAdapter(failingAdapter);
   await manager.start();
   const failingStatus = manager.getStatus().adapters.find((a) => a.id === "matrix");
   ok(failingStatus.state === "error" && failingStatus.error && !failingStatus.error.includes("abc"), "adapter start failure captured/redacted");
   await manager.stop();
+
+  // P1-1: global master switch gates adapter lifecycle and reconciles running adapters.
+  const gateManager = new managerMod.RemoteManager({
+    baseAgentDir: makeBase("manager-gate"),
+    vaultBox: makeMockBox(),
+    host,
+    now: () => mgrClock,
+  });
+  let gateStarted = 0;
+  let gateStopped = 0;
+  let gateContext = null;
+  const gateAdapter = {
+    id: "telegram",
+    label: "Telegram",
+    start(ctx) {
+      gateStarted += 1;
+      gateContext = ctx;
+    },
+    stop() {
+      gateStopped += 1;
+    },
+  };
+  gateManager.updateConfig({ enabled: false, adapters: { telegram: { enabled: true } } });
+  gateManager.registerAdapter(gateAdapter);
+  await gateManager.start();
+  ok(gateStarted === 0, "master OFF: manager.start does not start enabled adapter");
+  await expectRemoteAsync(() => gateManager.startAdapter("telegram"), "REMOTE_DISABLED", "master OFF: startAdapter rejected with REMOTE_DISABLED");
+  gateManager.updateConfig({ enabled: true });
+  await gateManager.waitForReconcile();
+  ok(gateStarted === 1 && gateManager.getStatus().adapters.find((a) => a.id === "telegram")?.state === "running", "master ON reconciles enabled adapter start");
+  ok(gateContext && gateContext.getAdapterConfig().enabled === true, "adapter context enabled while master ON");
+  gateManager.updateConfig({ enabled: false });
+  await gateManager.waitForReconcile();
+  ok(gateStopped === 1 && gateManager.getStatus().adapters.find((a) => a.id === "telegram")?.state === "stopped", "master OFF stops running adapter");
+  ok(gateContext && gateContext.getAdapterConfig().enabled === false, "adapter context sees master OFF as disabled");
+  gateManager.updateConfig({ enabled: true });
+  await gateManager.waitForReconcile();
+  ok(gateStarted === 2, "master ON starts enabled adapter again");
+  gateManager.updateConfig({ adapters: { telegram: { enabled: false } } });
+  await gateManager.waitForReconcile();
+  ok(gateStopped === 2 && gateManager.getStatus().adapters.find((a) => a.id === "telegram")?.state === "stopped", "adapter disable stops running adapter");
+  await gateManager.stop();
+  // Fresh manager with global OFF + adapter enabled must never auto-start (register + start).
+  const gate2 = new managerMod.RemoteManager({ baseAgentDir: makeBase("manager-gate2"), vaultBox: makeMockBox(), host, now: () => mgrClock });
+  let gate2Started = 0;
+  gate2.updateConfig({ enabled: false, adapters: { telegram: { enabled: true } } });
+  gate2.registerAdapter({ id: "telegram", label: "Telegram", start() { gate2Started += 1; }, stop() {} });
+  await gate2.start();
+  ok(gate2Started === 0, "global OFF + adapter enabled never starts on manager start/register");
+  await gate2.stop();
 
   // Global manager audit: prompt body / token / pairing codes never logged.
   const mgrAuditText = readFileSync(path.join(tmp, "manager", "pi-nook", "remote", "audit.jsonl"), "utf8");

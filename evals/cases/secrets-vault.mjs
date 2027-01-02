@@ -464,7 +464,7 @@ try {
   ok(/pkill/.test(files.agents) && /user's running Pi Nook/.test(files.agents), "AGENTS.md keeps no-broad-pkill safety rule");
 
   // SEC-V-7: RemoteVault rejects unsafe box ciphertext and uses atomic fsync writes.
-  const remoteBase = path.join(tmp, "remote-vault-base");
+  const remoteBase = path.join(tmp, "remote-vault-base", "pi-nook", "agent");
   const identityBox = { backend: "identity", available: () => true, encrypt: (plain) => plain, decrypt: (cipher) => cipher };
   const identityVault = new remoteVaultMod.RemoteVault({ baseAgentDir: remoteBase, box: identityBox });
   let remoteErr = null;

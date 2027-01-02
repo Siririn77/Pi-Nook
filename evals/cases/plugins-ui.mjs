@@ -364,6 +364,138 @@ try {
   ok(await waitDisk(() => readFileSync(skillFile, "utf8").includes("Edited content")), "Edited skill content persisted");
   ok(modeOf(pluginFile("ui-test-pack")) === 0o600 && modeOf(pluginDir("ui-test-pack")) === 0o700, "Edited plugin keeps 0600/0700 modes");
 
+  // 4b. Enabled data-only plugin adding a code entry requires save-time confirmation (INT-09).
+  await app.evaluate(`document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"] .plugin-toggle-btn')?.click()`);
+  await waitFor(
+    () => app.evaluate(`document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"]')?.dataset.pluginEnabled === 'true'`),
+    5000,
+  );
+  ok(await waitDisk(() => readRegistry().enabled.includes("ui-test-pack")), "data-only plugin re-enabled before adding a code entry");
+  ok(await app.evaluate(`!document.querySelector('.plugin-confirm-dialog')`), "enabling a data-only plugin shows no code confirmation dialog");
+  ok(
+    await app.evaluate(`document.querySelector('.plugin-editor')?.getAttribute('data-plugin-editor-id') === 'ui-test-pack'`),
+    "editor remains open on the enabled data-only plugin",
+  );
+  await app.evaluate(`document.querySelector('.plugin-add-entry')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugin-entry-path'))`), 2500);
+  await setInput(".plugin-entry-path", "index.ts");
+  await setInput(".plugin-entry-content", 'export default function pluginExtension() { return null; }\n');
+  ok(
+    await app.evaluate(`Boolean(document.querySelector('.plugin-code-warning')) && document.querySelector('.plugin-entry-path')?.value === 'index.ts'`),
+    "editor shows the code warning after adding an entry",
+  );
+  const entryFile = path.join(pluginDir("ui-test-pack"), "index.ts");
+  const manifestBeforeEntry = readJson(pluginFile("ui-test-pack"));
+  ok(!("entry" in manifestBeforeEntry) && !existsSync(entryFile), "plugin on disk is still data-only before saving the new entry");
+
+  await clearToasts();
+  await app.evaluate(`document.querySelector('.plugin-editor-save')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugin-confirm-dialog'))`), 5000);
+  await sleep(80);
+  const saveConfirm = await app.evaluate(`(() => {
+    const dialog = document.querySelector('.plugin-confirm-dialog');
+    const cancel = dialog?.querySelector('.plugin-confirm-cancel');
+    const confirm = dialog?.querySelector('.plugin-confirm-save');
+    return {
+      mode: dialog?.dataset.confirmMode,
+      role: dialog?.getAttribute('role'),
+      modal: dialog?.getAttribute('aria-modal'),
+      overlay: Boolean(document.querySelector('.plugin-confirm-overlay')),
+      title: dialog?.querySelector('.plugin-confirm-title')?.textContent?.trim() || '',
+      warning: dialog?.querySelector('.plugin-confirm-warning')?.textContent?.trim() || '',
+      note: dialog?.querySelector('.plugin-confirm-note')?.textContent?.trim() || '',
+      cancelFocused: document.activeElement === cancel,
+      cancelText: cancel?.textContent?.trim() || '',
+      confirmText: confirm?.textContent?.trim() || '',
+      cardEnabled: document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"]')?.dataset.pluginEnabled,
+      modalSettings: Boolean(document.querySelector('.modal-settings')),
+    };
+  })()`);
+  ok(
+    saveConfirm.role === "alertdialog" && saveConfirm.modal === "true" && saveConfirm.overlay && saveConfirm.mode === "save",
+    "Saving a code entry on an enabled plugin opens the save-time confirmation alertdialog: " + JSON.stringify(saveConfirm),
+  );
+  ok(
+    /UI Test Pack/.test(saveConfirm.title) && /Add entry/i.test(saveConfirm.title) && /Runs local code/i.test(saveConfirm.title) && /not OS-sandboxed/i.test(saveConfirm.warning) && /local code/i.test(saveConfirm.warning),
+    "Save confirmation explains adding an entry will run local code, not OS-sandboxed: " + JSON.stringify({ title: saveConfirm.title, warning: saveConfirm.warning }),
+  );
+  ok(
+    saveConfirm.cancelFocused && saveConfirm.cancelText === "Cancel" && saveConfirm.confirmText === "Save changes" && saveConfirm.note === "Changes apply on the next Pi session. Reload app to load them now.",
+    "Save confirmation focuses Cancel, offers explicit Save changes and explains next-session loading: " + JSON.stringify({ cancel: saveConfirm.cancelText, confirm: saveConfirm.confirmText, note: saveConfirm.note }),
+  );
+  ok(saveConfirm.modalSettings && saveConfirm.cardEnabled === "true", "Settings stays open and the plugin stays enabled while save confirmation is pending");
+  ok(await waitDisk(() => {
+    const manifest = readJson(pluginFile("ui-test-pack"));
+    return JSON.stringify(manifest) === JSON.stringify(manifestBeforeEntry) && !existsSync(entryFile) && readRegistry().enabled.includes("ui-test-pack");
+  }), "nothing is written while save confirmation is pending (plugin without entry, still enabled)");
+
+  await app.key("Escape", "Escape", 27);
+  await waitFor(() => app.evaluate(`!document.querySelector('.plugin-confirm-dialog')`), 3000);
+  const escapeSaveState = await app.evaluate(`(() => ({
+    settingsOpen: Boolean(document.querySelector('.modal-settings')),
+    editorOpen: Boolean(document.querySelector('.plugin-editor')),
+    editorEntry: document.querySelector('.plugin-entry-path')?.value || '',
+    cardEnabled: document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"]')?.dataset.pluginEnabled,
+  }))()`);
+  ok(
+    escapeSaveState.settingsOpen && escapeSaveState.editorOpen && escapeSaveState.editorEntry === "index.ts" && escapeSaveState.cardEnabled === "true",
+    "Escape cancels save confirmation without closing Settings or losing the editor draft: " + JSON.stringify(escapeSaveState),
+  );
+  ok(await waitDisk(() => {
+    const manifest = readJson(pluginFile("ui-test-pack"));
+    return !("entry" in manifest) && !existsSync(entryFile) && readRegistry().enabled.includes("ui-test-pack");
+  }), "Escape preserves the plugin without entry and still enabled");
+
+  await clearToasts();
+  await app.evaluate(`document.querySelector('.plugin-editor-save')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugin-confirm-dialog'))`), 5000);
+  await app.evaluate(`document.querySelector('.plugin-confirm-cancel')?.click()`);
+  await waitFor(() => app.evaluate(`!document.querySelector('.plugin-confirm-dialog')`), 3000);
+  ok(
+    await app.evaluate(`Boolean(document.querySelector('.modal-settings')) && Boolean(document.querySelector('.plugin-editor')) && document.querySelector('.plugin-entry-path')?.value === 'index.ts' && document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"]')?.dataset.pluginEnabled === 'true'`),
+    "Cancel preserves the editor draft, Settings and the enabled plugin",
+  );
+  ok(await waitDisk(() => {
+    const manifest = readJson(pluginFile("ui-test-pack"));
+    return !("entry" in manifest) && !existsSync(entryFile) && readRegistry().enabled.includes("ui-test-pack");
+  }), "Cancel preserves the plugin without entry and still enabled");
+
+  await clearToasts();
+  await app.evaluate(`document.querySelector('.plugin-editor-save')?.click()`);
+  await waitFor(() => app.evaluate(`Boolean(document.querySelector('.plugin-confirm-dialog'))`), 5000);
+  await app.evaluate(`document.querySelector('.plugin-confirm-save')?.click()`);
+  await waitFor(
+    () => app.evaluate(`!document.querySelector('.plugin-confirm-dialog') && document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"]')?.dataset.pluginEnabled === 'true'`),
+    6000,
+  );
+  ok(await waitDisk(() => readJson(pluginFile("ui-test-pack")).entry === "index.ts"), "Confirm retries save with confirmExtension and persists the entry in plugin.json");
+  ok(await waitDisk(() => existsSync(entryFile)), "entry source file persisted after Confirm");
+  ok(modeOf(entryFile) === 0o600 && readFileSync(entryFile, "utf8").includes("pluginExtension"), "entry source content persisted with 0600 mode");
+  ok(await waitDisk(() => readRegistry().enabled.includes("ui-test-pack")), "Confirm keeps the enabled plugin enabled");
+  const afterSaveConfirm = await app.evaluate(`(() => ({
+    cardEnabled: document.querySelector('.plugin-card[data-plugin-id="ui-test-pack"]')?.dataset.pluginEnabled,
+    pills: [...document.querySelectorAll('.plugin-card[data-plugin-id="ui-test-pack"] .plugin-pill')].map((el) => el.textContent.replace(/\\s+/g, ' ').trim()),
+    count: document.querySelector('.plugin-count')?.textContent?.trim(),
+    editorError: document.querySelector('.plugin-editor-error')?.textContent?.trim() || '',
+    editorEntry: document.querySelector('.plugin-entry-path')?.value || '',
+    editorId: document.querySelector('.plugin-editor')?.getAttribute('data-plugin-editor-id') || '',
+    restart: Boolean(document.querySelector('.plugins-restart-notice')),
+    toasts: [...document.querySelectorAll('.toast')].map((el) => el.textContent.replace(/\\s+/g, ' ').trim()),
+  }))()`);
+  ok(
+    afterSaveConfirm.editorId === "ui-test-pack" && afterSaveConfirm.editorEntry === "index.ts" && afterSaveConfirm.editorError === "",
+    "Confirmed save refreshes the editor with the entry and no error: " + JSON.stringify(afterSaveConfirm),
+  );
+  ok(
+    afterSaveConfirm.cardEnabled === "true" && afterSaveConfirm.pills.includes("Enabled") && afterSaveConfirm.pills.some((pill) => /Runs code/i.test(pill)),
+    "Saved plugin card remains enabled and shows Runs code: " + JSON.stringify(afterSaveConfirm.pills),
+  );
+  ok(afterSaveConfirm.count === "1/1", "Plugin count stays 1/1 after confirmed save: " + afterSaveConfirm.count);
+  ok(
+    afterSaveConfirm.restart && afterSaveConfirm.toasts.some((text) => /Plugin "UI Test Pack" saved/.test(text)),
+    "Confirmed save shows restart notice and saved toast: " + JSON.stringify(afterSaveConfirm.toasts),
+  );
+
   // 5. Delete with mocked window.confirm: file removed and UI empty state restored.
   await app.evaluate(`document.querySelector('.plugin-editor-cancel')?.click()`);
   await waitFor(() => app.evaluate(`!document.querySelector('.plugin-editor')`), 3000);

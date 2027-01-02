@@ -326,6 +326,38 @@ try {
   ok(acceptViaBridge.status === 404, "bridge does not expose accept (user-only action)");
   ok(service.listProposals(root).some((p) => p.id === createdViaBridge.payload.proposal.id), "bridge cannot accept proposals");
 
+  // PLAT-12: bridge cap covers two 4 MB proposal fields (old 6 MB cap rejected this).
+  const nearLimitPath = path.join(root, "near-limit.txt");
+  const nearOld = "a".repeat(Math.floor(3.4 * 1024 * 1024));
+  const nearNew = "b".repeat(Math.floor(3.4 * 1024 * 1024));
+  writeFileSync(nearLimitPath, nearOld);
+  const nearLimit = await request("/propose-edit", {
+    body: { workspaceRoot: root, filePath: "near-limit.txt", oldText: nearOld, newText: nearNew, title: "Near limit" },
+  });
+  ok(nearLimit.status === 200 && nearLimit.payload?.proposal?.id, "bridge accepts valid oldText+newText proposal above old 6 MB cap");
+  ok(nearLimit.payload.proposal.additions === 1 && nearLimit.payload.proposal.deletions === 1, "near-limit proposal summary computed");
+  service.rejectProposal(nearLimit.payload.proposal.id);
+  rmSync(nearLimitPath, { force: true });
+  // Oversized body returns a clean 413 JSON response instead of a socket reset.
+  let tooLargeResponse = null;
+  let tooLargeError = null;
+  try {
+    const res = await fetch(info.url + "/propose-edit", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer ide-test-token",
+        "x-pi-nook-profile-id": "default",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ workspaceRoot: root, filePath: "src/hello.ts", newText: "x".repeat(13 * 1024 * 1024) }),
+    });
+    tooLargeResponse = { status: res.status, payload: await res.json().catch(() => null) };
+  } catch (error) {
+    tooLargeError = error;
+  }
+  ok(!tooLargeError, "oversized request receives a response instead of socket reset: " + (tooLargeError?.message || ""));
+  ok(tooLargeResponse?.status === 413 && tooLargeResponse?.payload?.code === "ETOOLARGE", "oversized bridge body returns clean 413 ETOOLARGE JSON");
+
   // 7. propose_edit extension tool contract with live bridge.
   process.env.PI_NOOK_IDE_URL = info.url;
   process.env.PI_NOOK_IDE_TOKEN = info.token;

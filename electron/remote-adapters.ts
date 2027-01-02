@@ -163,12 +163,15 @@ export class RemoteAdapterRegistry {
     const entry = this.entries.get(adapter.id);
     if (!entry || entry.adapter !== adapter) return;
     try {
-      await adapter.stop();
+      const pending = adapter.stop();
+      // adapter.stop() stops loops/timers synchronously before awaiting cleanup;
+      // reflect the terminal state immediately so config reconciliation is visible.
       entry.state = "stopped";
       delete entry.error;
       delete entry.errorCode;
       delete entry.lastError;
       delete entry.lastEventAt;
+      await pending;
     } catch (error) {
       entry.state = "error";
       entry.error = safeErrorText(error);
@@ -178,8 +181,12 @@ export class RemoteAdapterRegistry {
     }
   }
 
-  async startAll(contextFor: (adapter: RemoteAdapter) => RemoteAdapterContext): Promise<void> {
+  async startAll(
+    contextFor: (adapter: RemoteAdapter) => RemoteAdapterContext,
+    shouldStart?: (adapter: RemoteAdapter) => boolean,
+  ): Promise<void> {
     for (const entry of this.entries.values()) {
+      if (shouldStart && !shouldStart(entry.adapter)) continue;
       if (entry.state === "running" || entry.state === "connected") continue;
       await this.startAdapter(entry.adapter, contextFor(entry.adapter));
     }

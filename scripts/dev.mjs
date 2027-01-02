@@ -30,8 +30,11 @@ await server.listen();
 const url = `http://localhost:${server.config.server.port || 5173}`;
 console.log(`[vite] ${url}`);
 
-const electronBin = join(root, "node_modules/.bin/electron");
-const child = spawn(electronBin, [".", "--no-sandbox"], {
+// Spawn Electron's CLI script with the current Node binary: on Windows
+// node_modules/.bin/electron is a .cmd shell shim that cannot be spawned
+// without a shell, while node_modules/electron/cli.js works on every platform.
+const electronCli = join(root, "node_modules", "electron", "cli.js");
+const child = spawn(process.execPath, [electronCli, ".", "--no-sandbox"], {
   cwd: root,
   env: { ...process.env, VITE_DEV_SERVER_URL: url },
   stdio: "inherit",

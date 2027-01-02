@@ -156,7 +156,7 @@ function lspExtension(pi: ExtensionAPI): void {
 			"Query the workspace language server (read-only): diagnostics for a file, hover, definition, references, document symbols, or workspace symbols. Line and character are 1-based in the tool parameters.",
 		promptSnippet: "Query read-only LSP diagnostics, hover, definition, references, document and workspace symbols",
 		promptGuidelines: [
-			"Use action=diagnostics after editing a file to check for type/syntax errors.",
+			"Use action=diagnostics after editing a file to check for type/syntax errors. Pass refresh=true to force a fresh language-server round trip instead of cached results.",
 			"Use action=hover/definition/references with a file path and 1-based line/character to inspect code.",
 			"Use action=document-symbol for an outline of one file and action=workspace-symbol with a query to search the workspace.",
 			"LSP is read-only: rename, formatting, code actions and workspace edits are blocked by design.",
@@ -170,6 +170,7 @@ function lspExtension(pi: ExtensionAPI): void {
 			line: Type.Optional(Type.Number({ description: "1-based line number (hover/definition/references)" })),
 			character: Type.Optional(Type.Number({ description: "1-based character/column number (hover/definition/references)" })),
 			query: Type.Optional(Type.String({ description: "Search query for workspace-symbol" })),
+			refresh: Type.Optional(Type.Boolean({ description: "Force fresh diagnostics from the language server instead of cached results (diagnostics only)" })),
 		}),
 		defaultActive: true,
 		executionMode: "sequential",

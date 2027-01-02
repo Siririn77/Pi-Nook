@@ -31,9 +31,11 @@ import {
   adapterLog,
   adapterOptionsFromContext,
   asRecord,
+  boundRecentIds,
   clampText,
   formatRemoteReply,
   isAbortError,
+  loadAdapterState,
   normalizeChatCommand,
   parseJsonSafe,
   readAdapterSecret,
@@ -41,6 +43,7 @@ import {
   resolveFetch,
   resolveInboundDeviceToken,
   safeErrorText,
+  saveAdapterState,
   type FetchLike,
 } from "./remote-adapter-util.ts";
 
@@ -118,6 +121,7 @@ export class MattermostAdapter implements RemoteAdapter {
   private pollLoopPromise: Promise<void> | null = null;
   private seenPostIds = new Set<string>();
   private sinceByChannel = new Map<string, number>();
+  private startedAtMs = 0;
   private backoffMs = 0;
   private state: RemoteAdapterRuntimeState = "stopped";
   private detail: string | undefined;
@@ -154,12 +158,13 @@ export class MattermostAdapter implements RemoteAdapter {
     return [...this.allowedChatIds];
   }
 
-  private async apiRequest(method: string, apiPath: string, body?: unknown, signal?: AbortSignal, tokenOverride?: string): Promise<any> {
+  private async apiRequest(method: string, apiPath: string, body?: unknown, signal?: AbortSignal, tokenOverride?: string, baseUrlOverride?: string): Promise<any> {
     const token = tokenOverride ?? this.token;
+    const baseUrl = baseUrlOverride ?? this.baseUrl;
     if (!token) throw new RemoteError("ADAPTER_SECRET_MISSING", "Mattermost access token is not configured");
-    if (!this.baseUrl) throw new RemoteError("ADAPTER_UNCONFIGURED", "Mattermost baseUrl is not configured");
+    if (!baseUrl) throw new RemoteError("ADAPTER_UNCONFIGURED", "Mattermost baseUrl is not configured");
     const fetchImpl = resolveFetch(this.fetchOption);
-    const url = `${this.baseUrl}${MATTERMOST_API}${apiPath}`;
+    const url = `${baseUrl}${MATTERMOST_API}${apiPath}`;
     let response: any;
     try {
       response = await fetchImpl(url, {
@@ -232,8 +237,20 @@ export class MattermostAdapter implements RemoteAdapter {
     this.allowedChatIds = [...config.allowedChatIds];
     this.botUserId = null;
     this.botUsername = null;
-    this.seenPostIds.clear();
-    this.sinceByChannel.clear();
+    // Restore bounded dedupe + cursors across stop/restart; never seed since=0.
+    const persisted = loadAdapterState<{ seenPostIds?: unknown; sinceByChannel?: unknown }>(ctx);
+    if (persisted && Array.isArray(persisted.seenPostIds)) {
+      const ids = persisted.seenPostIds.filter((id): id is string => typeof id === "string" && id.length > 0);
+      this.seenPostIds = new Set(boundRecentIds(ids, MAX_SEEN_POSTS));
+    }
+    if (persisted && persisted.sinceByChannel && typeof persisted.sinceByChannel === "object" && !Array.isArray(persisted.sinceByChannel)) {
+      for (const [channelId, raw] of Object.entries(persisted.sinceByChannel as Record<string, unknown>)) {
+        const value = Number(raw);
+        if (channelId && Number.isFinite(value) && value >= 0) this.sinceByChannel.set(channelId, Math.trunc(value));
+      }
+    }
+    // Seed the first poll from adapter start time (server-time approximation) rather than since=0.
+    this.startedAtMs = this.now();
     this.backoffMs = 0;
     this.running = true;
     this.abort = new AbortController();
@@ -266,16 +283,55 @@ export class MattermostAdapter implements RemoteAdapter {
   private startPollingFallback(reason: string): void {
     const channels = this.channelsForPolling();
     if (channels.length === 0) {
-      this.pollingMode = false;
-      this.state = "error";
-      this.lastError = `${reason}; no channels configured for polling`;
-      this.detail = "Mattermost inbound unavailable";
-      throw new RemoteError("ADAPTER_ERROR", this.lastError);
+      const message = `${reason}; no channels configured for polling`;
+      this.resetAfterFailure(message);
+      throw new RemoteError("ADAPTER_ERROR", message);
     }
     this.pollingMode = true;
     this.state = "connected";
     this.detail = `Mattermost polling active (${reason})`;
     this.ensurePollLoop();
+  }
+
+  /**
+   * Reset runtime state after a terminal start/fallback failure so a later
+   * Start (after fixing config) is not a no-op. Persisted dedupe/cursors stay.
+   */
+  private resetAfterFailure(message: string): void {
+    this.running = false;
+    this.pollingMode = false;
+    try {
+      this.abort?.abort();
+    } catch {
+      // ignore
+    }
+    this.abort = null;
+    const ws = this.ws;
+    this.ws = null;
+    this.wsConnected = false;
+    if (ws) {
+      try {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        if (typeof ws.close === "function") ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.token = null;
+    this.baseUrl = "";
+    this.teamId = undefined;
+    this.channelAllowlist = [];
+    this.allowedChatIds = [];
+    this.botUserId = null;
+    this.botUsername = null;
+    this.backoffMs = 0;
+    this.state = "error";
+    this.lastError = message;
+    this.detail = "Mattermost inbound unavailable";
+    this.persistState();
   }
 
   private ensurePollLoop(): void {
@@ -415,6 +471,18 @@ export class MattermostAdapter implements RemoteAdapter {
       if (typeof first === "string") this.seenPostIds.delete(first);
     }
     this.seenPostIds.add(postId);
+    this.persistState();
+  }
+
+  private persistState(): void {
+    const since: Record<string, number> = {};
+    for (const [channelId, value] of this.sinceByChannel) {
+      if (typeof channelId === "string" && channelId && Number.isFinite(value)) since[channelId] = value;
+    }
+    saveAdapterState(this.ctx, {
+      seenPostIds: boundRecentIds(this.seenPostIds, MAX_SEEN_POSTS),
+      sinceByChannel: since,
+    });
   }
 
   /** Perform one REST polling pass over configured channels (fallback mode). */
@@ -429,7 +497,12 @@ export class MattermostAdapter implements RemoteAdapter {
     try {
       let processed = 0;
       for (const channelId of channels) {
-        const since = this.sinceByChannel.get(channelId) ?? 0;
+        let since = this.sinceByChannel.get(channelId);
+        if (since === undefined || !Number.isFinite(since) || since < this.startedAtMs) {
+          since = this.startedAtMs > 0 ? this.startedAtMs : this.now();
+          this.sinceByChannel.set(channelId, since);
+          this.persistState();
+        }
         const payload = await this.apiRequest(
           "GET",
           `/channels/${encodeURIComponent(channelId)}/posts?since=${encodeURIComponent(String(since))}&per_page=60`,
@@ -452,9 +525,13 @@ export class MattermostAdapter implements RemoteAdapter {
         }
         list.sort((a, b) => (Number(a.create_at) || 0) - (Number(b.create_at) || 0));
         for (const post of list) {
-          processed += await this.processPost(post);
           const createdAt = Number(post.create_at);
-          if (Number.isFinite(createdAt) && createdAt > since) this.sinceByChannel.set(channelId, createdAt);
+          if (Number.isFinite(createdAt) && createdAt < since) continue;
+          processed += await this.processPost(post);
+          if (Number.isFinite(createdAt) && createdAt > since) {
+            this.sinceByChannel.set(channelId, createdAt);
+            this.persistState();
+          }
         }
       }
       this.backoffMs = 0;
@@ -537,8 +614,8 @@ export class MattermostAdapter implements RemoteAdapter {
     this.allowedChatIds = [];
     this.botUserId = null;
     this.botUsername = null;
-    this.seenPostIds.clear();
-    this.sinceByChannel.clear();
+    // Keep seen post ids + cursors (persisted) so restart/WS fallback cannot replay.
+    this.persistState();
     this.backoffMs = 0;
     this.state = "stopped";
     this.detail = undefined;
@@ -562,19 +639,14 @@ export class MattermostAdapter implements RemoteAdapter {
     if (!options.baseUrl) return { ok: false, errorCode: "ADAPTER_UNCONFIGURED", error: "Mattermost baseUrl is required" };
     const token = readAdapterSecret(ctx, "access-token");
     if (!token) return { ok: false, errorCode: "ADAPTER_SECRET_MISSING", error: "Mattermost access token is not configured" };
-    const previousBaseUrl = this.baseUrl;
-    const previousToken = this.token;
-    this.baseUrl = options.baseUrl;
-    this.token = token;
     try {
-      const me = await this.apiRequest("GET", "/users/me");
+      // Test with per-request overrides; never mutate live adapter fields while
+      // WebSocket/poll loops are running against the configured workspace.
+      const me = await this.apiRequest("GET", "/users/me", undefined, undefined, token, options.baseUrl);
       const username = typeof me?.username === "string" ? me.username : "ok";
       return { ok: true, detail: `Mattermost API reachable (@${redactWithSecrets(username, [token])})` };
     } catch (error) {
       return { ok: false, errorCode: remoteErrorCode(error) || "ADAPTER_ERROR", error: safeErrorText(error, [token]) };
-    } finally {
-      this.baseUrl = previousBaseUrl;
-      this.token = previousToken;
     }
   }
 }

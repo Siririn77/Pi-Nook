@@ -17,7 +17,13 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { IdeError, type IdeService } from "./ide.ts";
 
-const MAX_BRIDGE_BODY = 6 * 1024 * 1024;
+/**
+ * Proposal payloads may carry both `oldText` and `newText` at the IDE 4 MB
+ * limit each (`IDE_MAX_WRITE_BYTES`), plus JSON escaping/overhead. The bridge
+ * cap must stay above the largest valid proposal body; 12 MB covers two 4 MB
+ * fields with generous JSON overhead. Larger bodies get a clean 413 response.
+ */
+export const MAX_BRIDGE_BODY = 12 * 1024 * 1024;
 
 export interface IdeBridgeOptions {
   service: IdeService;
@@ -37,13 +43,14 @@ function timingSafeEqualText(a: string, b: string): boolean {
   }
 }
 
-function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+function sendJson(res: http.ServerResponse, status: number, payload: unknown, extraHeaders: Record<string, string> = {}): void {
   if (res.writableEnded) return;
   try {
     const body = JSON.stringify(payload);
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
+      ...extraHeaders,
     });
     res.end(body);
   } catch {
@@ -123,17 +130,36 @@ export class IdeBridge {
   private readBody(req: http.IncomingMessage): Promise<Record<string, any>> {
     return new Promise((resolve, reject) => {
       let total = 0;
+      let tooLarge = false;
+      let settled = false;
       const chunks: Buffer[] = [];
+      const rejectTooLarge = () => {
+        if (tooLarge || settled) return;
+        tooLarge = true;
+        settled = true;
+        chunks.length = 0;
+        // Do NOT destroy the socket here: let the handler write a clean 413
+        // response first. Remaining request bytes are drained and discarded.
+        try {
+          req.resume();
+        } catch {
+          // ignore drain failure
+        }
+        reject(new IdeError("Request body too large", "ETOOLARGE"));
+      };
+      const declaredLength = Number(req.headers["content-length"]);
       req.on("data", (chunk: Buffer) => {
+        if (tooLarge) return;
         total += chunk.length;
         if (total > MAX_BRIDGE_BODY) {
-          reject(new IdeError("Request body too large", "ETOOLARGE"));
-          req.destroy();
+          rejectTooLarge();
           return;
         }
         chunks.push(chunk);
       });
       req.on("end", () => {
+        if (tooLarge || settled) return;
+        settled = true;
         const raw = Buffer.concat(chunks).toString("utf8").trim();
         if (!raw) {
           resolve({});
@@ -150,7 +176,14 @@ export class IdeBridge {
           reject(new IdeError("Invalid JSON body", "EINVAL"));
         }
       });
-      req.on("error", (error) => reject(error));
+      req.on("error", (error) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      });
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_BRIDGE_BODY) {
+        rejectTooLarge();
+      }
     });
   }
 
@@ -239,11 +272,17 @@ export class IdeBridge {
       }
       sendJson(res, 404, { ok: false, error: `Unknown IDE bridge route: ${method} ${url.pathname}` });
     } catch (error) {
-      sendJson(res, errorStatus(error), {
-        ok: false,
-        code: errorCode(error) || undefined,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const status = errorStatus(error);
+      sendJson(
+        res,
+        status,
+        {
+          ok: false,
+          code: errorCode(error) || undefined,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        status === 413 ? { Connection: "close" } : {},
+      );
     }
   }
 

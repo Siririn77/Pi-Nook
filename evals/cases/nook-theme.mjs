@@ -169,7 +169,7 @@ try {
   }
 
   // 11. Custom Nook presets: global library, validation, slug ids, overwrite, limit, delete, robust read.
-  const presetsEnv = path.join(tmp, "presets-env");
+  const presetsEnv = path.join(tmp, "presets-env", "pi-nook");
   const presetsBase = path.join(presetsEnv, "agent");
   const presetsFile = path.join(presetsEnv, "nook-presets.json");
   mkdirSync(presetsBase, { recursive: true });
@@ -243,7 +243,7 @@ try {
   assert(same(JSON.parse(readFileSync(presetsFile, "utf8")).presets, []), "deleting the last preset persists an empty presets array");
 
   // Limit: 24 presets max, overwrite still allowed at the limit, delete frees a slot.
-  const limitEnv = path.join(tmp, "presets-limit");
+  const limitEnv = path.join(tmp, "presets-limit", "pi-nook");
   const limitBase = path.join(limitEnv, "agent");
   mkdirSync(limitBase, { recursive: true });
   for (let i = 1; i <= 24; i++) {
@@ -262,7 +262,7 @@ try {
   assert((statSync(path.join(limitEnv, "nook-presets.json")).mode & 0o777) === 0o600, "limit fixture nook-presets.json keeps 0600 mode");
 
   // Corrupt/missing/invalid files read defensively as empty or filtered.
-  const corruptEnv = path.join(tmp, "presets-corrupt");
+  const corruptEnv = path.join(tmp, "presets-corrupt", "pi-nook");
   const corruptBase = path.join(corruptEnv, "agent");
   const corruptFile = path.join(corruptEnv, "nook-presets.json");
   mkdirSync(corruptBase, { recursive: true });

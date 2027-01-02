@@ -4,8 +4,10 @@
  *
  * Connection sources (in order):
  *   1. PI_NOOK_API_URL + PI_NOOK_API_TOKEN (both required together)
- *   2. <configRoot>/local-api.json, where configRoot is
- *      PI_NOOK_CONFIG_DIR || $XDG_CONFIG_HOME/pi-nook || ~/.config/pi-nook
+ *   2. <configRoot>/local-api.json, where configRoot is the stable Pi Nook
+ *      config root: PI_NOOK_CONFIG_DIR || $XDG_CONFIG_HOME/pi-nook ||
+ *      ~/.config/pi-nook. It intentionally does NOT follow PI_NOOK_AGENT_DIR
+ *      or prefs.agentDir (agent data can live elsewhere).
  *
  * The token is never printed, logged or included in error messages.
  */
@@ -16,6 +18,8 @@ import path from "node:path";
 
 export const UNAVAILABLE_MESSAGE = "Pi Nook is not running / local API unavailable";
 export const DEFAULT_TIMEOUT_MS = 10_000;
+export const DEFAULT_ROUTINE_TIMEOUT_MS = 120_000;
+export const MAX_ROUTINE_TIMEOUT_MS = 600_000;
 export const CONNECTION_FILENAME = "local-api.json";
 
 export class NookClientError extends Error {
@@ -39,6 +43,23 @@ export function resolveConfigRoot(env = process.env, home = os.homedir()) {
   const xdg = envValue(env, "XDG_CONFIG_HOME");
   if (xdg) return path.resolve(xdg, "pi-nook");
   return path.resolve(home || os.homedir(), ".config", "pi-nook");
+}
+
+function positiveInt(raw, min, max) {
+  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) return null;
+  const value = Number(raw.trim());
+  if (!Number.isInteger(value) || value < min || value > max) return null;
+  return value;
+}
+
+/** Default request timeout (PI_NOOK_TIMEOUT_MS override for slow hosts/tests). */
+export function resolveDefaultTimeoutMs(env = process.env) {
+  return positiveInt(envValue(env, "PI_NOOK_TIMEOUT_MS"), 50, MAX_ROUTINE_TIMEOUT_MS) ?? DEFAULT_TIMEOUT_MS;
+}
+
+/** Manual routine runs can legitimately wait for a cold Pi RPC start. */
+export function resolveRoutineTimeoutMs(env = process.env) {
+  return positiveInt(envValue(env, "PI_NOOK_ROUTINE_TIMEOUT_MS"), 50, MAX_ROUTINE_TIMEOUT_MS) ?? DEFAULT_ROUTINE_TIMEOUT_MS;
 }
 
 function isLoopbackHost(hostname) {
@@ -245,9 +266,9 @@ export function requestLocalApi(connection, method, apiPath, options = {}) {
 
 /** Create a lazily-connecting client (re-reads env/file on each call so token rotation works). */
 export function createNookClient(options = {}) {
-  const timeoutMs =
-    Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
   const env = options.env || process.env;
+  const configured = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : null;
+  const timeoutMs = configured ?? resolveDefaultTimeoutMs(env);
   const configRoot = options.configRoot;
   const resolve = () => resolveConnection({ env, configRoot });
   const request = (method, apiPath, callOptions = {}) => {

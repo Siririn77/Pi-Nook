@@ -3,7 +3,7 @@
  * cwd path guard, ring buffer, soft wait, groups, Build-only guard and shutdown cleanup.
  */
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -28,6 +28,18 @@ const pi = {
 processesExtension(pi);
 assert(typeof tools.background_process?.execute === "function", "tool registered");
 const ctx = { cwd: workspace };
+
+// PLAT-13 static/pure checks: graceful Windows stop, status/liveness checks, no forced stopped.
+const { windowsTaskkillArgs, isProcessAlive } = mod;
+assert(typeof windowsTaskkillArgs === "function" && typeof isProcessAlive === "function", "process stop helpers exported");
+assert(JSON.stringify(windowsTaskkillArgs(1234, "SIGTERM")) === JSON.stringify(["/pid", "1234", "/T"]), "Windows SIGTERM uses graceful taskkill without /F");
+assert(JSON.stringify(windowsTaskkillArgs(1234, "SIGKILL")) === JSON.stringify(["/pid", "1234", "/T", "/F"]), "Windows SIGKILL forces taskkill /F");
+assert(isProcessAlive(process.pid) === true && isProcessAlive(999999999) === false, "isProcessAlive probes live/dead pids");
+const processesSrc = readFileSync(new URL("../../agent/extensions/processes.ts", import.meta.url), "utf8");
+assert(processesSrc.includes("windowsTaskkillArgs(pid, signal)") && processesSrc.includes("result.status === 0"), "Windows taskkill exit status is checked");
+assert(processesSrc.includes("stop failed:") && processesSrc.includes("entry.stopRequested = false"), "failed stop keeps the entry running with explicit error");
+assert(!/finishEntry\(entry, "stopped"/.test(processesSrc), "stop path never force-marks a possibly-live process stopped");
+assert(processesSrc.includes("Group labels match strictly by name"), "numeric group labels are matched by name only");
 
 const call = async (params, signal) => {
   const res = await tools.background_process.execute("tc", params, signal, () => {}, ctx);
@@ -86,6 +98,16 @@ try {
   assert(!stopped.details.isError && stopped.details.stopped[0].status === "stopped", "stop marks stopped");
   const afterStop = await call({ action: "status", id: longId });
   assert(afterStop.text.includes("stopped"), "status reflects stopped");
+
+  // Numeric group label must never be interpreted as a PID.
+  const otherProc = await call({ action: "start", command: "sleep 30", name: "other", group: "other-group" });
+  const otherPid = otherProc.details.process.pid;
+  const numericProc = await call({ action: "start", command: "sleep 30", name: "numeric", group: String(otherPid) });
+  const numericStop = await call({ action: "stop", group: String(otherPid) });
+  assert(!numericStop.details.isError && numericStop.details.stopped.length === 1 && numericStop.details.stopped[0].id === numericProc.details.process.id, "numeric group stop targets only the matching group entry");
+  const otherStill = await call({ action: "status", id: otherProc.details.process.id });
+  assert(otherStill.details.process.status === "running" && isProcessAlive(otherPid), "numeric group stop never kills a process by PID");
+  await call({ action: "stop", id: otherProc.details.process.id });
 
   // Group stop
   const g1 = await call({ action: "start", command: "sleep 30", name: "g1", group: "batch" });

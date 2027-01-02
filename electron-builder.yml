@@ -21,6 +21,12 @@ extraResources:
     to: pi-skills
   - from: node_modules/@lydell
     to: terminal/node_modules/@lydell
+  - from: bin
+    to: bin
+  - from: .
+    to: .
+    filter:
+      - package.json
 extraMetadata:
   main: dist-electron/main.mjs
 publish:

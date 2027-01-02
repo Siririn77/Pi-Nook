@@ -41,6 +41,7 @@ import {
   adapterOptionsFromContext,
   clampText,
   formatRemoteReply,
+  loadAdapterState,
   normalizeChatCommand,
   parseJsonSafe,
   readAdapterSecret,
@@ -48,6 +49,7 @@ import {
   resolveFetch,
   resolveInboundDeviceToken,
   safeErrorText,
+  saveAdapterState,
   type FetchLike,
 } from "./remote-adapter-util.ts";
 
@@ -56,6 +58,9 @@ export const OFFICIAL_ACCOUNT_API_BASE = "https://api.weixin.qq.com";
 const MAX_CALLBACK_BODY_BYTES = 256 * 1024;
 const DEFAULT_TOKEN_EXPIRES_SEC = 7200;
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
+export const WECOM_CALLBACK_MAX_SKEW_MS = 5 * 60_000;
+export const WECOM_MSG_DEDUPE_TTL_MS = 10 * 60_000;
+const MAX_SEEN_MESSAGES = 500;
 
 /* ------------------------------------------------------------------ */
 /* Official WeChat/WeCom crypto + XML helpers                          */
@@ -85,6 +90,24 @@ export function verifyWechatSignature(
   const left = Buffer.from(expected, "utf8");
   const right = Buffer.from(signature.toLowerCase(), "utf8");
   return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+/** WeChat timestamps are epoch seconds (ms also tolerated); reject stale/future callbacks. */
+export function isFreshWechatTimestamp(
+  timestamp: unknown,
+  nowMs: number,
+  maxSkewMs: number = WECOM_CALLBACK_MAX_SKEW_MS,
+): boolean {
+  const raw = typeof timestamp === "string" ? timestamp.trim() : typeof timestamp === "number" ? String(timestamp) : "";
+  if (!/^\d{1,14}$/.test(raw)) return false;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return false;
+  const tsMs = raw.length >= 12 ? value : value * 1000;
+  return Math.abs(nowMs - tsMs) <= maxSkewMs;
+}
+
+function envelopeFingerprint(value: string): string {
+  return crypto.createHash("sha1").update(String(value ?? ""), "utf8").digest("hex");
 }
 
 /** EncodingAESKey is 43 base64 chars (no padding) representing a 32-byte AES key. */
@@ -332,6 +355,7 @@ export class WeComAdapter implements RemoteAdapter {
   private lastError: string | undefined;
   private lastEventAt: number | undefined;
   private callbackServer: http.Server | null = null;
+  private seenMessages = new Map<string, number>();
 
   constructor(options: WeComAdapterOptions = {}) {
     this.fetchOption = options.fetch;
@@ -433,6 +457,15 @@ export class WeComAdapter implements RemoteAdapter {
     this.encodingAESKey = readAdapterSecret(ctx, "encoding-aes-key");
     this.accessToken = null;
     this.accessTokenExpiresAt = 0;
+    const persisted = loadAdapterState<{ seenMessages?: unknown }>(ctx);
+    if (persisted && persisted.seenMessages && typeof persisted.seenMessages === "object" && !Array.isArray(persisted.seenMessages)) {
+      const now = this.now();
+      for (const [key, raw] of Object.entries(persisted.seenMessages as Record<string, unknown>)) {
+        const expiry = Number(raw);
+        if (key && Number.isFinite(expiry) && expiry > now) this.seenMessages.set(key, Math.trunc(expiry));
+      }
+    }
+    this.pruneSeenMessages();
     this.running = true;
     delete this.lastError;
     this.lastEventAt = undefined;
@@ -446,10 +479,33 @@ export class WeComAdapter implements RemoteAdapter {
     }
     this.state = "connected";
     const callbackNote = this.callbackCryptoReady() ? "callback ready" : "callback crypto not configured";
+    const plaintextNote =
+      this.mode === "official-account" && options.allowPlaintextCallbacks === true
+        ? "; plaintext callbacks enabled (body not authenticated)"
+        : "";
     this.detail =
       this.mode === "wecom"
         ? `WeCom self-built app ready (${callbackNote})`
-        : `WeChat Official Account ready (${callbackNote})`;
+        : `WeChat Official Account ready (${callbackNote}${plaintextNote})`;
+  }
+
+  private pruneSeenMessages(): void {
+    const now = this.now();
+    for (const [key, expiry] of this.seenMessages) {
+      if (!Number.isFinite(expiry) || expiry <= now) this.seenMessages.delete(key);
+    }
+    while (this.seenMessages.size > MAX_SEEN_MESSAGES) {
+      const first = this.seenMessages.keys().next().value;
+      if (typeof first !== "string") break;
+      this.seenMessages.delete(first);
+    }
+  }
+
+  private persistState(): void {
+    this.pruneSeenMessages();
+    const seenMessages: Record<string, number> = {};
+    for (const [key, expiry] of this.seenMessages) seenMessages[key] = expiry;
+    saveAdapterState(this.ctx, { seenMessages });
   }
 
   private resetBoundState(): void {
@@ -622,7 +678,7 @@ export class WeComAdapter implements RemoteAdapter {
     });
   }
 
-  private async processInboundFields(fields: WecomInboundFields): Promise<string | null> {
+  private async processInboundFields(fields: WecomInboundFields, envelopeKey?: string): Promise<string | null> {
     const ctx = this.ctx;
     if (!ctx || !this.running || !this.mode) return null;
     const msgType = typeof fields.MsgType === "string" ? fields.MsgType.toLowerCase() : "";
@@ -632,6 +688,16 @@ export class WeComAdapter implements RemoteAdapter {
     if (!fromUser || !content.trim()) return null;
     const normalized = normalizeChatCommand(content);
     if (!normalized) return null;
+    const msgId = typeof fields.MsgId === "string" && fields.MsgId.trim() ? fields.MsgId.trim().slice(0, 128) : "";
+    const dedupeKey = msgId ? `msg:${msgId}` : envelopeKey ? `env:${envelopeKey}` : "";
+    if (dedupeKey) {
+      this.pruneSeenMessages();
+      const now = this.now();
+      const expiresAt = this.seenMessages.get(dedupeKey);
+      if (expiresAt !== undefined && expiresAt > now) return null;
+      this.seenMessages.set(dedupeKey, now + WECOM_MSG_DEDUPE_TTL_MS);
+      this.persistState();
+    }
     const chatId = fromUser;
     const deviceToken = resolveInboundDeviceToken(ctx, fromUser, chatId);
     let result: RemoteDispatchResult;
@@ -673,6 +739,9 @@ export class WeComAdapter implements RemoteAdapter {
       const nonce = queryValue(query, "nonce");
       const echostr = queryValue(query, "echostr");
       const signature = queryValue(query, "msg_signature") || queryValue(query, "signature");
+      if (!isFreshWechatTimestamp(timestamp, this.now())) {
+        return { status: 403, headers: textHeaders, body: "stale timestamp" };
+      }
       if (!echostr || !verifyWechatSignature(this.callbackToken, timestamp, nonce, signature, echostr)) {
         return { status: 403, headers: textHeaders, body: "invalid signature" };
       }
@@ -694,6 +763,9 @@ export class WeComAdapter implements RemoteAdapter {
     const timestamp = queryValue(query, "timestamp");
     const nonce = queryValue(query, "nonce");
     const signature = queryValue(query, "msg_signature") || queryValue(query, "signature");
+    if (!isFreshWechatTimestamp(timestamp, this.now())) {
+      return { status: 403, headers: textHeaders, body: "stale timestamp" };
+    }
     if (!verifyWechatSignature(this.callbackToken, timestamp, nonce, signature, encrypt)) {
       return { status: 403, headers: textHeaders, body: "invalid signature" };
     }
@@ -704,7 +776,7 @@ export class WeComAdapter implements RemoteAdapter {
     } catch {
       return { status: 400, headers: textHeaders, body: "invalid encrypted payload" };
     }
-    const replyText = await this.processInboundFields(fields);
+    const replyText = await this.processInboundFields(fields, envelopeFingerprint(encrypt));
     if (!replyText) return { status: 200, headers: textHeaders, body: "" };
     const toUser = String(fields.FromUserName || "");
     const fromUser = String(fields.ToUserName || this.corpId);
@@ -734,6 +806,9 @@ export class WeComAdapter implements RemoteAdapter {
       const nonce = queryValue(query, "nonce");
       const signature = queryValue(query, "signature");
       const echostr = queryValue(query, "echostr");
+      if (!isFreshWechatTimestamp(timestamp, this.now())) {
+        return { status: 403, headers: textHeaders, body: "stale timestamp" };
+      }
       if (!verifyWechatSignature(this.callbackToken, timestamp, nonce, signature)) {
         return { status: 403, headers: textHeaders, body: "invalid signature" };
       }
@@ -753,6 +828,10 @@ export class WeComAdapter implements RemoteAdapter {
     const encrypt = outer.Encrypt || outer.encrypt || "";
     let fields: WecomInboundFields;
     let encryptedMode = false;
+    let envelopeKey: string;
+    if (!isFreshWechatTimestamp(timestamp, this.now())) {
+      return { status: 403, headers: textHeaders, body: "stale timestamp" };
+    }
     if (encrypt) {
       if (!this.encodingAESKey) {
         return { status: 503, headers: textHeaders, body: "WeChat callback crypto is not configured" };
@@ -765,17 +844,28 @@ export class WeComAdapter implements RemoteAdapter {
         const decrypted = decryptWechatMessage(encrypt, this.encodingAESKey, this.appId);
         fields = parseWechatXml(decrypted.message) as WecomInboundFields;
         encryptedMode = true;
+        envelopeKey = envelopeFingerprint(encrypt);
       } catch {
         return { status: 400, headers: textHeaders, body: "invalid encrypted payload" };
       }
     } else {
+      // Read the live adapter option so an explicit opt-in/opt-out applies without restarting.
+      const liveOptions = this.ctx ? adapterOptionsFromContext(this.ctx) : this.options;
+      if (liveOptions.allowPlaintextCallbacks !== true) {
+        return {
+          status: 403,
+          headers: textHeaders,
+          body: "plaintext callbacks are disabled; use encrypted official-account callbacks or explicitly opt in to allowPlaintextCallbacks",
+        };
+      }
       const signature = queryValue(query, "signature");
       if (!verifyWechatSignature(this.callbackToken, timestamp, nonce, signature)) {
         return { status: 403, headers: textHeaders, body: "invalid signature" };
       }
       fields = outer as WecomInboundFields;
+      envelopeKey = envelopeFingerprint(request.body || "");
     }
-    const replyText = await this.processInboundFields(fields);
+    const replyText = await this.processInboundFields(fields, envelopeKey);
     if (!replyText) return { status: 200, headers: textHeaders, body: "" };
     const toUser = String(fields.FromUserName || "");
     const fromUser = String(fields.ToUserName || this.appId);
@@ -825,6 +915,7 @@ export class WeComAdapter implements RemoteAdapter {
       }
     }
     this.resetBoundState();
+    this.persistState();
     this.state = "stopped";
     this.detail = undefined;
     delete this.lastError;
@@ -836,6 +927,14 @@ export class WeComAdapter implements RemoteAdapter {
     if (this.lastError) out.lastError = this.lastError;
     if (this.lastEventAt !== undefined) out.lastEventAt = this.lastEventAt;
     return out;
+  }
+
+  /** Fetch a token for connectivity testing without touching live adapter state. */
+  private async requestAccessTokenForTest(url: string, secret: string): Promise<string> {
+    const payload = await this.fetchJson(url, { method: "GET", headers: { Accept: "application/json" } });
+    const token = typeof payload.access_token === "string" ? payload.access_token : "";
+    if (!token) throw new RemoteError("ADAPTER_ERROR", safeErrorText("WeCom API did not return an access token", [secret]));
+    return token;
   }
 
   async test(ctx: RemoteAdapterContext): Promise<RemoteAdapterTestResult> {
@@ -857,65 +956,25 @@ export class WeComAdapter implements RemoteAdapter {
       }
       const corpSecret = readAdapterSecret(ctx, "corp-secret");
       if (!corpSecret) return { ok: false, errorCode: "ADAPTER_SECRET_MISSING", error: "WeCom corp-secret is not configured" };
-      const previous = {
-        running: this.running,
-        mode: this.mode,
-        corpId: this.corpId,
-        agentId: this.agentId,
-        appId: this.appId,
-        corpSecret: this.corpSecret,
-        appSecret: this.appSecret,
-        accessToken: this.accessToken,
-        accessTokenExpiresAt: this.accessTokenExpiresAt,
-      };
-      this.running = true;
-      this.mode = "wecom";
-      this.corpId = options.corpId;
-      this.agentId = options.agentId;
-      this.appId = "";
-      this.corpSecret = corpSecret;
-      this.appSecret = null;
-      this.accessToken = null;
-      this.accessTokenExpiresAt = 0;
       try {
-        await this.getAccessToken(true);
+        // Test with a local request; never mutate live adapter fields while
+        // callbacks/token refresh may be running.
+        const url = `${WECOM_API_BASE}/cgi-bin/gettoken?corpid=${encodeURIComponent(options.corpId)}&corpsecret=${encodeURIComponent(corpSecret)}`;
+        await this.requestAccessTokenForTest(url, corpSecret);
         return { ok: true, detail: "WeCom API reachable (access token acquired)" };
       } catch (error) {
         return { ok: false, errorCode: remoteErrorCode(error) || "ADAPTER_ERROR", error: safeErrorText(error, [corpSecret]) };
-      } finally {
-        Object.assign(this, previous);
       }
     }
     if (!options.appId) return { ok: false, errorCode: "ADAPTER_UNCONFIGURED", error: "WeChat Official Account requires appId" };
     const appSecret = readAdapterSecret(ctx, "app-secret");
     if (!appSecret) return { ok: false, errorCode: "ADAPTER_SECRET_MISSING", error: "WeChat Official Account app-secret is not configured" };
-    const previous = {
-      running: this.running,
-      mode: this.mode,
-      corpId: this.corpId,
-      agentId: this.agentId,
-      appId: this.appId,
-      corpSecret: this.corpSecret,
-      appSecret: this.appSecret,
-      accessToken: this.accessToken,
-      accessTokenExpiresAt: this.accessTokenExpiresAt,
-    };
-    this.running = true;
-    this.mode = "official-account";
-    this.corpId = "";
-    this.agentId = "";
-    this.appId = options.appId;
-    this.corpSecret = null;
-    this.appSecret = appSecret;
-    this.accessToken = null;
-    this.accessTokenExpiresAt = 0;
     try {
-      await this.getAccessToken(true);
+      const url = `${OFFICIAL_ACCOUNT_API_BASE}/cgi-bin/token?grant_type=client_credential&appid=${encodeURIComponent(options.appId)}&secret=${encodeURIComponent(appSecret)}`;
+      await this.requestAccessTokenForTest(url, appSecret);
       return { ok: true, detail: "WeChat Official Account API reachable (access token acquired)" };
     } catch (error) {
       return { ok: false, errorCode: remoteErrorCode(error) || "ADAPTER_ERROR", error: safeErrorText(error, [appSecret]) };
-    } finally {
-      Object.assign(this, previous);
     }
   }
 }

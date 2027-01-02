@@ -14,8 +14,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { resolvePiNookConfigRoot } from "./config-root.ts";
 import {
   buildToolCatalog,
   DEFAULT_PERMISSIONS,
@@ -89,8 +89,7 @@ export interface SessionApprovalEntry {
 
 function readPrefsAgentDir(): string | undefined {
   try {
-    const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-    const prefsFile = path.join(base, "pi-nook", "prefs.json");
+    const prefsFile = path.join(resolveConfigRootForPermissions(), "prefs.json");
     const result = readJsonStore(prefsFile, { maxBytes: 1024 * 1024, validate: isPlainRecord });
     if (result.status !== "ok" || !isPlainRecord(result.raw)) return undefined;
     const dir = result.raw.agentDir;
@@ -100,6 +99,10 @@ function readPrefsAgentDir(): string | undefined {
   }
 }
 
+function resolveConfigRootForPermissions(): string {
+  return resolvePiNookConfigRoot();
+}
+
 export function resolvePermissionsAgentDir(agentDir?: string): string {
   if (agentDir && String(agentDir).trim()) return path.resolve(String(agentDir).trim());
   if (process.env.PI_NOOK_AGENT_DIR && process.env.PI_NOOK_AGENT_DIR.trim()) {
@@ -107,8 +110,7 @@ export function resolvePermissionsAgentDir(agentDir?: string): string {
   }
   const fromPrefs = readPrefsAgentDir();
   if (fromPrefs) return path.resolve(fromPrefs);
-  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-  return path.resolve(path.join(base, "pi-nook", "agent"));
+  return path.resolve(path.join(resolveConfigRootForPermissions(), "agent"));
 }
 
 export function permissionsFilePath(agentDir?: string): string {

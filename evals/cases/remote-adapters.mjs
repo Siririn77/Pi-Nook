@@ -407,6 +407,59 @@ try {
   await expectRemoteAsync(() => tg.manager.stopAdapter("matrix"), "ADAPTER_NOT_REGISTERED", "stopAdapter unregistered rejected");
   await expectRemoteAsync(() => tg.manager.testAdapter("matrix"), "ADAPTER_NOT_REGISTERED", "testAdapter unregistered rejected");
 
+  // Telegram restart/replay: persisted offset + update-id dedupe survive restart.
+  const tgr = makeManager(mods, "telegram-restart", rootA, { now: () => tgClock });
+  tgr.manager.updateConfig({ enabled: true, workspaceRoots: [rootA] });
+  tgr.manager.updateAdapterConfig("telegram", { enabled: true });
+  tgr.manager.setAdapterSecret("telegram", "bot-token", tgToken);
+  const tgRestartCode = tgr.manager.createPairingCode({ platform: "telegram", ttlMs: 300000 });
+  const tgRestartPairUpdate = {
+    update_id: 500,
+    message: { message_id: 10, from: { id: 555, username: "alice" }, chat: { id: 777 }, text: `/pair ${tgRestartCode.code}` },
+  };
+  const tgRestartStatusUpdate = {
+    update_id: 501,
+    message: { message_id: 11, from: { id: 555, username: "alice" }, chat: { id: 777 }, text: "status" },
+  };
+  const tgrUpdates = [];
+  const tgRestartSent = [];
+  let tgrServerBatch = [tgRestartPairUpdate];
+  const tgRestartFetch = makeFetch(async (call) => {
+    if (call.url.endsWith(`/bot${tgToken}/getUpdates`)) {
+      tgUpdates.length = 0;
+      tgUpdates.push(JSON.parse(call.body || "{}"));
+      return jsonResponse({ ok: true, result: tgrServerBatch });
+    }
+    if (call.url.endsWith(`/bot${tgToken}/sendMessage`)) {
+      const body = JSON.parse(call.body || "{}");
+      tgRestartSent.push(body);
+      return jsonResponse({ ok: true, result: { message_id: tgRestartSent.length + 200 } });
+    }
+    throw new Error("unexpected Telegram URL");
+  });
+  const makeTgRestartAdapter = () =>
+    new mods["remote-telegram"].TelegramAdapter({ fetch: tgRestartFetch, now: () => tgClock, autoLoop: false, backoffBaseMs: 100, backoffMaxMs: 500 });
+  let tgRestartAdapter = makeTgRestartAdapter();
+  tgr.manager.registerAdapter(tgRestartAdapter);
+  await tgr.manager.start();
+  const tgrPoll1 = await tgRestartAdapter.pollOnce();
+  ok(tgrPoll1.ok && tgrPoll1.dispatched === 1 && tgRestartSent.length === 1 && /Paired successfully/.test(tgRestartSent[0].text), "telegram restart fixture first poll pairs");
+  ok(tgr.manager.getStatus().adapters.find((a) => a.id === "telegram")?.state === "connected", "telegram restart fixture connected");
+  ok(existsSync(path.join(tgr.remoteDir, "adapter-state-telegram.json")), "telegram persisted offset state file exists");
+  await tgr.manager.stop();
+  await tgr.manager.unregisterAdapter("telegram");
+  tgrServerBatch = [tgRestartPairUpdate, tgRestartStatusUpdate];
+  tgUpdates.length = 0;
+  tgRestartAdapter = makeTgRestartAdapter();
+  tgr.manager.registerAdapter(tgRestartAdapter);
+  await tgr.manager.start();
+  const tgrPoll2 = await tgRestartAdapter.pollOnce();
+  ok(tgUpdates.length === 1 && tgUpdates[0].offset === 501, "telegram restart sends persisted confirming offset: " + tgUpdates[0]?.offset);
+  ok(tgrPoll2.ok && tgrPoll2.dispatched === 1, "telegram redelivered batch dispatches only new update");
+  ok(tgRestartSent.length === 2 && /Remote Access status/.test(tgRestartSent[1].text), "telegram replay does not duplicate pairing reply");
+  ok(tgr.manager.listDevices().length === 1, "telegram restart replay does not create a duplicate device");
+  await tgr.manager.stop();
+
   // ------------------------------------------------------------------
   // 3. Matrix adapter: mock SDK, routing, pairing, E2EE fail-closed.
   // ------------------------------------------------------------------
@@ -489,20 +542,25 @@ try {
   ok(mxClient.calls.initCrypto === 1 && mxClient.calls.start === 1, "matrix initRustCrypto + startClient invoked");
   ok(mxAdapter.hasCrypto() === true, "matrix crypto detected");
   ok(!JSON.stringify(mx.manager.getStatus()).includes(matrixToken), "matrix status has no access token");
-  const mxEvent = (sender, body, roomId, extra = {}) => ({
-    type: extra.type || "m.room.message",
-    sender,
-    getType: () => extra.type || "m.room.message",
-    getSender: () => sender,
-    getContent: () => ({ msgtype: "m.text", body, ...(extra.content || {}) }),
-    getId: () => extra.id || "$ev",
-    getRoomId: () => roomId,
-    isEncrypted: () => Boolean(extra.encrypted),
-    isDecryptionFailure: () => Boolean(extra.decryptionFailure),
-  });
   const mxAllowedRoom = { roomId: "!allowed:example.org", hasEncryptionStateEvent: () => false };
   const mxEncryptedRoom = { roomId: "!enc:example.org", hasEncryptionStateEvent: () => true };
   const mxBlockedRoom = { roomId: "!blocked:example.org", hasEncryptionStateEvent: () => false };
+  let mxEventCounter = 0;
+  const mxEvent = (sender, body, roomId, extra = {}) => {
+    mxEventCounter += 1;
+    return {
+      type: extra.type || "m.room.message",
+      sender,
+      getType: () => extra.type || "m.room.message",
+      getSender: () => sender,
+      getContent: () => ({ msgtype: "m.text", body, ...(extra.content || {}) }),
+      getId: () => extra.id || `$ev-${mxEventCounter}`,
+      getTs: () => (extra.ts !== undefined ? extra.ts : NaN),
+      getRoomId: () => roomId,
+      isEncrypted: () => Boolean(extra.encrypted),
+      isDecryptionFailure: () => Boolean(extra.decryptionFailure),
+    };
+  };
   const mxPairCode = mx.manager.createPairingCode({ platform: "matrix", ttlMs: 300000 });
   mx.hostCalls.length = 0;
   const mxPairRes = await mxAdapter.handleTimelineEvent(
@@ -536,6 +594,23 @@ try {
     mxEncryptedRoom,
   );
   ok(mxEncWithCrypto.processed === true && mxClient.calls.sent.length === 4 && mxClient.calls.sent[3].roomId === "!enc:example.org", "matrix encrypted room allowed when E2EE crypto available");
+  // Event-id dedupe + historical initial-sync age ignore.
+  const mxDupId = "$dup-event-1";
+  const mxSentBeforeDup = mxClient.calls.sent.length;
+  const mxDup1 = await mxAdapter.handleTimelineEvent(
+    mxEvent("@alice:example.org", "status", "!allowed:example.org", { id: mxDupId, ts: matrixClock + 5000 }),
+    mxAllowedRoom,
+  );
+  const mxDup2 = await mxAdapter.handleTimelineEvent(
+    mxEvent("@alice:example.org", "status", "!allowed:example.org", { id: mxDupId, ts: matrixClock + 5000 }),
+    mxAllowedRoom,
+  );
+  ok(mxDup1.processed === true && mxDup2.processed === false && mxDup2.duplicate === true && mxClient.calls.sent.length === mxSentBeforeDup + 1, "matrix dedupes event ids across replay");
+  const mxOld = await mxAdapter.handleTimelineEvent(
+    mxEvent("@alice:example.org", "status", "!allowed:example.org", { ts: matrixClock - 120000 }),
+    mxAllowedRoom,
+  );
+  ok(mxOld.processed === false && mxOld.historical === true && mxClient.calls.sent.length === mxSentBeforeDup + 1, "matrix ignores historical initial-sync events by age");
   await expectRemoteAsync(() => mxAdapter.sendText("!blocked:example.org", "hi"), "UNAUTHORIZED", "matrix sendText outside allowlist rejected");
 
   // Encrypted-room refusal without crypto (no plaintext fallback).
@@ -622,7 +697,61 @@ try {
   ok(mxLazyStatus.state === "missing_dependency" && mxLazyStatus.errorCode === "MISSING_DEPENDENCY", "matrix default loader reports missing_dependency");
   await mx.manager.stop();
   ok(mxClient.calls.stop === 1 && mxClient.listenerCount("Room.timeline") === 0, "matrix stop cleanup on crypto client");
+  const mxSentBeforeRestart = mxClient.calls.sent.length;
+  await mx.manager.start();
+  ok(mxSdkCalls.created.length === 2 && mxClient.calls.stop === 0, "matrix restart creates fresh client");
+  const mxReplayAfterRestart = await mxAdapter.handleTimelineEvent(
+    mxEvent("@alice:example.org", "status", "!allowed:example.org", { id: mxDupId, ts: matrixClock + 9000 }),
+    mxAllowedRoom,
+  );
+  ok(mxReplayAfterRestart.processed === false && mxReplayAfterRestart.duplicate === true && mxClient.calls.sent.length === 0, "matrix persisted event dedupe blocks replay after restart");
+  const mxHistoricalAfterRestart = await mxAdapter.handleTimelineEvent(
+    mxEvent("@alice:example.org", "status", "!allowed:example.org", { ts: matrixClock - 60000 }),
+    mxAllowedRoom,
+  );
+  ok(mxHistoricalAfterRestart.processed === false && mxHistoricalAfterRestart.historical === true && mxClient.calls.sent.length === 0, "matrix fresh client ignores historical timeline events");
+  await mx.manager.stop();
+  ok(mxClient.calls.stop === 1 && mxClient.listenerCount("Room.timeline") === 0, "matrix stop cleanup after restart");
   ok(!mx.logs.join("\n").includes(matrixToken) && !mx.logs.join("\n").includes(mx.manager.getDeviceToken(mx.manager.listDevices()[0].id)), "matrix logs no token");
+
+  // Matrix test(): disposable client is stopped and live adapter state is not mutated across await.
+  const mxTestMgr = makeManager(mods, "matrix-test", rootA, { now: () => matrixClock });
+  mxTestMgr.manager.updateConfig({ enabled: true, workspaceRoots: [rootA] });
+  mxTestMgr.manager.updateAdapterConfig("matrix", {
+    enabled: true,
+    homeserverUrl: "https://matrix.example.org",
+    userId: "@pinook:example.org",
+    roomAllowlist: ["!allowed:example.org"],
+  });
+  mxTestMgr.manager.setAdapterSecret("matrix", "access-token", matrixToken);
+  const mxTestClients = [];
+  const mxTestAdapter = new mods["remote-matrix"].MatrixAdapter({
+    createClient: () => {
+      const client = makeMatrixClient({ cryptoEnabled: true });
+      const originalInit = client.initRustCrypto.bind(client);
+      client.initRustCrypto = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return originalInit();
+      };
+      mxTestClients.push(client);
+      return client;
+    },
+    now: () => matrixClock,
+  });
+  mxTestMgr.manager.registerAdapter(mxTestAdapter);
+  await mxTestMgr.manager.start();
+  const mxLiveClient = mxTestClients[0];
+  ok(Boolean(mxLiveClient) && mxLiveClient.calls.start === 1, "matrix test fixture live client started");
+  const mxTestPromise = mxTestMgr.manager.testAdapter("matrix");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await mxTestAdapter.sendText("!allowed:example.org", "during-test", mxAllowedRoom);
+  ok(mxLiveClient.calls.sent.length === 1, "matrix test() does not mutate live client across await");
+  const mxTestResult = await mxTestPromise;
+  const mxTempClient = mxTestClients[1];
+  ok(mxTestResult.ok && Boolean(mxTempClient) && mxTempClient !== mxLiveClient, "matrix testAdapter creates disposable client");
+  ok(mxTempClient.calls.stop === 1 && mxLiveClient.calls.stop === 0, "matrix test() stops disposable client in finally and keeps live client running");
+  await mxTestMgr.manager.stop();
+
 
   // ------------------------------------------------------------------
   // 4. Mattermost adapter: REST + WebSocket + polling fallback.
@@ -676,6 +805,15 @@ try {
       mmPosts.push({ body, headers: call.headers, post });
       return jsonResponse(post);
     }
+    if (call.method === "GET" && call.url.includes("/api/v4/channels/chan-1/posts")) {
+      return jsonResponse({
+        order: ["p2", "p5"],
+        posts: {
+          p2: { id: "p2", channel_id: "chan-1", user_id: "user-1", message: "status", create_at: mmClock + 2000 },
+          p5: { id: "p5", channel_id: "chan-1", user_id: "user-1", message: "status", create_at: mmClock + 5000 },
+        },
+      });
+    }
     throw new Error("unexpected mattermost URL: " + call.method + " " + (call.url.includes("/api/v4/") ? call.url.split("/api/v4/")[1] : "unknown"));
   });
   const mmAdapter = new mods["remote-mattermost"].MattermostAdapter({
@@ -700,7 +838,7 @@ try {
   mm.hostCalls.length = 0;
   mmWs.message({
     event: "posted",
-    data: { post: JSON.stringify({ id: "p1", channel_id: "chan-1", user_id: "user-1", message: `!pair ${mmCode.code}`, create_at: 1000 }) },
+    data: { post: JSON.stringify({ id: "p1", channel_id: "chan-1", user_id: "user-1", message: `!pair ${mmCode.code}`, create_at: mmClock + 1000 }) },
   });
   ok(await waitFor(() => mmPosts.length === 1), "mattermost WebSocket posted event created reply");
   ok(/Paired successfully/.test(mmPosts[0].body.message) && !mmPosts[0].body.message.includes(mmCode.code), "mattermost pairing reply safe");
@@ -709,7 +847,7 @@ try {
   ok(mm.manager.listDevices().length === 1, "mattermost pairing created device");
   mmWs.message({
     event: "posted",
-    data: { post: JSON.stringify({ id: "p2", channel_id: "chan-1", user_id: "user-1", message: "status", create_at: 2000 }) },
+    data: { post: JSON.stringify({ id: "p2", channel_id: "chan-1", user_id: "user-1", message: "status", create_at: mmClock + 2000 }) },
   });
   ok(await waitFor(() => mmPosts.length === 2), "mattermost paired status reply");
   ok(/Remote Access status/.test(mmPosts[1].body.message), "mattermost status reply routed through manager");
@@ -717,16 +855,21 @@ try {
   ok(!mmPosts[1].body.message.includes(mmToken) && !mmPosts[1].body.message.includes(mmDeviceToken), "mattermost reply has no tokens");
   mmWs.message({
     event: "posted",
-    data: { post: JSON.stringify({ id: "p3", channel_id: "chan-1", user_id: "bot-user", message: "status", create_at: 3000 }) },
+    data: { post: JSON.stringify({ id: "p3", channel_id: "chan-1", user_id: "bot-user", message: "status", create_at: mmClock + 3000 }) },
   });
   mmWs.message({
     event: "posted",
-    data: { post: JSON.stringify({ id: "p4", channel_id: "chan-999", user_id: "user-1", message: "status", create_at: 4000 }) },
+    data: { post: JSON.stringify({ id: "p4", channel_id: "chan-999", user_id: "user-1", message: "status", create_at: mmClock + 4000 }) },
   });
   await new Promise((resolve) => setTimeout(resolve, 25));
   ok(mmPosts.length === 2, "mattermost ignores own posts and non-allowlisted channels");
   await mmAdapter.sendText("chan-1", "direct hello");
   ok(mmPosts.length === 3 && mmPosts[2].body.message === "direct hello", "mattermost direct sendText");
+  // WebSocket close → REST fallback must keep dedupe (p2 replay skipped, p5 new processed).
+  mmWs.close();
+  ok(await waitFor(() => /polling/i.test(mm.manager.getStatus().adapters.find((a) => a.id === "mattermost")?.detail || "")), "mattermost WS close starts polling fallback");
+  const mmFallbackPoll = await mmAdapter.pollOnce();
+  ok(mmFallbackPoll.ok && mmFallbackPoll.processed === 1 && mmPosts.length === 4 && /Remote Access status/.test(mmPosts[3].body.message), "mattermost WS fallback keeps dedupe and processes only new post");
   ok(!mm.logs.join("\n").includes(mmToken) && !JSON.stringify(mm.manager.getStatus()).includes(mmToken) && !readFileSync(mm.auditFile, "utf8").includes(mmToken), "mattermost token never logged/status/audit");
   const mmTest = await mm.manager.testAdapter("mattermost");
   ok(mmTest.ok && /pinook/.test(mmTest.detail || "") && !JSON.stringify(mmTest).includes(mmToken), "mattermost testAdapter safe result");
@@ -736,7 +879,8 @@ try {
   // Polling fallback without WebSocket.
   const mmPollToken = "MATTERMOST_ACCESS_TOKEN_SENTINEL_polling_yyyy";
   allSecretSentinels.push(mmPollToken);
-  const mmp = makeManager(mods, "mattermost-poll", rootA);
+  let mmPollClock = 1800000000000;
+  const mmp = makeManager(mods, "mattermost-poll", rootA, { now: () => mmPollClock });
   mmp.manager.updateConfig({ enabled: true, workspaceRoots: [rootA] });
   mmp.manager.updateAdapterConfig("mattermost", {
     enabled: true,
@@ -748,6 +892,7 @@ try {
   const mmPollUrls = [];
   let mmpMode = "posts";
   let mmpCall = 0;
+  let mmpReplay = false;
   const mmpFetch = makeFetch(async (call) => {
     if (call.method === "GET" && call.url.endsWith("/api/v4/users/me")) {
       return jsonResponse({ id: "bot-user", username: "pinook" });
@@ -760,27 +905,36 @@ try {
     if (call.method === "GET" && call.url.includes("/api/v4/channels/chan-1/posts")) {
       mmPollUrls.push(call.url);
       if (mmpMode === "fail") throw new Error(`poll failed for ${call.url}`);
+      if (mmpReplay) {
+        return jsonResponse({
+          order: ["p10"],
+          posts: { p10: { id: "p10", channel_id: "chan-1", user_id: "user-1", message: `!pair ${mmPollCode.code}`, create_at: mmPollClock + 50000 } },
+        });
+      }
       mmpCall += 1;
       const since = new URL(call.url).searchParams.get("since");
       if (mmpCall === 1) {
         return jsonResponse({
           order: ["p10"],
-          posts: { p10: { id: "p10", channel_id: "chan-1", user_id: "user-1", message: `!pair ${mmPollCode.code}`, create_at: 5000 } },
+          posts: { p10: { id: "p10", channel_id: "chan-1", user_id: "user-1", message: `!pair ${mmPollCode.code}`, create_at: mmPollClock + 1000 } },
         });
       }
       if (mmpCall === 2) {
         return jsonResponse({
           order: ["p10"],
-          posts: { p10: { id: "p10", channel_id: "chan-1", user_id: "user-1", message: `!pair ${mmPollCode.code}`, create_at: 5000 } },
+          posts: { p10: { id: "p10", channel_id: "chan-1", user_id: "user-1", message: `!pair ${mmPollCode.code}`, create_at: mmPollClock + 1000 } },
         });
       }
       if (mmpCall === 3) {
         return jsonResponse({
           order: ["p11"],
-          posts: { p11: { id: "p11", channel_id: "chan-1", user_id: "user-1", message: "status", create_at: 6000 } },
+          posts: { p11: { id: "p11", channel_id: "chan-1", user_id: "user-1", message: "status", create_at: mmPollClock + 2000 } },
         });
       }
-      ok(since === "5000" || since === "6000" || since === "0", "mattermost poll since parameter numeric");
+      ok(
+        since === String(mmPollClock) || since === String(mmPollClock + 1000) || since === String(mmPollClock + 2000),
+        "mattermost poll since parameter seeded from start time and advanced: " + since,
+      );
       return jsonResponse({ order: [], posts: {} });
     }
     throw new Error("unexpected mattermost poll URL");
@@ -788,6 +942,7 @@ try {
   const mmpAdapter = new mods["remote-mattermost"].MattermostAdapter({
     fetch: mmpFetch,
     WebSocket: null,
+    now: () => mmPollClock,
     autoLoop: false,
     backoffBaseMs: 100,
     backoffMaxMs: 500,
@@ -805,7 +960,7 @@ try {
   const mmp3 = await mmpAdapter.pollOnce();
   ok(mmp3.ok && mmp3.processed === 1 && mmPollPosts.length === 2 && /Remote Access status/.test(mmPollPosts[1].message), "mattermost polling paired status");
   ok(mmp.hostCalls.length === 0, "mattermost polling pairing never hits host bridge");
-  ok(mmPollUrls.length >= 3 && /since=/.test(mmPollUrls[0]), "mattermost polling passes since cursor");
+  ok(mmPollUrls.length >= 3 && /since=/.test(mmPollUrls[0]) && !/[?&]since=0(&|$)/.test(mmPollUrls[0]), "mattermost polling seeds since from start time (never since=0)");
   mmpMode = "fail";
   const mmpFail1 = await mmpAdapter.pollOnce();
   ok(!mmpFail1.ok && mmpFail1.backoffMs === 100 && !String(mmpFail1.error).includes(mmPollToken), "mattermost poll failure redacted + backoff");
@@ -818,6 +973,52 @@ try {
   ok(!mmp.logs.join("\n").includes(mmPollToken) && !readFileSync(mmp.auditFile, "utf8").includes(mmPollToken), "mattermost polling logs/audit no token");
   await mmp.manager.stop();
   ok(mmp.manager.getStatus().adapters.find((a) => a.id === "mattermost")?.state === "stopped", "mattermost polling stop");
+  // Restart persistence: seen post ids survive new adapter instance on same state dir.
+  await mmp.manager.unregisterAdapter("mattermost");
+  ok(existsSync(path.join(mmp.remoteDir, "adapter-state-mattermost.json")), "mattermost persisted dedupe state file exists");
+  const mmPollPostsBeforeRestart = mmPollPosts.length;
+  mmpReplay = true;
+  mmpMode = "posts";
+  const mmpRestartAdapter = new mods["remote-mattermost"].MattermostAdapter({
+    fetch: mmpFetch,
+    WebSocket: null,
+    now: () => mmPollClock,
+    autoLoop: false,
+  });
+  mmp.manager.registerAdapter(mmpRestartAdapter);
+  await mmp.manager.start();
+  const mmpRestartPoll = await mmpRestartAdapter.pollOnce();
+  ok(mmpRestartPoll.ok && mmpRestartPoll.processed === 0 && mmPollPosts.length === mmPollPostsBeforeRestart, "mattermost persisted seen ids block replay after restart");
+  await mmp.manager.stop();
+
+  // Fresh start ignores historical posts (first poll cursor = start time).
+  const mmHist = makeManager(mods, "mattermost-history", rootA, { now: () => mmPollClock });
+  mmHist.manager.updateConfig({ enabled: true, workspaceRoots: [rootA] });
+  mmHist.manager.updateAdapterConfig("mattermost", { enabled: true, baseUrl: "https://mm.example.org", channelAllowlist: ["chan-hist"] });
+  mmHist.manager.setAdapterSecret("mattermost", "access-token", mmPollToken);
+  const mmHistUrls = [];
+  let mmHistReplies = 0;
+  const mmHistFetch = makeFetch(async (call) => {
+    if (call.method === "GET" && call.url.endsWith("/api/v4/users/me")) return jsonResponse({ id: "bot-user", username: "pinook" });
+    if (call.method === "POST" && call.url.endsWith("/api/v4/posts")) {
+      mmHistReplies += 1;
+      return jsonResponse({ id: "hist-reply" });
+    }
+    if (call.method === "GET" && call.url.includes("/api/v4/channels/chan-hist/posts")) {
+      mmHistUrls.push(call.url);
+      return jsonResponse({
+        order: ["old-1"],
+        posts: { "old-1": { id: "old-1", channel_id: "chan-hist", user_id: "user-1", message: "status", create_at: mmPollClock - 60000 } },
+      });
+    }
+    throw new Error("unexpected mattermost history URL");
+  });
+  const mmHistAdapter = new mods["remote-mattermost"].MattermostAdapter({ fetch: mmHistFetch, WebSocket: null, now: () => mmPollClock, autoLoop: false });
+  mmHist.manager.registerAdapter(mmHistAdapter);
+  await mmHist.manager.start();
+  const mmHistPoll = await mmHistAdapter.pollOnce();
+  ok(mmHistPoll.ok && mmHistPoll.processed === 0 && mmHistReplies === 0 && mmHistUrls.length === 1 && !/[?&]since=0(&|$)/.test(mmHistUrls[0]), "mattermost fresh start ignores historical posts and never polls since=0");
+  await mmHist.manager.stop();
 
   // autoLoop polling start/stop cleanup.
   const mmLoop = makeManager(mods, "mattermost-loop", rootA);
@@ -856,6 +1057,12 @@ try {
   await mmNoChannels.manager.start();
   const mmNoChStatus = mmNoChannels.manager.getStatus().adapters.find((a) => a.id === "mattermost");
   ok(mmNoChStatus.state === "error" && /no channels/i.test(mmNoChStatus.lastError || ""), "mattermost WS-unavailable without channels reports error");
+  // Failed fallback resets running state so a later Start after fixing config works.
+  mmNoChannels.manager.updateAdapterConfig("mattermost", { channelAllowlist: ["chan-retry"] });
+  await mmNoChannels.manager.waitForReconcile();
+  const mmRetryStart = await mmNoChannels.manager.startAdapter("mattermost");
+  ok(mmRetryStart.ok && mmRetryStart.adapter.state === "connected", "mattermost retry Start succeeds after no-channel fallback error");
+  await mmNoChannels.manager.stop();
 
   // ------------------------------------------------------------------
   // 5. WeCom official integrations + crypto + unofficial rejection.
@@ -951,7 +1158,7 @@ try {
   // WeCom callback URL verification (encrypted echostr).
   const echoPlain = "wecom-echo-plain-123";
   const echoEncrypted = wecom.encryptWechatMessage(echoPlain, aesKey, corpId, fixedRandom);
-  const wTs = "1700000100";
+  const wTs = String(Math.floor(wClock / 1000));
   const wNonce = "nonce-1";
   const wEchoSig = wecom.computeWechatSignature(callbackToken, wTs, wNonce, echoEncrypted);
   const wVerifyResp = await wAdapter.handleWebhook({
@@ -959,6 +1166,20 @@ try {
     query: { msg_signature: wEchoSig, timestamp: wTs, nonce: wNonce, echostr: echoEncrypted },
   });
   ok(wVerifyResp.status === 200 && wVerifyResp.body === echoPlain, "wecom callback GET verification decrypts echostr");
+  const wStaleTs = String(Math.floor(wClock / 1000) - 3600);
+  const wStaleSig = wecom.computeWechatSignature(callbackToken, wStaleTs, wNonce, echoEncrypted);
+  const wStaleVerify = await wAdapter.handleWebhook({
+    method: "GET",
+    query: { msg_signature: wStaleSig, timestamp: wStaleTs, nonce: wNonce, echostr: echoEncrypted },
+  });
+  ok(wStaleVerify.status === 403 && /stale/i.test(wStaleVerify.body), "wecom callback rejects stale timestamp replay");
+  const wFutureTs = String(Math.floor(wClock / 1000) + 3600);
+  const wFutureSig = wecom.computeWechatSignature(callbackToken, wFutureTs, wNonce, echoEncrypted);
+  const wFutureVerify = await wAdapter.handleWebhook({
+    method: "GET",
+    query: { msg_signature: wFutureSig, timestamp: wFutureTs, nonce: wNonce, echostr: echoEncrypted },
+  });
+  ok(wFutureVerify.status === 403, "wecom callback rejects future timestamp");
   const wVerifyBad = await wAdapter.handleWebhook({
     method: "GET",
     query: { msg_signature: "0".repeat(40), timestamp: wTs, nonce: wNonce, echostr: echoEncrypted },
@@ -970,7 +1191,7 @@ try {
   const wInnerPair = wecom.buildWechatXml({
     ToUserName: corpId,
     FromUserName: "zhangsan",
-    CreateTime: "1700000100",
+    CreateTime: wTs,
     MsgType: "text",
     Content: `pair ${wPairCode.code}`,
     MsgId: "1001",
@@ -992,11 +1213,18 @@ try {
   ok(wRespFields.ToUserName === "zhangsan" && wRespFields.MsgType === "text" && /Paired successfully/.test(wRespFields.Content), "wecom encrypted reply contents");
   ok(!wRespFields.Content.includes(wPairCode.code) && !wRespInner.includes(corpSecret), "wecom reply no pairing code/secret");
   ok(w.hostCalls.length === 0 && w.manager.listDevices().length === 1, "wecom pairing dispatched via manager only");
+  // Replay of the exact captured envelope must not re-dispatch/re-pair.
+  const wReplayPair = await wAdapter.handleWebhook({
+    method: "POST",
+    query: { msg_signature: wPairSig, timestamp: wTs, nonce: wNonce },
+    body: wPairBody,
+  });
+  ok(wReplayPair.status === 200 && wReplayPair.body === "" && w.manager.listDevices().length === 1, "wecom repeated encrypted callback envelope is deduped");
   // Paired status via encrypted callback.
   const wInnerStatus = wecom.buildWechatXml({
     ToUserName: corpId,
     FromUserName: "zhangsan",
-    CreateTime: "1700000101",
+    CreateTime: wTs,
     MsgType: "text",
     Content: "status",
     MsgId: "1002",
@@ -1016,6 +1244,16 @@ try {
   ok(/Remote Access status/.test(wStatusFields.Content) && /Remote approvals: off/.test(wStatusFields.Content), "wecom paired status reply");
   const wDeviceToken = w.manager.getDeviceToken(w.manager.listDevices()[0].id);
   ok(!wStatusFields.Content.includes(wecomAccessToken) && !wStatusFields.Content.includes(wDeviceToken) && !wStatusFields.Content.includes(corpSecret), "wecom status reply no tokens/secrets");
+  // Same MsgId with a fresh signature/timestamp is still deduped.
+  const wSameMsgTs = String(Math.floor(wClock / 1000) + 1);
+  const wSameMsgNonce = "nonce-2";
+  const wSameMsgSig = wecom.computeWechatSignature(callbackToken, wSameMsgTs, wSameMsgNonce, wEncStatus);
+  const wSameMsgResp = await wAdapter.handleWebhook({
+    method: "POST",
+    query: { msg_signature: wSameMsgSig, timestamp: wSameMsgTs, nonce: wSameMsgNonce },
+    body: wecom.buildEncryptedEnvelopeXml({ encrypt: wEncStatus, signature: wSameMsgSig, timestamp: wSameMsgTs, nonce: wSameMsgNonce }),
+  });
+  ok(wSameMsgResp.status === 200 && wSameMsgResp.body === "", "wecom duplicate MsgId is deduped per TTL");
   const wTamperedResp = await wAdapter.handleWebhook({
     method: "POST",
     query: { msg_signature: "f".repeat(40), timestamp: wTs, nonce: wNonce },
@@ -1044,6 +1282,7 @@ try {
 
   // --- WeChat Official Account webhook ---
   let oaClock = 1790000000000;
+  const oaTs = String(Math.floor(oaClock / 1000));
   const oa = makeManager(mods, "wechat-oa", rootA, { now: () => oaClock });
   oa.manager.updateConfig({ enabled: true, workspaceRoots: [rootA] });
   oa.manager.updateAdapterConfig("wecom", { enabled: true, mode: "official-account", appId });
@@ -1075,41 +1314,56 @@ try {
   const oaSendBody = JSON.parse(oaSendCalls[0].body || "{}");
   ok(oaSendBody.touser === "openid-1" && oaSendBody.msgtype === "text" && oaSendBody.text?.content === "hello official", "official account custom send payload");
   ok(oaSendCalls[0].url.includes(`access_token=${oaAccessToken}`), "official account send uses access token");
-  const oaEchoSig = wecom.computeWechatSignature(callbackToken, wTs, wNonce);
+  const oaEchoSig = wecom.computeWechatSignature(callbackToken, oaTs, wNonce);
   const oaVerify = await oaAdapter.handleWebhook({
     method: "GET",
-    query: { signature: oaEchoSig, timestamp: wTs, nonce: wNonce, echostr: "oa-echo-plain" },
+    query: { signature: oaEchoSig, timestamp: oaTs, nonce: wNonce, echostr: "oa-echo-plain" },
   });
   ok(oaVerify.status === 200 && oaVerify.body === "oa-echo-plain", "official account GET verification returns echostr");
   const oaVerifyBad = await oaAdapter.handleWebhook({
     method: "GET",
-    query: { signature: "a".repeat(40), timestamp: wTs, nonce: wNonce, echostr: "oa-echo-plain" },
+    query: { signature: "a".repeat(40), timestamp: oaTs, nonce: wNonce, echostr: "oa-echo-plain" },
   });
   ok(oaVerifyBad.status === 403, "official account GET rejects bad signature");
-  // Plaintext webhook pairing.
+  // Plaintext webhook is fail-closed by default (body is not signature-bound); opt-in is explicit.
   const oaPairCode = oa.manager.createPairingCode({ platform: "wecom", ttlMs: 300000 });
   oa.hostCalls.length = 0;
   const oaPlainBody = wecom.buildWechatXml({
     ToUserName: "gh_account",
     FromUserName: "openid-user",
-    CreateTime: "1700000200",
+    CreateTime: oaTs,
     MsgType: "text",
     Content: `/pair ${oaPairCode.code}`,
     MsgId: "2001",
   });
-  const oaPlainResp = await oaAdapter.handleWebhook({
+  const oaPlainRejected = await oaAdapter.handleWebhook({
     method: "POST",
-    query: { signature: oaEchoSig, timestamp: wTs, nonce: wNonce, encrypt_type: "raw" },
+    query: { signature: oaEchoSig, timestamp: oaTs, nonce: wNonce, encrypt_type: "raw" },
     body: oaPlainBody,
   });
-  ok(oaPlainResp.status === 200 && /application\/xml/.test(oaPlainResp.headers["content-type"] || ""), "official account plaintext webhook responds XML");
+  ok(oaPlainRejected.status === 403 && /plaintext/i.test(oaPlainRejected.body) && oa.manager.listDevices().length === 0, "official account plaintext webhook rejected unless explicitly opted in");
+  const oaPlainOptIn = oa.manager.updateAdapterConfig("wecom", { allowPlaintextCallbacks: true });
+  ok(oaPlainOptIn.ok === true && oaPlainOptIn.adapter.config.options.allowPlaintextCallbacks === true, "official account plaintext opt-in persists");
+  const oaPlainResp = await oaAdapter.handleWebhook({
+    method: "POST",
+    query: { signature: oaEchoSig, timestamp: oaTs, nonce: wNonce, encrypt_type: "raw" },
+    body: oaPlainBody,
+  });
+  ok(oaPlainResp.status === 200 && /application\/xml/.test(oaPlainResp.headers["content-type"] || ""), "official account plaintext webhook responds XML when opted in");
   ok(!oaPlainResp.body.includes("<Encrypt>"), "official account plaintext reply is not encrypted");
   const oaPlainFields = wecom.parseWechatXml(oaPlainResp.body);
   ok(oaPlainFields.ToUserName === "openid-user" && oaPlainFields.FromUserName === "gh_account" && /Paired successfully/.test(oaPlainFields.Content), "official account passive reply fields");
   ok(!oaPlainFields.Content.includes(oaPairCode.code), "official account reply never echoes pairing code");
+  // Replay of the opted-in plaintext body with a valid signed query is deduped by MsgId.
+  const oaPlainReplay = await oaAdapter.handleWebhook({
+    method: "POST",
+    query: { signature: oaEchoSig, timestamp: oaTs, nonce: wNonce, encrypt_type: "raw" },
+    body: oaPlainBody,
+  });
+  ok(oaPlainReplay.status === 200 && oaPlainReplay.body === "" && oa.manager.listDevices().length === 1, "official account plaintext replay is deduped by MsgId");
   const oaPlainBad = await oaAdapter.handleWebhook({
     method: "POST",
-    query: { signature: "b".repeat(40), timestamp: wTs, nonce: wNonce },
+    query: { signature: "b".repeat(40), timestamp: oaTs, nonce: wNonce },
     body: oaPlainBody,
   });
   ok(oaPlainBad.status === 403, "official account plaintext rejects bad signature");
@@ -1117,17 +1371,17 @@ try {
   const oaInner = wecom.buildWechatXml({
     ToUserName: "gh_account",
     FromUserName: "openid-user",
-    CreateTime: "1700000201",
+    CreateTime: oaTs,
     MsgType: "text",
     Content: "status",
     MsgId: "2002",
   });
   const oaEnc = wecom.encryptWechatMessage(oaInner, aesKey, appId, fixedRandom);
-  const oaMsgSig = wecom.computeWechatSignature(callbackToken, wTs, wNonce, oaEnc);
+  const oaMsgSig = wecom.computeWechatSignature(callbackToken, oaTs, wNonce, oaEnc);
   const oaEncResp = await oaAdapter.handleWebhook({
     method: "POST",
-    query: { signature: oaMsgSig, msg_signature: oaMsgSig, timestamp: wTs, nonce: wNonce, encrypt_type: "aes" },
-    body: wecom.buildEncryptedEnvelopeXml({ encrypt: oaEnc, signature: oaMsgSig, timestamp: wTs, nonce: wNonce }),
+    query: { signature: oaMsgSig, msg_signature: oaMsgSig, timestamp: oaTs, nonce: wNonce, encrypt_type: "aes" },
+    body: wecom.buildEncryptedEnvelopeXml({ encrypt: oaEnc, signature: oaMsgSig, timestamp: oaTs, nonce: wNonce }),
   });
   ok(oaEncResp.status === 200, "official account encrypted webhook accepted");
   const oaRespOuter = wecom.parseWechatXml(oaEncResp.body);
@@ -1138,8 +1392,8 @@ try {
   ok(!oaRespFields.Content.includes(oaAccessToken) && !oaRespFields.Content.includes(appSecret), "official account status reply no secrets");
   const oaEncBad = await oaAdapter.handleWebhook({
     method: "POST",
-    query: { signature: "c".repeat(40), msg_signature: "c".repeat(40), timestamp: wTs, nonce: wNonce, encrypt_type: "aes" },
-    body: wecom.buildEncryptedEnvelopeXml({ encrypt: oaEnc, signature: oaMsgSig, timestamp: wTs, nonce: wNonce }),
+    query: { signature: "c".repeat(40), msg_signature: "c".repeat(40), timestamp: oaTs, nonce: wNonce, encrypt_type: "aes" },
+    body: wecom.buildEncryptedEnvelopeXml({ encrypt: oaEnc, signature: oaMsgSig, timestamp: oaTs, nonce: wNonce }),
   });
   ok(oaEncBad.status === 403, "official account encrypted rejects bad signature");
   const oaTest = await oa.manager.testAdapter("wecom");

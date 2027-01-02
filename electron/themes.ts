@@ -8,6 +8,7 @@
  */
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { resolveServiceConfigRoot } from "./config-root.ts";
 import {
   THEME_BUILTINS,
   auditThemeContrast,
@@ -103,7 +104,7 @@ function attachThemeExtra<T extends object>(target: T, extra: Record<string, unk
 }
 
 export function configRoot(baseAgentDir: string): string {
-  return path.dirname(path.resolve(String(baseAgentDir || "")));
+  return resolveServiceConfigRoot(String(baseAgentDir || ""));
 }
 
 export function themesFile(baseAgentDir: string): string {

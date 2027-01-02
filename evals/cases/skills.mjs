@@ -28,7 +28,25 @@ try {
   const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false });
   const skillsMod = await jiti.import(new URL("../../electron/skills.ts", import.meta.url).pathname);
   const trustMod = await jiti.import(new URL("../../electron/project-trust.ts", import.meta.url).pathname);
-  const { SkillsService, parseFrontmatter } = skillsMod;
+  const { SkillsService, parseFrontmatter, projectRuntimeSkillPaths } = skillsMod;
+  const runtimeMod = await jiti.import(new URL("../../electron/pi-runtime.ts", import.meta.url).pathname);
+  const { resolvePiRuntime } = runtimeMod;
+  const skillArgsFor = (runtimeAgentDir, runtimeCwd) => {
+    const runtime = resolvePiRuntime({
+      projectRoot: new URL("../..", import.meta.url).pathname,
+      packaged: false,
+      resourcesPath: "",
+      prefs: {},
+      agentDir: runtimeAgentDir,
+      baseAgentDir: runtimeAgentDir,
+      cwd: runtimeCwd,
+    });
+    const out = [];
+    for (let i = 0; i < runtime.baseArgs.length - 1; i += 1) {
+      if (runtime.baseArgs[i] === "--skill") out.push(runtime.baseArgs[i + 1]);
+    }
+    return out;
+  };
 
   // Frontmatter parser: block scalars, inline arrays, booleans, defaults.
   const fm = parseFrontmatter([
@@ -101,6 +119,9 @@ try {
   // Project skills (gated by Pi Nook project trust) — including a name conflict with user alpha.
   writeSkill(path.join(project, ".pi", "skills", "proj-helper"), "---\nname: proj-helper\ndescription: Project scoped skill\n---\nProject\n");
   writeSkill(path.join(project, ".pi", "skills", "alpha"), "---\nname: alpha\ndescription: Project alpha duplicate\n---\nAlpha project\n");
+  writeSkill(path.join(project, ".agents", "skills", "proj-agents"), "---\nname: proj-agents\ndescription: Project ancestor agents skill\n---\nAgents\n");
+  const nestedWorkspace = path.join(project, "packages", "app");
+  mkdirSync(nestedWorkspace, { recursive: true });
 
   // Package skill declared in settings.json (conventional skills/ folder) and a custom plain path.
   mkdirSync(path.join(agentDir, "npm", "node_modules", "demo-skills", "skills", "pack-skill"), { recursive: true });
@@ -151,6 +172,15 @@ try {
   assert(byName("proj-helper").length === 0, "untrusted project skill is not listed");
   assert(state.sources.some((source) => source.kind === "project" && source.trusted === false) === false, "untrusted project source is not added");
   assert(state.sources.some((source) => source.kind === "user" && source.count >= 1), "source counts populated");
+  assert(projectRuntimeSkillPaths({ agentDir, cwd: project }).length === 0, "projectRuntimeSkillPaths empty for untrusted project");
+  const untrustedSkillArgs = skillArgsFor(agentDir, project);
+  assert(
+    !untrustedSkillArgs.some(
+      (arg) => arg.endsWith(path.join(".pi", "skills", "proj-helper")) || arg.endsWith(path.join(".agents", "skills", "proj-agents")),
+    ),
+    "pi-runtime passes no untrusted project skills: " + JSON.stringify(untrustedSkillArgs.filter((arg) => arg.includes(project))),
+  );
+  assert(projectRuntimeSkillPaths({ agentDir, cwd: nestedWorkspace }).length === 0, "ancestor project skills hidden for untrusted workspace");
 
   // Cache: second scan reuses parsed skills by mtime+size.
   const cachedState = service.listSkills(project);
@@ -162,6 +192,46 @@ try {
   assert(trustedState.projectTrusted === true && trustedState.hasUntrustedProjectSkills === false, "project trust reflected in state");
   const projHelper = trustedState.skills.find((skill) => skill.name === "proj-helper");
   assert(projHelper && projHelper.source === "project" && projHelper.scope === "project" && projHelper.enabled === true, "trusted project skill listed: " + JSON.stringify(projHelper));
+  const runtimePaths = projectRuntimeSkillPaths({ agentDir, cwd: project });
+  assert(
+    runtimePaths.some((skillPath) => skillPath.endsWith(path.join(".pi", "skills", "proj-helper", "SKILL.md"))) &&
+      runtimePaths.some((skillPath) => skillPath.endsWith(path.join(".agents", "skills", "proj-agents", "SKILL.md"))),
+    "projectRuntimeSkillPaths returns trusted .pi and workspace .agents skills: " + JSON.stringify(runtimePaths),
+  );
+  assert(!runtimePaths.some((skillPath) => skillPath.includes("deploy-helper")), "projectRuntimeSkillPaths excludes user skills");
+  const trustedSkillArgs = skillArgsFor(agentDir, project);
+  assert(
+    trustedSkillArgs.some((arg) => arg.endsWith(path.join(".pi", "skills", "proj-helper"))) &&
+      trustedSkillArgs.some((arg) => arg.endsWith(path.join(".agents", "skills", "proj-agents"))),
+    "pi-runtime passes trusted project skill dirs via --skill: " + JSON.stringify(trustedSkillArgs.filter((arg) => arg.includes(tmp))),
+  );
+  const nestedRuntimePaths = projectRuntimeSkillPaths({ agentDir, cwd: nestedWorkspace });
+  assert(
+    nestedRuntimePaths.some((skillPath) => skillPath.endsWith(path.join(".agents", "skills", "proj-agents", "SKILL.md"))) &&
+      !nestedRuntimePaths.some((skillPath) => skillPath.endsWith(path.join("proj-helper", "SKILL.md"))),
+    "projectRuntimeSkillPaths returns ancestor repo .agents/skills for nested workspace: " + JSON.stringify(nestedRuntimePaths),
+  );
+  const nestedSkillArgs = skillArgsFor(agentDir, nestedWorkspace);
+  assert(
+    nestedSkillArgs.some((arg) => arg.endsWith(path.join(".agents", "skills", "proj-agents"))),
+    "pi-runtime passes ancestor repo .agents/skills via --skill: " + JSON.stringify(nestedSkillArgs.filter((arg) => arg.includes(tmp))),
+  );
+  const projectDisabled = service.setEnabled(project, projHelper.path, false);
+  assert(projectDisabled.changed === true && !projectDisabled.error, "disable project skill succeeds: " + JSON.stringify(projectDisabled));
+  const runtimePathsDisabled = projectRuntimeSkillPaths({ agentDir, cwd: project });
+  assert(
+    !runtimePathsDisabled.some((skillPath) => skillPath.endsWith(path.join("proj-helper", "SKILL.md"))) &&
+      runtimePathsDisabled.some((skillPath) => skillPath.endsWith(path.join("proj-agents", "SKILL.md"))),
+    "disabled project skill excluded from runtime paths: " + JSON.stringify(runtimePathsDisabled),
+  );
+  const disabledSkillArgs = skillArgsFor(agentDir, project);
+  assert(
+    !disabledSkillArgs.some((arg) => arg.endsWith(path.join(".pi", "skills", "proj-helper"))) &&
+      disabledSkillArgs.some((arg) => arg.endsWith(path.join(".agents", "skills", "proj-agents"))),
+    "disabled project skill excluded from pi-runtime args",
+  );
+  const projectEnabled = service.setEnabled(project, projHelper.path, true);
+  assert(projectEnabled.changed === true && !projectEnabled.error, "re-enable project skill succeeds: " + JSON.stringify(projectEnabled));
   const alphas = trustedState.skills.filter((skill) => skill.name === "alpha");
   assert(alphas.length === 2, "duplicate skill names from user and project both listed");
   const alphaProject = alphas.find((skill) => skill.source === "project");
@@ -228,6 +298,7 @@ try {
   trustMod.setProjectTrust(agentDir, project, false);
   const revoked = service.listSkills(project);
   assert(revoked.projectTrusted === false && !revoked.skills.some((skill) => skill.name === "proj-helper"), "project skills hidden after trust revoke");
+  assert(projectRuntimeSkillPaths({ agentDir, cwd: project }).length === 0, "project runtime skills hidden after trust revoke");
   service.clearCache();
   const afterClear = service.listSkills(project);
   assert(afterClear.cacheHits === 0, "clearCache forces re-parse");

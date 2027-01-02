@@ -84,12 +84,40 @@ function sanitizeError(value: unknown): string {
     .slice(0, 240);
 }
 
-function pathError(value: string): string | null {
+export type LocalPathPlatform = "posix" | "win32";
+
+function detectRendererPathPlatform(): LocalPathPlatform {
+  const nav = typeof navigator !== "undefined" ? (navigator as unknown as { platform?: string; userAgent?: string; userAgentData?: { platform?: string } }) : undefined;
+  const hint = String(nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || "");
+  return /win/i.test(hint) ? "win32" : "posix";
+}
+
+/**
+ * Renderer mirror of the backend absolute-path check. Accepts POSIX root paths
+ * on POSIX and Windows drive (`C:\...`), UNC (`\\server\share`) or rooted
+ * paths on Windows, while rejecting URLs, NUL, parent segments and oversize input.
+ */
+export function isAbsoluteLocalPathForPlatform(
+  value: string,
+  platform: LocalPathPlatform = detectRendererPathPlatform(),
+): boolean {
+  const raw = String(value ?? "").trim();
+  if (!raw || raw.length > MAX_PATH_CHARS || raw.includes("\0")) return false;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) return false;
+  if (raw.split(/[\\/]+/).includes("..")) return false;
+  if (platform === "win32") {
+    const isDrive = /^[A-Za-z]:[\\/]/.test(raw);
+    const isUnc = /^\\\\[^\\/]+[\\/][^\\/]+/.test(raw);
+    const isRooted = raw.startsWith("/") || raw.startsWith("\\");
+    return isDrive || isUnc || isRooted;
+  }
+  return raw.startsWith("/");
+}
+
+export function pathError(value: string, platform: LocalPathPlatform = detectRendererPathPlatform()): string | null {
   const raw = value.trim();
   if (!raw) return null;
-  if (raw.length > MAX_PATH_CHARS || raw.includes("\0") || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) return "path";
-  if (!raw.startsWith("/") || raw.split(/[\\/]+/).includes("..")) return "path";
-  return null;
+  return isAbsoluteLocalPathForPlatform(raw, platform) ? null : "path";
 }
 
 function StatusPill({

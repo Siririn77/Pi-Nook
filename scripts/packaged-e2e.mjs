@@ -8,8 +8,8 @@
  *  - reports clearly which platforms were verified locally and which require their OS/CI
  */
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,64 @@ async function waitForJson(url, timeoutMs = 25_000) {
   return null;
 }
 
+/**
+ * Extract the AppImage and assert packaged CLI/MCP resources ship and run.
+ * `bin/**` is copied to resources/bin via electron-builder extraResources.
+ */
+function verifyPackagedBinaries(appImage, tmp, expectedVersion) {
+  const extractDir = path.join(tmp, "appimage-extract");
+  mkdirSync(extractDir, { recursive: true });
+  const extract = spawnSync(appImage, ["--appimage-extract"], {
+    cwd: extractDir,
+    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: "0" },
+    encoding: "utf8",
+    timeout: 90_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (extract.error || extract.status !== 0) {
+    throw new Error(`AppImage extraction failed for CLI check: ${extract.error?.message || extract.stderr || extract.stdout || "unknown error"}`);
+  }
+  const resourcesDir = path.join(extractDir, "squashfs-root", "resources");
+  const binDir = path.join(resourcesDir, "bin");
+  const required = ["nook.mjs", "nook-mcp.mjs", "lib/nook-client.mjs", "lib/mcp-bridge.mjs"];
+  for (const rel of required) {
+    if (!existsSync(path.join(binDir, rel))) throw new Error(`Packaged CLI resource missing: resources/bin/${rel}`);
+  }
+  const cliEnv = { ...process.env, PI_NOOK_CONFIG_DIR: path.join(tmp, "cli-config") };
+  for (const key of ["PI_NOOK_API_URL", "PI_NOOK_API_TOKEN", "PI_NOOK_AGENT_DIR", "ELECTRON_RUN_AS_NODE"]) delete cliEnv[key];
+  const versionRun = spawnSync(process.execPath, [path.join(binDir, "nook.mjs"), "--version"], {
+    cwd: extractDir,
+    env: cliEnv,
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+  const cliVersion = String(versionRun.stdout || "").trim();
+  if (versionRun.status !== 0 || !cliVersion) {
+    throw new Error(`Packaged nook --version failed: ${versionRun.stderr || versionRun.stdout || "empty output"}`);
+  }
+  if (expectedVersion && cliVersion !== expectedVersion) {
+    throw new Error(`Packaged nook --version mismatch: expected ${expectedVersion}, got ${cliVersion}`);
+  }
+  const initRequest = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } }) + "\n";
+  const mcpRun = spawnSync(process.execPath, [path.join(binDir, "nook-mcp.mjs")], {
+    cwd: extractDir,
+    env: cliEnv,
+    input: initRequest,
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+  let initResponse = null;
+  try {
+    initResponse = JSON.parse(String(mcpRun.stdout || "").trim().split("\n")[0]);
+  } catch {
+    initResponse = null;
+  }
+  if (mcpRun.status !== 0 || !initResponse || initResponse.result?.serverInfo?.name !== "pi-nook" || initResponse.result?.protocolVersion !== "2024-11-05") {
+    throw new Error(`Packaged nook-mcp initialize failed: ${mcpRun.stderr || mcpRun.stdout || "no response"}`);
+  }
+  return { resourcesBin: "resources/bin", nookVersion: cliVersion, nookMcpInitialize: true };
+}
+
 async function verifyLinuxAppImage(appImage) {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "nook-packaged-e2e-"));
   const cdpPort = 19777 + Math.floor(Math.random() * 1000);
@@ -75,7 +133,8 @@ async function verifyLinuxAppImage(appImage) {
     // Verify the packaged app actually created its agent dir under the temp XDG profile.
     const ready = await waitForJson(`http://127.0.0.1:${cdpPort}/json/version`, 2000);
     if (!ready) throw new Error("CDP endpoint died during smoke");
-    return { ok: true, cdpPort, title, url, agentDirCreated: existsSync(path.join(tmp, "config", "pi-nook")) };
+    const cli = verifyPackagedBinaries(appImage, tmp, version);
+    return { ok: true, cdpPort, title, url, agentDirCreated: existsSync(path.join(tmp, "config", "pi-nook")), cli };
   } finally {
     try { process.kill(-child.pid, "SIGTERM"); } catch {}
     await sleep(500);

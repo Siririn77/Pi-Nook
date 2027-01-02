@@ -106,6 +106,7 @@ export async function startMicrophoneCapture(options: VoiceCaptureOptions = {}):
   }
 
   const sampleRate = Number(context.sampleRate) || WAV_TARGET_SAMPLE_RATE;
+  const maxFrames = Math.max(1, Math.floor(sampleRate * maxSeconds));
   let source: MediaStreamAudioSourceNode;
   let processor: ScriptProcessorNode;
   let sink: GainNode;
@@ -155,15 +156,20 @@ export async function startMicrophoneCapture(options: VoiceCaptureOptions = {}):
   };
 
   processor.onaudioprocess = (event: AudioProcessingEvent) => {
-    if (state !== "recording") return;
+    if (state !== "recording" || totalFrames >= maxFrames) return;
     try {
       const input = event.inputBuffer.getChannelData(0);
       if (!input || input.length === 0) return;
-      const copy = new Float32Array(input.length);
-      copy.set(input);
+      // Trim the crossing chunk to the exact frame limit so the resampled WAV
+      // can never exceed the 60 s WAV contract.
+      const remaining = maxFrames - totalFrames;
+      const take = Math.min(input.length, remaining);
+      if (take <= 0) return;
+      const copy = new Float32Array(take);
+      copy.set(take === input.length ? input : input.subarray(0, take));
       chunks.push(copy);
-      totalFrames += copy.length;
-      if (!limitReached && totalFrames >= sampleRate * maxSeconds) {
+      totalFrames += take;
+      if (!limitReached && totalFrames >= maxFrames) {
         limitReached = true;
         try {
           options.onLimit?.();
@@ -193,16 +199,21 @@ export async function startMicrophoneCapture(options: VoiceCaptureOptions = {}):
       state = "stopped";
       release();
       if (totalFrames === 0) throw new VoiceCaptureError("No audio was recorded.", "failed");
-      const samples = new Float32Array(totalFrames);
+      const frameCount = Math.min(totalFrames, maxFrames);
+      const samples = new Float32Array(frameCount);
       let offset = 0;
       for (const chunk of chunks) {
-        samples.set(chunk, offset);
-        offset += chunk.length;
+        if (offset >= frameCount) break;
+        const take = Math.min(chunk.length, frameCount - offset);
+        samples.set(take === chunk.length ? chunk : chunk.subarray(0, take), offset);
+        offset += take;
       }
       chunks.length = 0;
-      const mono16 = resampleTo16k(samples, sampleRate);
+      const resampled = resampleTo16k(samples, sampleRate);
+      const hardCap = WAV_TARGET_SAMPLE_RATE * VOICE_MAX_RECORDING_SECONDS;
+      const mono16 = resampled.length > hardCap ? resampled.subarray(0, hardCap) : resampled;
       const wav = encodeWavPcm16(mono16, WAV_TARGET_SAMPLE_RATE, 1);
-      return { wav, durationMs: (totalFrames / sampleRate) * 1000, sampleRate };
+      return { wav, durationMs: (frameCount / sampleRate) * 1000, sampleRate };
     })();
     return stopPromise;
   };

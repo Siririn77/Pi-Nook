@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import type { Dirent } from "node:fs";
 import path from "node:path";
+import { resolveServiceConfigRoot } from "./config-root.ts";
 import { isPlainRecord, readJsonStore, unknownKeys, writeTextAtomic as writeSafeTextAtomic } from "./safe-json-store.ts";
 import {
   MAX_PLUGINS,
@@ -112,7 +113,7 @@ function isPlainObject(value: unknown): value is Record<string, any> {
 }
 
 export function configRoot(baseAgentDir: string): string {
-  return path.dirname(path.resolve(String(baseAgentDir || "")));
+  return resolveServiceConfigRoot(String(baseAgentDir || ""));
 }
 
 export function pluginsDir(baseAgentDir: string): string {

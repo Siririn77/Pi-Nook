@@ -105,20 +105,142 @@ export function resolveTerminalCwd(input?: string): string {
   return home;
 }
 
-export function resolveTerminalShell(): { executable: string; args: string[]; label: string } {
-  const candidates = [process.env.PI_NOOK_TERMINAL_SHELL, "/bin/bash", process.env.SHELL, "/bin/sh"].filter(
+export interface TerminalShellResolution {
+  executable: string;
+  args: string[];
+  label: string;
+}
+
+type ShellExists = (candidate: string) => boolean;
+
+function fileExists(candidate: string): boolean {
+  try {
+    return existsSync(candidate) && statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const direct = env[name];
+  if (typeof direct === "string" && direct.trim()) return direct.trim();
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() !== lower) continue;
+    const value = env[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function windowsBasename(candidate: string): string {
+  return path.win32.basename(candidate);
+}
+
+function argsForShell(label: string): string[] {
+  const lower = label.toLowerCase();
+  if (lower === "bash" || lower === "bash.exe" || lower === "zsh" || lower === "zsh.exe") return ["-l"];
+  if (lower === "cmd" || lower === "cmd.exe") return ["/d"];
+  if (lower === "pwsh" || lower === "pwsh.exe" || lower === "powershell" || lower === "powershell.exe") return ["-NoLogo"];
+  return [];
+}
+
+function windowsExtensions(env: NodeJS.ProcessEnv): string[] {
+  const raw = envValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD";
+  const exts = raw.split(";").map((value) => value.trim()).filter(Boolean);
+  if (!exts.some((ext) => ext.toLowerCase() === ".exe")) exts.push(".EXE");
+  return exts;
+}
+
+function resolveWindowsExecutable(candidate: string, env: NodeJS.ProcessEnv, exists: ShellExists): string | null {
+  const cleaned = candidate.trim().replace(/^"|"$/g, "");
+  if (!cleaned) return null;
+  const exts = windowsExtensions(env);
+  const basename = path.win32.basename(cleaned);
+  const candidateHasExt = /\.[a-zA-Z0-9]+$/.test(basename);
+  const withExtensions = (base: string): string | null => {
+    const variants = candidateHasExt ? [base] : [base, ...exts.map((ext) => `${base}${ext}`)];
+    for (const variant of variants) {
+      if (exists(variant)) return variant;
+    }
+    return null;
+  };
+  if (/[\\/]/.test(cleaned) || /^[a-zA-Z]:/.test(cleaned)) {
+    return withExtensions(cleaned);
+  }
+  const pathValue = envValue(env, "PATH") || "";
+  const dirs = pathValue
+    .split(";")
+    .map((entry) => entry.trim().replace(/^"|"$/g, ""))
+    .filter(Boolean);
+  for (const dir of dirs) {
+    const found = withExtensions(path.win32.join(dir, cleaned));
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Resolve the interactive shell for the current platform.
+ *
+ * Windows never falls back to POSIX bash: explicit PI_NOOK_TERMINAL_SHELL,
+ * then ComSpec/cmd.exe, then PowerShell/pwsh, then cmd.exe as the last resort.
+ * POSIX keeps the existing bash/zsh/$SHELL resolution order.
+ */
+export function resolveTerminalShell(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: ShellExists = fileExists,
+): TerminalShellResolution {
+  if (platform === "win32") {
+    const configured = envValue(env, "PI_NOOK_TERMINAL_SHELL");
+    if (configured) {
+      const resolved = resolveWindowsExecutable(configured, env, exists);
+      if (resolved) {
+        const label = windowsBasename(resolved);
+        return { executable: resolved, args: argsForShell(label), label };
+      }
+    }
+    const comspec = envValue(env, "ComSpec");
+    if (comspec) {
+      const resolved = resolveWindowsExecutable(comspec, env, exists);
+      if (resolved) {
+        const label = windowsBasename(resolved);
+        return { executable: resolved, args: argsForShell(label), label };
+      }
+    }
+    const systemRoot = envValue(env, "SystemRoot") || envValue(env, "WINDIR");
+    if (systemRoot) {
+      const cmdPath = path.win32.join(systemRoot, "System32", "cmd.exe");
+      if (exists(cmdPath)) return { executable: cmdPath, args: ["/d"], label: "cmd.exe" };
+    }
+    const cmdOnPath = resolveWindowsExecutable("cmd.exe", env, exists);
+    if (cmdOnPath) {
+      return { executable: cmdOnPath, args: ["/d"], label: windowsBasename(cmdOnPath) || "cmd.exe" };
+    }
+    for (const name of ["pwsh.exe", "pwsh", "powershell.exe", "powershell"]) {
+      const resolved = resolveWindowsExecutable(name, env, exists);
+      if (resolved) {
+        const label = windowsBasename(resolved);
+        return { executable: resolved, args: argsForShell(label), label };
+      }
+    }
+    if (systemRoot) {
+      const psPath = path.win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      if (exists(psPath)) return { executable: psPath, args: ["-NoLogo"], label: "powershell.exe" };
+    }
+    // Last resort: let the OS resolve cmd.exe from PATH. Never use bash on Windows.
+    const fallback = comspec && exists(comspec) ? comspec : "cmd.exe";
+    return { executable: fallback, args: ["/d"], label: "cmd.exe" };
+  }
+  const candidates = [env.PI_NOOK_TERMINAL_SHELL, "/bin/bash", env.SHELL, "/bin/sh"].filter(
     (value): value is string => typeof value === "string" && value.trim().length > 0,
   );
   for (const candidate of candidates) {
-    try {
-      if (!existsSync(candidate)) continue;
-      if (!statSync(candidate).isFile()) continue;
-      const label = path.basename(candidate);
-      const login = label === "bash" || label === "zsh";
-      return { executable: candidate, args: login ? ["-l"] : [], label };
-    } catch {
-      // try next candidate
-    }
+    if (!exists(candidate)) continue;
+    const label = path.basename(candidate);
+    const login = label === "bash" || label === "zsh";
+    return { executable: candidate, args: login ? ["-l"] : [], label };
   }
   // Last resort: let the OS resolve from PATH.
   return { executable: "bash", args: ["-l"], label: "bash" };

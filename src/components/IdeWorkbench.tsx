@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
+  IconArrowsMaximize,
   IconCheck,
   IconChevronRight,
   IconCircleCheck,
@@ -16,6 +17,7 @@ import {
   IconFolderOpen,
   IconLayoutSidebarLeftCollapse,
   IconMessage,
+  IconMinus,
   IconPencil,
   IconPlus,
   IconRefresh,
@@ -647,6 +649,30 @@ export function IdeWorkbench({
     if (initialFile && workspaceRoot) void openFile(initialFile);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFile]);
+
+  // Detached window: open files requested by a reused ide:open-window call, and
+  // announce readiness so the main process can flush a pending initialFile.
+  useEffect(() => {
+    if (!detached) return;
+    const offOpenFile = window.piDesktop?.ide?.onOpenFile?.((payload) => {
+      if (!payload || payload.workspaceRoot !== workspaceRef.current) return;
+      if (typeof payload.filePath === "string" && payload.filePath) void openFile(payload.filePath);
+    });
+    let cancelled = false;
+    const ready = window.piDesktop?.ide?.uiReady?.();
+    if (ready && typeof (ready as Promise<unknown>).then === "function") {
+      void (ready as Promise<{ workspaceRoot: string; filePath: string | null }>)
+        .then((pending) => {
+          if (!pending) return;
+          if (pending.workspaceRoot !== workspaceRef.current) return;
+          if (typeof pending.filePath === "string" && pending.filePath) void openFile(pending.filePath);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      offOpenFile?.();
+    };
+  }, [detached, openFile]);
 
   // Broadcast listeners: comments/proposals/files stay in sync between the main
   // window, the detached window and the agent bridge.
@@ -1746,6 +1772,30 @@ export function IdeWorkbench({
             >
               <IconWindowMaximize size={14} /> <span className="ide-btn-label">{t("ide.detachedOpen")}</span>
             </button>
+          ) : null}
+          {detached ? (
+            <>
+              <button
+                type="button"
+                className="ide-icon-btn ide-window-btn ide-minimize-btn"
+                data-window-control="minimize"
+                onClick={() => void window.piDesktop?.window?.minimize?.()}
+                aria-label={t("titlebar.minimize")}
+                title={t("titlebar.minimize")}
+              >
+                <IconMinus size={15} />
+              </button>
+              <button
+                type="button"
+                className="ide-icon-btn ide-window-btn ide-maximize-btn"
+                data-window-control="maximize"
+                onClick={() => void window.piDesktop?.window?.maximize?.()}
+                aria-label={t("titlebar.maximize")}
+                title={t("titlebar.maximize")}
+              >
+                <IconArrowsMaximize size={13} />
+              </button>
+            </>
           ) : null}
           <button
             type="button"

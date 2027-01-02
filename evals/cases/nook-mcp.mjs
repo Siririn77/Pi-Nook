@@ -193,6 +193,7 @@ function makeMockServices() {
         async run(id) {
           calls.push({ method: "routines.run", id });
           if (id === "missing") throw Object.assign(new Error("Routine not found"), { code: "ENOENT" });
+          if (id === "rtn_slow") await new Promise((resolve) => setTimeout(resolve, 400));
           return {
             ok: true,
             routineId: id,
@@ -257,6 +258,7 @@ for (const key of [
   "PI_NOOK_API_URL",
   "PI_NOOK_API_TOKEN",
   "PI_NOOK_CONFIG_DIR",
+  "PI_NOOK_AGENT_DIR",
   "XDG_CONFIG_HOME",
   "ELECTRON_RUN_AS_NODE",
   "PI_NOOK_ONBOARDING",
@@ -392,7 +394,9 @@ try {
     clientInfo: { name: "nook-mcp-eval", version: "1.0.0" },
   });
   ok(init.jsonrpc === "2.0" && init.id === 1, "initialize response has jsonrpc/id");
-  ok(init.result.protocolVersion === "2024-11-05", "initialize echoes requested protocolVersion");
+  ok(init.result.protocolVersion === "2024-11-05", "initialize echoes supported protocolVersion");
+  const initUnsupported = await bridge.rpc("initialize", { protocolVersion: "9999-01-01" }, 3);
+  ok(initUnsupported.id === 3 && initUnsupported.result.protocolVersion === "2024-11-05", "initialize negotiates supported protocol version instead of echoing arbitrary client version");
   ok(init.result.capabilities && typeof init.result.capabilities.tools === "object", "initialize advertises tools capability");
   eq(init.result.serverInfo, { name: "pi-nook", version: PKG_VERSION }, "initialize returns pi-nook serverInfo/version");
   const beforeNotification = bridge.state.lines.length;
@@ -422,6 +426,8 @@ try {
   ok(byName.nook_inbox_add.inputSchema.properties.kind.enum.join(",") === "note,task,link,idea,snippet", "nook_inbox_add kind enum");
   eq(byName.nook_routine_run.inputSchema.required, ["id"], "nook_routine_run requires id");
   ok(byName.nook_routine_run.inputSchema.properties.id.pattern === "^[A-Za-z0-9_-]{1,80}$", "nook_routine_run id pattern");
+  ok(byName.nook_routine_run.inputSchema.properties.idempotencyKey?.pattern === "^[A-Za-z0-9_.:-]{1,128}$", "nook_routine_run optional idempotencyKey schema");
+  ok(!byName.nook_routine_run.inputSchema.required.includes("idempotencyKey"), "nook_routine_run idempotencyKey optional");
   eq(byName.nook_router_preview.inputSchema.required, ["prompt"], "nook_router_preview requires prompt");
   ok(byName.nook_router_preview.inputSchema.properties.thinking.enum.length === 7, "nook_router_preview thinking enum");
   ok(byName.nook_focus_start.inputSchema.properties.plannedMinutes.minimum === 5 && byName.nook_focus_start.inputSchema.properties.plannedMinutes.maximum === 180, "nook_focus_start minutes bounds");
@@ -482,6 +488,25 @@ try {
   ok(routineRunCall.response.result.isError === false && routineRunCall.payload.result.status === "ok", "nook_routine_run returns sanitized result");
   ok(!routineRunCall.response.result.content[0].text.includes("SECRET ROUTINE PROMPT"), "nook_routine_run never leaks prompt");
   eq(mock.calls.at(-1), { method: "routines.run", id: "rtn_1" }, "nook_routine_run passes id");
+  mock.calls.length = 0;
+  const slowRoutine1 = await bridge.callTool("nook_routine_run", { id: "rtn_slow", idempotencyKey: "mcp-idem-1" });
+  ok(slowRoutine1.response.result.isError === false && slowRoutine1.payload.result.status === "ok", "nook_routine_run slow routine succeeds");
+  const slowRoutine2 = await bridge.callTool("nook_routine_run", { id: "rtn_slow", idempotencyKey: "mcp-idem-1" });
+  ok(slowRoutine2.response.result.isError === false && slowRoutine2.payload.result.status === "ok", "nook_routine_run idempotent replay succeeds");
+  ok(mock.calls.filter((c) => c.method === "routines.run" && c.id === "rtn_slow").length === 1, "nook_routine_run forwards idempotencyKey and dedupes repeated runs");
+  // Slow tool call must not block unrelated ping requests.
+  const parallelStartLine = bridge.state.lines.length;
+  bridge.sendRaw(JSON.stringify({ jsonrpc: "2.0", id: 901, method: "tools/call", params: { name: "nook_routine_run", arguments: { id: "rtn_slow" } } }) + "\n");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const pingSentAt = Date.now();
+  bridge.sendRaw(JSON.stringify({ jsonrpc: "2.0", id: 902, method: "ping" }) + "\n");
+  await bridge.waitLines(parallelStartLine + 1, 1500);
+  const parallelFirst = bridge.state.lines[parallelStartLine].parsed;
+  const pingElapsed = Date.now() - pingSentAt;
+  ok(parallelFirst.id === 902 && pingElapsed < 250, `bridge answers ping while slow routine tool call is in flight (${pingElapsed}ms)`);
+  await bridge.waitLines(parallelStartLine + 2, 3000);
+  const parallelSecond = bridge.state.lines[parallelStartLine + 1].parsed;
+  ok(parallelSecond.id === 901 && JSON.parse(parallelSecond.result.content[0].text).result.status === "ok", "slow routine call completes after parallel ping");
 
   mock.calls.length = 0;
   const prompt = "SECRET_PROMPT_TEXT_1234567890 refactor this TypeScript function";
@@ -585,7 +610,7 @@ try {
   const noApp = spawnBridge({ PI_NOOK_CONFIG_DIR: emptyDir });
   noApp.state.nextId = 1;
   const initNoApp = await noApp.rpc("initialize", { protocolVersion: "2025-03-26" });
-  ok(initNoApp.result.protocolVersion === "2025-03-26" && initNoApp.result.serverInfo.name === "pi-nook", "initialize works before Pi Nook is running");
+  ok(initNoApp.result.protocolVersion === "2024-11-05" && initNoApp.result.serverInfo.name === "pi-nook", "initialize negotiates supported version before Pi Nook is running");
   const listNoApp = await noApp.rpc("tools/list", {}, 2);
   ok(listNoApp.result.tools.length === 11, "tools/list works before Pi Nook is running");
   const statusNoApp = await noApp.callTool("nook_status", {}, 3);
@@ -603,6 +628,21 @@ try {
   const partialLines = partial.state.lines;
   ok(partialExit.code === 0 && partialLines.length === 1 && partialLines[0].parsed.id === 7, "single request without trailing newline processed on EOF");
   ok(partialLines[0].parsed.result.serverInfo.name === "pi-nook", "env-override bridge answers initialize");
+
+  // Routine timeout override propagates from env to nook_routine_run.
+  const slowTimeoutBridge = spawnBridge({ PI_NOOK_ROUTINE_TIMEOUT_MS: "50" });
+  const timeoutCall = await slowTimeoutBridge.callTool("nook_routine_run", { id: "rtn_slow" }, 900);
+  ok(timeoutCall.response.result.isError === true && timeoutCall.payload.ok === false && timeoutCall.payload.error.code === "ETIMEDOUT", "nook_routine_run respects routine timeout and returns ETIMEDOUT");
+  ok(!timeoutCall.response.result.content[0].text.includes(info.token), "routine timeout error never contains token");
+  const slowTimeoutExit = await slowTimeoutBridge.end();
+  ok(slowTimeoutExit.code === 0, "slow-timeout bridge exits 0 on EOF");
+
+  // Stable config root resolution ignores PI_NOOK_AGENT_DIR in MCP bridge.
+  const agentDirBridge = spawnBridge({ PI_NOOK_AGENT_DIR: path.join(tmp, "custom-agent") });
+  const agentDirStatus = await agentDirBridge.callTool("nook_status", {}, 1);
+  ok(agentDirStatus.response.result.isError === false && agentDirStatus.payload.ok === true, "MCP bridge config root ignores PI_NOOK_AGENT_DIR");
+  const agentDirExit = await agentDirBridge.end();
+  ok(agentDirExit.code === 0, "agent-dir bridge exits 0 on EOF");
 
   const wrongToken = spawnBridge({
     PI_NOOK_API_URL: `http://127.0.0.1:${info.port}`,

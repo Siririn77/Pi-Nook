@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { resolvePiBinary, type PathPrefs } from "./pi-binary.ts";
+import { resolvePiBinary, resolvePiNookConfigRoot, resolveServiceConfigRoot, type PathPrefs } from "./pi-binary.ts";
 import { pluginRuntimeArgs, resolvePluginRuntimeLoadout } from "./plugins.ts";
 import { mergeVaultRuntimeEnv } from "./secrets-vault.ts";
-import { builtinRuntimeSkillPaths } from "./skills.ts";
+import { builtinRuntimeSkillPaths, projectRuntimeSkillPaths } from "./skills.ts";
 
 export interface ResolvedPiRuntime {
   kind: "embedded" | "external";
@@ -117,6 +117,21 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       }
     }
 
+    // Trusted project skills (`.pi/skills` and ancestor `.agents/skills`) are
+    // passed explicitly via `--skill` because embedded Pi runs with
+    // `--no-approve` and therefore ignores trust-gated project skill discovery.
+    // Untrusted projects contribute nothing (projectRuntimeSkillPaths checks
+    // Pi Nook's project trust store and settings exclusions).
+    let projectSkillArgs: string[] = [];
+    try {
+      projectSkillArgs = projectRuntimeSkillPaths({ agentDir: options.agentDir, cwd: options.cwd }).flatMap((skillPath) => [
+        "--skill",
+        path.basename(skillPath) === "SKILL.md" ? path.dirname(skillPath) : skillPath,
+      ]);
+    } catch {
+      projectSkillArgs = [];
+    }
+
     let providerBundled = false;
     if (existsSync(providerDir) && !userHasOllamaProvider(options.agentDir)) {
       extensions.push(providerDir);
@@ -130,7 +145,7 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
     // External Pi binaries are intentionally not injected with Nook plugins
     // (they keep their own Pi configuration and receive no plugin flags).
     let pluginArgs: string[] = [];
-    const pluginBaseDir = options.baseAgentDir || path.dirname(path.resolve(options.agentDir));
+    const pluginBaseDir = options.baseAgentDir || resolveServiceConfigRoot(options.agentDir);
     try {
       pluginArgs = pluginRuntimeArgs(resolvePluginRuntimeLoadout(pluginBaseDir));
     } catch {
@@ -151,10 +166,11 @@ export function resolvePiRuntime(options: ResolveOptions): ResolvedPiRuntime {
       entry: embeddedEntry,
       packageDir: embeddedRoot,
       executable: process.execPath,
-      baseArgs: [embeddedEntry, "--no-approve", ...extensions.flatMap((ext) => ["--extension", ext]), ...builtinSkillArgs, ...pluginArgs],
+      baseArgs: [embeddedEntry, "--no-approve", ...extensions.flatMap((ext) => ["--extension", ext]), ...builtinSkillArgs, ...pluginArgs, ...projectSkillArgs],
       env: mergeVaultRuntimeEnv(vaultEnv, {
         ELECTRON_RUN_AS_NODE: "1",
         PI_NOOK_EMBEDDED: "1",
+        PI_NOOK_CONFIG_DIR: resolvePiNookConfigRoot(),
         NODE_PATH: path.join(embeddedRoot, "jiti-runtime"),
       }),
       extensions,

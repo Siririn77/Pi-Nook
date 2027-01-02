@@ -1374,7 +1374,7 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
                         type="button"
                         className="btn btn-ghost btn-small remote-adapter-start"
                         data-adapter-start={platform}
-                        disabled={!hasApi || !adapter.enabled || anyAdapterBusy || isActiveState}
+                        disabled={!hasApi || !enabled || !adapter.enabled || anyAdapterBusy || isActiveState}
                         onClick={() => void startAdapter(adapter)}
                       >
                         {t("remote.start")}

@@ -1,4 +1,9 @@
 import http from "node:http";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { build } from "../../node_modules/esbuild/lib/main.js";
 import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
 import { makeExtensionRecorder } from "../lib/jiti.mjs";
 
@@ -169,6 +174,211 @@ try {
   assert(networkResult.content[0].text.includes("GET http://127.0.0.1/api → 200"), "browser_network formats entries");
   const tabsResult = await recorder.tools.browser_tabs.execute("call-7", { action: "list" });
   assert(tabsResult.content[0].text.includes("* tab-1") && tabsResult.content[0].text.includes("Fixture Page"), "browser_tabs formats list");
+
+  // INT-03: BrowserManager enforces the SSRF/DNS policy on redirects, link clicks,
+  // JS navigations, window.open and direct navigate/openUrl/createTab calls.
+  {
+    const tmpBrowser = mkdtempSync(path.join(os.tmpdir(), "browser-ssrf-eval-"));
+    const savedAllowPrivate = process.env.PI_NOOK_BROWSER_ALLOW_PRIVATE;
+    delete process.env.PI_NOOK_BROWSER_ALLOW_PRIVATE;
+    try {
+      const stubPath = path.join(tmpBrowser, "electron-stub.mjs");
+      writeFileSync(
+        stubPath,
+        `import { EventEmitter } from "node:events";
+class FakeDebugger extends EventEmitter {
+  attach() {}
+  detach() {}
+  async sendCommand() { return {}; }
+}
+class FakeSession {
+  setPermissionRequestHandler() {}
+  setPermissionCheckHandler() {}
+  on() {}
+  async setProxy() {}
+  constructor() {
+    this.webRequestHandler = null;
+    this.webRequest = {
+      onBeforeRequest: (_filter, handler) => {
+        this.webRequestHandler = handler;
+      },
+    };
+  }
+}
+export class FakeWebContents extends EventEmitter {
+  constructor() {
+    super();
+    this.url = "about:blank";
+    this.title = "";
+    this.debugger = new FakeDebugger();
+    this.session = new FakeSession();
+    this.openHandler = null;
+    this.loadCalls = [];
+    this.destroyed = false;
+    this.historyEntries = [];
+    this.historyIndex = 0;
+    createdWebContents.push(this);
+  }
+  setUserAgent() {}
+  setWebRTCIPHandlingPolicy() {}
+  setWindowOpenHandler(fn) { this.openHandler = fn; }
+  async loadURL(url) { this.loadCalls.push(url); this.url = url; }
+  getURL() { return this.url; }
+  getTitle() { return this.title; }
+  isDestroyed() { return this.destroyed; }
+  close() { this.destroyed = true; this.emit("destroyed"); }
+  reload() { this.loadCalls.push("reload:" + this.url); }
+  get navigationHistory() {
+    const self = this;
+    return {
+      canGoBack: () => self.historyIndex > 0,
+      canGoForward: () => self.historyIndex < self.historyEntries.length - 1,
+      getActiveIndex: () => self.historyIndex,
+      getEntryAtIndex: (index) => self.historyEntries[index] || null,
+      goBack: () => { self.historyIndex -= 1; },
+      goForward: () => { self.historyIndex += 1; },
+    };
+  }
+}
+export const createdWebContents = [];
+export const app = { on() {}, removeListener() {}, getPath() { return ${JSON.stringify(tmpBrowser)}; } };
+export class BrowserWindow {}
+export class WebContentsView {
+  constructor() {
+    this.webContents = new FakeWebContents();
+  }
+  setBackgroundColor() {}
+  setBounds() {}
+  setVisible() {}
+  setBorderRadius() {}
+}
+`,
+        "utf8",
+      );
+      const bundlePath = path.join(tmpBrowser, "browser-mod.mjs");
+      await build({
+        entryPoints: [new URL("../../electron/browser.ts", import.meta.url).pathname],
+        bundle: true,
+        format: "esm",
+        outfile: bundlePath,
+        platform: "node",
+        logLevel: "silent",
+        plugins: [
+          {
+            name: "stub-electron",
+            setup(b) {
+              b.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", namespace: "stub-electron" }));
+              b.onLoad({ filter: /.*/, namespace: "stub-electron" }, () => ({
+                contents: `const load = new Function("u", "return import(u)");\nconst mod = await load(${JSON.stringify(pathToFileURL(stubPath).href)});\nexport const app = mod.app;\nexport const BrowserWindow = mod.BrowserWindow;\nexport const WebContentsView = mod.WebContentsView;`,
+                loader: "js",
+              }));
+            },
+          },
+        ],
+      });
+      const browserMod = await import(pathToFileURL(bundlePath).href);
+      const stubMod = await import(pathToFileURL(stubPath).href);
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const agentDir = path.join(tmpBrowser, "agent");
+      mkdirSync(agentDir, { recursive: true });
+      const manager = new browserMod.BrowserManager({ agentDir });
+      try {
+        const tab = await manager.createTab({ url: "http://93.184.216.34/start", activate: true });
+        const wc = stubMod.createdWebContents[stubMod.createdWebContents.length - 1];
+        assert(wc.loadCalls.includes("http://93.184.216.34/start"), "public initial navigation allowed: " + JSON.stringify(wc.loadCalls));
+        assert(typeof wc.session.webRequestHandler === "function", "session webRequest navigation guard registered");
+        const runWebRequest = (url) =>
+          new Promise((resolve) => {
+            wc.session.webRequestHandler({ url, webContentsId: wc.id }, (response) => resolve(response));
+          });
+        const privateFrameResult = await runWebRequest("http://10.0.0.1/internal");
+        assert(privateFrameResult?.cancel === true, "webRequest cancels private frame request");
+        assert(/Blocked navigation to private/.test(manager.tabsList().find((item) => item.id === tab.id)?.error || ""), "webRequest block records tab error");
+        const fileFrameResult = await runWebRequest("file:///etc/passwd");
+        assert(fileFrameResult?.cancel === true, "webRequest cancels non-http frame request");
+        const publicFrameResult = await runWebRequest("http://93.184.216.34/asset");
+        assert(!publicFrameResult?.cancel, "webRequest allows public frame request: " + JSON.stringify(publicFrameResult));
+
+        // Public -> loopback redirect is prevented synchronously, never loaded, and reported.
+        let redirectPrevented = false;
+        const loadsBeforeRedirect = wc.loadCalls.length;
+        wc.emit("will-redirect", { url: "http://127.0.0.1:9999/secret", preventDefault() { redirectPrevented = true; } }, "http://127.0.0.1:9999/secret", false, true);
+        assert(redirectPrevented === true, "will-redirect prevents navigation before async validation");
+        await sleep(40);
+        assert(!wc.loadCalls.slice(loadsBeforeRedirect).some((u) => u.includes("127.0.0.1")), "loopback redirect never loaded: " + JSON.stringify(wc.loadCalls.slice(loadsBeforeRedirect)));
+        const afterRedirect = manager.tabsList().find((item) => item.id === tab.id);
+        assert(afterRedirect?.error && /Blocked navigation to private/.test(afterRedirect.error), "blocked redirect error recorded: " + JSON.stringify(afterRedirect?.error));
+
+        // Loopback link click / JS location change (will-navigate) is blocked.
+        let clickPrevented = false;
+        const loadsBeforeClick = wc.loadCalls.length;
+        wc.emit("will-navigate", { url: "http://127.0.0.1:8888/admin", preventDefault() { clickPrevented = true; } }, "http://127.0.0.1:8888/admin", false, true);
+        assert(clickPrevented === true, "will-navigate prevents loopback link/JS navigation");
+        await sleep(40);
+        assert(!wc.loadCalls.slice(loadsBeforeClick).some((u) => u.includes("127.0.0.1")), "loopback click navigation never loaded");
+        const afterClick = manager.tabsList().find((item) => item.id === tab.id);
+        assert(afterClick?.error && /Blocked navigation to private/.test(afterClick.error), "blocked click error recorded");
+
+        // window.open to metadata/loopback creates no tab and records an error.
+        assert(typeof wc.openHandler === "function", "window.open handler installed");
+        const tabsBeforeOpen = manager.tabsList().length;
+        const openResult = wc.openHandler({ url: "http://169.254.169.254/latest/meta-data/" });
+        assert(openResult && openResult.action === "deny", "window.open returns deny");
+        await sleep(40);
+        assert(manager.tabsList().length === tabsBeforeOpen, "window.open to metadata creates no tab");
+        const afterOpen = manager.tabsList().find((item) => item.id === tab.id);
+        assert(afterOpen?.error && /Blocked navigation to private/.test(afterOpen.error), "blocked window.open error recorded");
+
+        // A validated public redirect is loaded after async validation.
+        let publicRedirectPrevented = false;
+        const loadsBeforePublic = wc.loadCalls.length;
+        wc.emit("will-redirect", { url: "http://93.184.216.34/final", preventDefault() { publicRedirectPrevented = true; } }, "http://93.184.216.34/final", false, true);
+        assert(publicRedirectPrevented === true, "public redirect still validated asynchronously");
+        await sleep(40);
+        assert(wc.loadCalls.slice(loadsBeforePublic).includes("http://93.184.216.34/final"), "validated public redirect loads: " + JSON.stringify(wc.loadCalls.slice(loadsBeforePublic)));
+
+        // Direct agent/UI navigation entry points enforce the same policy.
+        let navigateBlocked = false;
+        try {
+          await manager.navigate(tab.id, "http://127.0.0.1:1234/");
+        } catch {
+          navigateBlocked = true;
+        }
+        assert(navigateBlocked === true, "navigate rejects loopback host");
+        let openBlocked = false;
+        try {
+          await manager.openUrl("http://[::1]:8080/", { newTab: true });
+        } catch {
+          openBlocked = true;
+        }
+        assert(openBlocked === true, "openUrl rejects IPv6 loopback");
+        const tabsBeforeCreate = manager.tabsList().length;
+        let createBlocked = false;
+        try {
+          await manager.createTab({ url: "http://10.0.0.1/" });
+        } catch {
+          createBlocked = true;
+        }
+        assert(createBlocked === true && manager.tabsList().length === tabsBeforeCreate, "createTab rejects private URL before allocating a tab");
+
+        const allowedManager = new browserMod.BrowserManager({ agentDir, allowPrivateHosts: true });
+        try {
+          const localTab = await allowedManager.createTab({ url: "http://127.0.0.1:9999/dev", activate: true });
+          assert(localTab.id && !localTab.error, "explicit allowPrivateHosts opt-in keeps local dev navigation working: " + JSON.stringify(localTab));
+        } finally {
+          allowedManager.stopManager();
+        }
+      } finally {
+        manager.stopManager();
+      }
+    } finally {
+      if (savedAllowPrivate === undefined) delete process.env.PI_NOOK_BROWSER_ALLOW_PRIVATE;
+      else process.env.PI_NOOK_BROWSER_ALLOW_PRIVATE = savedAllowPrivate;
+      try {
+        rmSync(tmpBrowser, { recursive: true, force: true });
+      } catch {}
+    }
+  }
 
   await new Promise((resolve) => server.close(resolve));
   console.log("BROWSER_EXTENSION_OK");

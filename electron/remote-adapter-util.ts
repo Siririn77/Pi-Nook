@@ -111,6 +111,36 @@ export function readAdapterSecret(ctx: RemoteAdapterContext, key: string): strin
   }
 }
 
+/**
+ * Bounded per-adapter persisted state (cursors, seen IDs) provided by the
+ * manager context. Returns null when unavailable (adapters keep in-memory state).
+ */
+export function loadAdapterState<T extends Record<string, any>>(ctx: RemoteAdapterContext | null | undefined): T | null {
+  try {
+    const raw = ctx?.loadState?.();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    return raw as T;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAdapterState(ctx: RemoteAdapterContext | null | undefined, state: Record<string, any>): boolean {
+  try {
+    ctx?.saveState?.(state);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Bound a list/set of IDs to the most recent `max` entries. */
+export function boundRecentIds(ids: Iterable<string>, max: number): string[] {
+  const list = [...ids].filter((id) => typeof id === "string" && id.length > 0);
+  const limit = Math.max(1, Math.floor(max));
+  return list.length > limit ? list.slice(list.length - limit) : list;
+}
+
 export function resolveInboundDeviceToken(
   ctx: RemoteAdapterContext,
   remoteUserId: string,

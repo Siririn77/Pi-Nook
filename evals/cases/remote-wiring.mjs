@@ -7,7 +7,7 @@
  * RemoteHostBridge behavior test (coverage limits + workspace defense).
  */
 import { build } from "../../node_modules/esbuild/lib/main.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -209,6 +209,228 @@ try {
   ok(missingResponse.ok === false && /No pending/.test(missingResponse.error || ""), "host respondPermission missing request error");
   const badDecision = bridge.respondPermission({ requestId: "perm-ok", decision: "always" });
   ok(badDecision.ok === false && /Invalid/.test(badDecision.error || ""), "host respondPermission invalid decision rejected");
+
+  // P1-3: CLI/MCP binaries ship in packaged resources + packaged E2E asserts them.
+  const builder = read("electron-builder.yml");
+  ok(/extraResources:[\s\S]*from:\s*bin\s*\n\s*to:\s*bin/.test(builder), "electron-builder packages bin/** into resources/bin");
+  ok(/extraResources:[\s\S]*package\.json/.test(builder), "electron-builder ships resources/package.json for CLI --version");
+  const pkgE2e = read("scripts/packaged-e2e.mjs");
+  ok(/resources"/.test(pkgE2e) && /nook\.mjs/.test(pkgE2e) && /nook-mcp\.mjs/.test(pkgE2e), "packaged-e2e asserts packaged nook/nook-mcp binaries");
+  ok(/--version/.test(pkgE2e) && /protocolVersion/.test(pkgE2e), "packaged-e2e runs nook --version and nook-mcp initialize");
+  const cliMain = read("bin/nook.mjs");
+  const mcpMain = read("bin/nook-mcp.mjs");
+  ok(cliMain.includes("readPackageVersion") && mcpMain.includes("runMcpBridge") && mcpMain.includes("readPackageVersion"), "bin entrypoints are self-contained CLI/MCP resources");
+  const helpBlock = (files.spec.match(/REMOTE_HELP_COMMANDS[\s\S]*?\];/) || [""])[0];
+  ok(helpBlock.length > 0 && !/new_session|new <workspace>/.test(helpBlock), "REMOTE_HELP_COMMANDS does not advertise unsupported new_session");
+
+  // 7. Platform shell / config root / window lifecycle / updater / detached IDE wiring
+  // (PLAT-02, PLAT-03, PLAT-04, PLAT-05, PLAT-09, PLAT-10, PLAT-17, INT-07).
+  {
+    const piBinarySrc = read("electron/pi-binary.ts");
+    const terminalSrc = read("electron/terminal.ts");
+    const ideWorkbenchSrc = read("src/components/IdeWorkbench.tsx");
+    const mainSrc = files.main;
+
+    // PLAT-02: config root is stable and never derived from agent dir parent.
+    ok(/PI_NOOK_CONFIG_DIR/.test(piBinarySrc) && /export function resolveConfigRoot/.test(piBinarySrc), "pi-binary exports config-root resolver honoring PI_NOOK_CONFIG_DIR");
+    ok(/import \{[^}]*resolveConfigRoot[^}]*\} from "\.\/pi-binary\.ts"/.test(mainSrc), "main imports resolveConfigRoot");
+    ok(/function inboxConfigRoot\(\): string \{\s*return resolveConfigRoot\(\);\s*\}/.test(mainSrc), "inboxConfigRoot returns stable resolveConfigRoot()");
+    ok(!/path\.dirname\(getBaseAgentDir\(\)\)/.test(mainSrc), "main never derives config root from dirname(agentDir)");
+    ok(/configDir: \(\) => inboxConfigRoot\(\)/.test(mainSrc) && /configRoot: \(\) => inboxConfigRoot\(\)/.test(mainSrc), "updater/stt/ide/local-api use inboxConfigRoot()");
+
+    const pluginsSrc = read("electron/plugins.ts");
+    const themesSrc = read("electron/themes.ts");
+    const localesSrc = read("electron/locales.ts");
+    const profilesSrc = read("electron/profiles.ts");
+    for (const [label, source] of [
+      ["plugins", pluginsSrc],
+      ["themes", themesSrc],
+      ["locales", localesSrc],
+      ["profiles", profilesSrc],
+      ["remote-config", files.config],
+    ]) {
+      ok(/import \{[^}]*resolveServiceConfigRoot[^}]*\} from "\.\/config-root\.ts"/.test(source), `${label} uses shared stable config-root resolver`);
+      ok(!/path\.dirname\(path\.resolve\(String\(baseAgentDir/.test(source) && !/path\.dirname\(path\.resolve\(baseAgentDir/.test(source), `${label} never derives config root from dirname(baseAgentDir)`);
+    }
+    ok(/resolvePiNookConfigRoot/.test(read("electron/prefs.ts")) && /resolvePiNookConfigRoot/.test(read("electron/permissions.ts")), "prefs and permissions honor PI_NOOK_CONFIG_DIR via shared resolver");
+    ok(/PI_NOOK_CONFIG_DIR/.test(read("agent/extensions/mcp-control.ts")) && /PI_NOOK_CONFIG_DIR/.test(read("agent/extensions/ui/verbose-log.ts")), "agent MCP/verbose extensions honor PI_NOOK_CONFIG_DIR");
+
+    const piBinaryOut = path.join(tmp, "pi-binary.mjs");
+    const prefsOut = path.join(tmp, "prefs-mod.mjs");
+    const updaterOut = path.join(tmp, "updater-mod.mjs");
+    const terminalOut = path.join(tmp, "terminal-mod.mjs");
+    const configRootOut = path.join(tmp, "config-root-mod.mjs");
+    const pluginsOut = path.join(tmp, "plugins-mod.mjs");
+    await build({ entryPoints: ["electron/pi-binary.ts"], bundle: true, format: "esm", outfile: piBinaryOut, platform: "node" });
+    await build({ entryPoints: ["electron/prefs.ts"], bundle: true, format: "esm", outfile: prefsOut, platform: "node" });
+    await build({ entryPoints: ["electron/updater.ts"], bundle: true, format: "esm", outfile: updaterOut, platform: "node" });
+    await build({ entryPoints: ["electron/terminal.ts"], bundle: true, format: "esm", outfile: terminalOut, platform: "node" });
+    await build({ entryPoints: ["electron/config-root.ts"], bundle: true, format: "esm", outfile: configRootOut, platform: "node" });
+    await build({ entryPoints: ["electron/plugins.ts"], bundle: true, format: "esm", outfile: pluginsOut, platform: "node" });
+    const piBinary = await import(pathToFileURL(piBinaryOut).href);
+    const prefsMod = await import(pathToFileURL(prefsOut).href);
+    const updaterMod = await import(pathToFileURL(updaterOut).href);
+    const terminalMod = await import(pathToFileURL(terminalOut).href);
+    const configRootMod = await import(pathToFileURL(configRootOut).href);
+    const pluginsMod = await import(pathToFileURL(pluginsOut).href);
+
+    const savedEnv = {
+      PI_NOOK_CONFIG_DIR: process.env.PI_NOOK_CONFIG_DIR,
+      PI_NOOK_AGENT_DIR: process.env.PI_NOOK_AGENT_DIR,
+      XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+    };
+    try {
+      delete process.env.PI_NOOK_CONFIG_DIR;
+      const xdg = path.join(tmp, "platform-xdg");
+      const customWorkspace = path.join(tmp, "platform-workspace");
+      const customAgentDir = path.join(customWorkspace, "agent");
+      mkdirSync(customAgentDir, { recursive: true });
+      process.env.XDG_CONFIG_HOME = xdg;
+      process.env.PI_NOOK_AGENT_DIR = customAgentDir;
+      ok(path.resolve(piBinary.resolveConfigRoot()) === path.resolve(xdg, "pi-nook"), "custom PI_NOOK_AGENT_DIR does not redirect config root: " + piBinary.resolveConfigRoot());
+      ok(piBinary.resolveAgentDir({}) === customAgentDir, "resolveAgentDir still honors PI_NOOK_AGENT_DIR");
+      const expectedStableRoot = path.resolve(xdg, "pi-nook");
+      ok(path.resolve(configRootMod.resolveServiceConfigRoot(customAgentDir)) === expectedStableRoot, "custom agent dir resolves app stores under stable XDG config root");
+      ok(path.resolve(configRootMod.resolveServiceConfigRoot(path.join(tmp, "legacy", "pi-nook", "agent"))) === path.resolve(tmp, "legacy", "pi-nook"), "canonical /pi-nook/agent layout keeps backward-compatible config root");
+      ok(path.resolve(prefsMod.prefsFile()) === path.join(expectedStableRoot, "prefs.json"), "prefs.json lives under stable config root for custom agent dir");
+      process.env.PI_NOOK_CONFIG_DIR = path.join(tmp, "platform-explicit-config");
+      ok(path.resolve(piBinary.resolveConfigRoot()) === path.resolve(tmp, "platform-explicit-config"), "PI_NOOK_CONFIG_DIR overrides XDG config root");
+      ok(path.resolve(prefsMod.prefsFile()) === path.join(path.resolve(tmp, "platform-explicit-config"), "prefs.json"), "prefs.json honors PI_NOOK_CONFIG_DIR");
+      delete process.env.PI_NOOK_CONFIG_DIR;
+
+      // Global stores must not write/chmod an arbitrary custom agent-dir parent.
+      const projectParent = path.join(tmp, "platform-workspace");
+      mkdirSync(projectParent, { recursive: true, mode: 0o755 });
+      chmodSync(projectParent, 0o755);
+      const pluginsRoot = path.resolve(pluginsMod.configRoot(customAgentDir));
+      ok(pluginsRoot === expectedStableRoot, "plugins config root stays under stable config root for custom agent dir");
+      const savedPlugin = pluginsMod.savePlugin(customAgentDir, { name: "Stable Root Probe" });
+      ok(Boolean(savedPlugin?.plugin?.id), "plugin save succeeds with custom agent dir");
+      const savedPluginId = savedPlugin.plugin.id;
+      ok(existsSync(path.join(expectedStableRoot, "plugins", savedPluginId, "plugin.json")), "plugin manifest written under stable config root");
+      ok(!existsSync(path.join(projectParent, "plugins.json")) && !existsSync(path.join(projectParent, "plugins")), "custom agent-dir parent receives no plugin store files");
+      ok((statSync(projectParent).mode & 0o777) === 0o755, "custom agent-dir parent permissions are not chmodded to 0700");
+      ok(path.resolve(configRootMod.resolveServiceConfigRoot(customAgentDir)) === expectedStableRoot, "custom config root stays stable after store writes");
+
+      // Sibling <agentParent>/updates must survive updater startup force-cleanup.
+      const siblingUpdates = path.join(customWorkspace, "updates");
+      mkdirSync(siblingUpdates, { recursive: true });
+      writeFileSync(path.join(siblingUpdates, "keep.txt"), "do not delete");
+      const configUpdates = path.join(xdg, "pi-nook", "updates");
+      mkdirSync(configUpdates, { recursive: true });
+      writeFileSync(path.join(configUpdates, "stale.bin"), "stale");
+      const updaterSvc = new updaterMod.UpdaterService({
+        fetchImpl: async () => {
+          throw new Error("unexpected fetch in remote-wiring eval");
+        },
+        platform: "linux",
+        arch: "x64",
+        currentVersion: "0.5.0",
+        isPackaged: false,
+        configDir: () => piBinary.resolveConfigRoot(),
+        app: { relaunch: () => {}, exit: () => {}, quit: () => {} },
+      });
+      await updaterSvc.cleanupStaging({ force: true });
+      ok(existsSync(path.join(siblingUpdates, "keep.txt")), "sibling <agentParent>/updates directory is untouched by updater cleanup");
+      ok(!existsSync(path.join(configUpdates, "stale.bin")), "<configRoot>/updates is still cleaned");
+    } finally {
+      if (savedEnv.PI_NOOK_CONFIG_DIR === undefined) delete process.env.PI_NOOK_CONFIG_DIR;
+      else process.env.PI_NOOK_CONFIG_DIR = savedEnv.PI_NOOK_CONFIG_DIR;
+      if (savedEnv.PI_NOOK_AGENT_DIR === undefined) delete process.env.PI_NOOK_AGENT_DIR;
+      else process.env.PI_NOOK_AGENT_DIR = savedEnv.PI_NOOK_AGENT_DIR;
+      if (savedEnv.XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = savedEnv.XDG_CONFIG_HOME;
+    }
+
+    // PLAT-03: Windows terminal shell resolution never falls back to POSIX bash.
+    ok(/export function resolveTerminalShell\(/.test(terminalSrc), "terminal exports platform-injectable resolveTerminalShell");
+    const winFallback = terminalMod.resolveTerminalShell("win32", {}, () => false);
+    ok(winFallback.executable.toLowerCase() === "cmd.exe" && winFallback.args[0] === "/d" && !/bash/i.test(winFallback.executable), "win32 terminal fallback is cmd.exe /d (not bash): " + JSON.stringify(winFallback));
+    const winComspec = terminalMod.resolveTerminalShell(
+      "win32",
+      { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+      (candidate) => candidate.toLowerCase() === "c:\\windows\\system32\\cmd.exe",
+    );
+    ok(winComspec.executable === "C:\\Windows\\System32\\cmd.exe" && winComspec.args[0] === "/d", "win32 prefers ComSpec cmd.exe with /d: " + JSON.stringify(winComspec));
+    const winPwsh = terminalMod.resolveTerminalShell(
+      "win32",
+      { Path: "C:\\Tools", PATHEXT: ".COM;.EXE;.CMD" },
+      (candidate) => candidate.toLowerCase().replace(/\\/g, "/") === "c:/tools/pwsh.exe",
+    );
+    ok(/pwsh\.exe$/i.test(winPwsh.executable) && winPwsh.args[0] === "-NoLogo", "win32 PATH+PATHEXT resolves pwsh.exe: " + JSON.stringify(winPwsh));
+    const winBash = terminalMod.resolveTerminalShell(
+      "win32",
+      { PI_NOOK_TERMINAL_SHELL: "C:\\Program Files\\Git\\bin\\bash.exe" },
+      (candidate) => candidate === "C:\\Program Files\\Git\\bin\\bash.exe",
+    );
+    ok(winBash.label === "bash.exe" && winBash.args[0] === "-l", "win32 explicit PI_NOOK_TERMINAL_SHELL is honored");
+    const posixFallback = terminalMod.resolveTerminalShell("linux", {}, () => false);
+    ok(posixFallback.executable === "bash" && posixFallback.args[0] === "-l", "POSIX terminal fallback remains bash -l");
+    const posixBash = terminalMod.resolveTerminalShell("linux", { SHELL: "/bin/zsh" }, (candidate) => candidate === "/bin/bash" || candidate === "/bin/zsh");
+    ok(posixBash.executable === "/bin/bash" && posixBash.args[0] === "-l", "POSIX keeps /bin/bash precedence");
+
+    // PLAT-04: macOS gets role-based menu; other platforms stay menu-less.
+    ok(/role: "appMenu"/.test(mainSrc) && /role: "editMenu"/.test(mainSrc) && /role: "windowMenu"/.test(mainSrc) && /Menu\.buildFromTemplate\(template\)/.test(mainSrc), "main builds macOS role menu (appMenu/editMenu/windowMenu)");
+    ok(/process\.platform !== "darwin"[\s\S]{0,160}Menu\.setApplicationMenu\(null\)/.test(mainSrc), "non-darwin still sets application menu null");
+
+    // PLAT-05: updater quit bypasses dirty-IDE beforeunload without disabling normal prompts.
+    ok(/webContents\.on\("will-prevent-unload"/.test(mainSrc) && /isQuittingForUpdate\(\)\) event\.preventDefault\(\)/.test(mainSrc), "main allows unload during updater install/quit");
+    ok(/quittingForUpdate = true;/.test(mainSrc) && /updaterService\?\.getState\(\)\.status === "installing"/.test(mainSrc), "updater quit shim and installing state set the unload override");
+
+    // PLAT-09: detached IDE controls, guarded inline AI, broadcast events, initialFile reuse.
+    ok(/ide-minimize-btn/.test(ideWorkbenchSrc) && /ide-maximize-btn/.test(ideWorkbenchSrc), "detached IDE header has minimize/maximize controls");
+    ok(/window\.piDesktop\?\.window\?\.minimize\?\.\(\)/.test(ideWorkbenchSrc) && /window\.piDesktop\?\.window\?\.maximize\?\.\(\)/.test(ideWorkbenchSrc), "detached IDE controls call existing window.minimize/maximize API");
+    ok(/function sendToRenderer\(channel: string, payload\?: unknown\): void \{[\s\S]*?broadcastToWindows\(channel, payload\);/.test(mainSrc), "sendToRenderer broadcasts to all app windows");
+    ok(/ide:open-file/.test(mainSrc) && /ide:ui-ready/.test(mainSrc), "main wires detached IDE initialFile reuse events");
+    ok(/onOpenFile/.test(files.preload) && /uiReady/.test(files.preload) && /uiReady: \(\)/.test(files.types) && /onOpenFile:/.test(files.types), "preload/types expose detached IDE open-file/ui-ready contract");
+    ok(/rpc\.sendPrompt\?\.\(text\)/.test(files.entry) && !/rpc\.command\(\{ type: "prompt"/.test(files.entry), "detached inline AI uses guarded sendPrompt bridge (no raw rpc.command prompt)");
+    ok(/rpc:send-prompt/.test(mainSrc) && /rpc:prompt-request/.test(mainSrc) && /rpc:prompt-response/.test(mainSrc), "main bridges detached inline AI through main-window sendPrompt");
+    ok(/sendPrompt: \(text: string\)/.test(files.preload) && /onPromptRequest/.test(files.preload) && /respondPromptRequest/.test(files.preload), "preload exposes prompt-request bridge");
+    ok(/sendPrompt: \(text: string\)/.test(files.types) && /onPromptRequest/.test(files.types) && /respondPromptRequest/.test(files.types), "types declare prompt-request bridge");
+    ok(/onOpenRequest/.test(files.preload) && /onOpenRequest\?:/.test(files.types), "preload/types expose app open-request event");
+    ok(/IS_DETACHED_IDE_ROUTE/.test(files.entry) && /attachMainWindowListeners/.test(files.entry), "detached renderer skips main-window store listeners");
+
+    // PLAT-10: lifecycle argv / open-file / open-url wiring and safe argv parser.
+    ok(/app\.on\("second-instance", \(_event, commandLine, workingDirectory\)/.test(mainSrc), "second-instance handler captures commandLine + workingDirectory");
+    ok(/app\.on\("open-file"/.test(mainSrc) && /app\.on\("open-url"/.test(mainSrc), "macOS open-file/open-url listeners wired");
+    ok(/parseLaunchOpenRequest/.test(mainSrc) && /parseRendererOpenRequest\(process\.argv/.test(mainSrc), "initial process.argv open request is parsed");
+    const launchDir = path.join(tmp, "launch-workspace");
+    const launchFile = path.join(launchDir, "src", "a.ts");
+    mkdirSync(path.dirname(launchFile), { recursive: true });
+    writeFileSync(launchFile, "export const a = 1;\n");
+    const launchWsReq = piBinary.parseLaunchOpenRequest(["/usr/bin/electron", "--no-sandbox", launchDir], { cwd: tmp, skipPaths: ["/usr/bin/electron"] });
+    ok(launchWsReq && launchWsReq.kind === "workspace" && path.resolve(launchWsReq.path) === path.resolve(launchDir), "argv parser opens workspace directory");
+    const launchFileReq = piBinary.parseLaunchOpenRequest(["--remote-debugging-port=0", launchFile], { cwd: tmp });
+    ok(launchFileReq && launchFileReq.kind === "file" && path.resolve(launchFileReq.path) === path.resolve(launchFile) && launchFileReq.filePath === "a.ts", "argv parser resolves file open request");
+    const launchFileUrlReq = piBinary.parseLaunchOpenRequest([pathToFileURL(launchFile).href], { cwd: tmp });
+    ok(launchFileUrlReq && launchFileUrlReq.kind === "file" && path.resolve(launchFileUrlReq.path) === path.resolve(launchFile), "argv parser accepts file:// deep links");
+    const launchSchemeReq = piBinary.parseLaunchOpenRequest([`pi-nook://open?path=${encodeURIComponent(launchDir)}`], { cwd: tmp });
+    ok(launchSchemeReq && launchSchemeReq.kind === "workspace" && path.resolve(launchSchemeReq.path) === path.resolve(launchDir), "argv parser accepts pi-nook:// open links");
+    ok(piBinary.parseLaunchOpenRequest(["/usr/bin/electron", launchDir], { cwd: tmp, skipPaths: [launchDir] }) === null, "argv parser skips executable/app path");
+    ok(piBinary.parseLaunchOpenRequest(["--no-sandbox", "/does/not/exist"], { cwd: tmp }) === null, "argv parser ignores missing paths");
+
+    // PLAT-17: restored window bounds clamp / recenter across display changes.
+    ok(/export function clampWindowBoundsToDisplays/.test(read("electron/prefs.ts")), "prefs exports display bounds clamp helper");
+    const primary = { x: 0, y: 0, width: 1920, height: 1080 };
+    const secondary = { x: 1920, y: 0, width: 1920, height: 1080 };
+    const inside = prefsMod.clampWindowBoundsToDisplays({ x: 100, y: 100, width: 1200, height: 800 }, [primary, secondary], primary);
+    ok(inside.x === 100 && inside.y === 100 && inside.width === 1200 && inside.height === 800, "valid saved bounds are preserved");
+    const offscreen = prefsMod.clampWindowBoundsToDisplays({ x: 5000, y: 3000, width: 1200, height: 800 }, [primary], primary);
+    ok(offscreen.x === 360 && offscreen.y === 140, "offscreen bounds recenter on primary display: " + JSON.stringify(offscreen));
+    const partial = prefsMod.clampWindowBoundsToDisplays({ x: -500, y: -200, width: 1200, height: 800 }, [primary], primary);
+    ok(partial.x === 0 && partial.y === 0 && partial.width === 1200 && partial.height === 800, "partially offscreen bounds clamp into work area: " + JSON.stringify(partial));
+    const oversized = prefsMod.clampWindowBoundsToDisplays({ x: 0, y: 0, width: 3000, height: 2000 }, [primary], primary);
+    ok(oversized.width === 1920 && oversized.height === 1080 && oversized.x === 0 && oversized.y === 0, "oversized bounds clamp to work area: " + JSON.stringify(oversized));
+    const noScreen = prefsMod.clampWindowBoundsToDisplays({ x: 100, y: 100, width: 1200, height: 800, maximized: true }, [], null);
+    ok(noScreen.x === undefined && noScreen.y === undefined && noScreen.maximized === true, "without display data position is dropped and maximized kept");
+    ok(/resolvedInitialBounds\(prefs\)/.test(mainSrc) && /clampWindowBoundsToDisplays\(prefs\.windowBounds/.test(mainSrc), "main clamps restored bounds after app ready");
+
+    // INT-07: bridge credential rotation stops pooled RPCs holding stale bridge env.
+    ok(/bridgeEpoch/.test(mainSrc) && /bridgeEpoch \+= 1/.test(mainSrc), "main tracks bridge rotation epoch");
+    ok(/async function stopPooledRpcsWithStaleBridges/.test(mainSrc) && /entry\.bridgeEpoch !== bridgeEpoch/.test(mainSrc), "main stops pooled RPCs with stale bridge env");
+    ok(/await stopPooledRpcsWithStaleBridges\(\);/.test(mainSrc), "profile switch/rollback invokes stale bridge RPC cleanup");
+    ok(/profileId\?: string;[^\n]*bridgeEpoch\?: number/.test(mainSrc) || /bridgeEpoch\?: number/.test(mainSrc), "pool entries carry bridgeEpoch");
+  }
 
   console.log(`remote-wiring: ${checks} checks passed`);
 } catch (error) {

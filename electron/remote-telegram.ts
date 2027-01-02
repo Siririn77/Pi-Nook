@@ -29,9 +29,11 @@ import {
   adapterConfigFromContext,
   adapterLog,
   adapterOptionsFromContext,
+  boundRecentIds,
   clampText,
   formatRemoteReply,
   isAbortError,
+  loadAdapterState,
   normalizeChatCommand,
   parseJsonSafe,
   readAdapterSecret,
@@ -39,6 +41,7 @@ import {
   resolveFetch,
   resolveInboundDeviceToken,
   safeErrorText,
+  saveAdapterState,
   type FetchLike,
 } from "./remote-adapter-util.ts";
 
@@ -46,6 +49,7 @@ export const TELEGRAM_API_BASE = "https://api.telegram.org";
 const DEFAULT_POLL_TIMEOUT_SEC = 25;
 const DEFAULT_BACKOFF_BASE_MS = 1000;
 const DEFAULT_BACKOFF_MAX_MS = 30_000;
+const MAX_SEEN_UPDATE_IDS = 500;
 
 export interface TelegramAdapterOptions {
   fetch?: FetchLike;
@@ -109,6 +113,7 @@ export class TelegramAdapter implements RemoteAdapter {
   private abort: AbortController | null = null;
   private loopPromise: Promise<void> | null = null;
   private offset: number | undefined;
+  private seenUpdateIds = new Set<string>();
   private backoffMs = 0;
   private state: RemoteAdapterRuntimeState = "stopped";
   private lastError: string | undefined;
@@ -158,8 +163,8 @@ export class TelegramAdapter implements RemoteAdapter {
     return payload;
   }
 
-  private async apiPost(method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
-    const token = this.token;
+  private async apiPost(method: string, body: Record<string, unknown>, signal?: AbortSignal, tokenOverride?: string): Promise<any> {
+    const token = tokenOverride ?? this.token;
     if (!token) throw new RemoteError("ADAPTER_SECRET_MISSING", "Telegram bot token is not configured");
     const fetchImpl = resolveFetch(this.fetchOption);
     let response: any;
@@ -211,7 +216,15 @@ export class TelegramAdapter implements RemoteAdapter {
     this.abort = new AbortController();
     this.backoffMs = 0;
     delete this.lastError;
-    this.offset = undefined;
+    // Restore confirmed offset + recently processed update ids across restarts.
+    const persisted = loadAdapterState<{ offset?: number | null; seenUpdateIds?: unknown }>(ctx);
+    if (persisted && typeof persisted.offset === "number" && Number.isFinite(persisted.offset) && persisted.offset >= 0) {
+      this.offset = Math.trunc(persisted.offset);
+    }
+    if (persisted && Array.isArray(persisted.seenUpdateIds)) {
+      const ids = persisted.seenUpdateIds.filter((id): id is string => typeof id === "string" && id.length > 0);
+      this.seenUpdateIds = new Set(boundRecentIds(ids, MAX_SEEN_UPDATE_IDS));
+    }
     this.lastEventAt = undefined;
     if (!this.autoLoop) {
       this.state = "connected";
@@ -242,11 +255,29 @@ export class TelegramAdapter implements RemoteAdapter {
     this.abort = null;
     this.token = null;
     this.botUsername = null;
-    this.offset = undefined;
+    // Keep offset + seen update ids: Telegram confirms an offset only on the
+    // next getUpdates, and persisted dedupe prevents replay across restarts.
+    this.persistState();
     this.backoffMs = 0;
     this.state = "stopped";
     this.detail = undefined;
     delete this.lastError;
+  }
+
+  private rememberUpdateId(updateId: number): void {
+    this.seenUpdateIds.add(String(updateId));
+    while (this.seenUpdateIds.size > MAX_SEEN_UPDATE_IDS) {
+      const first = this.seenUpdateIds.values().next().value;
+      if (typeof first !== "string") break;
+      this.seenUpdateIds.delete(first);
+    }
+  }
+
+  private persistState(): void {
+    saveAdapterState(this.ctx, {
+      offset: this.offset ?? null,
+      seenUpdateIds: boundRecentIds(this.seenUpdateIds, MAX_SEEN_UPDATE_IDS),
+    });
   }
 
   status(): RemoteAdapterStatusDetail {
@@ -285,8 +316,21 @@ export class TelegramAdapter implements RemoteAdapter {
       let dispatched = 0;
       for (const update of updates) {
         const updateId = typeof update?.update_id === "number" && Number.isFinite(update.update_id) ? Math.trunc(update.update_id) : null;
-        if (updateId !== null && (this.offset === undefined || updateId >= this.offset)) {
+        if (updateId !== null) {
+          const alreadySeen = this.seenUpdateIds.has(String(updateId));
+          const belowConfirmedOffset = this.offset !== undefined && updateId < this.offset;
+          if (alreadySeen || belowConfirmedOffset) {
+            // Redelivered after an unconfirmed offset (app restart/quit): never re-dispatch.
+            if (this.offset === undefined || updateId >= this.offset) {
+              this.offset = updateId + 1;
+              this.rememberUpdateId(updateId);
+              this.persistState();
+            }
+            continue;
+          }
           this.offset = updateId + 1;
+          this.rememberUpdateId(updateId);
+          this.persistState();
         }
         const handled = await this.handleUpdate(update);
         if (handled) dispatched += 1;
@@ -401,17 +445,15 @@ export class TelegramAdapter implements RemoteAdapter {
     }
     const token = readAdapterSecret(ctx, "bot-token");
     if (!token) return { ok: false, errorCode: "ADAPTER_SECRET_MISSING", error: "Telegram bot token is not configured" };
-    const previousToken = this.token;
-    this.token = token;
     try {
-      const payload = await this.apiPost("getMe", {});
+      // Use the candidate token only for this request; never mutate live adapter
+      // credentials while a poll loop is running.
+      const payload = await this.apiPost("getMe", {}, undefined, token);
       const username = typeof payload?.result?.username === "string" ? payload.result.username : "ok";
       return { ok: true, detail: `Telegram Bot API reachable (@${redactWithSecrets(username, [token])})` };
     } catch (error) {
       const message = safeErrorText(error, [token]);
       return { ok: false, errorCode: remoteErrorCode(error) || "ADAPTER_ERROR", error: message };
-    } finally {
-      this.token = previousToken;
     }
   }
 }

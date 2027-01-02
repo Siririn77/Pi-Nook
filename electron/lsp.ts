@@ -219,14 +219,19 @@ function isExecutableFile(file: string): boolean {
   }
 }
 
-export function resolveCommandOnPath(command: string, cwd?: string): string | null {
+export function resolveCommandOnPath(command: string, cwd?: string, options: { allowLocalBin?: boolean } = {}): string | null {
   const expanded = expandHome(command);
   if (!expanded) return null;
   if (expanded.includes("/")) {
+    // Relative commands resolve against the workspace: treat them as workspace-local
+    // binaries and require the same trust opt-in as node_modules/.bin.
+    if (!path.isAbsolute(expanded) && options.allowLocalBin !== true) return null;
     const resolved = path.isAbsolute(expanded) ? expanded : path.resolve(cwd || process.cwd(), expanded);
     return isExecutableFile(resolved) ? resolved : null;
   }
-  if (cwd) {
+  // Workspace-local node_modules/.bin is untrusted project content: only
+  // consult it when the caller explicitly confirmed the workspace is trusted.
+  if (cwd && options.allowLocalBin === true) {
     const local = path.join(cwd, "node_modules", ".bin", expanded);
     if (isExecutableFile(local)) return local;
   }
@@ -304,9 +309,9 @@ function readLspConfigFile(file: string, scope: "user" | "project", state: Loade
   }
 }
 
-function chooseAutoCommand(candidate: AutoCandidate, cwd: string): { command: string; args: string[] } | null {
+function chooseAutoCommand(candidate: AutoCandidate, cwd: string, workspaceTrusted: boolean): { command: string; args: string[] } | null {
   for (const option of candidate.commands) {
-    const resolved = resolveCommandOnPath(option.command, cwd);
+    const resolved = resolveCommandOnPath(option.command, cwd, { allowLocalBin: workspaceTrusted });
     if (resolved) return { command: option.command, args: option.args };
   }
   return null;
@@ -335,7 +340,7 @@ export function loadLspConfig(options: { agentDir: string; cwd: string; includeU
     for (const candidate of AUTO_CANDIDATES) {
       const overridden = state.servers.some((server) => server.source === "config" && server.name === candidate.name);
       if (overridden) continue;
-      const chosen = chooseAutoCommand(candidate, workspace);
+      const chosen = chooseAutoCommand(candidate, workspace, projectTrusted);
       state.servers.push({
         name: candidate.name,
         source: "auto",
@@ -351,7 +356,7 @@ export function loadLspConfig(options: { agentDir: string; cwd: string; includeU
   return state;
 }
 
-function serverInfo(server: LspConfigServer, workspace: string): LspServerInfo & { hint?: string } {
+function serverInfo(server: LspConfigServer, workspace: string, workspaceTrusted: boolean): LspServerInfo & { hint?: string } {
   if (server.needsTrust) {
     return {
       name: server.name,
@@ -377,7 +382,7 @@ function serverInfo(server: LspConfigServer, workspace: string): LspServerInfo &
       scope: server.scope,
     };
   }
-  const resolved = resolveCommandOnPath(server.command, workspace);
+  const resolved = resolveCommandOnPath(server.command, workspace, { allowLocalBin: workspaceTrusted });
   if (resolved) {
     return {
       name: server.name,
@@ -496,6 +501,7 @@ class LspSession {
   readonly server: LspConfigServer;
   readonly cwd: string;
   readonly key: string;
+  private readonly trusted: boolean;
   private child: ChildProcessWithoutNullStreams | null = null;
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private nextId = 1;
@@ -510,10 +516,11 @@ class LspSession {
   private lastUsed = Date.now();
   readonly blockedMethods: string[] = [];
 
-  constructor(options: { server: LspConfigServer; cwd: string; key: string }) {
+  constructor(options: { server: LspConfigServer; cwd: string; key: string; trusted: boolean }) {
     this.server = options.server;
     this.cwd = canonicalProjectPath(options.cwd);
     this.key = options.key;
+    this.trusted = options.trusted === true;
   }
 
   get isClosed(): boolean {
@@ -673,11 +680,11 @@ class LspSession {
   }
 
   private async start(): Promise<void> {
-    const resolved = resolveCommandOnPath(this.server.command, this.cwd);
+    if (this.closed) throw new Error("LSP session is closed");
+    const resolved = resolveCommandOnPath(this.server.command, this.cwd, { allowLocalBin: this.trusted });
     if (!resolved) {
       throw new Error(`LSP binary "${this.server.command}" was not found on PATH`);
     }
-    this.closed = false;
     this.initialized = false;
     this.buffer = Buffer.alloc(0);
     this.opened.clear();
@@ -690,6 +697,9 @@ class LspSession {
       windowsHide: true,
     });
     this.child = child;
+    child.stdin.on("error", () => {
+      // Broken pipe when a language server exits early must not crash the process.
+    });
     child.stdout.on("data", (chunk: Buffer) => this.feed(chunk));
     child.stderr.on("data", (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-4096);
@@ -729,6 +739,10 @@ class LspSession {
     };
     try {
       await this.sendRequestRaw("initialize", params, INITIALIZE_TIMEOUT_MS);
+      if (this.closed) {
+        this.killChild();
+        throw new Error("LSP session is closed");
+      }
       this.writeMessage({ jsonrpc: "2.0", method: "initialized", params: {} });
       this.initialized = true;
     } catch (error) {
@@ -791,7 +805,20 @@ class LspSession {
     const uri = fileUri(file);
     const wasOpened = this.opened.has(uri);
     if (!options.refresh && wasOpened && this.diagnosticsByUri.has(uri)) {
-      return { diagnostics: this.diagnosticsByUri.get(uri) || [], timedOut: false };
+      // Cached diagnostics are only valid for the last synced document text.
+      // If the file changed on disk, invalidate the cache and request fresh
+      // diagnostics through didChange below.
+      let currentText: string | null = null;
+      try {
+        currentText = readFileSync(file, "utf8");
+      } catch {
+        currentText = null;
+      }
+      const existing = this.opened.get(uri);
+      if (existing && currentText === existing.text) {
+        return { diagnostics: this.diagnosticsByUri.get(uri) || [], timedOut: false };
+      }
+      this.diagnosticsByUri.delete(uri);
     }
     let waiter: DiagnosticsWaiter | null = null;
     let timedOut = false;
@@ -896,12 +923,24 @@ export interface LspServiceOptions {
   log?: (message: string) => void;
 }
 
+function lspSessionMetaKey(server: LspConfigServer, workspaceTrusted: boolean): string {
+  const env = Object.fromEntries(Object.entries(server.env).sort(([a], [b]) => a.localeCompare(b)));
+  return JSON.stringify({
+    command: server.command,
+    args: server.args,
+    env,
+    cwd: server.cwd ?? null,
+    initializationOptions: server.initializationOptions ?? null,
+    trusted: workspaceTrusted === true,
+  });
+}
+
 export class LspService {
   private readonly agentDir: string;
   private readonly onChange?: () => void;
   private readonly log?: (message: string) => void;
   private readonly sessions = new Map<string, LspSession>();
-  private readonly sessionServerMeta = new Map<string, LspConfigServer>();
+  private readonly sessionServerMeta = new Map<string, string>();
   private readonly diagnostics = new Map<string, Map<string, LspFileDiagnostics>>();
   private readonly inflight = new Map<string, Promise<LspFileCheckResult>>();
   private disposed = false;
@@ -923,7 +962,7 @@ export class LspService {
     const workspace = canonicalProjectPath(cwd || process.cwd());
     const config = loadLspConfig({ agentDir: this.agentDir, cwd: workspace, includeUntrustedProject: true });
     return {
-      servers: config.servers.map((server) => serverInfo(server, workspace)),
+      servers: config.servers.map((server) => serverInfo(server, workspace, config.projectTrusted)),
       configErrors: config.errors,
       configPath: config.configPath,
       projectConfigPath: config.projectConfigPath,
@@ -932,9 +971,9 @@ export class LspService {
     };
   }
 
-  private findServer(workspace: string, file: string, preferredName?: string): { server?: LspConfigServer; info?: LspServerInfo; reason?: string } {
+  private findServer(workspace: string, file: string, preferredName?: string): { server?: LspConfigServer; info?: LspServerInfo; reason?: string; trusted: boolean } {
     const config = loadLspConfig({ agentDir: this.agentDir, cwd: workspace, includeUntrustedProject: true });
-    const infos = config.servers.map((server) => serverInfo(server, workspace));
+    const infos = config.servers.map((server) => serverInfo(server, workspace, config.projectTrusted));
     const extension = extOf(file);
     const candidates = config.servers
       .map((server, index) => ({ server, info: infos[index] }))
@@ -945,12 +984,13 @@ export class LspService {
     ];
     if (preferredName) ordered.sort((a, b) => Number(b.server.name === preferredName) - Number(a.server.name === preferredName));
     for (const candidate of ordered) {
-      if (candidate.info.availability === "available") return { server: candidate.server, info: candidate.info };
+      if (candidate.info.availability === "available") return { server: candidate.server, info: candidate.info, trusted: config.projectTrusted };
     }
     if (ordered.length > 0) {
       const first = ordered[0];
       return {
         info: first.info,
+        trusted: config.projectTrusted,
         reason:
           first.info.availability === "needs-trust"
             ? `Project LSP server "${first.info.name}" requires project trust`
@@ -959,14 +999,21 @@ export class LspService {
               : first.info.hint || `LSP binary "${first.info.command}" is not installed`,
       };
     }
-    return { reason: `No LSP server is configured for ${extension || "files without an extension"}` };
+    return { reason: `No LSP server is configured for ${extension || "files without an extension"}`, trusted: config.projectTrusted };
   }
 
-  private sessionFor(workspace: string, server: LspConfigServer): LspSession {
+  private sessionFor(workspace: string, server: LspConfigServer, trusted: boolean): LspSession {
+    if (this.disposed) throw new Error("LSP service is shut down");
     const key = `${workspace}\0${server.name}`;
+    const meta = lspSessionMetaKey(server, trusted);
     let session = this.sessions.get(key);
-    if (session && !session.isClosed && this.sessionServerMeta.get(key)?.command === server.command) {
+    if (session && !session.isClosed && this.sessionServerMeta.get(key) === meta) {
       return session;
+    }
+    if (session) {
+      this.sessions.delete(key);
+      this.sessionServerMeta.delete(key);
+      if (!session.isClosed) void session.close().catch(() => undefined);
     }
     if (this.sessions.size >= MAX_SESSIONS) {
       const candidates = [...this.sessions.entries()].filter(([, item]) => item.isClosed);
@@ -977,9 +1024,9 @@ export class LspService {
         void victim[1].close().catch(() => undefined);
       }
     }
-    session = new LspSession({ server, cwd: workspace, key });
+    session = new LspSession({ server, cwd: workspace, key, trusted });
     this.sessions.set(key, session);
-    this.sessionServerMeta.set(key, { ...server });
+    this.sessionServerMeta.set(key, meta);
     return session;
   }
 
@@ -1024,6 +1071,7 @@ export class LspService {
   async checkFile(cwd: string, fileInput: string, options: { refresh?: boolean } = {}): Promise<LspFileCheckResult> {
     const started = Date.now();
     const workspace = canonicalProjectPath(cwd || process.cwd());
+    if (this.disposed) return this.errorResult(String(fileInput || ""), workspace, "LSP service is shut down", Date.now() - started);
     let file: string;
     try {
       file = resolveWorkspacePath(workspace, fileInput);
@@ -1040,7 +1088,8 @@ export class LspService {
     const key = `${workspace}\0${server.name}\0${file}`;
     if (!options.refresh && this.inflight.has(key)) return await this.inflight.get(key)!;
     const run = (async (): Promise<LspFileCheckResult> => {
-      const session = this.sessionFor(workspace, server);
+      if (this.disposed) return this.errorResult(file, workspace, "LSP service is shut down", Date.now() - started, server.name);
+      const session = this.sessionFor(workspace, server, found.trusted);
       try {
         const result = await session.diagnostics(file, { refresh: options.refresh });
         const entry = this.recordDiagnostics(workspace, file, server.name, result.diagnostics, result.timedOut);
@@ -1070,11 +1119,11 @@ export class LspService {
     const workspace = canonicalProjectPath(cwd || process.cwd());
     const status = this.getStatus(workspace);
     const cached = this.diagnostics.get(workspace);
-    if (options.refresh && cached && cached.size > 0) {
+    if (options.refresh && !this.disposed && cached && cached.size > 0) {
       const files = [...cached.keys()];
       let next = 0;
       const workers = Array.from({ length: Math.min(2, files.length) }, async () => {
-        while (true) {
+        while (!this.disposed) {
           const index = next;
           next += 1;
           if (index >= files.length) return;
@@ -1112,10 +1161,11 @@ export class LspService {
   }
 
   private async ensureDocument(workspace: string, fileInput: string, preferredServer?: string): Promise<{ file: string; session: LspSession; server: LspConfigServer }> {
+    if (this.disposed) throw new Error("LSP service is shut down");
     const file = resolveWorkspacePath(workspace, fileInput);
     const found = this.findServer(workspace, file, preferredServer);
     if (!found.server) throw new Error(found.reason || "No LSP server available");
-    const session = this.sessionFor(workspace, found.server);
+    const session = this.sessionFor(workspace, found.server, found.trusted);
     await session.ensureStarted();
     // Ensure the document is open/synchronized via a no-op refresh=false diagnostics-free open.
     // We use a private helper exposed by LspSession through request? Instead LspSession.request
@@ -1146,6 +1196,7 @@ export class LspService {
     if (!READ_ONLY_REQUESTS.has(method)) {
       return { available: false, reason: `LSP method "${method}" is not allowed (read-only only)`, tookMs: 0 };
     }
+    if (this.disposed) return { available: false, reason: "LSP service is shut down", tookMs: 0 };
     const workspace = canonicalProjectPath(input.cwd || process.cwd());
     try {
       const { file, session, server } = await this.ensureDocument(workspace, input.path);
@@ -1167,6 +1218,7 @@ export class LspService {
 
   async documentSymbol(input: { cwd: string; path: string }): Promise<{ available: boolean; result?: any; reason?: string; tookMs: number }> {
     const started = Date.now();
+    if (this.disposed) return { available: false, reason: "LSP service is shut down", tookMs: 0 };
     const workspace = canonicalProjectPath(input.cwd || process.cwd());
     try {
       const { file, session } = await this.ensureDocument(workspace, input.path);
@@ -1180,10 +1232,11 @@ export class LspService {
 
   async workspaceSymbol(input: { cwd: string; query: string }): Promise<{ available: boolean; result?: any; reason?: string; tookMs: number }> {
     const started = Date.now();
+    if (this.disposed) return { available: false, reason: "LSP service is shut down", tookMs: 0 };
     const workspace = canonicalProjectPath(input.cwd || process.cwd());
     try {
       const config = loadLspConfig({ agentDir: this.agentDir, cwd: workspace, includeUntrustedProject: true });
-      const infos = config.servers.map((server) => serverInfo(server, workspace));
+      const infos = config.servers.map((server) => serverInfo(server, workspace, config.projectTrusted));
       const available = config.servers.find((server, index) => infos[index].availability === "available");
       if (!available) {
         const missing = infos.find((info) => info.availability === "missing");
@@ -1193,7 +1246,7 @@ export class LspService {
           tookMs: Date.now() - started,
         };
       }
-      const session = this.sessionFor(workspace, available);
+      const session = this.sessionFor(workspace, available, config.projectTrusted);
       await session.ensureStarted();
       const result = await session.request("workspace/symbol", { query: String(input.query ?? "") });
       return { available: true, result, tookMs: Date.now() - started };

@@ -3688,7 +3688,13 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       set({ pluginError: message });
-      get().pushToast(`Failed to save plugin: ${message}`, "error");
+      // The Plugins editor handles the explicit code-entry confirmation retry
+      // inline; do not flash a failure toast before the user has confirmed.
+      const needsCodeConfirmation =
+        /runs local extension code inside the Pi runtime/i.test(message) &&
+        /requires explicit confirmation/i.test(message) &&
+        /confirmExtension:\s*true/i.test(message);
+      if (!needsCodeConfirmation) get().pushToast(`Failed to save plugin: ${message}`, "error");
       return null;
     }
   },

@@ -719,7 +719,7 @@ try {
   ok(mainSrc.includes('permission === "clipboard-sanitized-write"') && /clipboard-sanitized-write[\s\S]{0,160}callback\(isAppContents\(webContents\)\)/.test(mainSrc), "clipboard-sanitized-write is allowed only for trusted app contents");
   ok(!/permission !== "media"[\s\S]{0,160}callback\(true\)/.test(mainSrc), "no broad non-media permission grant remains");
   ok(mainSrc.includes("PI_NOOK_PERMISSION_SESSION_ID: permissionSessionId") && mainSrc.includes("clearApprovalsForPoolEntry") && mainSrc.includes("clearSessionApprovals(undefined, previousActiveId)"), "main passes stable approval session ids and clears on lifecycle/profile switch");
-  ok(mainSrc.includes("getConfigRoot: () => path.dirname(getBaseAgentDir())"), "main passes Pi Nook config root to permission bridge");
+  ok(mainSrc.includes("getConfigRoot: () => inboxConfigRoot()") && mainSrc.includes("resolveConfigRoot") && !mainSrc.includes("path.dirname(getBaseAgentDir())"), "main passes stable Pi Nook config root to permission bridge");
   const preloadSrc = readFileSync("electron/preload.ts", "utf8");
   ok(preloadSrc.includes("isTrustedAppLocation") && /if \(isTrustedAppLocation\(\)\) \{[\s\S]{0,80}exposeInMainWorld/.test(preloadSrc), "preload only exposes API on trusted app location");
   const htmlSrc = readFileSync("index.html", "utf8");

@@ -205,6 +205,10 @@ export interface IdeChangedPayload {
   proposalId?: string;
 }
 
+export type AppOpenRequest =
+  | { kind: "workspace"; path: string }
+  | { kind: "file"; workspaceRoot: string; filePath: string };
+
 export interface IdeProposalEvent {
   proposal: IdeProposal | null;
   removedId?: string;
@@ -2767,11 +2771,14 @@ declare global {
       rpc: {
         start: (options: { cwd: string; sessionPath?: string | null }) => Promise<any>;
         command: (command: Record<string, unknown>) => Promise<any>;
+        sendPrompt: (text: string) => Promise<boolean>;
         extensionResponse: (record: Record<string, unknown>) => Promise<void>;
         rekey: (sessionPath: string) => Promise<boolean>;
         stop: () => Promise<boolean>;
         onRecord: (callback: (record: RpcRecord) => void) => void;
         onExit: (callback: (info: any) => void) => void;
+        onPromptRequest: (callback: (payload: { id: string; text: string }) => void) => () => void;
+        respondPromptRequest: (id: string, ok: boolean) => Promise<boolean>;
       };
       sessions: {
         list: () => Promise<SessionInfo[]>;
@@ -2972,6 +2979,7 @@ declare global {
       };
       app: {
         relaunch: () => Promise<boolean>;
+        onOpenRequest?: (callback: (request: AppOpenRequest) => void) => () => void;
       };
       prefs: {
         get: () => Promise<Prefs>;
@@ -3039,6 +3047,8 @@ declare global {
       };
       ide: {
         openWindow: (payload: { workspaceRoot: string; filePath?: string }) => Promise<{ opened: boolean; reused?: boolean; workspaceRoot: string }>;
+        uiReady: () => Promise<{ workspaceRoot: string; filePath: string | null }>;
+        onOpenFile: (callback: (payload: { workspaceRoot: string; filePath: string }) => void) => () => void;
         tree: (workspaceRoot: string) => Promise<IdeTreeResult>;
         read: (payload: { workspaceRoot: string; path: string }) => Promise<IdeFileReadResult>;
         save: (payload: { workspaceRoot: string; path: string; content: string; expectedHash?: string | null }) => Promise<IdeFileSaveResult>;

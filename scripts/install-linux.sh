@@ -9,7 +9,11 @@ mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_ROOT/512x512/apps"
 
 cat > "$BIN_DIR/pi-nook" <<EOF
 #!/bin/sh
-exec "$ROOT/node_modules/.bin/electron" "$ROOT" --no-sandbox "\$@"
+# Chromium sandbox is enabled by default; opt in explicitly with PI_NOOK_NO_SANDBOX=1.
+if [ "\${PI_NOOK_NO_SANDBOX:-}" = "1" ]; then
+  exec "$ROOT/node_modules/.bin/electron" "$ROOT" --no-sandbox "\$@"
+fi
+exec "$ROOT/node_modules/.bin/electron" "$ROOT" "\$@"
 EOF
 chmod +x "$BIN_DIR/pi-nook"
 
@@ -22,7 +26,7 @@ cat > "$APP_DIR/pi-nook.desktop" <<EOF
 Type=Application
 Name=Pi Nook
 Comment=Nocturne standalone desktop harness built on Pi
-Exec=$BIN_DIR/pi-nook %U
+Exec="$BIN_DIR/pi-nook" %U
 Icon=pi-nook
 Terminal=false
 Categories=Development;Utility;

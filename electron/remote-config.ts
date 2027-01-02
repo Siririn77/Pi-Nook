@@ -24,6 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { resolveServiceConfigRoot } from "./config-root.ts";
 import {
   RemoteError,
   defaultRemoteConfig,
@@ -40,9 +41,10 @@ import {
 } from "../src/lib/remote-spec.ts";
 
 export const REMOTE_CONFIG_MAX_BYTES = 256 * 1024;
+export const REMOTE_ADAPTER_STATE_MAX_BYTES = 128 * 1024;
 
 export function configRoot(baseAgentDir: string): string {
-  return path.dirname(path.resolve(String(baseAgentDir || "")));
+  return resolveServiceConfigRoot(String(baseAgentDir || ""));
 }
 
 export function remoteDir(baseAgentDir: string): string {
@@ -63,6 +65,26 @@ export function remoteAuditFile(baseAgentDir: string): string {
 
 export function remoteAuditRotatedFile(baseAgentDir: string): string {
   return path.join(remoteDir(baseAgentDir), "audit.jsonl.1");
+}
+
+export function remoteAdapterStateFile(baseAgentDir: string, platform: string): string {
+  const safe = String(platform || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 32);
+  return path.join(remoteDir(baseAgentDir), `adapter-state-${safe || "unknown"}.json`);
+}
+
+/** Bounded, symlink-safe read of persisted per-adapter cursors/dedupe state. */
+export function loadRemoteAdapterState(baseAgentDir: string, platform: string): unknown {
+  return readJsonFileSafe(remoteAdapterStateFile(baseAgentDir, platform), REMOTE_ADAPTER_STATE_MAX_BYTES);
+}
+
+/** Atomic 0600 write of bounded per-adapter cursors/dedupe state under remote/ (0700). */
+export function saveRemoteAdapterState(baseAgentDir: string, platform: string, state: unknown): void {
+  const serialized = `${JSON.stringify(state ?? {})}\n`;
+  if (Buffer.byteLength(serialized, "utf8") > REMOTE_ADAPTER_STATE_MAX_BYTES) {
+    throw new RemoteError("INVALID_CONFIG", "Adapter state exceeds the bounded storage limit");
+  }
+  ensureRemoteDir(baseAgentDir);
+  writePrivateFileAtomic(remoteAdapterStateFile(baseAgentDir, platform), serialized, 0o600);
 }
 
 export function ensureRemoteDir(baseAgentDir: string): string {

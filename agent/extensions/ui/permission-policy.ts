@@ -241,6 +241,8 @@ export function buildSandboxChildEnv(
  * <root>/pi-nook/profiles/<id>.
  */
 export function derivePiNookConfigRoot(agentDir?: string): string | undefined {
+	const explicit = process.env.PI_NOOK_CONFIG_DIR?.trim();
+	if (explicit) return normalizePathString(path.resolve(explicit));
 	const normalized = normalizePathString(agentDir || "");
 	if (!normalized || normalized === "." || normalized === "/") return undefined;
 	const parts = normalized.split("/").filter(Boolean);
@@ -251,7 +253,8 @@ export function derivePiNookConfigRoot(agentDir?: string): string | undefined {
 	if (parts.length >= 3 && parts[parts.length - 2] === "profiles" && parts[parts.length - 3] === "pi-nook") {
 		return normalized.slice(0, normalized.length - `/${parts[parts.length - 2]}/${parts[parts.length - 1]}`.length);
 	}
-	return undefined;
+	const xdg = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config");
+	return normalizePathString(path.join(path.resolve(xdg), "pi-nook"));
 }
 
 export function deriveProfileIdFromAgentDir(agentDir?: string): string {

@@ -465,7 +465,7 @@ try {
 
   // 5. DATA-R-6: corrupt source DB clone fails clearly and cleans up the new profile dir.
   {
-    const base = path.join(tmp, "profiles-base", "agent");
+    const base = path.join(tmp, "profiles-base", "pi-nook", "agent");
     mkdirSync(path.join(base, "memory"), { recursive: true });
     writeFileSync(path.join(base, "memory", "soul.md"), "# Soul\nBase soul\n");
     const source = profiles.createProfile(base, { id: "corrupt-src", name: "Corrupt Source" });
@@ -583,7 +583,7 @@ try {
     ok(rebindIndex < stopOldIndex, "previous RPC is stopped only after new services rebind succeeds");
     ok(/setActiveProfile\(base, previousActiveId\)/.test(handler), "failure rollback restores previous active profile");
     ok(/rebindProfileServices\(restoredDir, previousActiveId\)/.test(handler), "failure rollback rebinds previous services");
-    ok(/rpcPool\.set\(oldKey, oldEntry\)/.test(handler) && /rpc = oldRpc/.test(handler), "failure rollback restores previous pooled RPC binding");
+    ok(/rpc = null;\s*activeRpcKey = null;\s*await stopPooledRpcsWithStaleBridges\(\)/.test(handler) && !/rpc = oldRpc/.test(handler), "failure rollback drops the old RPC and respawns lazily with restored bridge credentials");
     ok(/Profile service bind failed:/.test(mainSource), "service init errors propagate to profile rollback");
     ok(/broadcastToWindows\("profiles:changed"/.test(handler) && /sendToRenderer\("sessions:changed"\)/.test(handler), "rollback broadcasts restored profile state");
     const switchStart = storeSource.indexOf("switchProfile: async (id) =>");
@@ -597,7 +597,7 @@ try {
   // 8. DATA-R-9: first provider save in an inherited-auth profile replaces the
   // inherited symlink with a profile-local 0600 snapshot; base auth stays untouched.
   {
-    const base = path.join(tmp, "auth-base", "agent");
+    const base = path.join(tmp, "auth-base", "pi-nook", "agent");
     mkdirSync(path.join(base, "memory"), { recursive: true });
     writeFileSync(path.join(base, "memory", "soul.md"), "# Soul\nAuth test\n");
     writeFileSync(path.join(base, "auth.json"), JSON.stringify({
@@ -715,7 +715,7 @@ try {
 
     // Named profile dir gets no hardcoded defaults before inheritance; missing
     // settings inherit the base profile settings.
-    const base = path.join(tmp, "startup-base", "agent");
+    const base = path.join(tmp, "startup-base", "pi-nook", "agent");
     mkdirSync(path.join(base, "memory"), { recursive: true });
     process.env.PI_NOOK_LEGACY_AGENT_DIR = path.join(tmp, "startup-no-legacy");
     writeFileSync(path.join(base, "settings.json"), JSON.stringify({ defaultProvider: "custom-base", defaultModel: "base-model" }, null, 2));
@@ -785,7 +785,7 @@ try {
     const beforeDefault = readFileSync(prefsFile);
     ok(prefs.deleteProfilePrefs("default") === false, "deleteProfilePrefs refuses default profile");
     ok(readFileSync(prefsFile).equals(beforeDefault), "default profile prefs untouched by deleteProfilePrefs");
-    const base = path.join(tmp, "delete-recreate", "agent");
+    const base = path.join(tmp, "delete-recreate", "pi-nook", "agent");
     mkdirSync(path.join(base, "memory"), { recursive: true });
     profiles.createProfile(base, { id: "recreate-me", name: "Recreate" });
     prefs.updateProfilePrefs("recreate-me", { themeId: "theme-ocean", lastWorkspace: "/tmp/old", recentWorkspaces: ["/tmp/old"] });

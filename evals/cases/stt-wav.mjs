@@ -90,7 +90,15 @@ try {
     outfile: path.join(tmp, "wav.mjs"),
     platform: "node",
   });
+  await build({
+    entryPoints: ["src/lib/voice-capture.ts"],
+    bundle: true,
+    format: "esm",
+    outfile: path.join(tmp, "voice-capture.mjs"),
+    platform: "node",
+  });
   const wav = await import(pathToFileURL(path.join(tmp, "wav.mjs")).href);
+  const voiceCapture = await import(pathToFileURL(path.join(tmp, "voice-capture.mjs")).href);
 
   // 1. Constants.
   ok(wav.WAV_TARGET_SAMPLE_RATE === 16000, "target sample rate is 16 kHz");
@@ -300,6 +308,93 @@ try {
   eq(fullDecoded.length, stereo48Wav.length, "full WAV base64 roundtrip length");
   const fullConverted = wav.convertToSttWav(fullDecoded);
   eq(wav.parseWav(fullConverted.wav).channels, 1, "full pipeline produces mono WAV");
+
+  // 11. Voice capture 60 s limit (PLAT-08): crossing 4096-frame chunks at
+  // 48 kHz are trimmed so the encoded 16 kHz WAV is exactly <= 60 s.
+  {
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const originalAudioContext = globalThis.AudioContext;
+    const originalWebkitAudioContext = globalThis.webkitAudioContext;
+    let processor = null;
+    let trackStopped = false;
+    let contextClosed = false;
+    class FakeAudioContext {
+      constructor() {
+        this.sampleRate = 48000;
+        this.state = "running";
+        this.destination = { connect() {}, disconnect() {} };
+      }
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createScriptProcessor() {
+        processor = { connect() {}, disconnect() {}, onaudioprocess: null };
+        return processor;
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      close() {
+        contextClosed = true;
+        this.state = "closed";
+        return Promise.resolve();
+      }
+      resume() {
+        this.state = "running";
+        return Promise.resolve();
+      }
+    }
+    const fakeNavigator = {
+      mediaDevices: {
+        async getUserMedia() {
+          return {
+            getTracks: () => [
+              {
+                stop() {
+                  trackStopped = true;
+                },
+              },
+            ],
+          };
+        },
+      },
+    };
+    Object.defineProperty(globalThis, "navigator", { value: fakeNavigator, configurable: true, writable: true });
+    globalThis.AudioContext = FakeAudioContext;
+    globalThis.webkitAudioContext = FakeAudioContext;
+    try {
+      let limitCalls = 0;
+      const session = await voiceCapture.startMicrophoneCapture({
+        maxSeconds: 60,
+        onLimit: () => {
+          limitCalls += 1;
+        },
+      });
+      ok(session.state === "recording", "capture starts with mocked 48 kHz AudioContext");
+      const chunk = new Float32Array(4096).fill(0.25);
+      const audioEvent = { inputBuffer: { getChannelData: () => chunk } };
+      // 704 * 4096 = 2,883,584 frames > 2,880,000 frames (60 s at 48 kHz).
+      for (let i = 0; i < 704; i += 1) processor.onaudioprocess(audioEvent);
+      // Extra frames after the limit must be ignored and onLimit must not re-enter.
+      for (let i = 0; i < 5; i += 1) processor.onaudioprocess(audioEvent);
+      eq(limitCalls, 1, "onLimit fires exactly once at the 60 s boundary");
+      const result = await session.stop();
+      ok(trackStopped && contextClosed && processor.onaudioprocess === null, "stop releases track, context and processor");
+      const parsed = wav.parseWav(result.wav);
+      eq(parsed.sampleRate, 16000, "captured WAV is resampled to 16 kHz");
+      eq(parsed.channels, 1, "captured WAV is mono");
+      ok(parsed.frames <= 960000, `captured 60 s WAV stays within 960000 frames (got ${parsed.frames})`);
+      eq(parsed.frames, 960000, "captured 60 s WAV is trimmed to exactly 960000 frames");
+      ok(Math.abs(result.durationMs - 60000) <= 1, "reported duration is 60 s after trim");
+    } finally {
+      if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+      else delete globalThis.navigator;
+      if (originalAudioContext === undefined) delete globalThis.AudioContext;
+      else globalThis.AudioContext = originalAudioContext;
+      if (originalWebkitAudioContext === undefined) delete globalThis.webkitAudioContext;
+      else globalThis.webkitAudioContext = originalWebkitAudioContext;
+    }
+  }
 
   console.log(`STT_WAV_OK ${JSON.stringify({ checks })}`);
 } finally {

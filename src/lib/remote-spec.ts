@@ -171,6 +171,8 @@ export interface RemoteWecomOptions {
   appId?: string;
   callbackPort?: number;
   callbackPath?: string;
+  /** Explicit opt-in for unauthenticated Official Account plaintext XML callbacks (not recommended). */
+  allowPlaintextCallbacks?: boolean;
 }
 
 export interface RemoteAdapterOptionsByPlatform {
@@ -189,7 +191,7 @@ export const REMOTE_ADAPTER_OPTION_KEYS: Record<RemotePlatform, readonly string[
   telegram: ["botUsername", "pollTimeoutSec"],
   matrix: ["homeserverUrl", "userId", "roomAllowlist"],
   mattermost: ["baseUrl", "teamId", "channelAllowlist"],
-  wecom: ["mode", "corpId", "agentId", "appId", "callbackPort", "callbackPath"],
+  wecom: ["mode", "corpId", "agentId", "appId", "callbackPort", "callbackPath", "allowPlaintextCallbacks"],
 };
 
 /** Allowed write-only secret keys per platform (vault names only). */
@@ -540,6 +542,15 @@ function validateWecomOptions(raw: Record<string, unknown>): AdapterOptionsValid
         return { ok: false, options: {}, error: "callbackPath must be an absolute path without .. segments", errorCode: "INVALID_CONFIG" };
       }
       out.callbackPath = callbackPath.value;
+    }
+  }
+  if ("allowPlaintextCallbacks" in raw) {
+    if (raw.allowPlaintextCallbacks === null) {
+      // cleared (default fail-closed)
+    } else if (typeof raw.allowPlaintextCallbacks !== "boolean") {
+      return { ok: false, options: {}, error: "allowPlaintextCallbacks must be a boolean", errorCode: "INVALID_CONFIG" };
+    } else if (raw.allowPlaintextCallbacks === true) {
+      out.allowPlaintextCallbacks = true;
     }
   }
   return { ok: true, options: out };
@@ -932,9 +943,8 @@ const COMMAND_ALIASES: Record<string, RemoteCommandType> = {
   session: "get_session",
   get_session: "get_session",
   "get-session": "get_session",
-  new: "new_session",
-  new_session: "new_session",
-  "new-session": "new_session",
+  // new_session is not implemented by the production host and is intentionally
+  // not advertised or accepted from text; structured callers get UNKNOWN_COMMAND.
   send: "send_prompt",
   send_prompt: "send_prompt",
   "send-prompt": "send_prompt",
@@ -1442,6 +1452,9 @@ export interface RemoteAdapterContext {
   getSecret?: (key: string) => string | null;
   getDeviceToken?: (remoteUserId: string, chatId: string) => string | null;
   notifyChanged?: () => void;
+  /** Main-process only bounded persistence (cursors/dedupe) under <remote>/adapter-state-*.json. */
+  loadState?: () => unknown;
+  saveState?: (state: unknown) => void;
 }
 
 export interface RemoteAdapter {
@@ -1485,7 +1498,6 @@ export const REMOTE_HELP_COMMANDS: Array<{ type: RemoteCommandType; usage: strin
   { type: "status", usage: "status", description: "Show remote access status for this device." },
   { type: "list_sessions", usage: "sessions", description: "List Pi Nook sessions inside allowed workspace roots." },
   { type: "get_session", usage: "session <sessionId>", description: "Show a safe summary of one allowed session." },
-  { type: "new_session", usage: "new <workspace>", description: "Create a session inside an allowed workspace root." },
   { type: "send_prompt", usage: "send <sessionId> <text>", description: "Send a prompt to an allowed session through Pi permissions." },
   { type: "stop_run", usage: "stop <sessionId>", description: "Stop the current run of an allowed session." },
   { type: "respond_permission", usage: "respond <requestId> <allow-once|allow-session|deny>", description: "Respond to a pending Pi permission request (only when remote approvals are explicitly enabled)." },

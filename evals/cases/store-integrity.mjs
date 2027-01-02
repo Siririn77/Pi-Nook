@@ -274,11 +274,13 @@ try {
     ok(trustBackups.length >= 1 && (trustBackups.some((name) => readFileSync(path.join(cfg, name), "utf8") === "{bad-trust")), "project trust corrupt quarantined with original bytes");
     ok(trust.isCwdTrusted(cfg, ws) && readJson(trust.projectTrustFile(cfg))[ws] === true, "project trust usable after corrupt recovery");
     // themes corrupt (read-only mutation detects + quarantines)
-    writeFileSync(themes.themesFile(path.join(tmp, "themes-agent")), "{bad-themes", "utf8");
-    themes.deleteTheme(path.join(tmp, "themes-agent"), "theme-missing");
-    ok(backups(path.dirname(themes.themesFile(path.join(tmp, "themes-agent"))), "themes.json", "corrupt").length >= 1, "themes corrupt quarantined");
+    const corruptThemesAgent = path.join(tmp, "themes-root", "pi-nook", "agent");
+    mkdirSync(path.dirname(themes.themesFile(corruptThemesAgent)), { recursive: true });
+    writeFileSync(themes.themesFile(corruptThemesAgent), "{bad-themes", "utf8");
+    themes.deleteTheme(corruptThemesAgent, "theme-missing");
+    ok(backups(path.dirname(themes.themesFile(corruptThemesAgent)), "themes.json", "corrupt").length >= 1, "themes corrupt quarantined");
     // profiles presets corrupt
-    const profilesAgent = path.join(tmp, "profiles-agent");
+    const profilesAgent = path.join(tmp, "profiles-root", "pi-nook", "agent");
     mkdirSync(profilesAgent, { recursive: true });
     const presetsFile = path.join(path.dirname(profilesAgent), "nook-presets.json");
     writeFileSync(presetsFile, "{bad-presets", "utf8");
@@ -385,7 +387,7 @@ try {
   // 10. P2-10: unknown top-level keys survive rewrites and future schema versions are not downgraded.
   {
     // Themes
-    const themesRoot = path.join(tmp, "meta-themes", "agent");
+    const themesRoot = path.join(tmp, "meta-themes", "pi-nook", "agent");
     mkdirSync(themesRoot, { recursive: true });
     const tokenSeed = themes.listThemes(themesRoot).themes[0].tokens;
     const tSaved = themes.saveTheme(themesRoot, { name: "Meta Theme", tokens: tokenSeed });

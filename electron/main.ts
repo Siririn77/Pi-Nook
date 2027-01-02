@@ -15,17 +15,17 @@ import {
   shell,
   session,
 } from "electron";
-import type { WebContents } from "electron";
+import type { MenuItemConstructorOptions, WebContents } from "electron";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PiRpc } from "./pi-rpc.ts";
-import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
+import { resolveAgentDir, resolveConfigRoot, parseLaunchOpenRequest, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
 import { deleteSession, getSessionBranchState, listSessions, renameSession, watchSessions } from "./sessions.ts";
-import { loadHelpState, loadPrefs, loadProfilePrefs, loadUiPrefs, deleteProfilePrefs, updateHelpState, updatePrefs, updateProfilePrefs, updateUiPrefs, type Prefs, type WindowBounds } from "./prefs.ts";
+import { loadHelpState, loadPrefs, loadProfilePrefs, loadUiPrefs, deleteProfilePrefs, updateHelpState, updatePrefs, updateProfilePrefs, updateUiPrefs, clampWindowBoundsToDisplays, type Prefs, type WindowBounds } from "./prefs.ts";
 import { LATEST_ONBOARDING_VERSION, LATEST_WHATS_NEW_VERSION, resolveHelpAutoOpen } from "../src/lib/help-content.ts";
 import { applyPiSettings, getPiSettings } from "./pi-settings.ts";
 import {
@@ -79,7 +79,7 @@ import { RoutinesService, RoutinesError, type Routine } from "./routines.ts";
 import { RoutinesBridge } from "./routines-bridge.ts";
 import { LocalApiServer } from "./local-api.ts";
 import { IdeBridge } from "./ide-bridge.ts";
-import { IdeService, resolveWorkspaceRoot } from "./ide.ts";
+import { IdeService, normalizeWorkspaceRelativePath, resolveWorkspaceRoot } from "./ide.ts";
 import { NookConfigService } from "./nook-config.ts";
 import { NookConfigBridge } from "./nook-config-bridge.ts";
 import { scrapePage } from "./scrape.ts";
@@ -173,13 +173,18 @@ let rpcStartGeneration = 0;
 let rpcInstanceSeq = 0;
 const rpcPool = new Map<
   string,
-  { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean; profileId?: string; agentDir?: string; sessionPath?: string | null; cwd?: string; permissionSessionId?: string }
+  { rpc: PiRpc; lastUsed: number; busy: boolean; compacting: boolean; profileId?: string; agentDir?: string; sessionPath?: string | null; cwd?: string; permissionSessionId?: string; bridgeEpoch?: number }
 >();
 const MAX_RPC_PROCESSES = 6;
 let lastWorkingSig = "";
 let stopWatching: (() => void) | null = null;
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let quitting = false;
+let quittingForUpdate = false;
+let bridgeEpoch = 0;
+let applicationMenuConfigured = false;
+let appBooted = false;
+const pendingOpenRequests: RendererOpenRequest[] = [];
 let recall: RecallService | null = null;
 let browserManager: BrowserManager | null = null;
 let searchService: SearchService | null = null;
@@ -196,6 +201,8 @@ let nookConfigService: NookConfigService | null = null;
 let nookConfigBridge: NookConfigBridge | null = null;
 let ideWindow: BrowserWindow | null = null;
 let ideWindowWorkspace = "";
+let ideWindowUiReady = false;
+let ideWindowPendingFile: string | null = null;
 let quickCaptureShortcutStatus: ShortcutRegistrationStatus = {
   accelerator: "CommandOrControl+Shift+Space",
   registered: false,
@@ -270,7 +277,7 @@ if (process.platform === "linux" && typeof app.setDesktopName === "function") {
   app.setDesktopName("pi-nook.desktop");
 }
 
-if (process.env.PI_DESKTOP_NO_SANDBOX === "1") {
+if (process.env.PI_DESKTOP_NO_SANDBOX === "1" || process.env.PI_NOOK_NO_SANDBOX === "1") {
   app.commandLine.appendSwitch("no-sandbox");
 }
 if (process.env.PI_DESKTOP_OZONE) {
@@ -288,13 +295,103 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
+  app.on("second-instance", (_event, commandLine, workingDirectory) => {
     if (mainWindow && !HEADLESS_EVAL) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
     }
+    const request = parseRendererOpenRequest(Array.isArray(commandLine) ? commandLine : [], workingDirectory || process.cwd());
+    if (request) {
+      queueOpenRequest(request);
+      if (appBooted && (!mainWindow || mainWindow.isDestroyed())) createWindow();
+    }
   });
+  app.on("open-file", (event, filePath) => {
+    event.preventDefault();
+    handleOpenRequestArg(filePath);
+  });
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    handleOpenRequestArg(url);
+  });
+}
+
+type RendererOpenRequest =
+  | { kind: "workspace"; path: string }
+  | { kind: "file"; workspaceRoot: string; filePath: string };
+
+function parseRendererOpenRequest(argv: readonly string[], cwd?: string): RendererOpenRequest | null {
+  try {
+    const skipPaths = [process.execPath, projectRoot];
+    try {
+      const appPath = app.getAppPath();
+      if (appPath) skipPaths.push(appPath);
+    } catch {
+      // app path may be unavailable before ready
+    }
+    const parsed = parseLaunchOpenRequest(argv, {
+      cwd: cwd || process.cwd(),
+      platform: process.platform,
+      skipPaths,
+    });
+    if (!parsed) return null;
+    if (parsed.kind === "workspace") return { kind: "workspace", path: parsed.path };
+    return {
+      kind: "file",
+      workspaceRoot: parsed.workspaceRoot,
+      filePath: parsed.filePath || path.basename(parsed.path),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function openRequestKey(request: RendererOpenRequest): string {
+  return request.kind === "workspace"
+    ? `workspace:${request.path}`
+    : `file:${request.workspaceRoot}:${request.filePath}`;
+}
+
+function flushPendingOpenRequests(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    if (mainWindow.webContents.isLoading()) return;
+  } catch {
+    return;
+  }
+  while (pendingOpenRequests.length > 0) {
+    const next = pendingOpenRequests.shift();
+    if (!next) continue;
+    try {
+      mainWindow.webContents.send("app:open-request", next);
+    } catch {
+      pendingOpenRequests.unshift(next);
+      break;
+    }
+  }
+}
+
+function queueOpenRequest(request: RendererOpenRequest | null): void {
+  if (!request) return;
+  const key = openRequestKey(request);
+  if (!pendingOpenRequests.some((item) => openRequestKey(item) === key)) {
+    pendingOpenRequests.push(request);
+    while (pendingOpenRequests.length > 8) pendingOpenRequests.shift();
+  }
+  if (appBooted && mainWindow && !mainWindow.isDestroyed()) {
+    flushPendingOpenRequests();
+  }
+}
+
+function handleOpenRequestArg(raw: string, cwd?: string): void {
+  const request = parseRendererOpenRequest([raw], cwd);
+  if (!request) return;
+  queueOpenRequest(request);
+  showMainWindow();
+  if (appBooted && (!mainWindow || mainWindow.isDestroyed())) {
+    createWindow();
+  }
 }
 
 function getBaseAgentDir(): string {
@@ -511,14 +608,95 @@ function getNookConfigService(): NookConfigService {
 }
 
 function sendToRenderer(channel: string, payload?: unknown): void {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(channel, payload);
-  }
+  // Renderer events belong to every app window (main + detached IDE), not just
+  // the main window. Detached windows ignore channels they do not subscribe to.
+  broadcastToWindows(channel, payload);
 }
 
 function broadcastToWindows(channel: string, payload?: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+}
+
+interface PendingWindowPrompt {
+  resolve: (ok: boolean) => void;
+  timer: NodeJS.Timeout;
+}
+
+const pendingWindowPrompts = new Map<string, PendingWindowPrompt>();
+
+function failPendingWindowPrompts(): void {
+  for (const [id, pending] of pendingWindowPrompts) {
+    pendingWindowPrompts.delete(id);
+    clearTimeout(pending.timer);
+    pending.resolve(false);
+  }
+}
+
+/** Route detached-window inline AI through the main window's guarded sendPrompt path. */
+function requestMainWindowPrompt(text: string): Promise<boolean> {
+  const target = mainWindow;
+  if (!target || target.isDestroyed()) return Promise.resolve(false);
+  const id = randomBytes(8).toString("hex");
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (!pendingWindowPrompts.delete(id)) return;
+      resolve(false);
+    }, 20_000);
+    timer.unref?.();
+    pendingWindowPrompts.set(id, { resolve, timer });
+    try {
+      target.webContents.send("rpc:prompt-request", { id, text });
+    } catch {
+      pendingWindowPrompts.delete(id);
+      clearTimeout(timer);
+      resolve(false);
+    }
+  });
+}
+
+function configureApplicationMenu(): void {
+  if (applicationMenuConfigured) return;
+  applicationMenuConfigured = true;
+  if (process.platform !== "darwin") {
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  // Frameless macOS windows still need the standard role-based app/edit/window
+  // menu so Cmd+C/V/X/A, undo/redo, services, Cmd+W and Cmd+Q keep working.
+  const template: MenuItemConstructorOptions[] = [
+    { role: "appMenu" },
+    { role: "editMenu" },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function isQuittingForUpdate(): boolean {
+  if (quittingForUpdate) return true;
+  try {
+    return updaterService?.getState().status === "installing";
+  } catch {
+    return false;
+  }
+}
+
+function attachUnloadGuard(win: BrowserWindow): void {
+  win.webContents.on("will-prevent-unload", (event) => {
+    // Explicit updater install/quit must be able to exit even with dirty IDE
+    // tabs; normal window close still prompts through beforeunload.
+    if (isQuittingForUpdate()) event.preventDefault();
+  });
+}
+
+function resolvedInitialBounds(prefs: Prefs): WindowBounds | undefined {
+  try {
+    const workAreas = screen.getAllDisplays().map((display) => display.workArea);
+    const primaryArea = screen.getPrimaryDisplay()?.workArea ?? null;
+    return clampWindowBoundsToDisplays(prefs.windowBounds, workAreas, primaryArea);
+  } catch {
+    return clampWindowBoundsToDisplays(prefs.windowBounds, [], null);
   }
 }
 
@@ -648,7 +826,7 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   const previousActiveKey = activeRpcKey;
   const instance = new PiRpc();
   const permissionSessionId = permissionSessionIdFor(activeProfileId, sessionPath, cwd);
-  const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false, profileId: activeProfileId, agentDir, sessionPath, cwd, permissionSessionId };
+  const poolEntry = { rpc: instance, lastUsed: Date.now(), busy: false, compacting: false, profileId: activeProfileId, agentDir, sessionPath, cwd, permissionSessionId, bridgeEpoch };
   if (options.activate) {
     rpc = instance;
     activeRpcKey = key;
@@ -749,6 +927,7 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
       ? {
           PI_CODING_AGENT_DIR: agentDir,
           PI_CODING_AGENT_SESSION_DIR: resolveSessionRoot(agentDir),
+          PI_NOOK_CONFIG_DIR: resolveConfigRoot(),
           PI_NOOK_PROFILE_ID: activeProfileId,
           PI_NOOK_PROFILE_NAME: profileName,
           PI_NOOK_PROFILES: profilesEnv,
@@ -806,10 +985,30 @@ async function ensurePooledRpc(options: EnsurePooledRpcOptions): Promise<{ rpc: 
   return { rpc: instance, key, runtime, reused };
 }
 
+async function stopPooledRpcsWithStaleBridges(): Promise<void> {
+  const stale = [...rpcPool.entries()].filter(([, entry]) => entry.bridgeEpoch !== bridgeEpoch);
+  if (stale.length === 0) return;
+  for (const [key, entry] of stale) {
+    if (rpcPool.get(key)?.rpc !== entry.rpc) continue;
+    rpcPool.delete(key);
+    clearApprovalsForPoolEntry(entry);
+    if (rpc === entry.rpc) {
+      rpc = null;
+      activeRpcKey = null;
+    }
+    try {
+      await entry.rpc.stop();
+    } catch {
+      // best effort
+    }
+  }
+  notifyWorkingChanged();
+}
+
 function getIdeService(): IdeService {
   if (!ideService) {
     ideService = new IdeService({
-      configRoot: () => path.dirname(getBaseAgentDir()),
+      configRoot: () => inboxConfigRoot(),
       broadcast: (channel, payload) => broadcastToWindows(channel, payload),
     });
   }
@@ -874,10 +1073,37 @@ function installIpcSenderGuard(): void {
   (ipcMain as any).handle = guarded;
 }
 
+function normalizeIdeInitialFile(rawInitialFile: unknown, workspaceRoot: string): string | null {
+  if (typeof rawInitialFile !== "string" || !rawInitialFile.trim() || rawInitialFile.includes("\0")) return null;
+  const raw = rawInitialFile.trim();
+  try {
+    if (path.isAbsolute(raw)) {
+      const relative = path.relative(workspaceRoot, path.resolve(raw));
+      if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+      return relative.split(path.sep).join("/");
+    }
+    return normalizeWorkspaceRelativePath(raw);
+  } catch {
+    return null;
+  }
+}
+
 function openIdeWindow(rawWorkspaceRoot: unknown, initialFile?: unknown): { opened: boolean; reused: boolean; workspaceRoot: string } {
   const workspaceRoot = resolveWorkspaceRoot(rawWorkspaceRoot);
+  const requestedFile = normalizeIdeInitialFile(initialFile, workspaceRoot);
   if (ideWindow && !ideWindow.isDestroyed()) {
     if (ideWindowWorkspace === workspaceRoot) {
+      if (requestedFile) {
+        if (ideWindowUiReady) {
+          try {
+            ideWindow.webContents.send("ide:open-file", { workspaceRoot, filePath: requestedFile });
+          } catch {
+            ideWindowPendingFile = requestedFile;
+          }
+        } else {
+          ideWindowPendingFile = requestedFile;
+        }
+      }
       if (!HEADLESS_EVAL) {
         if (ideWindow.isMinimized()) ideWindow.restore();
         ideWindow.show();
@@ -918,8 +1144,10 @@ function openIdeWindow(rawWorkspaceRoot: unknown, initialFile?: unknown): { open
   });
   ideWindow = win;
   ideWindowWorkspace = workspaceRoot;
+  ideWindowUiReady = false;
+  ideWindowPendingFile = null;
   const query: Record<string, string> = { ide: "1", workspace: workspaceRoot };
-  if (typeof initialFile === "string" && initialFile.trim()) query.file = initialFile.trim();
+  if (requestedFile) query.file = requestedFile;
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
     const url = new URL(devUrl);
@@ -936,17 +1164,20 @@ function openIdeWindow(rawWorkspaceRoot: unknown, initialFile?: unknown): { open
     return { action: "deny" };
   });
   attachAppNavigationGuards(win);
+  attachUnloadGuard(win);
   win.on("closed", () => {
     if (ideWindow === win) {
       ideWindow = null;
       ideWindowWorkspace = "";
+      ideWindowUiReady = false;
+      ideWindowPendingFile = null;
     }
   });
   return { opened: true, reused: false, workspaceRoot };
 }
 
 function inboxConfigRoot(): string {
-  return path.dirname(getBaseAgentDir());
+  return resolveConfigRoot();
 }
 
 function getVisualContextService(): VisualContextService {
@@ -1016,8 +1247,14 @@ function getUpdaterService(): UpdaterService {
         isPackaged: app.isPackaged,
         getAppPath: () => app.getAppPath(),
         relaunch: () => app.relaunch(),
-        exit: (code?: number) => app.exit(code ?? 0),
-        quit: () => app.quit(),
+        exit: (code?: number) => {
+          quittingForUpdate = true;
+          app.exit(code ?? 0);
+        },
+        quit: () => {
+          quittingForUpdate = true;
+          app.quit();
+        },
       },
       shell: {
         openExternal: async (url: string) => {
@@ -1321,7 +1558,7 @@ function registerQuickCaptureShortcut(): void {
 
 function createWindow(): void {
   const prefs = loadPrefs();
-  const bounds = prefs.windowBounds;
+  const bounds = resolvedInitialBounds(prefs);
   const iconPath = path.join(projectRoot, "build", "icon.png");
   mainWindow = new BrowserWindow({
     width: bounds?.width ?? 1440,
@@ -1349,7 +1586,7 @@ function createWindow(): void {
   });
 
   if (bounds?.maximized && !HEADLESS_EVAL) mainWindow.maximize();
-  Menu.setApplicationMenu(null);
+  configureApplicationMenu();
   installAppMediaPermission(mainWindow);
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -1358,6 +1595,10 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(path.join(projectRoot, "dist", "index.html"));
   }
+
+  mainWindow.webContents.on("did-finish-load", () => {
+    flushPendingOpenRequests();
+  });
 
   mainWindow.once("ready-to-show", () => {
     if (!HEADLESS_EVAL) mainWindow?.show();
@@ -1393,6 +1634,7 @@ function createWindow(): void {
     return { action: "deny" };
   });
   attachAppNavigationGuards(mainWindow);
+  attachUnloadGuard(mainWindow);
 
   mainWindow.on("close", () => {
     if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
@@ -1400,6 +1642,7 @@ function createWindow(): void {
   });
   mainWindow.on("closed", () => {
     terminal.killAll();
+    failPendingWindowPrompts();
     mainWindow = null;
   });
   browserManager?.attachWindow(mainWindow);
@@ -1469,7 +1712,9 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
       lspBridge = null;
     }
     if (lspService) {
-      void lspService.shutdown();
+      try {
+        await lspService.shutdown();
+      } catch {}
       lspService = null;
     }
     lspService = new LspService({
@@ -1488,7 +1733,9 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
     } catch {}
     lspBridge = null;
     if (lspService) {
-      void lspService.shutdown();
+      try {
+        await lspService.shutdown();
+      } catch {}
       lspService = null;
     }
     failure("start LSP bridge", error);
@@ -1539,6 +1786,10 @@ async function rebindProfileServices(agentDir: string, profileId: string): Promi
     stopWatching = null;
     failure("watch sessions", error);
   }
+  // Bridge tokens/ports were rotated above; pooled RPCs spawned before this
+  // point still carry the old PI_NOOK_LSP_*/PI_NOOK_BROWSER_* env and are
+  // stopped by callers once the rebind succeeds or rolls back.
+  bridgeEpoch += 1;
   boundAgentDir = nextAgentDir;
   if (errors.length > 0) {
     throw new Error(`Profile service bind failed: ${errors.join("; ")}`);
@@ -1958,6 +2209,24 @@ function registerIpc(): void {
     rpc.writeRaw(record);
   });
 
+  // Detached IDE inline AI uses the main window's guarded sendPrompt path
+  // (session readiness, router, compaction queue) instead of raw rpc.command.
+  ipcMain.handle("rpc:send-prompt", async (_event, payload: { text?: unknown } = {}) => {
+    const text = typeof payload?.text === "string" ? payload.text.trim() : "";
+    if (!text || text.length > 200_000) return false;
+    return await requestMainWindowPrompt(text);
+  });
+
+  ipcMain.handle("rpc:prompt-response", (_event, payload: { id?: unknown; ok?: unknown } = {}) => {
+    const id = typeof payload?.id === "string" ? payload.id : "";
+    const pending = id ? pendingWindowPrompts.get(id) : undefined;
+    if (!pending) return false;
+    pendingWindowPrompts.delete(id);
+    clearTimeout(pending.timer);
+    pending.resolve(payload?.ok === true);
+    return true;
+  });
+
   ipcMain.handle("rpc:rekey", async (_event, sessionPath: string) => {
     if (!rpc || typeof sessionPath !== "string" || !sessionPath.trim()) return false;
     const resolvedSessionPath = path.resolve(sessionPath);
@@ -2074,7 +2343,8 @@ function registerIpc(): void {
         const newActiveId = result.activeId;
         const newAgentDir = preparedDir;
         await rebindProfileServices(newAgentDir, newActiveId);
-        // Success: now stop the old active RPC; background entries of other profiles stay pooled.
+        // Success: now stop the old active RPC, then stop any background pooled
+        // RPCs whose env still carries the previous LSP/browser bridge creds.
         rpc = null;
         activeRpcKey = null;
         if (oldKey) rpcPool.delete(oldKey);
@@ -2085,6 +2355,7 @@ function registerIpc(): void {
             await oldRpc.stop();
           } catch {}
         }
+        await stopPooledRpcsWithStaleBridges();
         const listing = listProfiles(base);
         const payload = { activeId: listing.activeId, profiles: listing.profiles };
         clearSessionApprovals(undefined, previousActiveId);
@@ -2099,11 +2370,12 @@ function registerIpc(): void {
           setActiveProfile(base, previousActiveId);
           const restoredDir = prepareProfileRuntime(base, previousActiveId);
           await rebindProfileServices(restoredDir, previousActiveId);
-          if (oldKey && oldEntry && rpcPool.get(oldKey) !== oldEntry) rpcPool.set(oldKey, oldEntry);
-          if (oldRpc && !rpc) {
-            rpc = oldRpc;
-            activeRpcKey = oldKey;
-          }
+          // Rollback recreated the bridges too, so the old RPC's bridge
+          // credentials/tokens are dead. Drop it and restart pooled RPCs
+          // lazily with the restored profile's live bridge endpoints.
+          rpc = null;
+          activeRpcKey = null;
+          await stopPooledRpcsWithStaleBridges();
           broadcastToWindows("profiles:changed", { activeId: previousActiveId, profiles: listProfiles(base).profiles });
           sendToRenderer("sessions:changed");
           sendToRenderer("swarm:state", swarm.listGroupsPreview());
@@ -2205,6 +2477,7 @@ function registerIpc(): void {
           try {
             const restoredDir = prepareProfileRuntime(base, previousActiveId);
             await rebindProfileServices(restoredDir, previousActiveId);
+            await stopPooledRpcsWithStaleBridges();
           } catch (restoreError) {
             process.stderr.write(`[pi-nook] failed to restore profile services after delete error: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}\n`);
           }
@@ -2220,6 +2493,7 @@ function registerIpc(): void {
         try {
           const newAgentDir = prepareProfileRuntime(base, result.activeId);
           await rebindProfileServices(newAgentDir, result.activeId);
+          await stopPooledRpcsWithStaleBridges();
         } catch (error) {
           process.stderr.write(`[pi-nook] failed to rebind default profile after delete: ${error instanceof Error ? error.message : String(error)}\n`);
         }
@@ -3412,6 +3686,14 @@ function registerIpc(): void {
   ipcMain.handle("ide:open-window", (_event, payload: { workspaceRoot?: string; filePath?: string } = {}) =>
     openIdeWindow(payload?.workspaceRoot, payload?.filePath),
   );
+  ipcMain.handle("ide:ui-ready", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win !== ideWindow || win.isDestroyed()) return { workspaceRoot: "", filePath: null };
+    ideWindowUiReady = true;
+    const filePath = ideWindowPendingFile;
+    ideWindowPendingFile = null;
+    return { workspaceRoot: ideWindowWorkspace, filePath };
+  });
   ipcMain.handle("ide:tree", (_event, payload: { workspaceRoot?: string } = {}) => ide.listTree(payload?.workspaceRoot));
   ipcMain.handle("ide:read", (_event, payload: { workspaceRoot?: string; path?: string } = {}) =>
     ide.readFile(payload?.workspaceRoot, payload?.path),
@@ -3619,7 +3901,7 @@ app.whenReady().then(async () => {
     const permissionInfo = await startPermissionBridge({
       getAgentDir: () => getAgentDir(),
       getProfileId: () => getActiveProfileId(getBaseAgentDir()),
-      getConfigRoot: () => path.dirname(getBaseAgentDir()),
+      getConfigRoot: () => inboxConfigRoot(),
       resolveProfileAgentDir: (profileId) => {
         try {
           const base = getBaseAgentDir();
@@ -3664,7 +3946,10 @@ app.whenReady().then(async () => {
   installIpcSenderGuard();
   registerIpc();
   void getUpdaterService().cleanupStaging({ force: true }).catch(() => {});
+  const initialOpenRequest = parseRendererOpenRequest(process.argv, process.cwd());
+  if (initialOpenRequest) queueOpenRequest(initialOpenRequest);
   createWindow();
+  appBooted = true;
   scheduleUpdaterAutoCheck();
   registerQuickCaptureShortcut();
 

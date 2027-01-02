@@ -132,6 +132,7 @@ const api = {
   rpc: {
     start: (options: { cwd: string; sessionPath?: string | null }) => ipcRenderer.invoke("rpc:start", options),
     command: (command: Record<string, unknown>) => ipcRenderer.invoke("rpc:command", command),
+    sendPrompt: (text: string) => ipcRenderer.invoke("rpc:send-prompt", { text }),
     extensionResponse: (record: Record<string, unknown>) => ipcRenderer.invoke("rpc:extension-response", record),
     rekey: (sessionPath: string) => ipcRenderer.invoke("rpc:rekey", sessionPath),
     stop: () => ipcRenderer.invoke("rpc:stop"),
@@ -141,6 +142,12 @@ const api = {
     onExit: (callback: (info: any) => void) => {
       ipcRenderer.on("rpc:exit", (_event, info) => callback(info));
     },
+    onPromptRequest: (callback: (payload: { id: string; text: string }) => void) => {
+      const listener = (_event: unknown, payload: { id: string; text: string }) => callback(payload);
+      ipcRenderer.on("rpc:prompt-request", listener);
+      return () => ipcRenderer.removeListener("rpc:prompt-request", listener);
+    },
+    respondPromptRequest: (id: string, ok: boolean) => ipcRenderer.invoke("rpc:prompt-response", { id, ok: ok === true }),
   },
   sessions: {
     list: () => ipcRenderer.invoke("sessions:list"),
@@ -160,6 +167,12 @@ const api = {
   },
   ide: {
     openWindow: (payload: { workspaceRoot: string; filePath?: string }) => ipcRenderer.invoke("ide:open-window", payload),
+    uiReady: () => ipcRenderer.invoke("ide:ui-ready"),
+    onOpenFile: (callback: (payload: { workspaceRoot: string; filePath: string }) => void) => {
+      const listener = (_event: unknown, payload: { workspaceRoot: string; filePath: string }) => callback(payload);
+      ipcRenderer.on("ide:open-file", listener);
+      return () => ipcRenderer.removeListener("ide:open-file", listener);
+    },
     tree: (workspaceRoot: string) => ipcRenderer.invoke("ide:tree", { workspaceRoot }),
     read: (payload: { workspaceRoot: string; path: string }) => ipcRenderer.invoke("ide:read", payload),
     save: (payload: { workspaceRoot: string; path: string; content: string; expectedHash?: string | null }) =>
@@ -466,6 +479,11 @@ const api = {
   },
   app: {
     relaunch: () => ipcRenderer.invoke("app:relaunch"),
+    onOpenRequest: (callback: (request: any) => void) => {
+      const listener = (_event: unknown, request: any) => callback(request);
+      ipcRenderer.on("app:open-request", listener);
+      return () => ipcRenderer.removeListener("app:open-request", listener);
+    },
   },
   prefs: {
     get: () => ipcRenderer.invoke("prefs:get"),

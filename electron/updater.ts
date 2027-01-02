@@ -144,6 +144,23 @@ interface VerifiedAsset {
   expectedSize: number;
 }
 
+interface DownloadAttempt {
+  id: number;
+  cancelled: boolean;
+  abort: AbortController | null;
+  /** Resolves once this attempt has fully settled (cleanup completed). */
+  settled: Promise<void>;
+  resolveSettled: () => void;
+}
+
+function createDownloadAttempt(id: number): DownloadAttempt {
+  let resolveSettled: () => void = () => {};
+  const settled = new Promise<void>((resolve) => {
+    resolveSettled = resolve;
+  });
+  return { id, cancelled: false, abort: null, settled, resolveSettled };
+}
+
 interface Capability {
   canAutoInstall: boolean;
   installKind: UpdateInstallKind;
@@ -162,15 +179,49 @@ interface RedirectFetchResult {
 
 const WRITE_ACCESS_MODE = fsConstants?.W_OK ?? 2;
 const DEFAULT_FS = fsPromises as unknown as UpdaterFs;
+const MAC_HELPER_WAIT_TRIES = 300;
 
-/** Static macOS helper: waits for the old PID, swaps the `.app` with rollback, then opens it. */
+let quittingForUpdate = false;
+
+/**
+ * True once an in-app update install has initiated app quit/relaunch.
+ *
+ * PLAT-05 main.ts wiring (must be added where BrowserWindows/contents are
+ * created; main.ts is outside updater ownership):
+ *
+ *   import { isQuittingForUpdate } from "./updater.ts";
+ *   app.on("web-contents-created", (_event, contents) => {
+ *     contents.on("will-prevent-unload", (event) => {
+ *       if (isQuittingForUpdate()) event.preventDefault();
+ *     });
+ *   });
+ *
+ * Calling event.preventDefault() on `will-prevent-unload` bypasses renderer
+ * `beforeunload` handlers (e.g. dirty IDE tabs) so an update-initiated
+ * `app.quit()` cannot hang on Windows/macOS/Linux.
+ */
+export function isQuittingForUpdate(): boolean {
+  return quittingForUpdate;
+}
+
+/** Set/clear the quitting-for-update signal (exported for service/test wiring). */
+export function setQuittingForUpdate(value: boolean): void {
+  quittingForUpdate = Boolean(value);
+}
+
+/** Static macOS helper: waits for the old PID (bounded), swaps the `.app` with rollback, then opens it. */
 export const MAC_UPDATE_HELPER_SCRIPT = [
   'pid="$PI_NOOK_UPDATE_PID"',
   'target="$PI_NOOK_UPDATE_TARGET"',
   'source="$PI_NOOK_UPDATE_SOURCE"',
   'backup="$PI_NOOK_UPDATE_BACKUP"',
   'if [ -z "$pid" ] || [ -z "$target" ] || [ -z "$source" ] || [ -z "$backup" ]; then exit 2; fi',
-  'while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done',
+  `tries=0`,
+  `while kill -0 "$pid" 2>/dev/null; do`,
+  `  tries=$((tries + 1))`,
+  `  if [ "$tries" -ge ${MAC_HELPER_WAIT_TRIES} ]; then exit 3; fi`,
+  '  sleep 0.2',
+  'done',
   'rm -rf "$backup"',
   'if [ -e "$target" ]; then mv "$target" "$backup" || exit 1; fi',
   'if mv "$source" "$target"; then',
@@ -336,8 +387,10 @@ export class UpdaterService {
   private pending: PendingRelease | null = null;
   private verified: VerifiedAsset | null = null;
   private capability: Capability = { canAutoInstall: false, installKind: "manual" };
-  private downloadAbort: AbortController | null = null;
-  private cancelled = false;
+  private currentDownload: DownloadAttempt | null = null;
+  private downloadAttemptSeq = 0;
+  /** In-flight install single-flight lock (set before async verification). */
+  private installInFlight = false;
 
   constructor(deps: UpdaterDeps = {}) {
     this.opts = deps;
@@ -457,19 +510,103 @@ export class UpdaterService {
     }
   }
 
+  private cancelActiveDownload(): void {
+    const attempt = this.currentDownload;
+    if (!attempt) return;
+    attempt.cancelled = true;
+    try {
+      attempt.abort?.abort();
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Recover crash-interrupted AppImage swaps: if the running AppImage file is
+   * missing but a `.backup-<pid>` sibling exists, atomically restore the newest
+   * backup. When the target exists, remove stale `.backup-*`/`.update-*`
+   * siblings left by an interrupted swap. Best effort only.
+   */
+  private async recoverStrayAppImageFiles(): Promise<void> {
+    const appImage = this.getAppImagePath();
+    if (!appImage) return;
+    const dir = path.dirname(appImage);
+    const base = path.basename(appImage);
+    let entries: any[] = [];
+    try {
+      entries = await this.fs.readdir(dir);
+    } catch {
+      return;
+    }
+    const names = (Array.isArray(entries) ? entries : []).map((entry) =>
+      typeof entry === "string" ? entry : String(entry?.name ?? ""),
+    );
+    const backups = names
+      .filter((name) => name.startsWith(`${base}.backup-`))
+      .sort((a, b) => {
+        const an = Number(a.slice(`${base}.backup-`.length));
+        const bn = Number(b.slice(`${base}.backup-`.length));
+        if (Number.isFinite(an) && Number.isFinite(bn) && an !== bn) return bn - an;
+        return b.localeCompare(a);
+      });
+    const temps = names.filter((name) => name.startsWith(`${base}.update-`));
+    const targetIsPresent = async (): Promise<boolean> => {
+      try {
+        const stat = await this.fs.stat(appImage);
+        return stat.isFile() || stat.isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    let targetPresent = await targetIsPresent();
+    if (!targetPresent) {
+      for (const backupName of backups) {
+        const candidate = path.join(dir, backupName);
+        try {
+          const stat = await this.fs.stat(candidate);
+          if (!stat.isFile() || stat.size <= 0) continue;
+          await this.fs.rename(candidate, appImage);
+          try {
+            await this.fs.chmod(appImage, 0o755);
+          } catch {
+            // best effort mode restore
+          }
+          targetPresent = true;
+          break;
+        } catch {
+          // try the next candidate backup
+        }
+      }
+    }
+    if (!targetPresent) return;
+    for (const name of [...backups, ...temps]) {
+      try {
+        await this.fs.rm(path.join(dir, name), { force: true });
+      } catch {
+        // best effort stale sibling cleanup
+      }
+    }
+  }
+
   /** Remove staged downloads. Skips while installing so the installer/helper can finish. */
   async cleanupStaging(options: { force?: boolean } = {}): Promise<void> {
-    if (!options.force && this.state.status === "installing") return;
-    if (!options.force && (this.state.status === "downloading" || this.state.status === "verifying")) {
-      this.cancelled = true;
-      try {
-        this.downloadAbort?.abort();
-      } catch {
-        // ignore
+    if (!options.force && (this.state.status === "installing" || this.installInFlight)) return;
+    if (this.state.status === "downloading" || this.state.status === "verifying") {
+      const active = this.currentDownload;
+      this.cancelActiveDownload();
+      if (active) {
+        try {
+          await active.settled;
+        } catch {
+          // ignore cleanup/settlement failures
+        }
       }
     }
     await this.cleanupUpdatesDir();
     this.verified = null;
+    if (!this.installInFlight && this.state.status !== "installing") {
+      await this.recoverStrayAppImageFiles();
+    }
   }
 
   private makeAbortError(): UpdaterError {
@@ -647,14 +784,14 @@ export class UpdaterService {
       this.state.status === "checking" ||
       this.state.status === "downloading" ||
       this.state.status === "verifying" ||
-      this.state.status === "installing"
+      this.state.status === "installing" ||
+      this.installInFlight
     ) {
       return this.getState();
     }
     this.pending = null;
     this.verified = null;
     this.capability = { canAutoInstall: false, installKind: "manual" };
-    this.cancelled = false;
     this.setState({
       status: "checking",
       latestVersion: null,
@@ -812,7 +949,8 @@ export class UpdaterService {
       this.state.status === "downloading" ||
       this.state.status === "verifying" ||
       this.state.status === "installing" ||
-      this.state.status === "ready"
+      this.state.status === "ready" ||
+      this.installInFlight
     ) {
       return this.getState();
     }
@@ -838,7 +976,11 @@ export class UpdaterService {
         `The update asset is larger than the ${formatBytes(MAX_DOWNLOAD_BYTES)} download limit.`,
       );
     }
-    this.cancelled = false;
+    // Serialize against a cancelled-but-still-settling previous attempt so its
+    // cleanup can never delete this attempt's unique temp file.
+    const previousAttempt = this.currentDownload;
+    const attempt = createDownloadAttempt(++this.downloadAttemptSeq);
+    this.currentDownload = attempt;
     this.verified = null;
     this.setState({
       status: "downloading",
@@ -852,13 +994,37 @@ export class UpdaterService {
     });
 
     const updatesDir = this.updatesDir();
-    const tempPath = path.join(updatesDir, `${assetName}.part`);
+    const tempPath = path.join(updatesDir, `${assetName}.${this.pid}.${attempt.id}.part`);
+    const settleCancelled = (): UpdateState => {
+      if (this.currentDownload === attempt && this.state.status !== "available") {
+        this.setState({
+          status: this.pending ? "available" : "idle",
+          downloadedBytes: 0,
+          progress: 0,
+          errorCode: null,
+          errorMessage: null,
+          canAutoInstall: this.pending ? this.capability.canAutoInstall : false,
+          manualRequired: this.pending ? !this.capability.canAutoInstall : false,
+          installKind: this.pending ? this.capability.installKind : null,
+        });
+      }
+      return this.getState();
+    };
     let fetchResult: RedirectFetchResult | null = null;
     let handle: UpdaterFileHandle | null = null;
     let abortController: AbortController | null = null;
     let clearBodyTimers: (() => void) | null = null;
 
     try {
+      if (previousAttempt) {
+        try {
+          await previousAttempt.settled;
+        } catch {
+          // previous attempt settlement must not fail the new attempt
+        }
+        if (attempt.cancelled) return settleCancelled();
+      }
+
       // 1. Resolve the published checksum before touching the network for the binary.
       const checksumAsset = release.assets.find(
         (candidate) => candidate.name === CHECKSUM_ASSET_NAME || candidate.name.toLowerCase() === "sha256sums.txt",
@@ -886,6 +1052,7 @@ export class UpdaterService {
       );
       fetchResult.dispose();
       fetchResult = null;
+      if (attempt.cancelled) return settleCancelled();
       const checksums = parseSha256Sums(checksumText);
       const expectedHash = checksums[assetName];
       if (!expectedHash) {
@@ -908,11 +1075,12 @@ export class UpdaterService {
       } catch {
         // ignore
       }
+      if (attempt.cancelled) return settleCancelled();
       handle = await this.fs.open(tempPath, "wx", 0o600);
 
       const abortControllerLocal = new AbortController();
       abortController = abortControllerLocal;
-      this.downloadAbort = abortControllerLocal;
+      attempt.abort = abortControllerLocal;
       fetchResult = await this.fetchWithRedirects(asset.url, {
         timeoutMs: DOWNLOAD_HEADERS_TIMEOUT_MS,
         signal: abortControllerLocal.signal,
@@ -938,7 +1106,7 @@ export class UpdaterService {
       const abortRejection = new Promise<never>((_, reject) => {
         const signal = assetFetch.signal;
         const onAbort = () => {
-          if (this.cancelled) {
+          if (attempt.cancelled) {
             reject(new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled."));
           } else {
             reject(new UpdaterError(UPDATE_ERROR_CODES.TIMEOUT, "The update download timed out."));
@@ -966,6 +1134,7 @@ export class UpdaterService {
       const expectedSize = asset.size > 0 ? asset.size : contentLength;
       let lastNotify = this.now();
       const reportProgress = (force = false) => {
+        if (this.currentDownload !== attempt) return;
         this.state = {
           ...this.state,
           downloadedBytes: downloaded,
@@ -981,7 +1150,7 @@ export class UpdaterService {
         const reader = response.body.getReader();
         try {
           for (;;) {
-            if (this.cancelled) {
+            if (attempt.cancelled) {
               try {
                 await reader.cancel();
               } catch {
@@ -1050,7 +1219,7 @@ export class UpdaterService {
       fetchResult?.clearHeaderTimer();
       await handle.close().catch(() => {});
       handle = null;
-      if (this.cancelled) {
+      if (attempt.cancelled) {
         throw new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled.");
       }
 
@@ -1068,13 +1237,14 @@ export class UpdaterService {
         } catch {
           // ignore
         }
+        if (this.currentDownload !== attempt) return this.getState();
         return this.fail(
           UPDATE_ERROR_CODES.CHECKSUM_MISMATCH,
           `SHA-256 checksum mismatch for ${assetName}. The update was not installed.`,
           { installKind: this.capability.installKind },
         );
       }
-      if (this.cancelled) {
+      if (attempt.cancelled) {
         throw new UpdaterError(UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED, "The update was cancelled.");
       }
       const finalPath = path.join(updatesDir, assetName);
@@ -1083,12 +1253,24 @@ export class UpdaterService {
       } catch {
         // ignore
       }
+      if (attempt.cancelled) return settleCancelled();
       await this.fs.rename(tempPath, finalPath);
       try {
         await this.fs.chmod(finalPath, 0o600);
       } catch {
         // best effort
       }
+      // Cancellation is terminal for this attempt even if it lands during finalize.
+      if (attempt.cancelled) {
+        try {
+          await this.fs.rm(finalPath, { force: true });
+        } catch {
+          // ignore cleanup failure
+        }
+        this.verified = null;
+        return settleCancelled();
+      }
+      if (this.currentDownload !== attempt) return this.getState();
       this.verified = { asset, path: finalPath, release, expectedHash, expectedSize: downloaded };
       this.setState({
         status: "ready",
@@ -1117,20 +1299,10 @@ export class UpdaterService {
       } catch {
         // ignore
       }
-      if (this.cancelled || (error instanceof UpdaterError && error.code === UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED)) {
-        if (this.state.status !== "available") {
-          this.setState({
-            status: "available",
-            downloadedBytes: 0,
-            progress: 0,
-            errorCode: null,
-            errorMessage: null,
-            canAutoInstall: this.capability.canAutoInstall,
-            manualRequired: !this.capability.canAutoInstall,
-            installKind: this.capability.installKind,
-          });
-        }
-        return this.getState();
+      // A newer download owns the state now; never clobber its status.
+      if (this.currentDownload !== attempt) return this.getState();
+      if (attempt.cancelled || (error instanceof UpdaterError && error.code === UPDATE_ERROR_CODES.DOWNLOAD_CANCELLED)) {
+        return settleCancelled();
       }
       if (error instanceof UpdaterError) {
         return this.fail(error.code, error.message, { installKind: this.capability.installKind });
@@ -1148,10 +1320,9 @@ export class UpdaterService {
     } finally {
       clearBodyTimers?.();
       fetchResult?.dispose();
-      if (this.downloadAbort === abortController) {
-        this.downloadAbort = null;
-        this.cancelled = false;
-      }
+      if (attempt.abort === abortController) attempt.abort = null;
+      if (this.currentDownload === attempt) this.currentDownload = null;
+      attempt.resolveSettled();
     }
   }
 
@@ -1160,12 +1331,7 @@ export class UpdaterService {
     if (this.state.status !== "downloading" && this.state.status !== "verifying") {
       return this.getState();
     }
-    this.cancelled = true;
-    try {
-      this.downloadAbort?.abort();
-    } catch {
-      // ignore
-    }
+    this.cancelActiveDownload();
     this.setState({
       status: this.pending ? "available" : "idle",
       downloadedBytes: 0,
@@ -1245,7 +1411,7 @@ export class UpdaterService {
 
   /** Install the verified update using the platform-specific safe path. */
   async install(): Promise<UpdateState> {
-    if (this.state.status === "installing") return this.getState();
+    if (this.installInFlight || this.state.status === "installing") return this.getState();
     if (this.state.status !== "ready" || !this.verified || !this.pending) {
       if (this.state.status === "error" && this.state.manualRequired) return this.getState();
       return this.fail(UPDATE_ERROR_CODES.NOT_READY, "Download and verify an update before installing.");
@@ -1263,6 +1429,12 @@ export class UpdaterService {
         "Automatic installation is not available for this install type. Download the release from GitHub instead.",
       );
     }
+    // Single-flight: lock before the async pre-install verification so a
+    // concurrent install()/check()/download() returns the installing state
+    // instead of launching a second installer/helper.
+    this.installInFlight = true;
+    setQuittingForUpdate(false);
+    this.setState({ status: "installing", errorCode: null, errorMessage: null });
     try {
       await this.verifyStagedArtifact(verified);
     } catch (error) {
@@ -1272,12 +1444,12 @@ export class UpdaterService {
         // ignore cleanup failure
       }
       this.verified = null;
+      this.installInFlight = false;
       const code = error instanceof UpdaterError ? error.code : UPDATE_ERROR_CODES.CHECKSUM_MISMATCH;
       const message =
         error instanceof UpdaterError ? error.message : "The staged update failed its pre-install SHA-256 verification.";
       return this.fail(code, message, { installKind: this.capability.installKind });
     }
-    this.setState({ status: "installing", errorCode: null, errorMessage: null });
     try {
       if (this.platform === "linux") {
         await this.installLinuxAppImage(verified);
@@ -1290,6 +1462,7 @@ export class UpdaterService {
       }
       return this.getState();
     } catch (error) {
+      this.installInFlight = false;
       if (error instanceof ManualFallbackError) {
         return this.manualFallback(error.message);
       }
@@ -1332,52 +1505,78 @@ export class UpdaterService {
     const backupPath = `${appImage}.backup-${this.pid}`;
     await this.fs.rm(tempPath, { force: true }).catch(() => {});
     await this.fs.rm(backupPath, { force: true }).catch(() => {});
-    await this.fs.copyFile(verified.path, tempPath);
-    await this.fs.chmod(tempPath, 0o755);
-    let backedUp = false;
-    let installed = false;
     try {
-      await this.fs.rename(appImage, backupPath);
-      backedUp = true;
+      // Stage the new binary next to the target (same filesystem) and keep a
+      // recoverable backup copy of the current AppImage.
+      await this.fs.copyFile(verified.path, tempPath);
+      await this.fs.chmod(tempPath, 0o755);
+      await this.fs.copyFile(appImage, backupPath);
       try {
-        await this.fs.rename(tempPath, appImage);
-        installed = true;
+        await this.fs.chmod(backupPath, 0o755);
+      } catch {
+        // backup mode restore is best effort
+      }
+    } catch (error) {
+      await this.fs.rm(tempPath, { force: true }).catch(() => {});
+      await this.fs.rm(backupPath, { force: true }).catch(() => {});
+      throw error;
+    }
+    let replaced = false;
+    try {
+      // POSIX rename atomically replaces the existing target; there is no
+      // window where the AppImage path is missing.
+      await this.fs.rename(tempPath, appImage);
+      replaced = true;
+      try {
+        await this.fs.chmod(appImage, 0o755);
       } catch (error) {
+        // Roll back the replacement atomically from the backup copy.
         try {
           await this.fs.rename(backupPath, appImage);
-          backedUp = false;
+          replaced = false;
         } catch {
           // preserve backup for manual recovery
         }
         throw error;
       }
-      try {
-        await this.fs.chmod(appImage, 0o755);
-      } catch {
-        // best effort
-      }
-      await this.fs.rm(backupPath, { force: true }).catch(() => {});
-      backedUp = false;
-      this.app.relaunch();
-      this.app.exit(0);
     } catch (error) {
-      if (!installed) {
-        await this.fs.rm(tempPath, { force: true }).catch(() => {});
-        if (backedUp) {
-          try {
-            const exists = await this.fs.stat(appImage);
-            if (exists) await this.fs.rename(backupPath, appImage);
-          } catch {
-            try {
-              await this.fs.rename(backupPath, appImage);
-            } catch {
-              // best effort rollback
-            }
-          }
-        }
+      await this.fs.rm(tempPath, { force: true }).catch(() => {});
+      if (!replaced) {
+        await this.fs.rm(backupPath, { force: true }).catch(() => {});
       }
       throw error;
     }
+    await this.fs.rm(backupPath, { force: true }).catch(() => {});
+    this.app.relaunch();
+    this.quitForUpdate();
+  }
+
+  /**
+   * Request app quit for an update. Prefer graceful `app.quit()` so
+   * before-quit cleanup runs (terminals/RPC/bridges), while main.ts should
+   * bypass dirty-editor beforeunload when isQuittingForUpdate() is set. A
+   * bounded unref fallback force-exits if quit is blocked so installs cannot
+   * hang indefinitely.
+   */
+  private quitForUpdate(): void {
+    setQuittingForUpdate(true);
+    try {
+      if (typeof this.app.quit === "function") {
+        this.app.quit();
+        const timer = setTimeout(() => {
+          try {
+            this.app.exit(0);
+          } catch {
+            // ignore forced-exit failure
+          }
+        }, 8000);
+        (timer as any)?.unref?.();
+        return;
+      }
+    } catch {
+      // fall through to forced exit
+    }
+    this.app.exit(0);
   }
 
   private async installWindowsNsis(verified: VerifiedAsset, pending: PendingRelease): Promise<void> {
@@ -1396,7 +1595,7 @@ export class UpdaterService {
       throw new Error("The verified installer is empty.");
     }
     await this.spawnDetached(verified.path, ["/S", "--updated", "--force-run"], { windowsHide: true });
-    this.app.quit();
+    this.quitForUpdate();
   }
 
   private async installMacZip(verified: VerifiedAsset): Promise<void> {
@@ -1472,7 +1671,7 @@ export class UpdaterService {
         windowsHide: true,
       });
       // The helper waits for this PID to exit, then swaps the bundle and opens it.
-      this.app.quit();
+      this.quitForUpdate();
     } catch (error) {
       if (error instanceof ManualFallbackError) {
         await this.fs.rm(extractDir, { recursive: true, force: true }).catch(() => {});
