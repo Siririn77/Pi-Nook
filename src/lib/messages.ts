@@ -103,8 +103,16 @@ function rawToolSummary(name: string, args: any): string {
       return pick("pattern", "glob", "path");
     case "ls":
       return pick("path");
-    case "todo":
-      return [pick("action"), typeof args.id === "number" ? `#${args.id}` : "", pick("title")].filter(Boolean).join(" ");
+    case "todo": {
+      const completionIds = Array.isArray(args.completions)
+        ? args.completions
+            .map((entry: any) => (typeof entry?.id === "number" ? `#${entry.id}` : ""))
+            .filter(Boolean)
+            .join(",")
+        : "";
+      const target = typeof args.id === "number" ? `#${args.id}` : completionIds ? `[${completionIds}]` : "";
+      return [pick("action"), target, pick("title")].filter(Boolean).join(" ");
+    }
     case "plan":
       return pick("title") || "drafting plan…";
     case "memory":

@@ -192,6 +192,7 @@ const TODO_PROMPT_SECTION = [
 	"Whenever new work appears outside plan mode, add it yourself with `todo add` — do not wait for the user to ask and do not wait for plan mode.",
 	"Keep exactly one task `in_progress`: call `todo start` with its id before working on it.",
 	"When a task is finished, call `todo complete` with a concrete `report` (what changed, files, tests/verification, result), then write a short visible report to the user in the chat before starting the next task.",
+	"When several verified tasks finish together, close them in one call with `todo complete` plus `completions: [{id, report}, ...]` (one concrete report per task) instead of separate complete calls.",
 	"If blocked, call `todo block` with a report explaining the blocker and what you need; update or reopen items when scope changes.",
 	"Never mark a task done without verification and never skip the report. Trivial single-step answers do not need a todo list.",
 ].join("\n");
@@ -764,12 +765,24 @@ export default function todoExtension(pi: ExtensionAPI) {
 			),
 		),
 		id: Type.Optional(Type.Number({ description: "Task id for start/complete/block/reopen/update" })),
+		completions: Type.Optional(
+			Type.Array(
+				Type.Object({
+					id: Type.Number({ description: "Task id to complete" }),
+					report: Type.String({ description: "Concrete completion report for this task (min 12 chars)" }),
+				}),
+				{
+					description:
+						"Batch completion for action complete: one {id, report} per task to close several verified tasks in one call (alternative to id + report)",
+				},
+			),
+		),
 		title: Type.Optional(Type.String({ description: "Task title (add/update)" })),
 		details: Type.Optional(Type.String({ description: "Detailed task description (add/update)" })),
 		report: Type.Optional(
 			Type.String({
 				description:
-					"Required for complete/block: what changed, files, verification/result, or blocker and what you need",
+					"Required for single complete/block: what changed, files, verification/result, or blocker and what you need",
 			}),
 		),
 	});
@@ -805,13 +818,13 @@ export default function todoExtension(pi: ExtensionAPI) {
 		name: TODO_TOOL_NAME,
 		label: "Todo",
 		description:
-			"Maintain a visible todo list with detailed steps in any mode (normal and plan). Actions: set (items), add (new step at any time), start (id), complete (id + report), block (id + report), reopen, update, list, clear. Completion reports are required and shown in the UI.",
+			"Maintain a visible todo list with detailed steps in any mode (normal and plan). Actions: set (items), add (new step at any time), start (id), complete (id + report, or completions: [{id, report}, ...] to close several verified tasks in one call), block (id + report), reopen, update, list, clear. Completion reports are required and shown in the UI.",
 		promptSnippet: "Maintain the visible todo list in any mode with detailed steps and completion reports",
 		promptGuidelines: [
 			"Todo is available in normal mode too, not only in plan mode. For any multi-step task, create a list with todo action set (one item per step, title + details: files, approach, verification) before starting work.",
 			"When new steps appear while working outside plan mode, call todo action add for each new task — do not wait for plan mode or for the user to ask.",
 			"In plan mode, after publishing the plan, call todo set with one item per plan step before finishing.",
-			"Keep exactly one todo item in_progress: call todo start before working on it. After finishing call todo complete with a concrete report (what changed, files, tests/verification), then write a visible report to the user in the chat before starting the next task. Use todo block with a report when blocked.",
+			"Keep exactly one todo item in_progress: call todo start before working on it. After finishing call todo complete with a concrete report (what changed, files, tests/verification), then write a visible report to the user in the chat before starting the next task. When several verified tasks finish together, close them in one call with todo complete completions: [{id, report}, ...] (one concrete report per task) instead of separate complete calls. Use todo block with a report when blocked.",
 			"Never mark a todo done without verification; keep the list current and detailed descriptions specific.",
 		],
 		parameters: TodoParams,
@@ -890,6 +903,74 @@ export default function todoExtension(pi: ExtensionAPI) {
 				};
 			}
 
+			if (action === "complete" && params?.completions !== undefined) {
+				if (params?.id !== undefined || params?.report !== undefined) {
+					throw new Error("todo: use either `id` + `report` or `completions` for action complete, not both.");
+				}
+				const rawCompletions = params?.completions;
+				if (!Array.isArray(rawCompletions) || rawCompletions.length === 0) {
+					throw new Error("todo: `completions` must be a non-empty array of {id, report}.");
+				}
+				const seen = new Set<number>();
+				const targets = rawCompletions.map((raw: any, index: number) => {
+					const entryId = typeof raw?.id === "number" && Number.isFinite(raw.id) ? raw.id : NaN;
+					if (!Number.isFinite(entryId)) {
+						throw new Error(`todo: completions[${index}].id must be a number.`);
+					}
+					if (seen.has(entryId)) {
+						throw new Error(`todo: duplicate task id #${entryId} in completions.`);
+					}
+					seen.add(entryId);
+					const target = findItem(entryId);
+					if (target.status === "done") {
+						throw new Error(`todo: task #${entryId} "${target.title}" is already done.`);
+					}
+					const report = requireText(raw?.report, `completion report for #${entryId}`, 12);
+					return { item: target, report };
+				});
+				for (const { item: target, report } of targets) {
+					target.status = "done";
+					target.report = report;
+					target.startedAt = target.startedAt ?? now;
+					target.completedAt = now;
+					target.updatedAt = now;
+				}
+				state.updatedAt = now;
+				refreshCockpit();
+				const stats = computeStats();
+				const completed = targets.map(({ item: target, report }) => ({
+					id: target.id,
+					title: target.title,
+					report,
+				}));
+				const completedIds = completed.map((entry) => entry.id);
+				const names = completed.map((entry) => `#${entry.id} "${entry.title}"`).join(", ");
+				const reportLines = completed.map((entry) => `#${entry.id} "${entry.title}": ${entry.report}`).join("\n");
+				const nextPending = state.items.find((entry) => entry.status === "pending") ?? null;
+				const next = nextPending ? `#${nextPending.id} "${nextPending.title}"` : "none";
+				const followUp = nextPending ? ", then call todo start for the next task" : "";
+				const text =
+					`Completed ${completed.length} ${completed.length === 1 ? "task" : "tasks"} in one call: ${names}.\n` +
+					`Reports saved:\n${reportLines}\n` +
+					`Progress: ${stats.done}/${stats.total} done (${stats.percent}%). Next pending: ${next}.\n` +
+					`Now write concise completion reports to the user in the chat (what changed, files, verification)${followUp}.`;
+				return {
+					content: [{ type: "text", text }],
+					details: snapshotDetails("complete", {
+						completedIds,
+						completed,
+						...(completed.length === 1
+							? {
+									id: completed[0].id,
+									item: { ...targets[0].item },
+									report: targets[0].report,
+									completedId: completed[0].id,
+								}
+							: {}),
+					}),
+				};
+			}
+
 			const id = typeof params?.id === "number" ? params.id : NaN;
 			if (!Number.isFinite(id)) throw new Error(`todo: \`id\` is required for action \`${action}\`.`);
 			const item = findItem(id);
@@ -914,7 +995,7 @@ export default function todoExtension(pi: ExtensionAPI) {
 					content: [
 						{
 							type: "text",
-							text: `Started #${id} "${item.title}". Progress: ${stats.done}/${stats.total} done. Work on it now; when finished call todo complete with a concrete report.`,
+							text: `Started #${id} "${item.title}". Progress: ${stats.done}/${stats.total} done. Work on it now; when finished call todo complete with a concrete report (or completions for several verified tasks at once).`,
 						},
 					],
 					details: snapshotDetails("start", { id, item: { ...item } }),
@@ -946,6 +1027,8 @@ export default function todoExtension(pi: ExtensionAPI) {
 						item: { ...item },
 						report,
 						completedId: id,
+						completedIds: [id],
+						completed: [{ id: item.id, title: item.title, report }],
 					}),
 				};
 			}
@@ -1009,6 +1092,11 @@ export default function todoExtension(pi: ExtensionAPI) {
 				detail = pluralEn(n, "task");
 			} else if (action === "add") {
 				detail = inlineText(args?.title ?? "", 50);
+			} else if (action === "complete" && Array.isArray(args?.completions)) {
+				const ids = args.completions
+					.map((entry: any) => (typeof entry?.id === "number" ? `#${entry.id}` : ""))
+					.filter(Boolean);
+				detail = ids.length > 0 ? ids.join(", ") : pluralEn(args.completions.length, "task");
 			} else if (action === "update") {
 				detail = `#${args?.id} ${inlineText(args?.title ?? "", 40)}`;
 			} else if (typeof args?.id === "number") {
@@ -1044,10 +1132,25 @@ export default function todoExtension(pi: ExtensionAPI) {
 				parts.push(theme.fg("muted", `#${item.id} ${inlineText(item.title, 36)}`));
 			} else if (action === "start" && item) {
 				parts.push(theme.fg("accent", `▸ #${item.id}`), theme.fg("text", inlineText(item.title, 40)));
-			} else if (action === "complete" && item) {
-				parts.push(theme.fg("success", `#${item.id}`), theme.fg("text", inlineText(item.title, 36)));
-				const report = item.report ?? details?.report ?? "";
-				if (report) parts.push(theme.fg("muted", inlineText(report, 44)));
+			} else if (action === "complete") {
+				const completed: { id: number; title: string; report?: string }[] = Array.isArray(details?.completed)
+					? details.completed
+					: item
+						? [{ id: item.id, title: item.title, report: item.report ?? details?.report ?? "" }]
+						: [];
+				if (completed.length > 0) {
+					parts.push(theme.fg("success", completed.map((entry) => `#${entry.id}`).join(", ")));
+					if (completed.length === 1) {
+						parts.push(theme.fg("text", inlineText(completed[0].title, 36)));
+					} else {
+						parts.push(theme.fg("muted", `${pluralEn(completed.length, "task")} completed`));
+					}
+					const reports = completed.map((entry) => entry.report).filter(Boolean) as string[];
+					if (reports.length === 1) parts.push(theme.fg("muted", inlineText(reports[0], 44)));
+					else if (reports.length > 1) parts.push(theme.fg("muted", `${reports.length} reports`));
+				} else {
+					parts.push(theme.fg("muted", "completed"));
+				}
 			} else if (action === "block" && item) {
 				parts.push(theme.fg("error", `#${item.id}`), theme.fg("text", inlineText(item.title, 36)));
 				const report = item.report ?? details?.report ?? "";
@@ -1070,8 +1173,18 @@ export default function todoExtension(pi: ExtensionAPI) {
 			let line = `${indent}${ok ? theme.fg("success", "✓") : theme.fg("error", "✗")} ${parts.join(sep)}`;
 			if (options?.expanded && output.trim()) {
 				let detailText = output;
-				if (action === "complete" && item?.report) {
-					detailText = `Report: ${item.report}\n\n${output}`;
+				if (action === "complete") {
+					const completed: { id: number; title: string; report?: string }[] = Array.isArray(details?.completed)
+						? details.completed
+						: item?.report
+							? [{ id: item.id, title: item.title, report: item.report }]
+							: [];
+					if (completed.length > 0) {
+						const reports = completed
+							.map((entry) => `#${entry.id} ${entry.title}\nReport: ${entry.report ?? ""}`)
+							.join("\n\n");
+						detailText = `${reports}\n\n${output}`;
+					}
 				}
 				const lines = detailText.split("\n");
 				const limit = 160;

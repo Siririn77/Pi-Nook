@@ -9,6 +9,7 @@ export const cases = [
   { name: "recovery", file: "cases/recovery.mjs", suite: "unit", timeoutMs: 180_000 },
   { name: "chat-control", file: "cases/chat-control.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "modes-extension", file: "cases/modes-extension.mjs", suite: "unit", timeoutMs: 60_000 },
+  { name: "todo-extension", file: "cases/todo-extension.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "plan-extension", file: "cases/plan-extension.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "runtime-state", file: "cases/runtime-state.mjs", suite: "unit", timeoutMs: 60_000 },
   { name: "swarm-names", file: "cases/swarm-names.mjs", suite: "unit", timeoutMs: 60_000 },
