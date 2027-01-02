@@ -856,16 +856,16 @@ try {
   const missingVisualInEn = [...visualKeysInUi].filter((key) => !enKeys.has(key));
   ok(missingVisualInEn.length === 0, "English locale defines every visual.* key used by the UI (" + missingVisualInEn.slice(0, 3).join(", ") + ")");
   ok(enKeys.has("visual.pickTimedOut") && enKeys.has("visual.open") && enKeys.has("visual.tool.redact"), "English locale includes pick timeout/open/redact keys");
-  ok(enKeys.size === 2733, "English locale has 2733 keys (" + enKeys.size + ")");
+  ok(enKeys.size === 2735, "English locale has 2735 keys (" + enKeys.size + ")");
   for (const id of localeFiles) {
     const keys = localeKeys(localeTexts[id]);
     const missing = [...enKeys].filter((key) => !keys.has(key));
     const extra = [...keys].filter((key) => !enKeys.has(key));
     ok(missing.length === 0 && extra.length === 0, `${id} locale parity (missing=${missing.slice(0, 2)}, extra=${extra.slice(0, 2)})`);
-    ok(keys.size === 2733, `${id} locale has 2733 keys`);
+    ok(keys.size === 2735, `${id} locale has 2735 keys`);
   }
   const i18nUi = readFileSync("evals/cases/i18n-ui.mjs", "utf8");
-  ok(/\/2733\/\.test\(editorState\.stringCount/.test(i18nUi), "i18n-ui count assertion updated to 2733");
+  ok(/\/2735\/\.test\(editorState\.stringCount/.test(i18nUi), "i18n-ui count assertion updated to 2735");
   const themeCoverage = readFileSync("evals/cases/theme-coverage.mjs", "utf8");
   ok(themeCoverage.includes("visual-capture.css") && themeCoverage.includes("visualCss"), "theme-coverage covers visual-capture.css");
 
