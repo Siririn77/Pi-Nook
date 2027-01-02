@@ -56,6 +56,7 @@ Without secrets, builds are unsigned and OS warnings are expected — this is do
 
 - **macOS**: set repository secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`; electron-builder uses hardened runtime and notarizes when credentials are present.
 - **Windows**: set `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` for an Authenticode certificate.
+- **Windows (free OSS path)**: SignPath Foundation — policy, team roles and process in [code-signing-policy.md](code-signing-policy.md). Application pending; after approval: `SIGNPATH_API_TOKEN` secret plus `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_POLICY_SLUG` variables; the release workflow submits the NSIS installer via `signpath/github-action-submit-signing-request@v3` and each signing request is approved by the maintainer.
 - **Linux**: AppImage/deb are not code-signed; verify `SHA256SUMS.txt`.
 
 No secrets are ever printed in logs or exported in issue templates.
