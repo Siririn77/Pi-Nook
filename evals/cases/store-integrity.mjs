@@ -5,6 +5,7 @@
  * token bounds and unknown-field preservation.
  */
 import { build } from "../../node_modules/esbuild/lib/main.js";
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -83,6 +84,28 @@ try {
     ok(!readdirSync(dir).some((name) => name.endsWith(".tmp")), "safe-json-store cleans temp files");
     const locked = safe.withFileLockSync(target, () => 42);
     ok(locked === 42 && !existsSync(`${target}.lock`), "safe-json-store lock cleanup");
+    const staleTarget = path.join(dir, "stale-lock.json");
+    const staleLockDir = `${staleTarget}.lock`;
+    const deadChild = spawnSync(process.execPath, ["-e", ""]);
+    const deadPid = Number(deadChild.pid) > 1 ? Number(deadChild.pid) : 2147483646;
+    mkdirSync(staleLockDir);
+    writeFileSync(path.join(staleLockDir, "owner"), `${deadPid}-dead\n`, { mode: 0o600 });
+    const deadStarted = Date.now();
+    const brokeDead = safe.withFileLockSync(staleTarget, () => 7, { timeoutMs: 900, retryMs: 20 });
+    ok(
+      brokeDead === 7 && Date.now() - deadStarted < 800 && !existsSync(staleLockDir),
+      "safe-json-store breaks fresh lock when owner PID is dead",
+    );
+    mkdirSync(staleLockDir);
+    writeFileSync(path.join(staleLockDir, "owner"), `${process.pid}-live\n`, { mode: 0o600 });
+    let liveLockThrew = false;
+    try {
+      safe.withFileLockSync(staleTarget, () => 8, { timeoutMs: 150, retryMs: 20 });
+    } catch (error) {
+      liveLockThrew = /Timed out waiting for store lock/.test(String(error?.message || error));
+    }
+    ok(liveLockThrew && existsSync(staleLockDir), "safe-json-store does not steal a lock held by a live owner PID");
+    rmSync(staleLockDir, { recursive: true, force: true });
   }
 
   // 2. Prefs: corrupt backup, unknown top-level preservation, write failure throws.

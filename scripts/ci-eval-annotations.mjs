@@ -164,8 +164,9 @@ try {
       if (perf.profile) parts.push(`profile: ${perf.profile}`);
       const streamFrames = perf.metrics?.stream?.frames;
       const scrollFrames = perf.metrics?.scroll?.frames;
-      if (streamFrames) parts.push(`stream max=${streamFrames.max}ms p95=${streamFrames.p95}ms over50=${streamFrames.over50}`);
-      if (scrollFrames) parts.push(`scroll max=${scrollFrames.max}ms over50=${scrollFrames.over50}`);
+      if (streamFrames) parts.push(`stream max=${streamFrames.max}ms p95=${streamFrames.p95}ms over50=${streamFrames.over50} longtasks=${perf.metrics?.stream?.longtaskCount ?? "?"}`);
+      if (scrollFrames) parts.push(`scroll max=${scrollFrames.max}ms over50=${scrollFrames.over50} longtasks=${perf.metrics?.scroll?.longtaskCount ?? "?"}`);
+      if (perf.metrics?.typing) parts.push(`typing max=${perf.metrics.typing.frames?.max ?? "?"}ms longtasks=${perf.metrics.typing.longtaskCount ?? "?"}`);
       if (perf.externalLoad) parts.push(`externalLoad: ${summarizeExternalLoad(perf.externalLoad)}`);
       const evalFailed = report?.totals && Number.isFinite(Number(report.totals.failed)) ? Number(report.totals.failed) : 0;
       if (evalFailed > 0) parts.push(`eval failures: ${evalFailed}`);

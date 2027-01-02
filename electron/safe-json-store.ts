@@ -320,12 +320,43 @@ function sleepAsync(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function lockOwnerPid(lockDir: string): number | null {
+  try {
+    const owner = readFileSync(path.join(lockDir, "owner"), "utf8").trim();
+    const pid = Number(owner.split("-")[0]);
+    return Number.isInteger(pid) && pid > 1 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function lockOwnerIsDead(lockDir: string): boolean {
+  const pid = lockOwnerPid(lockDir);
+  if (pid === null) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error: any) {
+    // ESRCH means the owning process no longer exists; EPERM (or any other
+    // error) means it may still be alive, so never steal its lock.
+    return error?.code === "ESRCH";
+  }
+}
+
 function tryBreakStaleLock(lockDir: string, staleMs: number): boolean {
   try {
     const first = lstatSync(lockDir);
-    if (Date.now() - first.mtimeMs <= staleMs) return false;
+    const ownerPid = lockOwnerPid(lockDir);
+    const ownerDead = lockOwnerIsDead(lockDir);
+    const expired = Date.now() - first.mtimeMs > staleMs;
+    if (!expired && !ownerDead) return false;
+    if (!expired && ownerDead) {
+      // Confirm the owning PID is still the same dead process before removing
+      // the lock directory (guards against a fresh lock replacing a stale one).
+      if (lockOwnerPid(lockDir) !== ownerPid) return false;
+    }
     const second = lstatSync(lockDir);
-    if (second.mtimeMs !== first.mtimeMs) return false;
+    if (!expired && second.mtimeMs !== first.mtimeMs) return false;
     const stale = `${lockDir}.stale-${process.pid}-${randomBytes(4).toString("hex")}`;
     renameSync(lockDir, stale);
     rmSync(stale, { recursive: true, force: true });
