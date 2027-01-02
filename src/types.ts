@@ -1773,6 +1773,7 @@ export interface Prefs {
   agentDir?: string;
   ui?: Partial<UiPrefs>;
   help?: HelpState;
+  updates?: { autoCheck?: boolean };
   profiles?: Record<
     string,
     {

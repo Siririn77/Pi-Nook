@@ -15,7 +15,7 @@ import {
   type UpdateStatus,
 } from "../lib/updater-spec";
 import { useApp } from "../state/store";
-import { ProgressBar } from "./ui";
+import { ProgressBar, Toggle } from "./ui";
 
 function displayVersion(version: string | null | undefined): string {
   const trimmed = String(version || "").trim();
@@ -46,6 +46,17 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
   const openUpdateRelease = useApp((s) => s.openUpdateRelease);
   const [installPending, setInstallPending] = useState(false);
   const installPendingRef = useRef(false);
+  const storedAutoCheck = useApp((s) => Boolean(s.prefs?.updates?.autoCheck));
+  const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
+  const autoCheckOn = autoCheck ?? storedAutoCheck;
+  const toggleAutoCheck = async (next: boolean) => {
+    setAutoCheck(next);
+    try {
+      await window.piDesktop.prefs.update({ updates: { autoCheck: next } });
+    } catch {
+      setAutoCheck(null);
+    }
+  };
 
   const handleInstallClick = async () => {
     if (installPendingRef.current) return;
@@ -167,6 +178,26 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
           >
             <IconRefresh size={14} /> {status === "checking" ? t("updates.checkingButton") : t("updates.check")}
           </button>
+        </div>
+      </div>
+
+      <div className="settings-row updates-autocheck-row">
+        <div>
+          <div className="settings-label" id="updates-autocheck-label">
+            {t("updates.autoCheck")}
+          </div>
+          <div className="settings-desc" id="updates-autocheck-hint">
+            {t("updates.autoCheckHint")}
+          </div>
+        </div>
+        <div className="settings-actions updates-actions">
+          <Toggle
+            checked={autoCheckOn}
+            onChange={(next) => void toggleAutoCheck(next)}
+            aria-labelledby="updates-autocheck-label"
+            aria-describedby="updates-autocheck-hint"
+            data-updates-autocheck
+          />
         </div>
       </div>
 

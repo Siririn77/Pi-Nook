@@ -111,6 +111,10 @@ export interface ProfilePrefs {
 
 export const PREFS_MAX_FILE_BYTES = 1024 * 1024;
 
+export interface UpdatesPrefs {
+  autoCheck?: boolean;
+}
+
 export interface Prefs {
   windowBounds?: WindowBounds;
   lastSessionPath?: string | null;
@@ -120,6 +124,7 @@ export interface Prefs {
   agentDir?: string;
   ui?: Partial<UiPrefs>;
   help?: HelpState;
+  updates?: UpdatesPrefs;
   profiles?: Record<string, ProfilePrefs>;
 }
 
@@ -188,6 +193,10 @@ function writePrefsAtomic(data: Record<string, unknown>): void {
 function mergeKnownPrefs(raw: Record<string, unknown>, merged: Prefs): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw, ...(merged as Record<string, unknown>) };
   if (merged.help === undefined) delete out.help;
+  if (merged.updates && isPlainRecord(merged.updates)) {
+    const rawUpdates = isPlainRecord(raw.updates) ? raw.updates : {};
+    out.updates = { ...rawUpdates, ...(merged.updates as Record<string, unknown>) };
+  }
   if (merged.ui && typeof merged.ui === "object" && !Array.isArray(merged.ui)) {
     const rawUi = isPlainRecord(raw.ui) ? raw.ui : {};
     const nextUi: Record<string, unknown> = { ...rawUi, ...(merged.ui as Record<string, unknown>) };
@@ -247,6 +256,9 @@ export function loadPrefs(): Prefs {
     if (raw.help && typeof raw.help === "object" && !Array.isArray(raw.help)) {
       const help = normalizeHelpState(raw.help);
       if (Object.keys(help).length > 0) prefs.help = help;
+    }
+    if (isPlainRecord(raw.updates) && typeof raw.updates.autoCheck === "boolean") {
+      prefs.updates = { autoCheck: raw.updates.autoCheck };
     }
     if (raw.profiles && typeof raw.profiles === "object" && !Array.isArray(raw.profiles)) {
       const profiles: Record<string, ProfilePrefs> = {};

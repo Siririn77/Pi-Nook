@@ -604,11 +604,32 @@ try {
       manualNote: section?.querySelector('.updates-manual-note')?.textContent?.trim() || '',
       releaseButton: section?.querySelector('.updates-release-btn')?.textContent?.replace(/\\s+/g, ' ').trim() || '',
       installButtons: section?.querySelectorAll('.updates-install-btn').length || 0,
+      autoCheck: section?.querySelector('[data-updates-autocheck]')?.getAttribute('aria-checked') || '',
     };
   })()`);
   ok(readySettings.status === "ready" && readySettings.statusText === "Update downloaded and verified.", "Settings reflects ready state");
   ok(readySettings.releaseCard && readySettings.manualNote.includes("Automatic install isn't available"), "Settings shows release card and manual fallback note");
   ok(readySettings.releaseButton === "Open release page" && readySettings.installButtons === 0, "Settings offers Open release page (no install) in dev/manual build");
+  ok(readySettings.autoCheck === "false", "Settings renders the opt-in launch auto-check toggle, off by default");
+  await app.evaluate(`document.querySelector('[data-updates-autocheck]')?.click()`);
+  const prefsPath = path.join(temp.xdg, "pi-nook", "prefs.json");
+  const autoCheckOn = await waitFor(() => {
+    try {
+      return JSON.parse(readFileSync(prefsPath, "utf8"))?.updates?.autoCheck === true;
+    } catch {
+      return false;
+    }
+  }, 4000).then(() => true).catch(() => false);
+  ok(autoCheckOn, "auto-check toggle persists prefs.updates.autoCheck=true");
+  await app.evaluate(`document.querySelector('[data-updates-autocheck]')?.click()`);
+  const autoCheckOff = await waitFor(() => {
+    try {
+      return JSON.parse(readFileSync(prefsPath, "utf8"))?.updates?.autoCheck === false;
+    } catch {
+      return false;
+    }
+  }, 4000).then(() => true).catch(() => false);
+  ok(autoCheckOff, "auto-check toggle persists prefs.updates.autoCheck=false");
   await closeSettings();
 
   await app.evaluate(`document.querySelector('[data-titlebar-update-btn]')?.click()`);

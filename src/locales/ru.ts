@@ -2051,6 +2051,8 @@ const strings = {
   "help.topic.ssh-ftp-vault.summary": "Храните профили SSH, SFTP, FTP и FTPS write-only с зашифрованными паролями, ключами и passphrase.",
   "help.quick.accessVault": "Хранилище доступов SSH и FTP",
   "updates.currentVersion": "Текущая версия",
+  "updates.autoCheck": "Проверять обновления при запуске",
+  "updates.autoCheckHint": "По умолчанию выключено: Pi Nook не обращается к сети при запуске, пока ты не включишь эту опцию или не нажмёшь «Проверить обновления».",
   "updates.statusLabel": "Статус обновления",
   "updates.idle": "Ещё не проверялось",
   "updates.checking": "Проверяем релизы на GitHub…",
