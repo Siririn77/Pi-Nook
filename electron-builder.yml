@@ -23,10 +23,7 @@ extraResources:
     to: terminal/node_modules/@lydell
   - from: bin
     to: bin
-  - from: .
-    to: .
-    filter:
-      - package.json
+afterPack: scripts/after-pack.cjs
 extraMetadata:
   main: dist-electron/main.mjs
 publish:

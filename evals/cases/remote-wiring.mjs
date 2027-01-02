@@ -221,7 +221,8 @@ try {
   // P1-3: CLI/MCP binaries ship in packaged resources + packaged E2E asserts them.
   const builder = read("electron-builder.yml");
   ok(/extraResources:[\s\S]*from:\s*bin\s*\n\s*to:\s*bin/.test(builder), "electron-builder packages bin/** into resources/bin");
-  ok(/extraResources:[\s\S]*package\.json/.test(builder), "electron-builder ships resources/package.json for CLI --version");
+  const afterPack = read("scripts/after-pack.cjs");
+  ok(/^afterPack:\s*scripts\/after-pack\.cjs\s*$/m.test(builder) && afterPack.includes("package.json") && afterPack.includes("resources") && !/extraResources:[\s\S]*from:\s*package\.json/.test(builder), "electron-builder afterPack ships resources/package.json for CLI --version without excluding it from app.asar");
   const pkgE2e = read("scripts/packaged-e2e.mjs");
   ok(/resources"/.test(pkgE2e) && /nook\.mjs/.test(pkgE2e) && /nook-mcp\.mjs/.test(pkgE2e), "packaged-e2e asserts packaged nook/nook-mcp binaries");
   ok(/--version/.test(pkgE2e) && /protocolVersion/.test(pkgE2e), "packaged-e2e runs nook --version and nook-mcp initialize");

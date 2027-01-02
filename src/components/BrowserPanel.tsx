@@ -131,6 +131,7 @@ export function BrowserPanel() {
   const [errorText, setErrorText] = useState<string | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
+  const historyBlurTimerRef = useRef<number | null>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const bootstrappedRef = useRef(false);
@@ -192,6 +193,10 @@ export function BrowserPanel() {
 
   useEffect(
     () => () => {
+      if (historyBlurTimerRef.current !== null) {
+        window.clearTimeout(historyBlurTimerRef.current);
+        historyBlurTimerRef.current = null;
+      }
       try {
         void window.piDesktop.browser.setBounds(null);
       } catch {}
@@ -606,12 +611,22 @@ export function BrowserPanel() {
               void loadHistory(value);
             }}
             onFocus={() => {
+              if (historyBlurTimerRef.current !== null) {
+                window.clearTimeout(historyBlurTimerRef.current);
+                historyBlurTimerRef.current = null;
+              }
               setHistoryOpen(true);
               void loadHistory(address);
               addressRef.current?.select();
             }}
             onBlur={() => {
-              window.setTimeout(() => setHistoryOpen(false), 160);
+              if (historyBlurTimerRef.current !== null) {
+                window.clearTimeout(historyBlurTimerRef.current);
+              }
+              historyBlurTimerRef.current = window.setTimeout(() => {
+                historyBlurTimerRef.current = null;
+                if (document.activeElement !== addressRef.current) setHistoryOpen(false);
+              }, 160);
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {

@@ -616,6 +616,12 @@ npm run eval:all
 - **Eval manifest:** 94 кейса — 57 unit, 1 runtime, 36 UI; все файлы `evals/cases/*.mjs` зарегистрированы, дублей id/имён и отсутствующих файлов нет.
 - **Проверка:** `npx tsc --noEmit`, `npm run build`, `git diff --check`, полный unit-suite (57/57), runtime-кейс (1/1) и UI-suite (35/36; `browser` — headless-композитинг; `swarm-ui` fixed; см. `docs/testing.md`); результаты — в отчёте шага 16.
 
+### v0.5.0 pre-release audit & final gate (2027-01-02) ✅
+- **Аудит:** 15 зон продукта (P0 security/data integrity, runtime/sessions/providers, modes/permissions/tools, persistence/profiles/backup, UI/a11y/i18n/themes, integrations/platform, performance, design homogenization #10–#13, flaky tests/CI #14, финальный gate #15) — отчёт: [`docs/audit-report-v0.5.0.md`](docs/audit-report-v0.5.0.md).
+- **Release-blocker fix:** `electron-builder.yml` больше не кладёт root `package.json` в `extraResources` (electron-builder 26 исключал его из `app.asar`); `scripts/after-pack.cjs` копирует `package.json` в packaged `resources/` для `nook --version`; `dist:linux` и `packaged:e2e` проходят.
+- **Стабильность:** `safe-json-store` ломает lock при мёртвом owner PID и восстанавливает aged ownerless lock; `browser` omnibox больше не закрывает history dropdown старым blur-таймером после быстрого refocus; headless `browser`/onboarding/perf стабилизированы, CI `evals` + `ui-smoke` зелёные.
+- **Верификация:** `release:gate` (typecheck/build/unit 84/84/smoke:rpc/packaged:e2e) pass; runtime 1/1; full UI 49/49; perf strict exit 0; `release-tooling` 132 checks; manifest 134 (84/1/49); локализация 2733 ключа ×12.
+
 ### v0.5.0 release readiness (2027-01-01) ✅
 - **Версия:** `package.json` `0.5.0`, `package-lock.json` root/`packages[""]` `0.5.0`; без новых зависимостей; `node bin/nook.mjs --version` → `0.5.0`.
 - **Документация:** `CHANGELOG.md` `## v0.5.0 (2027-01-01)`, `README.md`, `ROADMAP.md` (v0.5.0 shipped + честный backlog), `AGENTS.md`, `docs/testing.md`, `docs/security.md`, `docs/architecture.md`, `docs/design.md`, `docs/development.md`, `docs/release-ops.md`, `docs/modes-and-delegation.md`, `evals/README.md`, `PROJECT-MAP.md`, `THIRD_PARTY_NOTICES.md`.

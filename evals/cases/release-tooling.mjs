@@ -399,6 +399,24 @@ ok(
 ok(!/continue-on-error\s*:\s*true\b/.test(workflowCode), "workflow: no continue-on-error: true hides failures");
 ok(!/\bpkill\b|\bkillall\b/.test(workflowCode), "workflow: no broad pkill/killall");
 ok(!/git\s+push\b/.test(workflowCode), "workflow: no git push");
+const builderConfig = read("electron-builder.yml");
+const afterPackPath = path.join(ROOT, "scripts", "after-pack.cjs");
+const afterPackSource = existsSync(afterPackPath) ? read("scripts/after-pack.cjs") : "";
+ok(
+  /^afterPack:\s*scripts\/after-pack\.cjs\s*$/m.test(builderConfig),
+  "electron-builder: registers afterPack package.json resource copy hook",
+);
+ok(
+  !/^\s*-\s*from:\s*\.\s*$/m.test(builderConfig) && !/^\s*-\s*from:\s*package\.json\s*$/m.test(builderConfig),
+  "electron-builder: does not expose root package.json as extraResources (would exclude it from app.asar)",
+);
+ok(
+  existsSync(afterPackPath) &&
+    afterPackSource.includes("package.json") &&
+    afterPackSource.includes("resources") &&
+    afterPackSource.includes("writeFileSync"),
+  "scripts/after-pack.cjs: copies package.json into packaged resources",
+);
 ok(!/secrets\./.test(workflowCode), "workflow: no repository secrets referenced by evals CI");
 ok(!/\becho\b[^\n]*(?:\$\{\{|secret|token|password|api[_-]?key)/i.test(workflowCode), "workflow: no secret echo");
 

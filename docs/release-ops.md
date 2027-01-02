@@ -10,6 +10,8 @@ Pi Nook is packaged with electron-builder (`electron-builder.yml`):
 | Windows | NSIS installer (x64/arm64), zip portable | per-user install, no admin required |
 | macOS | dmg, zip (x64/arm64) | hardened runtime; signed/notarized only when secrets are configured |
 
+Packaging note: root `package.json` is intentionally **not** listed in `extraResources` — electron-builder excludes every `extraResources` source path from app files, which removes `package.json` from `app.asar` and fails the packaged sanity check. The `afterPack` hook `scripts/after-pack.cjs` copies `package.json` into packaged `resources/` for the `nook` CLI version instead.
+
 Local builds:
 
 ```bash
