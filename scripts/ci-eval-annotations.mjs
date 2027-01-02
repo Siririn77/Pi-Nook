@@ -164,8 +164,10 @@ try {
       if (perf.profile) parts.push(`profile: ${perf.profile}`);
       const streamFrames = perf.metrics?.stream?.frames;
       const scrollFrames = perf.metrics?.scroll?.frames;
-      if (streamFrames) parts.push(`stream max=${streamFrames.max}ms p95=${streamFrames.p95}ms over50=${streamFrames.over50} longtasks=${perf.metrics?.stream?.longtaskCount ?? "?"}`);
-      if (scrollFrames) parts.push(`scroll max=${scrollFrames.max}ms over50=${scrollFrames.over50} longtasks=${perf.metrics?.scroll?.longtaskCount ?? "?"}`);
+      if (streamFrames) parts.push(`stream max=${streamFrames.max}ms p95=${streamFrames.p95}ms over50=${streamFrames.over50} frames=${streamFrames.frames} longtasks=${perf.metrics?.stream?.longtaskCount ?? "?"}`);
+      const streamPerf = perf.metrics?.stream?.perf;
+      if (streamPerf) parts.push(`stream task=${Math.round(Number(streamPerf.TaskDuration) || 0)}ms script=${Math.round(Number(streamPerf.ScriptDuration) || 0)}ms layout=${streamPerf.LayoutCount ?? "?"}`);
+      if (scrollFrames) parts.push(`scroll max=${scrollFrames.max}ms over50=${scrollFrames.over50} frames=${scrollFrames.frames} longtasks=${perf.metrics?.scroll?.longtaskCount ?? "?"}`);
       if (perf.metrics?.typing) parts.push(`typing max=${perf.metrics.typing.frames?.max ?? "?"}ms longtasks=${perf.metrics.typing.longtaskCount ?? "?"}`);
       if (perf.externalLoad) parts.push(`externalLoad: ${summarizeExternalLoad(perf.externalLoad)}`);
       const evalFailed = report?.totals && Number.isFinite(Number(report.totals.failed)) ? Number(report.totals.failed) : 0;
