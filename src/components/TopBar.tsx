@@ -9,6 +9,7 @@ import {
   IconMessageCircleQuestion,
   IconGitBranch,
   IconHistory,
+  IconMessages,
   IconWorld,
   IconSitemap,
   IconTerminal2,
@@ -193,6 +194,14 @@ export function TopBar() {
           aria-label={t("topbar.searchAllChats")}
         >
           <IconHistory size={17} />
+        </button>
+        <button
+          className="icon-btn topbar-chat-history"
+          onClick={() => setModal({ kind: "chatHistory" })}
+          title="Chat history — full transcript and your messages"
+          aria-label="Open chat history"
+        >
+          <IconMessages size={17} />
         </button>
         <button
           className={`topbar-quiet topbar-terminal ${terminalOpen ? "is-active" : ""}`}

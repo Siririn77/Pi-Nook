@@ -843,7 +843,7 @@ const NATIVE_DIALOG_ALLOWLIST = [
   {
     file: "src/state/store.ts",
     counts: { confirm: 3, alert: 0, prompt: 0 },
-    lines: [368, 1791, 3367],
+    lines: [369, 1797, 3373],
     reason: "Stop current run for message edit/retry/retract, switch profile while busy/compacting, and reload app confirmations.",
   },
 ];

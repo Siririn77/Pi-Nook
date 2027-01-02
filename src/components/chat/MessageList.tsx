@@ -11,6 +11,10 @@ import type { RecallJump, UIMessage } from "../../types";
 
 const PAGE_SIZE = 60;
 
+function messageKeySelector(key: string): string {
+  return `[data-message-key="${key.replace(/"/g, '\\"')}"]`;
+}
+
 function normalizeMatch(value: unknown): string {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
@@ -120,6 +124,7 @@ export function MessageList() {
   const retryMessage = useApp((s) => s.retryMessage);
   const openRewindAtMessage = useApp((s) => s.openRewindAtMessage);
   const recallJump = useApp((s) => s.recallJump);
+  const chatJump = useApp((s) => s.chatJump);
   const rpcStatus = useApp((s) => s.rpcStatus);
   const pushToast = useApp((s) => s.pushToast);
 
@@ -137,7 +142,9 @@ export function MessageList() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const handledRecallSeqRef = useRef(0);
+  const handledChatJumpSeqRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
+  const pendingRevealRef = useRef<{ key: string } | null>(null);
 
   const toolResults = useMemo(() => {
     const next: Record<string, any> = {};
@@ -163,6 +170,7 @@ export function MessageList() {
     setVisibleCount(PAGE_SIZE);
     atBottomRef.current = true;
     lastUserKeyRef.current = null;
+    pendingRevealRef.current = null;
   }, [activeSessionPath]);
 
   const hiddenCount = Math.max(0, visible.length - visibleCount);
@@ -187,6 +195,53 @@ export function MessageList() {
 
   const actionsDisabledReason = compacting ? t("messageList.compactingReason") : null;
 
+  const revealMessage = useCallback(
+    (key: string, index: number) => {
+      atBottomRef.current = false;
+      setShowJump(true);
+      const needed = visible.length - index;
+      pendingRevealRef.current = { key };
+      if (needed > visibleCount) setVisibleCount(needed);
+      setHighlightedKey(key);
+      if (highlightTimerRef.current != null) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedKey(null);
+      }, 3600);
+      const scrollAttempt = (attempt: number) => {
+        const scroller = scrollRef.current;
+        if (!scroller) return;
+        const node = scroller.querySelector(messageKeySelector(key)) as HTMLElement | null;
+        if (node) {
+          if (pendingRevealRef.current?.key === key) pendingRevealRef.current = null;
+          node.scrollIntoView({ block: "center" });
+          return;
+        }
+        if (attempt < 24) {
+          requestAnimationFrame(() => scrollAttempt(attempt + 1));
+        }
+      };
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => scrollAttempt(0));
+      });
+    },
+    [visible.length, visibleCount],
+  );
+
+  // When a jump asks for a message beyond the current pagination window, wait for
+  // the expanded rows to commit, then reveal the exact node (the initial rAF
+  // attempts may run before React finishes rendering the newly shown rows).
+  useEffect(() => {
+    const pending = pendingRevealRef.current;
+    if (!pending) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const node = scroller.querySelector(messageKeySelector(pending.key)) as HTMLElement | null;
+    if (!node) return;
+    pendingRevealRef.current = null;
+    node.scrollIntoView({ block: "center" });
+  }, [visible, visibleCount]);
+
   useEffect(() => {
     const jump = recallJump;
     if (!jump) return;
@@ -204,32 +259,20 @@ export function MessageList() {
     if (target.fallback) {
       pushToast(t("messageList.recallFallback"), "info");
     }
-    atBottomRef.current = false;
-    setShowJump(true);
-    const needed = visible.length - target.index;
-    if (needed > visibleCount) setVisibleCount(needed);
-    setHighlightedKey(target.key);
-    if (highlightTimerRef.current != null) window.clearTimeout(highlightTimerRef.current);
-    highlightTimerRef.current = window.setTimeout(() => {
-      highlightTimerRef.current = null;
-      setHighlightedKey(null);
-    }, 3600);
-    const scrollAttempt = (attempt: number) => {
-      const scroller = scrollRef.current;
-      if (!scroller) return;
-      const node = scroller.querySelector(`[data-message-key="${target.key.replace(/"/g, '\\"')}"]`) as HTMLElement | null;
-      if (node) {
-        node.scrollIntoView({ block: "center" });
-        return;
-      }
-      if (attempt < 4) {
-        requestAnimationFrame(() => scrollAttempt(attempt + 1));
-      }
-    };
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => scrollAttempt(0));
-    });
-  }, [recallJump, activeSessionPath, messages, rpcStatus, visible, visibleCount, pushToast, t]);
+    revealMessage(target.key, target.index);
+  }, [recallJump, activeSessionPath, messages, rpcStatus, visible, pushToast, t, revealMessage]);
+
+  useEffect(() => {
+    const jump = chatJump;
+    if (!jump || jump.seq === handledChatJumpSeqRef.current) return;
+    handledChatJumpSeqRef.current = jump.seq;
+    const index = visible.findIndex((message) => message.key === jump.key);
+    if (index < 0) {
+      if (rpcStatus === "ready") pushToast("That message is not in the current chat history", "info");
+      return;
+    }
+    revealMessage(jump.key, index);
+  }, [chatJump, visible, rpcStatus, pushToast, revealMessage]);
 
   useEffect(
     () => () => {

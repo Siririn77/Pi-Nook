@@ -387,6 +387,7 @@ export interface ModalPayloadMap {
   git: Loose<Record<string, any>>;
   swarm: Loose<{ view?: "list" | "board" | "office"; groupId?: string; agentId?: string }>;
   recall: Loose<{ query?: string; workspace?: string; onlyWorkspace?: boolean; onlyChat?: boolean; role?: string; kind?: string; tool?: string }>;
+  chatHistory: Loose<{ messageKey?: string }>;
   rewind: Loose<{ checkpointId?: string }>;
   stage: Loose<{ takeId?: string }>;
   profiles: Loose<Record<string, any>>;
@@ -2255,6 +2256,11 @@ export interface RecallJumpTarget {
 }
 
 export interface RecallJump extends RecallJumpTarget {
+  seq: number;
+}
+
+export interface ChatJump {
+  key: string;
   seq: number;
 }
 

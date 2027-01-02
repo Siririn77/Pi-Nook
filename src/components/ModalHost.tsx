@@ -48,6 +48,7 @@ import { StageModal } from "./StageModal";
 import { ChronicleModal } from "./ChronicleModal";
 import { ProfilesModal } from "./ProfilesModal";
 import { FlightRecorderModal } from "./FlightRecorderModal";
+import { ChatHistoryModal } from "./ChatHistoryModal";
 import { McpPanel } from "./McpPanel";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { SkillsPanel } from "./SkillsPanel";
@@ -558,6 +559,8 @@ export function ModalHost() {
       return <WorkbenchModal />;
     case "recall":
       return <RecallModal />;
+    case "chatHistory":
+      return <ChatHistoryModal />;
     case "rewind":
       return <RewindModal />;
     case "stage":

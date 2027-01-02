@@ -86,6 +86,7 @@ import type {
   Prefs,
   RecallJump,
   RecallJumpTarget,
+  ChatJump,
   PromptAttachment,
   RestoreCheckpointResult,
   QueueState,
@@ -176,7 +177,7 @@ import {
 import type { LocalePack } from "../lib/locale-spec";
 import type { ContextBreakdownResult } from "../lib/context-breakdown";
 
-export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "visualCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor" | "reader" | "onboarding" | "whats-new" | "help";
+export type ModalKind = "settings" | "themeStudio" | "shortcuts" | "about" | "model" | "thinking" | "rename" | "command" | "spotlight" | "inbox" | "quickCapture" | "focus" | "visualCapture" | "fork" | "plan" | "todo" | "memory" | "context" | "git" | "swarm" | "recall" | "chatHistory" | "rewind" | "stage" | "chronicle" | "profiles" | "flight" | "mcp" | "diagnostics" | "skills" | "workbench" | "providers" | "doctor" | "reader" | "onboarding" | "whats-new" | "help";
 export type ModalState = {
   [K in ModalKind]: { kind: K; payload?: ModalPayloadMap[K] };
 }[ModalKind];
@@ -652,6 +653,7 @@ export interface AppState {
   visualAttach: VisualComposerAttachment | null;
   pendingEdit: PendingEdit | null;
   recallJump: RecallJump | null;
+  chatJump: ChatJump | null;
   queueMode: "steer" | "followUp";
   composerBusySending: boolean;
   /** Monotonic counter bumped by explicit session navigation (openSession). */
@@ -861,6 +863,7 @@ export interface AppState {
   retryMessage: (message: UIMessage) => Promise<boolean>;
   clearPendingEdit: () => void;
   jumpToRecallResult: (target: RecallJumpTarget) => Promise<void>;
+  jumpToChatMessage: (key: string) => void;
   openRewindAtMessage: (message: UIMessage) => Promise<void>;
   restoreCheckpoint: (checkpointId: string, files?: string[]) => Promise<RestoreCheckpointResult | null>;
   deleteCheckpoint: (checkpointId: string) => Promise<boolean>;
@@ -1170,6 +1173,7 @@ let compactionRunSeq = 0;
 let compactionEventSeq = 0;
 let compactionEndSeq = 0;
 let recallJumpSeq = 0;
+let chatJumpSeq = 0;
 let pendingContextReload = false;
 
 export const useApp = create<AppState>((set, get) => ({
@@ -1304,6 +1308,7 @@ export const useApp = create<AppState>((set, get) => ({
   visualAttach: null,
   pendingEdit: null,
   recallJump: null,
+  chatJump: null,
   queueMode: "steer",
   composerBusySending: false,
   sessionNavSeq: 0,
@@ -1680,6 +1685,7 @@ export const useApp = create<AppState>((set, get) => ({
       visualAttach: null,
       pendingEdit: null,
       recallJump: null,
+      chatJump: null,
       composerBusySending: false,
       sessionNavSeq: get().sessionNavSeq + 1,
       deletedComposerDraftKey: null,
@@ -5292,6 +5298,12 @@ export const useApp = create<AppState>((set, get) => ({
       title: known?.title || target.sessionTitle || "Recall result",
       name: known?.name ?? null,
     });
+  },
+
+  jumpToChatMessage: (key) => {
+    if (!key) return;
+    chatJumpSeq += 1;
+    set({ chatJump: { key, seq: chatJumpSeq }, modal: null, modalBack: [] });
   },
 
   openRewindAtMessage: async (message) => {

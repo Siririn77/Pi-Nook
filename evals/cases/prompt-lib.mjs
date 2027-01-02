@@ -32,6 +32,13 @@ assert(/runtime_state/.test(core) && /tools_catalog/.test(core), "core reference
 assert(/model-agnostic/i.test(core), "core is model-agnostic");
 assert(core.includes("YOU MUST USE THE SWARM TOOLS") && core.includes("Delegation rule (Swarm only)") && core.includes("Sole only for pure chat / tiny no-tool answers"), "core has conditional MUST-Swarm rule with tiny exception");
 assert(core.includes("In Ask/Plan with Swarm, delegation is optional and read-only research only") && core.includes("In Sole or when delegation is unavailable, stay solo as instructed."), "core documents Ask/Plan read-only Swarm and Sole boundaries");
+const hostSystem = promptMod.describeHostSystem();
+assert(core.includes(`- Host system: ${hostSystem}.`), "core always includes the host system summary");
+assert(core.includes("Match paths, shell syntax, commands, line endings and sandbox behavior to this OS"), "core instructs matching host OS behavior");
+assert(promptMod.describeHostSystem("linux", "6.1.0", "x64") === "Linux (linux 6.1.0, x64)", "host system maps Linux");
+assert(promptMod.describeHostSystem("darwin", "24.0.0", "arm64") === "macOS (darwin 24.0.0, arm64)", "host system maps macOS");
+assert(promptMod.describeHostSystem("win32", "10.0.26100", "x64") === "Windows (win32 10.0.26100, x64)", "host system maps Windows");
+assert(promptMod.describeHostSystem("freebsd", "14.0", "amd64") === "freebsd (freebsd 14.0, amd64)", "host system keeps unknown platforms readable");
 
 // --- Simulated before_agent_start chain ---
 const temp = mkdtempSync(path.join(os.tmpdir(), "nook-prompt-"));
@@ -140,7 +147,7 @@ const envSnapshots = messages1.filter((m) => m.details?.key === "nook/environmen
 assert(envSnapshots.length === 1, "one environment snapshot on first run");
 assert(messages1.some((m) => m.details?.key === "nook/project_context"), "project snapshot also returned in chain");
 assert(envSnapshots[0].customType === "nook-context" && envSnapshots[0].details?.key === "nook/environment", "environment snapshot keyed");
-assert(envSnapshots[0].content.includes("Platform:") && envSnapshots[0].content.includes(repo.replace(/\\/g, "/")), "environment snapshot content");
+assert(envSnapshots[0].content.includes("Platform:") && envSnapshots[0].content.includes(hostSystem) && envSnapshots[0].content.includes(repo.replace(/\\/g, "/")), "environment snapshot content includes host system");
 assert(!cyrillic(envSnapshots[0].content), "environment snapshot is English-only");
 
 // Project context snapshot: first run returns message, same branch returns none, compaction re-injects.

@@ -22,6 +22,7 @@ import {
   IconLayoutDashboard,
   IconLayoutSidebarLeftCollapse,
   IconMap,
+  IconMessages,
   IconPalette,
   IconPencil,
   IconPlus,
@@ -60,6 +61,7 @@ import type { MemorySearchResult, SessionInfo } from "../types";
 const COMMAND_ICON_IDS: Record<string, React.ReactNode> = {
   new: <IconPlus size={15} />,
   recall: <IconHistory size={15} />,
+  "chat-history": <IconMessages size={15} />,
   workbench: <IconLayoutDashboard size={15} />,
   "workbench-files": <IconFileText size={15} />,
   "workbench-changes": <IconGitBranch size={15} />,
@@ -192,6 +194,7 @@ function runCommandId(id: string): void {
   const handlers: Record<string, () => void> = {
     new: () => void app.newChat(app.cwd),
     recall: () => app.setModal({ kind: "recall" }),
+    "chat-history": () => app.setModal({ kind: "chatHistory" }),
     workbench: () => app.openWorkbench("overview", {}),
     "workbench-files": () => app.openWorkbench("files", {}),
     "workbench-changes": () => app.openWorkbench("changes", {}),

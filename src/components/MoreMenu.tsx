@@ -6,6 +6,7 @@ import {
   IconHelp,
   IconHistory,
   IconInbox,
+  IconMessages,
   IconPlayerPlay,
   IconPlus,
   IconSearch,
@@ -156,6 +157,7 @@ export function MoreMenu({
           <div className="menu-section-label">Inspect</div>
           {item(() => setModal({ kind: "rewind" }), "Rewind files", <IconHistory size={14} />, <span className="menu-shortcut">Ctrl 6</span>)}
           {item(() => setModal({ kind: "flight" }), "Flight Recorder", <IconHistory size={14} />, <span className="menu-shortcut">Ctrl 7</span>)}
+          {item(() => setModal({ kind: "chatHistory" }), "Chat history", <IconMessages size={14} />)}
           <div className="popover-divider" />
           <div className="menu-section-label">Tools</div>
           {item(
