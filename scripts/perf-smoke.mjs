@@ -67,7 +67,8 @@ function writeReportFile(report) {
   }
 }
 
-const thresholds = {
+const perfProfile = process.env.PERF_PROFILE || "default";
+const baseThresholds = {
   idleRendererMaxPct: 3,
   idleGpuMaxPct: 3,
   idleMainMaxPct: 3,
@@ -89,6 +90,22 @@ const thresholds = {
   scrollFramesOver50: 0,
   scrollLongTasks: 0,
 };
+// CI runs under Xvfb software compositing on shared runners; keep local defaults
+// strict and apply an explicit, documented CI-only frame-jitter budget. Functional
+// checks (stream completion, idle animations, long tasks, console errors and
+// duration/layout work) stay enabled; the strict profile remains the default.
+const thresholds = perfProfile === "ci-xvfb"
+  ? {
+      ...baseThresholds,
+      streamMaxFrameMs: 150,
+      streamP95FrameMs: 33.4,
+      streamFramesOver50: 5,
+      scrollMaxFrameMs: 150,
+      scrollFramesOver50: 5,
+      typingMaxFrameMs: 120,
+      typingP95FrameMs: 33.4,
+    }
+  : { ...baseThresholds };
 
 function log(msg) {
   console.log(`[perf] ${msg}`);
@@ -1275,6 +1292,7 @@ async function main() {
       ok,
       timedOut: false,
       generatedAt: new Date().toISOString(),
+      profile: perfProfile,
       cdpPort,
       thresholds,
       failedChecks: failed,

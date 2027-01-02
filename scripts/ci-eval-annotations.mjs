@@ -45,7 +45,29 @@ function combinedTail(result) {
   if (stdout) parts.push(stdout);
   if (stderr) parts.push(`--- stderr ---\n${stderr}`);
   const combined = parts.join("\n");
-  return combined.length > TAIL_CHARS ? combined.slice(-TAIL_CHARS) : combined;
+  // Eval output often ends with verbose Electron/bridge logs after the actual
+  // FAIL/stack lines; pick failure-relevant lines (with a little context) first
+  // so annotations show the actionable cause instead of unrelated trailing logs.
+  const lines = combined.split(/\r?\n/);
+  const picked = [];
+  const seen = new Set();
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^(?:FAIL\b|BROWSER_?FAIL|BROWSER_UI_FAIL|EVAL_FAILED|SCREENSHOT_DIAGNOSTIC)|\bwaitFor timeout\b|\bTypeError\b|\bAssertionError\b|\bError:\s|\[eval\] ✘/i.test(line)) {
+      const start = Math.max(0, i - 1);
+      const end = Math.min(lines.length, i + 3);
+      for (let j = start; j < end; j += 1) {
+        const key = `${j}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          picked.push(lines[j]);
+        }
+      }
+    }
+  }
+  const focused = picked.join("\n").trim();
+  const source = focused || combined;
+  return source.length > TAIL_CHARS ? source.slice(-TAIL_CHARS) : source;
 }
 
 function newestReport() {
@@ -139,6 +161,11 @@ try {
       parts.push(`failed: ${failedChecks.length > 0 ? failedChecks.join(", ") : "ok is not true"}`);
       if (perf.error) parts.push(`error: ${perf.error}`);
       if (perf.timedOut === true) parts.push("timedOut: true");
+      if (perf.profile) parts.push(`profile: ${perf.profile}`);
+      const streamFrames = perf.metrics?.stream?.frames;
+      const scrollFrames = perf.metrics?.scroll?.frames;
+      if (streamFrames) parts.push(`stream max=${streamFrames.max}ms p95=${streamFrames.p95}ms over50=${streamFrames.over50}`);
+      if (scrollFrames) parts.push(`scroll max=${scrollFrames.max}ms over50=${scrollFrames.over50}`);
       if (perf.externalLoad) parts.push(`externalLoad: ${summarizeExternalLoad(perf.externalLoad)}`);
       const evalFailed = report?.totals && Number.isFinite(Number(report.totals.failed)) ? Number(report.totals.failed) : 0;
       if (evalFailed > 0) parts.push(`eval failures: ${evalFailed}`);

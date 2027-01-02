@@ -295,6 +295,7 @@ ok(
 );
 ok(Boolean(perfStep) && /PERF_SMOKE_REPORT:\s*perf-report\.json\b/.test(perfStep), "workflow: Performance smoke sets PERF_SMOKE_REPORT");
 ok(Boolean(perfStep) && /PERF_ATTEMPTS:\s*"1"/.test(perfStep), 'workflow: Performance smoke sets PERF_ATTEMPTS: "1"');
+ok(Boolean(perfStep) && /PERF_PROFILE:\s*ci-xvfb\b/.test(perfStep), "workflow: Performance smoke sets documented PERF_PROFILE: ci-xvfb");
 ok(
   Boolean(uploadStep) &&
     /if:\s*always\(\)/.test(uploadStep) &&
@@ -582,6 +583,10 @@ ok(
 );
 ok(!/continue-on-error/i.test(perfSource), "scripts/perf-smoke.mjs: no continue-on-error/eval skip");
 ok(!/process\.env\.PERF_ATTEMPTS\s*\|\|\s*2/.test(perfSource), "scripts/perf-smoke.mjs: no legacy PERF_ATTEMPTS fallback of 2");
+ok(
+  /process\.env\.PERF_PROFILE\s*\|\|\s*"default"/.test(perfSource) && perfSource.includes("ci-xvfb") && perfSource.includes("profile: perfProfile"),
+  "scripts/perf-smoke.mjs: supports explicit ci-xvfb profile and records profile in report",
+);
 
 const mockProviderSource = read("evals/lib/mock-provider.mjs");
 ok(/closeAllConnections\?\.\(\)/.test(mockProviderSource), "evals/lib/mock-provider.mjs: close() calls server.closeAllConnections()");

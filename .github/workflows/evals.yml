@@ -55,6 +55,7 @@ jobs:
         env:
           PERF_SMOKE_REPORT: perf-report.json
           PERF_ATTEMPTS: "1"
+          PERF_PROFILE: ci-xvfb
       - name: Upload eval reports
         if: always()
         uses: actions/upload-artifact@v4
