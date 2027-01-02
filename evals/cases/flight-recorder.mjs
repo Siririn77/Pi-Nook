@@ -286,30 +286,23 @@ try {
   // path compares exact mtimeMs/ctimeMs (no Math.floor flooring).
   {
     const flightSource = readFileSync(new URL("../../electron/flight-recorder.ts", import.meta.url), "utf8");
-    assert(!/Math\.floor\(cache\.mtimeMs\)/.test(flightSource) && /cache\.mtimeMs === mtimeMs/.test(flightSource) && /cache\.ctimeMs === ctimeMs/.test(flightSource), "loadSessionCache fast path compares exact mtime/ctime stamps");
+    assert(!/Math\.floor\(cache\.mtimeMs\)/.test(flightSource) && /cachedMtimeMs === mtimeMs/.test(flightSource) && /cachedCtimeMs === ctimeMs/.test(flightSource) && /sessionStampMatches\(cache\.mtimeMs, cache\.ctimeMs, mtimeMs, ctimeMs\)/.test(flightSource), "loadSessionCache fast path compares exact mtime/ctime stamps");
+    const stampMatches = mod.sessionStampMatches;
+    assert(typeof stampMatches === "function", "sessionStampMatches helper exported for deterministic cache-stamp checks");
+    assert(stampMatches(1000.1, 2000.2, 1000.9, 2000.2) === false, "equal floored mtime but different exact mtime invalidates cache");
+    assert(stampMatches(1000.1, 2000.2, 1000.1, 2000.9) === false, "equal floored ctime but different exact ctime invalidates cache");
+    assert(stampMatches(1000.1, 2000.2, 1000.1, 2000.2) === true, "identical exact mtime/ctime stamps reuse cache");
     const sameMsFile = path.join(sessionRoot, "--ws--", "2026-01-07T00-00-00-000Z_samems.jsonl");
     const msFirst = `${headerFor("sess-ms")}\n${msgFor("ms1", "FIRST_MS  " + "c".repeat(30))}\n`;
     const msSecond = `${headerFor("sess-ms")}\n${msgFor("ms1", "SECOND_MS " + "d".repeat(30))}\n`;
     assert(Buffer.byteLength(msFirst) === Buffer.byteLength(msSecond), "same-ms rewrite fixture equal bytes");
-    let matchedSameMs = false;
-    for (let attempt = 0; attempt < 40 && !matchedSameMs; attempt += 1) {
-      const startMs = Date.now();
-      while (Date.now() === startMs) {}
-      writeFileSync(sameMsFile, msFirst);
-      const before = statSync(sameMsFile);
-      const msRead1 = await recorder.timeline({ sessionPath: sameMsFile, limit: 100 });
-      assert(msRead1.events.some((event) => event.id === "entry:ms1"), "same-ms fixture initial read");
-      writeFileSync(sameMsFile, msSecond);
-      const after = statSync(sameMsFile);
-      matchedSameMs =
-        before.size === after.size &&
-        Math.floor(before.mtimeMs) === Math.floor(after.mtimeMs) &&
-        Math.floor(before.ctimeMs) === Math.floor(after.ctimeMs);
-      const msRead2 = await recorder.timeline({ sessionPath: sameMsFile, limit: 100 });
-      const msDetail = await recorder.event({ sessionPath: sameMsFile, eventId: "entry:ms1" });
-      assert(msRead2.total === 1 && msDetail?.detail.text?.includes("SECOND_MS") && !msDetail?.detail.text?.includes("FIRST_MS"), `same-millisecond same-size rewrite invalidates cache (attempt ${attempt}): ${JSON.stringify(msDetail?.detail.text?.slice(0, 30))}`);
-    }
-    assert(matchedSameMs, "same-millisecond rewrite fixture exercised equal millisecond timestamps");
+    writeFileSync(sameMsFile, msFirst);
+    const msRead1 = await recorder.timeline({ sessionPath: sameMsFile, limit: 100 });
+    assert(msRead1.events.some((event) => event.id === "entry:ms1"), "same-ms fixture initial read");
+    writeFileSync(sameMsFile, msSecond);
+    const msRead2 = await recorder.timeline({ sessionPath: sameMsFile, limit: 100 });
+    const msDetail = await recorder.event({ sessionPath: sameMsFile, eventId: "entry:ms1" });
+    assert(msRead2.total === 1 && msDetail?.detail.text?.includes("SECOND_MS") && !msDetail?.detail.text?.includes("FIRST_MS"), `same-size rewrite invalidates cache: ${JSON.stringify(msDetail?.detail.text?.slice(0, 30))}`);
   }
 
   const small = `${headerFor("sess-small")}\n${msgFor("s1", "SMALL_CONTENT")}\n`;

@@ -161,6 +161,15 @@ interface BuiltSessionCache {
 const sessionCache = new Map<string, SessionCache>();
 const builtEventsCache = new Map<string, BuiltSessionCache>();
 
+export function sessionStampMatches(
+  cachedMtimeMs: number,
+  cachedCtimeMs: number,
+  mtimeMs: number,
+  ctimeMs: number,
+): boolean {
+  return cachedMtimeMs === mtimeMs && cachedCtimeMs === ctimeMs;
+}
+
 export function resetFlightCache(): void {
   sessionCache.clear();
   builtEventsCache.clear();
@@ -536,7 +545,7 @@ function loadSessionCache(targetPath: string): SessionCache {
     touchSessionCache(targetPath, created);
     return created;
   }
-  if (cache.size === size && cache.mtimeMs === mtimeMs && cache.ctimeMs === ctimeMs) {
+  if (cache.size === size && sessionStampMatches(cache.mtimeMs, cache.ctimeMs, mtimeMs, ctimeMs)) {
     touchSessionCache(targetPath, cache);
     return cache;
   }
