@@ -6,6 +6,8 @@ import { activeNookTheme, nookThemeStyle } from "./lib/nook-theme";
 import { applyThemeToDocument } from "./lib/theme-css";
 import { applyLocaleToDocument, setCustomLocalePacks, setI18nLanguage, useI18n } from "./lib/i18n";
 import { readingCssAttrs } from "./lib/reading";
+import { isComposingEvent } from "./lib/keyboard";
+import type { NookPalette } from "./lib/theme-spec";
 import type { ThemePreviewPayload, ThemeRecord } from "./types";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
@@ -58,9 +60,16 @@ export default function App() {
   const customLocales = useApp((s) => s.customLocales);
   const { dir: uiDir, t: tr } = useI18n();
   const [terminalEverOpened, setTerminalEverOpened] = useState(false);
+  const modal = useApp((s) => s.modal);
   const [themePreview, setThemePreview] = useState<ThemePreviewPayload | null>(null);
+  const [documentPreviewNook, setDocumentPreviewNook] = useState<NookPalette | null>(null);
   const previewTimerRef = useRef<number | null>(null);
   const lastPreviewRevisionRef = useRef(0);
+  const themePreviewRef = useRef<ThemePreviewPayload | null>(null);
+  themePreviewRef.current = themePreview;
+  const activeProfileIdRef = useRef(activeProfileId);
+  activeProfileIdRef.current = activeProfileId;
+  const previewProfileRef = useRef(activeProfileId);
   const activeTheme = useMemo<ThemeRecord | null>(() => {
     return themes.find((item) => item.id === activeThemeId) || themes.find((item) => item.id === "nocturne") || null;
   }, [themes, activeThemeId]);
@@ -69,6 +78,15 @@ export default function App() {
   const nook = useMemo(() => activeNookTheme(profiles, activeProfileId), [profiles, activeProfileId]);
   const effectiveNook = useMemo(() => {
     if (nook.custom) return nook.theme;
+    const previewNook = themePreview?.theme.tokens?.nook || documentPreviewNook;
+    if (previewNook) {
+      return {
+        primary: previewNook.primary,
+        secondary: previewNook.secondary,
+        accent: previewNook.accent,
+        eyes: previewNook.eyes,
+      };
+    }
     const themeNook = activeTheme?.tokens?.nook;
     if (themeNook) {
       return {
@@ -79,7 +97,7 @@ export default function App() {
       };
     }
     return nook.theme;
-  }, [nook, activeTheme]);
+  }, [nook, activeTheme, themePreview, documentPreviewNook]);
   const nookStyle = useMemo(() => nookThemeStyle(effectiveNook), [effectiveNook]);
   const readingAttrs = useMemo(
     () =>
@@ -107,6 +125,44 @@ export default function App() {
   }, [uiLanguage, customLocales]);
 
   useEffect(() => {
+    const onThemeChange = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { preview?: boolean; nook?: NookPalette } | undefined;
+      setDocumentPreviewNook(detail?.preview && detail.nook ? detail.nook : null);
+    };
+    window.addEventListener("pi-nook-theme-change", onThemeChange);
+    return () => window.removeEventListener("pi-nook-theme-change", onThemeChange);
+  }, []);
+
+  useEffect(() => {
+    if (modal?.kind !== "themeStudio") return;
+    const current = themePreviewRef.current;
+    if (!current) return;
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    setThemePreview(null);
+    setDocumentPreviewNook(null);
+    void window.piDesktop.themes?.previewRespond?.({ previewId: current.previewId, action: "discard" }).catch(() => {});
+  }, [modal]);
+
+  useEffect(() => {
+    if (previewProfileRef.current === activeProfileId) return;
+    previewProfileRef.current = activeProfileId;
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    const current = themePreviewRef.current;
+    if (current) {
+      setThemePreview(null);
+      void window.piDesktop.themes?.previewRespond?.({ previewId: current.previewId, action: "discard" }).catch(() => {});
+    }
+    setDocumentPreviewNook(null);
+    applyThemeToDocument(activeThemeRef.current);
+  }, [activeProfileId]);
+
+  useEffect(() => {
     const api = window.piDesktop?.themes;
     if (!api?.onPreview) return;
     const clearPreviewTimer = () => {
@@ -117,6 +173,14 @@ export default function App() {
     };
     const offPreview = api.onPreview((payload) => {
       if (!payload || !payload.previewId || !payload.theme) return;
+      if (payload.profileId && payload.profileId !== activeProfileIdRef.current) {
+        void api.previewRespond?.({ previewId: payload.previewId, action: "discard" }).catch(() => {});
+        return;
+      }
+      if (useApp.getState().modal?.kind === "themeStudio") {
+        void api.previewRespond?.({ previewId: payload.previewId, action: "discard" }).catch(() => {});
+        return;
+      }
       if (typeof payload.revision === "number") {
         if (payload.revision < lastPreviewRevisionRef.current) return;
         lastPreviewRevisionRef.current = payload.revision;
@@ -137,10 +201,10 @@ export default function App() {
       if (!payload?.themeId || !payload?.previousThemeId || payload.themeId === payload.previousThemeId) return;
       const state = useApp.getState();
       const previousThemeId = payload.previousThemeId;
-      state.pushToast(`Theme applied: ${payload.name || payload.themeId}`, "info", {
+      state.pushToast(`${tr("app.themeApplied")}: ${payload.name || payload.themeId}`, "info", {
         durationMs: Math.max(1000, Math.min(60_000, Number(payload.undoMs) || 10_000)),
         action: {
-          label: "Undo",
+          label: tr("common.undo"),
           onClick: () => {
             void useApp.getState().setActiveTheme(previousThemeId);
           },
@@ -237,14 +301,22 @@ export default function App() {
       const target = event.target as HTMLElement | null;
       const inField = target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable);
 
+      const dialogOpen = Boolean(
+        document.querySelector(
+          '.modal-overlay, .permission-overlay, .media-lightbox, [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
+        ),
+      );
+      const menuOpen = Boolean(document.querySelector('[role="menu"], [role="listbox"], .dropdown-menu, .chip-select-menu'));
       if (event.key === "Escape") {
-        const menuOpen = Boolean(document.querySelector('[role="menu"], [role="listbox"], .dropdown-menu, .chip-select-menu'));
-        if (!state.modal && state.dialogs.length === 0 && !inField && !menuOpen && (state.busy || state.compacting)) {
+        if (!state.modal && state.dialogs.length === 0 && !dialogOpen && !inField && !menuOpen && (state.busy || state.compacting)) {
           event.preventDefault();
           void state.stopAgent();
         }
         return;
       }
+
+      if (state.modal || state.dialogs.length > 0 || dialogOpen || menuOpen) return;
+      if (isComposingEvent(event) || event.repeat) return;
 
       const shortcut = matchShortcut(event);
       if (!shortcut) return;
@@ -359,17 +431,17 @@ export default function App() {
         <main className="main-pane">
           <TopBar />
           {hasError && (
-            <div className="error-banner">
-              <IconAlertTriangle size={16} />
+            <div className="error-banner" role="alert" aria-live="assertive">
+              <IconAlertTriangle size={16} aria-hidden="true" />
               <div className="error-banner-text">
-                <strong>Connection problem</strong>
+                <strong>{tr("app.connectionProblem")}</strong>
                 <span>{rpcError || "Pi process is not running."}</span>
               </div>
               <button
                 className="btn btn-ghost btn-small"
                 onClick={() => void useApp.getState().openSession({ path: activeSessionPath, cwd: activeCwd })}
               >
-                <IconRefresh size={14} /> Reconnect
+                <IconRefresh size={14} aria-hidden="true" /> {tr("app.reconnect")}
               </button>
             </div>
           )}

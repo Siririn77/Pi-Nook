@@ -129,8 +129,15 @@ try {
   ok(i18n.t("settings.title") === locales.BUILTIN_STRINGS.ru["settings.title"], "Russian lookup via engine");
   ok(i18n.getI18nMeta().dir === "ltr", "Russian direction ltr");
   ok(notified >= 1, "language switch notifies subscribers");
+  ok(
+    i18n.tPlural("plugins.skillCount", 1) === "1 навык" &&
+      i18n.tPlural("plugins.skillCount", 2) === "2 навыка" &&
+      i18n.tPlural("plugins.skillCount", 5) === "5 навыков",
+    "Russian CLDR plural categories for built-in strings",
+  );
   i18n.setI18nLanguage("ar");
   ok(i18n.getI18nMeta().dir === "rtl", "Arabic direction rtl");
+  ok(i18n.tPlural("plugins.skillCount", 2) === "2 مهارتان" && i18n.tPlural("plugins.skillCount", 3) === "3 مهارات" && i18n.tPlural("plugins.skillCount", 0) === "0 مهارة", "Arabic CLDR plural categories resolve");
   const meta = i18n.applyLocaleToDocument(fakeDoc);
   ok(meta.id === "ar" && fakeDoc.documentElement.lang === "ar" && fakeDoc.documentElement.dir === "rtl", "document lang/dir applied for Arabic");
   ok(fakeDoc.documentElement.dataset.uiLanguage === "ar" && fakeDoc.documentElement.dataset.uiDir === "rtl", "document dataset reflects locale");

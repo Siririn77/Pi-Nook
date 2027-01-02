@@ -28,6 +28,10 @@
   --error: #ff96a9;
   --warning: #e8c98a;
   --on-accent: #08152e;
+  --on-danger: #081020;
+  --on-warning: #081020;
+  --on-accent-soft: #081020;
+  --on-primary-gradient: #081020;
 
   /* Nook companion palette — Nocturne defaults; active profile overrides inline on .app */
   --nook-primary: #c4a7ff;
@@ -109,6 +113,13 @@
   --content-max: 780px;
   --thread-max: 780px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-theme-scheme="light"] {
+  color-scheme: light;
+}
+html[data-theme-scheme="dark"] {
+  color-scheme: dark;
 }
 
 html {

@@ -1,4 +1,4 @@
-/* Right-to-left foundation. Loaded after all other styles; targeted overrides only. */
+/* Right-to-left foundation. Loaded after all other styles (except theme-coverage.css); targeted overrides only. */
 [dir="rtl"] body {
   direction: rtl;
 }
@@ -9,6 +9,7 @@
 [dir="rtl"] code,
 [dir="rtl"] .code-block,
 [dir="rtl"] .theme-studio-hex-input,
+[dir="rtl"] .nook-color-hex,
 [dir="rtl"] .language-pack-id,
 [dir="rtl"] .language-editor-id,
 [dir="rtl"] .language-editor-locale,
@@ -155,4 +156,55 @@
 [dir="rtl"] .ide-comment-form,
 [dir="rtl"] .ide-proposal-meta {
   text-align: right;
+}
+
+/* Core shell: mirror sidebar/rail separators, model divider, chat markdown. */
+[dir="rtl"] .sidebar {
+  border-right: 0;
+  border-inline-end: 1px solid var(--hairline-soft);
+  box-shadow: none;
+}
+[dir="rtl"] .right-rail {
+  border-left: 0;
+  border-inline-start: 1px solid var(--hairline);
+  border-inline-start-color: color-mix(in srgb, var(--accent) 13%, transparent);
+  box-shadow: inset -1px 0 0 color-mix(in srgb, black 22%, transparent);
+}
+[dir="rtl"] .assistant-model {
+  padding-left: 0;
+  padding-inline-start: 9px;
+  border-left: 0;
+  border-inline-start: 1px solid var(--hairline);
+  border-inline-start-color: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+[dir="rtl"] .markdown h3 {
+  padding-left: 0;
+  padding-inline-start: 0;
+}
+[dir="rtl"] .markdown h3::before {
+  inset-inline-start: 0;
+}
+[dir="rtl"] .markdown ul,
+[dir="rtl"] .markdown ol {
+  padding-left: 0;
+  padding-inline-start: 1.35em;
+}
+[dir="rtl"] .markdown li {
+  padding-left: 0;
+  padding-inline-start: 0.1em;
+}
+[dir="rtl"] .markdown li.task-list-item {
+  margin-left: 0;
+  margin-inline-start: -1.25em;
+}
+[dir="rtl"] .markdown blockquote {
+  --md-quote-angle: 270deg;
+  padding: 2px 12px 2px 0;
+  border-left: 0;
+  border-right: 2px solid var(--hairline-strong);
+  border-radius: 0;
+  background: transparent;
+}
+[dir="rtl"] .markdown blockquote::before {
+  inset-inline-start: 0;
 }

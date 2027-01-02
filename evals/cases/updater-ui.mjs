@@ -3,7 +3,7 @@
  * General → Updates: metadata-only launch check, available/up-to-date/error
  * states, explicit Update → download/progress/cancel/ready → open-release
  * fallback, disabled/loading semantics, 1024×600 + 1440×920 fit, RTL version
- * direction, token-only CSS and 2094-key locale parity.
+ * direction, token-only CSS and 2733-key locale parity.
  */
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, readdirSync } from "node:fs";
@@ -387,7 +387,7 @@ try {
     "updates.headerRetry",
     "updates.headerRelease",
   ];
-  ok(enKeys.length === 2094, "en.ts has 2094 keys (" + enKeys.length + ")");
+  ok(enKeys.length === 2733, "en.ts has 2733 keys (" + enKeys.length + ")");
   ok(requiredKeys.every((key) => enKeys.includes(key)), "en.ts contains all updates.* keys");
   for (const file of localeFiles) {
     const keys = localeKeys(file);

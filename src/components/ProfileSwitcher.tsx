@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { IconCheck, IconChevronDown, IconSettings, IconUserCircle } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { nookThemeStyle, resolveProfileNookTheme } from "../lib/nook-theme";
+import { useI18n } from "../lib/i18n";
 import { Spinner } from "./Spinner";
 
 const MENU_ITEM_SELECTOR = '[role="menuitemradio"]:not([disabled]), [role="menuitem"]:not([disabled])';
 
 export function ProfileSwitcher() {
+  const { t } = useI18n();
   const profiles = useApp((s) => s.profiles);
   const activeProfileId = useApp((s) => s.activeProfileId);
   const profileSwitching = useApp((s) => s.profileSwitching);
@@ -22,8 +24,13 @@ export function ProfileSwitcher() {
   const menuId = `profile-menu-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const activeProfile = profiles.find((profile) => profile.id === activeProfileId) || profiles.find((profile) => profile.active) || null;
-  const activeName = activeProfile?.name || (activeProfileId && activeProfileId !== "default" ? activeProfileId : "Default");
-  const activeMeta = profileSwitching ? "Switching…" : activeProfileId && activeProfileId !== "default" ? activeProfileId : "Profile";
+  const activeName =
+    activeProfile?.name || (activeProfileId && activeProfileId !== "default" ? activeProfileId : t("profile.default"));
+  const activeMeta = profileSwitching
+    ? t("profile.switching")
+    : activeProfileId && activeProfileId !== "default"
+      ? activeProfileId
+      : t("profile.profile");
 
   useEffect(() => {
     if (requestedRef.current) return;
@@ -107,7 +114,7 @@ export function ProfileSwitcher() {
         className={`profile-switcher-btn ${open ? "is-open" : ""}`.trim()}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Switch profile"
+        aria-label={t("profile.switch")}
         aria-controls={open ? menuId : undefined}
         aria-busy={profileSwitching || undefined}
         disabled={profileSwitching}
@@ -129,16 +136,16 @@ export function ProfileSwitcher() {
           id={menuId}
           className="profile-menu"
           role="menu"
-          aria-label="Profiles"
+          aria-label={t("profile.profiles")}
           onKeyDown={onMenuKeyDown}
         >
           {profiles.length === 0 ? (
-            <div className="profile-menu-empty">No profiles loaded</div>
+            <div className="profile-menu-empty">{t("profile.noProfiles")}</div>
           ) : (
             profiles.map((profile) => {
               const isActive = profile.id === activeProfileId || profile.active;
               const metaParts: string[] = [];
-              if (typeof profile.sessionCount === "number") metaParts.push(`chats: ${profile.sessionCount}`);
+              if (typeof profile.sessionCount === "number") metaParts.push(t("profile.chatsCount", { count: profile.sessionCount }));
               if (profile.id !== "default") metaParts.push(profile.id);
               if (profile.description) metaParts.push(profile.description);
               return (
@@ -158,7 +165,7 @@ export function ProfileSwitcher() {
                   <span className="profile-menu-main">
                     <span className="profile-menu-name-line">
                       <span className="profile-menu-name">{profile.name}</span>
-                      {profile.isDefault && <span className="profile-menu-badge">Default</span>}
+                      {profile.isDefault && <span className="profile-menu-badge">{t("profile.default")}</span>}
                       <span className="profile-nook-dots" aria-hidden="true" style={nookThemeStyle(resolveProfileNookTheme(profile))}>
                         <span style={{ background: "var(--nook-primary)" }} />
                         <span style={{ background: "var(--nook-secondary)" }} />
@@ -183,7 +190,7 @@ export function ProfileSwitcher() {
             }}
           >
             <IconSettings size={14} aria-hidden="true" />
-            <span>Manage profiles…</span>
+            <span>{t("profile.manage")}</span>
           </button>
         </div>
       )}

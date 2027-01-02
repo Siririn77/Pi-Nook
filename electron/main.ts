@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PiRpc } from "./pi-rpc.ts";
 import { resolveAgentDir, resolveSessionRoot } from "./pi-binary.ts";
 import { resolvePiRuntime } from "./pi-runtime.ts";
-import { deleteSession, getSessionBranchState, listSessions, watchSessions } from "./sessions.ts";
+import { deleteSession, getSessionBranchState, listSessions, renameSession, watchSessions } from "./sessions.ts";
 import { loadHelpState, loadPrefs, loadProfilePrefs, loadUiPrefs, deleteProfilePrefs, updateHelpState, updatePrefs, updateProfilePrefs, updateUiPrefs, type Prefs, type WindowBounds } from "./prefs.ts";
 import { LATEST_ONBOARDING_VERSION, LATEST_WHATS_NEW_VERSION, resolveHelpAutoOpen } from "../src/lib/help-content.ts";
 import { applyPiSettings, getPiSettings } from "./pi-settings.ts";
@@ -2494,6 +2494,12 @@ function registerIpc(): void {
     getSessionBranchState(getAgentDir(), String(sessionPath || "")),
   );
 
+  ipcMain.handle("sessions:rename", async (_event, payload: { sessionPath?: string; name?: string }) => {
+    const result = renameSession(getAgentDir(), String(payload?.sessionPath || ""), String(payload?.name || ""));
+    sendToRenderer("sessions:changed");
+    return result;
+  });
+
   ipcMain.handle("sessions:delete", async (_event, sessionPath: string) => {
     const resolved = path.resolve(String(sessionPath || ""));
     for (const [key, entry] of Array.from(rpcPool.entries())) {
@@ -3019,10 +3025,17 @@ function registerIpc(): void {
     const theme = input.theme;
     if (!theme || typeof theme !== "object" || Array.isArray(theme)) throw new Error("Theme preview requires a theme");
     const timeoutMs = typeof input.timeoutMs === "number" ? input.timeoutMs : undefined;
-    const action = await themePreviewBroker.request(theme as any, (preview) => broadcastToWindows("themes:preview", preview), timeoutMs);
+    const action = await themePreviewBroker.request(
+      theme as any,
+      (preview) => broadcastToWindows("themes:preview", preview),
+      timeoutMs,
+      getActiveProfileId(getBaseAgentDir()),
+    );
     return { action };
   });
-  ipcMain.handle("themes:preview-respond", (_event, payload: unknown) => themePreviewBroker.respond(payload));
+  ipcMain.handle("themes:preview-respond", (_event, payload: unknown) =>
+    themePreviewBroker.respond(payload, getActiveProfileId(getBaseAgentDir())),
+  );
 
   ipcMain.handle("i18n:list", () => listLocales(getBaseAgentDir()));
   ipcMain.handle("i18n:save", (_event, payload: unknown) => {

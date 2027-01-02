@@ -2777,6 +2777,7 @@ declare global {
         list: () => Promise<SessionInfo[]>;
         busy: () => Promise<string[]>;
         branchState: (sessionPath: string) => Promise<{ plan: { active: boolean; mode?: "ask" | "plan" | "build"; plan: string; title: string; updatedAt: number | null }; todo: any[]; swarmActive?: boolean } | null>;
+        rename: (sessionPath: string, name: string) => Promise<SessionInfo>;
         delete: (sessionPath: string) => Promise<boolean>;
         onChanged: (callback: () => void) => void;
         onBusyChanged: (callback: (paths: string[]) => void) => void;
@@ -2992,7 +2993,7 @@ declare global {
         export: (payload?: ThemeExportPayload) => Promise<ThemeExportResult>;
         setActive: (themeId: string) => Promise<ThemeListResult>;
         preview: (payload: { theme: ThemeRecord; timeoutMs?: number }) => Promise<{ action: "keep" | "discard" }>;
-        previewRespond: (payload: ThemePreviewResponse) => Promise<{ ok: boolean; previewId?: string; action?: "keep" | "discard" }>;
+        previewRespond: (payload: ThemePreviewResponse) => Promise<{ ok: boolean; previewId?: string; action?: "keep" | "discard"; code?: "PROFILE_CHANGED"; activeProfileId?: string }>;
         onPreview: (callback: (payload: ThemePreviewPayload) => void) => () => void;
         onChanged: (callback: (payload: { activeThemeId?: string } | undefined) => void) => () => void;
         onApplied?: (callback: (payload: ThemeAppliedPayload) => void) => () => void;

@@ -3,6 +3,7 @@ import { IconAlertTriangle, IconPlus, IconTrash } from "@tabler/icons-react";
 import type { PermissionSandboxConfig, PermissionsConfig, SandboxMode, SandboxNetwork, SandboxStatus } from "../../types";
 import type { ConfigUpdater } from "../PermissionsSettings";
 import { SANDBOX_MODES, SANDBOX_NETWORKS } from "./model";
+import { isComposingEvent } from "../../lib/keyboard";
 
 const SANDBOX_MODE_INFO: Array<{ value: SandboxMode; title: string; desc: string; warn?: boolean }> = [
   {
@@ -190,7 +191,7 @@ export function SandboxSection({
               setPathError("");
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter") {
+              if (event.key === "Enter" && !isComposingEvent(event)) {
                 event.preventDefault();
                 addPath();
               }

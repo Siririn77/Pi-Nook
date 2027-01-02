@@ -112,7 +112,7 @@
 .ide-btn-accent:hover:not(:disabled) {
   background-color: var(--accent-strong);
   border-color: var(--accent-strong);
-  color: var(--on-accent);
+  color: var(--on-accent-soft, var(--on-accent));
 }
 
 .ide-btn-ghost {

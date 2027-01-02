@@ -41,6 +41,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
+import { isComposingEvent } from "../lib/keyboard";
 import {
   buildSpotlightResults,
   commandContextFromState,
@@ -370,7 +371,7 @@ function groupLabelKey(section: SpotlightSection): string {
 }
 
 export function Spotlight() {
-  const { t } = useI18n();
+  const { t, meta } = useI18n();
   const modal = useApp((s) => s.modal);
   const setModal = useApp((s) => s.setModal);
   const cwd = useApp((s) => s.cwd);
@@ -472,7 +473,7 @@ export function Spotlight() {
       sessions: sessions.map((session: SessionInfo) => ({
         path: session.path,
         id: session.id,
-        title: session.title || session.name || "Untitled chat",
+        title: session.title || session.name || t("common.untitledChat"),
         name: session.name,
         cwd: session.cwd,
         preview: session.preview,
@@ -502,7 +503,7 @@ export function Spotlight() {
       recents: recentIds,
     };
     return buildSpotlightResults(parsed, providers);
-  }, [parsed, ctx, sessions, inbox, filesState, facts, recentIds]);
+  }, [parsed, ctx, sessions, inbox, filesState, facts, recentIds, meta.revision]);
 
   const groups = useMemo<SpotlightGroup[]>(() => {
     const list: SpotlightGroup[] = [];
@@ -557,6 +558,7 @@ export function Spotlight() {
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (isComposingEvent(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();

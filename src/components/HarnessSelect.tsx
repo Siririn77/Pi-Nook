@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
+import { isComposingEvent } from "../lib/keyboard";
 
 export interface HarnessSelectOption {
   value: string;
@@ -228,6 +229,7 @@ export function HarnessSelect({
   const onTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return;
     const { key } = event;
+    if (key === "Enter" && isComposingEvent(event)) return;
     if (!open) {
       if (key === "Enter" || key === " " || key === "ArrowDown" || key === "ArrowUp") {
         event.preventDefault();

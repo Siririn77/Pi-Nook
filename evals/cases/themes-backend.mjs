@@ -125,6 +125,7 @@ try {
   const single = themes.exportThemes(baseDir, { ids: [again.id] });
   ok(single.count === 1 && JSON.parse(single.json).themes[0].id === again.id, "export selected ids");
   expectThrow(() => themes.exportThemes(baseDir, { ids: ["missing"] }), /unknown/i, "export unknown id");
+  expectThrow(() => themes.exportThemes(baseDir, { ids: ["nocturne"] }), /built-in/i, "builtin theme export rejected");
 
   const baseDir2 = path.join(tmp, "case2", "pi-nook", "agent");
   mkdirSync(baseDir2, { recursive: true });
@@ -187,6 +188,17 @@ try {
   const pending2 = broker.request(again, () => {}, 1000);
   broker.cancelAll();
   ok((await pending2) === "discard" && broker.pendingCount === 0, "cancelAll resolves discard");
+  // Profile binding: keep from a different active profile discards and resolves discard.
+  let boundPayload = null;
+  const pendingProfile = broker.request(again, (payload) => { boundPayload = payload; }, 5000, "default");
+  ok(boundPayload && boundPayload.profileId === "default", "preview payload carries owner profileId");
+  const mismatch = broker.respond({ previewId: boundPayload.previewId, action: "keep" }, "other");
+  ok(mismatch.ok === false && mismatch.code === "PROFILE_CHANGED" && mismatch.action === "discard" && mismatch.activeProfileId === "other", "preview keep rejected after profile change");
+  ok((await pendingProfile) === "discard" && broker.pendingCount === 0, "profile-changed preview resolves discard");
+  let samePayload = null;
+  const pendingSame = broker.request(again, (payload) => { samePayload = payload; }, 5000, "default");
+  const sameProfile = broker.respond({ previewId: samePayload.previewId, action: "keep" }, "default");
+  ok(sameProfile.ok === true && sameProfile.action === "keep" && (await pendingSame) === "keep", "preview keep accepted for same profile");
 
   // 10. Theme → CSS variables and live apply.
   const vars = css.themeToCssVars(updated.theme.tokens);
@@ -207,6 +219,43 @@ try {
   ok(/^rgba\(/.test(vars["--accent-border"]) && /^rgba\(/.test(vars["--hairline"]), "alpha vars format rgba");
   ok(vars["--accent-rgb"] === (() => { const [r, g, b] = css.themeToCssVars(updated.theme.tokens)["--accent-rgb"].split(", ").map(Number); return `${r}, ${g}, ${b}`; })(), "accent-rgb triple");
   ok(vars["--radius"] === "12px" && vars["--nook-primary"] === "#c3b5ff", "geometry/nook vars map");
+  // Derived contrast inks keep CTA/danger/warning surfaces at >= 4.5:1 even for mixed light/dark seeds.
+  const contrastSpec = {
+    schema: 1,
+    seeds: {
+      background: "#000000",
+      surface: "#000000",
+      accent: "#4a6fe0",
+      accentAlt: "#c4a7ff",
+      nook: { primary: "#4a6fe0", secondary: "#c4a7ff", accent: "#4a6fe0", eyes: "#000000" },
+    },
+    style: { surfaceTone: "deep", accentIntensity: "balanced", glow: "subtle", radius: "rounded", backdrop: "glass" },
+  };
+  const contrastResult = themes.saveTheme(baseDir, { name: "Mixed contrast", spec: contrastSpec });
+  const contrastTokens = contrastResult.theme.tokens;
+  ok(Boolean(contrastTokens) && contrastResult.theme.id === "theme-mixed-contrast", "mixed seed theme passes base audit and saves");
+  themes.deleteTheme(baseDir, contrastResult.theme.id);
+  const contrastVars = css.themeToCssVars(contrastTokens);
+  const rgbOf = (hex) => hex.replace("#", "").match(/.{2}/g).map((part) => parseInt(part, 16) / 255);
+  const luminance = (hex) => {
+    const channels = rgbOf(hex).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const ratio = (a, b) => {
+    const l1 = luminance(a), l2 = luminance(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const hexIn = (value) => (value.match(/#[0-9a-f]{6}/g) || []);
+  ok(ratio(contrastVars["--on-danger"], contrastTokens.danger) >= 4.5, "derived on-danger meets 4.5:1");
+  ok(ratio(contrastVars["--on-warning"], contrastTokens.warning) >= 4.5, "derived on-warning meets 4.5:1");
+  ok(ratio(contrastVars["--on-accent-soft"], contrastTokens.accentSoft) >= 4.5, "derived on-accent-soft meets 4.5:1");
+  const gradientStops = hexIn(contrastVars["--primary-gradient"]);
+  ok(gradientStops.length === 3 && gradientStops.every((stop) => ratio(contrastVars["--on-primary-gradient"], stop) >= 4.5), "primary gradient stops meet 4.5:1 with derived ink");
+  ok(gradientStops.some((stop) => stop !== contrastTokens.accent && stop !== contrastTokens.accentAlt), "primary gradient adjusts failing stops");
+  const glowOff = css.themeToCssVars(contrastTokens, { glow: "off", backdrop: "solid" });
+  const glowStrong = css.themeToCssVars(contrastTokens, { glow: "strong", backdrop: "glass" });
+  ok(glowOff["--glow-cobalt"] === "0 0 0 transparent" && glowStrong["--glow-cobalt"] !== glowOff["--glow-cobalt"], "style.glow changes glow vars");
+  ok(glowOff["--glass"] === contrastTokens.surface && glowStrong["--glass"] !== glowOff["--glass"], "style.backdrop changes glass vars");
   ok(same(css.themeDataAttrs(again), {
     theme: again.id, themeId: again.id, themeSource: "nook", themeGlow: "subtle", themeRadius: "rounded",
     themeBackdrop: "glass", themeSurfaceTone: "deep", themeAccentIntensity: "balanced",

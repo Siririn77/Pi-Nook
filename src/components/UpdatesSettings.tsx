@@ -63,7 +63,7 @@ export function UpdatesSettings({ fallbackVersion = "" }: { fallbackVersion?: st
       ? true
       : hasRelease && status === "error" && Boolean(updateState?.assetName);
   const showProgress = status === "downloading" || status === "verifying";
-  const showCancel = status === "downloading";
+  const showCancel = status === "downloading" || status === "verifying";
   const retryableError = status === "error" && Boolean(updateState?.assetName) && isRetryableDownloadError(updateState?.errorCode);
   const showDownload = status === "available" || retryableError;
   const showInstall = status === "ready" && Boolean(updateState?.canAutoInstall);

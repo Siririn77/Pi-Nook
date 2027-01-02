@@ -172,6 +172,9 @@ try {
     "open-help",
     "open-command-deck",
     "open-shortcuts",
+    "open-swarm",
+    "open-git",
+    "open-profiles",
   ]);
   for (const topic of topics) {
     ok(help.HELP_CATEGORY_IDS.includes(topic.category), `topic ${topic.id} has a valid category`);

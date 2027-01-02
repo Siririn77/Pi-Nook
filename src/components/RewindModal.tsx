@@ -18,7 +18,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import type { CheckpointDiff, CheckpointInfo, CheckpointPairDiff } from "../types";
-import { formatTime } from "../lib/format";
+import { formatDateTimeFull, formatTime } from "../lib/format";
 import { DiffViewer } from "./GitPanel";
 
 function toolIcon(toolName?: string) {
@@ -35,7 +35,7 @@ function formatClock(ts: number): string {
 }
 
 function fullDate(ts: number): string {
-  return new Date(ts).toLocaleString();
+  return formatDateTimeFull(ts);
 }
 
 function statusLabel(status: string): string {

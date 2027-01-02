@@ -33,7 +33,9 @@ import {
   IconWorld,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { ModalShell } from "./ModalShell";
+import { isComposingEvent } from "../lib/keyboard";
 import {
   COMMAND_BY_ID,
   COMMAND_SPECS,
@@ -112,16 +114,17 @@ type DeckRow = {
   run: () => void;
 };
 
-const SECTION_LABELS: Record<string, string> = {
-  recents: "Recent",
-  actions: "Actions",
-  chats: "Chats",
-  files: "Files",
-  facts: "Facts",
-  query: "Search",
+const SECTION_KEYS: Record<string, string> = {
+  recents: "spotlight.section.recent",
+  actions: "spotlight.section.actions",
+  chats: "spotlight.section.sessions",
+  files: "spotlight.section.files",
+  facts: "spotlight.section.facts",
+  query: "spotlight.section.search",
 };
 
 export function CommandDeck() {
+  const { t, tp, meta } = useI18n();
   const setModal = useApp((s) => s.setModal);
   const cwd = useApp((s) => s.cwd);
   const sessions = useApp((s) => s.sessions);
@@ -301,7 +304,7 @@ export function CommandDeck() {
           : true,
       );
       for (const session of matchedChats.slice(0, query ? 6 : 4)) {
-        const title = cleanLabel(session.title || session.name || "Untitled chat");
+        const title = cleanLabel(session.title || session.name || t("common.untitledChat"));
         list.push({
           key: `chat:${session.path}`,
           kind: "chat",
@@ -334,7 +337,7 @@ export function CommandDeck() {
           kind: "file",
           section: "files",
           label: path,
-          hint: "Open in Workbench",
+          hint: t("spotlight.openWorkbench"),
           icon: <IconFileText size={15} />,
           run: () => {
             setModal(null);
@@ -368,9 +371,9 @@ export function CommandDeck() {
         key: "query:recall",
         kind: "query",
         section: "query",
-        label: `Search all chats for “${query}”`,
-        hint: "Recall",
-        meta: "Full-text search across every branch and memory fact",
+        label: t("commandDeck.searchAllChats", { query }),
+        hint: t("commandDeck.recall"),
+        meta: t("commandDeck.searchMeta"),
         icon: <IconSearch size={15} />,
         run: () => {
           setModal(null);
@@ -379,7 +382,7 @@ export function CommandDeck() {
       });
     }
     return list;
-  }, [parsed, ctx.browserOpen, ctx.terminalOpen, ctx.planActive, ctx.swarmModeActive, recentIds, sessions, filesState, facts, home, q]);
+  }, [parsed, ctx.browserOpen, ctx.terminalOpen, ctx.planActive, ctx.swarmModeActive, recentIds, sessions, filesState, facts, home, q, meta.revision]);
 
   useEffect(() => {
     setSelected(0);
@@ -418,19 +421,19 @@ export function CommandDeck() {
   const filesHint =
     parsed.mode === "files"
       ? loadingFiles
-        ? "Loading workspace files…"
+        ? t("spotlight.loadingFiles")
         : filesState?.truncated
-          ? "File list truncated to 5000 paths"
+          ? t("commandDeck.filesTruncated")
           : filesState
-            ? `${filesState.files.length} workspace file${filesState.files.length === 1 ? "" : "s"}`
+            ? tp("commandDeck.workspaceFiles", filesState.files.length)
             : ""
       : "";
-  const factsHint = parsed.mode === "facts" ? (loadingFacts ? "Searching facts…" : "") : "";
+  const factsHint = parsed.mode === "facts" ? (loadingFacts ? t("spotlight.loadingFacts") : "") : "";
 
   return (
     <ModalShell
-      title="Command Deck"
-      subtitle="Actions, chats, files and facts — > @ # scope the search"
+      title={t("app.commandDeck")}
+      subtitle={t("commandDeck.subtitle")}
       size="medium"
       onClose={() => setModal(null)}
     >
@@ -442,11 +445,17 @@ export function CommandDeck() {
             className="deck-input"
             value={raw}
             onChange={(event) => setRaw(event.target.value)}
-            placeholder="Type a command, chat, @file or #fact…"
+            placeholder={t("commandDeck.placeholder")}
             spellCheck={false}
-            aria-label="Command Deck search"
+            aria-label={t("commandDeck.searchAria")}
             autoComplete="off"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="deck-listbox"
+            aria-autocomplete="list"
+            aria-activedescendant={rows[selected] ? `deck-option-${selected}` : undefined}
             onKeyDown={(event) => {
+              if (isComposingEvent(event)) return;
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setSelected((index) => Math.min(Math.max(0, rows.length - 1), index + 1));
@@ -467,21 +476,29 @@ export function CommandDeck() {
           />
         </div>
         <div className="deck-scope-row" aria-hidden="true">
-          <span className={`deck-scope-chip ${parsed.mode === "actions" ? "is-active" : ""}`}>&gt; actions</span>
-          <span className={`deck-scope-chip ${parsed.mode === "files" ? "is-active" : ""}`}>@ files</span>
-          <span className={`deck-scope-chip ${parsed.mode === "facts" ? "is-active" : ""}`}># facts</span>
+          <span className={`deck-scope-chip ${parsed.mode === "actions" ? "is-active" : ""}`}>{t("spotlight.scope.actions")}</span>
+          <span className={`deck-scope-chip ${parsed.mode === "files" ? "is-active" : ""}`}>{t("spotlight.scope.files")}</span>
+          <span className={`deck-scope-chip ${parsed.mode === "facts" ? "is-active" : ""}`}>{t("spotlight.scope.facts")}</span>
           {(filesHint || factsHint) && <span className="deck-scope-status">{filesHint || factsHint}</span>}
         </div>
-        <div className="modal-scroll palette-list deck-list" ref={listRef} role="listbox" aria-label="Command Deck results">
+        <div
+          className="modal-scroll palette-list deck-list"
+          ref={listRef}
+          role="listbox"
+          id="deck-listbox"
+          aria-label={t("commandDeck.resultsAria")}
+        >
           {grouped.map((group) => (
             <div key={group.section} className="deck-section" data-section={group.section}>
-              <div className="deck-section-title">{SECTION_LABELS[group.section] || group.section}</div>
+              <div className="deck-section-title">{t(SECTION_KEYS[group.section] || group.section)}</div>
               {group.rows.map(({ row, index }) => (
                 <button
                   key={row.key}
                   type="button"
+                  id={`deck-option-${index}`}
                   role="option"
                   aria-selected={index === selected}
+                  tabIndex={-1}
                   className={`palette-item deck-item ${index === selected ? "is-active" : ""} deck-kind-${row.kind}`}
                   data-kind={row.kind}
                   data-index={index}
@@ -501,28 +518,28 @@ export function CommandDeck() {
             </div>
           ))}
           {parsed.mode === "files" && loadingFiles && rows.length === 0 && (
-            <div className="modal-empty">Loading workspace files…</div>
+            <div className="modal-empty">{t("spotlight.loadingFiles")}</div>
           )}
           {parsed.mode === "facts" && loadingFacts && rows.length === 0 && (
-            <div className="modal-empty">Searching facts…</div>
+            <div className="modal-empty">{t("spotlight.loadingFacts")}</div>
           )}
           {noRows && (
             <div className="modal-empty">
               {parsed.mode === "files"
-                ? "No matching workspace files."
+                ? t("commandDeck.noMatchingFiles")
                 : parsed.mode === "facts"
-                  ? "No matching facts."
-                  : "No matching commands."}
+                  ? t("commandDeck.noMatchingFacts")
+                  : t("commandDeck.noMatchingCommands")}
             </div>
           )}
         </div>
         <div className="deck-footer" aria-hidden="true">
-          <span>↑↓ navigate</span>
-          <span>Enter open</span>
-          <span>&gt; actions</span>
-          <span>@ files</span>
-          <span># facts</span>
-          <span>Esc close</span>
+          <span>↑↓ {t("spotlight.hintNavigate")}</span>
+          <span>Enter {t("spotlight.hintOpen")}</span>
+          <span>{t("spotlight.scope.actions")}</span>
+          <span>{t("spotlight.scope.files")}</span>
+          <span>{t("spotlight.scope.facts")}</span>
+          <span>Esc {t("spotlight.hintClose")}</span>
         </div>
       </div>
     </ModalShell>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
   IconArchive,
@@ -283,6 +283,10 @@ export function GitPanel({ initialPath }: { initialPath?: string } = {}) {
   }, [cwd, refreshGit]);
 
   const files = info?.files || [];
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const appliedInitialRef = useRef<string | null>(null);
+  const pendingInitialRef = useRef<string | null>(null);
   const selectedFile = files.find((file) => file.path === selectedPath) || null;
   const groups = useMemo(
     () =>
@@ -295,27 +299,61 @@ export function GitPanel({ initialPath }: { initialPath?: string } = {}) {
     [files],
   );
 
+  // Apply an external deep-link target once per target/cwd change. The 5s
+  // background refresh replaces `files`, so it must never re-run this effect
+  // and reset the user's tab/selection.
   useEffect(() => {
+    const key = `${cwd || ""}\u0000${initialPath || ""}`;
+    if (appliedInitialRef.current === key) return;
+    appliedInitialRef.current = key;
+    pendingInitialRef.current = null;
     if (!initialPath) return;
     setTab("changes");
-    setSelectedPath(initialPath);
-    const target = files.find((file) => file.path === initialPath);
+    const currentFiles = filesRef.current;
+    const target = currentFiles.find((file) => file.path === initialPath);
     if (target) {
+      setSelectedPath(initialPath);
       setDiffSide(target.untracked || target.unstaged ? "worktree" : "staged");
-    }
-  }, [initialPath, files]);
-
-  useEffect(() => {
-    if (!files.length) {
-      setSelectedPath(null);
       return;
     }
-    if (!selectedPath || !files.some((file) => file.path === selectedPath)) {
+    if (currentFiles.length) {
+      const first = currentFiles[0];
+      setSelectedPath((prev) => (prev === first.path ? prev : first.path));
+      setDiffSide(first.untracked ? "worktree" : first.unstaged ? "worktree" : "staged");
+      return;
+    }
+    // Files are still loading: remember the target and resolve it once data lands.
+    pendingInitialRef.current = initialPath;
+    setSelectedPath(initialPath);
+  }, [initialPath, cwd]);
+
+  // Resolve a pending deep-link target once files arrive, without touching the
+  // selection on later refreshes. Missing targets fall back exactly once.
+  useEffect(() => {
+    const pending = pendingInitialRef.current;
+    if (pending) {
+      const target = files.find((file) => file.path === pending);
+      if (target) {
+        pendingInitialRef.current = null;
+        if (selectedPath !== pending) setSelectedPath(pending);
+        setDiffSide(target.untracked || target.unstaged ? "worktree" : "staged");
+        return;
+      }
+      if (!files.length) return;
+      pendingInitialRef.current = null;
+    }
+    if (!files.length) {
+      setSelectedPath((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const effectiveSelection =
+      selectedPath || (initialPath && files.some((file) => file.path === initialPath) ? initialPath : null);
+    if (!effectiveSelection || !files.some((file) => file.path === effectiveSelection)) {
       const first = files[0];
       setSelectedPath(first.path);
       setDiffSide(first.untracked ? "worktree" : first.unstaged ? "worktree" : "staged");
     }
-  }, [files, selectedPath]);
+  }, [files, selectedPath, initialPath]);
 
   useEffect(() => {
     if (tab !== "changes" || !selectedFile || !cwd) {

@@ -11,6 +11,7 @@ import type {
 import type { ConfigUpdater } from "../PermissionsSettings";
 import { TOOL_DECISIONS, newId, normalizeConfig, validateConfig } from "./model";
 import { HarnessSelect } from "../HarnessSelect";
+import { isComposingEvent } from "../../lib/keyboard";
 
 function uniquePresetName(base: string, existing: PermissionBashPreset[]): string {
   const names = new Set(existing.map((preset) => preset.name.trim().toLowerCase()));
@@ -325,7 +326,7 @@ export function BashPresetsSection({ config, update }: { config: PermissionsConf
                 setNewError("");
               }}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
+                if (event.key === "Enter" && !isComposingEvent(event)) {
                   event.preventDefault();
                   createPreset();
                 }
@@ -444,7 +445,7 @@ export function BashPresetsSection({ config, update }: { config: PermissionsConf
               setTestError("");
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter") {
+              if (event.key === "Enter" && !isComposingEvent(event)) {
                 event.preventDefault();
                 void runTest();
               }

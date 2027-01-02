@@ -12,13 +12,23 @@ import {
   IconTerminal2,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { buildOfficeScene, OFFICE_ZONE_LABELS, type OfficeAgentPlacement } from "../lib/office";
+import { isComposingEvent } from "../lib/keyboard";
+import { formatClockTime } from "../lib/format";
 import { activeSwarmAgents, mergeSwarmEvents, swarmEventSummary, swarmEventsForAgent } from "../lib/swarm-events";
 import type { SwarmAgentState, SwarmGroupState, SwarmTimelineEvent, SwarmTranscriptEvent } from "../types";
 import { NookFigure } from "./NookFigure";
 import { Spinner } from "./Spinner";
 
 type DrawerTab = "brief" | "chat" | "report" | "events";
+const DRAWER_TABS: DrawerTab[] = ["brief", "chat", "report", "events"];
+const DRAWER_TAB_KEYS: Record<DrawerTab, string> = {
+  brief: "office.tab.brief",
+  chat: "office.tab.chat",
+  report: "office.tab.report",
+  events: "office.tab.events",
+};
 
 interface NookOfficeProps {
   groups: SwarmGroupState[];
@@ -37,56 +47,82 @@ function prefersReducedMotion(): boolean {
 }
 
 function formatClock(ts: number): string {
-  try {
-    return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  } catch {
-    return "";
-  }
+  return formatClockTime(ts);
 }
 
-function statusLabel(agent: SwarmAgentState): string {
-  if (agent.awaitingDecision) return "Needs decision";
-  if (agent.status === "running") return "Running";
-  if (agent.status === "queued") return "Queued";
-  if (agent.status === "completed") return "Completed";
-  if (agent.status === "recalled") return "Recalled (partial)";
-  if (agent.status === "cancelled") return "Cancelled";
-  if (agent.status === "failed") return "Failed";
-  if (agent.status === "aborted") return "Aborted";
-  if (agent.status === "skipped") return "Skipped";
-  return agent.status;
+const STATUS_KEYS: Record<string, string> = {
+  running: "office.status.running",
+  queued: "office.status.queued",
+  completed: "office.status.completed",
+  recalled: "office.status.recalledPartial",
+  cancelled: "office.status.cancelled",
+  failed: "office.status.failed",
+  aborted: "office.status.aborted",
+  skipped: "office.status.skipped",
+};
+
+const ACTION_KEYS: Record<string, string> = {
+  Working: "office.action.working",
+  "Needs decision": "office.status.needsDecision",
+  "Waiting for a slot": "office.action.waitingSlot",
+  "Running terminal": "office.action.runningTerminal",
+  "Editing files": "office.action.editingFiles",
+  "Consulting notes": "office.action.consultingNotes",
+  Reading: "office.action.reading",
+  Writing: "office.action.writing",
+  "Starting up": "office.action.startingUp",
+  Thinking: "office.action.thinking",
+  Aborted: "office.status.aborted",
+  "Hit an error": "office.action.hitError",
+  "Worktree discarded · asleep": "office.action.worktreeDiscarded",
+  "Done · asleep": "office.action.done",
+  "Recalled · sitting down": "office.action.recalled",
+  "Cancelled · sitting down": "office.action.cancelled",
+  Skipped: "office.status.skipped",
+};
+
+function statusLabel(agent: SwarmAgentState, t: (key: string) => string): string {
+  if (agent.awaitingDecision) return t("office.status.needsDecision");
+  const key = STATUS_KEYS[agent.status];
+  return key ? t(key) : agent.status;
 }
 
-function transcriptKindLabel(kind: SwarmTranscriptEvent["kind"]): string {
+function actionLabel(action: string, t: (key: string) => string): string {
+  const key = ACTION_KEYS[action];
+  return key ? t(key) : action;
+}
+
+function transcriptKindKey(kind: SwarmTranscriptEvent["kind"]): string {
   switch (kind) {
     case "user":
-      return "Brief";
+      return "office.tab.brief";
     case "assistant":
-      return "Assistant";
+      return "office.transcript.assistant";
     case "thinking":
-      return "Thinking";
+      return "office.transcript.thinking";
     case "tool_call":
-      return "Tool call";
+      return "office.transcript.toolCall";
     case "tool_result":
-      return "Tool result";
+      return "office.transcript.toolResult";
     case "error":
-      return "Error";
+      return "office.transcript.error";
     default:
-      return "Meta";
+      return "office.transcript.meta";
   }
 }
 
 function TranscriptEntry({ event }: { event: SwarmTranscriptEvent }) {
+  const { t } = useI18n();
   const body =
     event.kind === "tool_call"
-      ? `${event.toolName || "tool"}${event.toolCallId ? ` · ${event.toolCallId}` : ""}\n${event.args || ""}`
+      ? `${event.toolName || t("office.transcript.toolFallback")}${event.toolCallId ? ` · ${event.toolCallId}` : ""}\n${event.args || ""}`
       : event.kind === "tool_result"
-        ? `${event.toolName ? `${event.toolName}${event.isError ? " · error" : ""}\n` : ""}${event.output || ""}`
+        ? `${event.toolName ? `${event.toolName}${event.isError ? t("office.transcript.toolErrorSuffix") : ""}\n` : ""}${event.output || ""}`
         : event.text || "";
   return (
     <div className={`office-chat-entry kind-${event.kind} ${event.isError ? "is-error" : ""}`}>
       <div className="office-chat-entry-head">
-        <span className="office-chat-kind">{transcriptKindLabel(event.kind)}</span>
+        <span className="office-chat-kind">{t(transcriptKindKey(event.kind))}</span>
         {event.model && <span className="office-chat-model">{event.model}</span>}
         {event.stopReason && <span className="office-chat-stop">{event.stopReason}</span>}
         <span className="office-chat-time">{formatClock(event.timestamp)}</span>
@@ -97,6 +133,7 @@ function TranscriptEntry({ event }: { event: SwarmTranscriptEvent }) {
 }
 
 export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList }: NookOfficeProps) {
+  const { t } = useI18n();
   const swarmEvents = useApp((s) => s.swarmEvents);
   const extendSwarmAgent = useApp((s) => s.extendSwarmAgent);
   const recallSwarmAgent = useApp((s) => s.recallSwarmAgent);
@@ -202,8 +239,8 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
   if (scene.placements.length === 0) {
     return (
       <div className="office-empty modal-empty">
-        <p>No subagents to host in the office yet.</p>
-        <p className="modal-hint">Start a subagent or swarm from the composer — each Nook will get a desk, a name and a job.</p>
+        <p>{t("office.emptyTitle")}</p>
+        <p className="modal-hint">{t("office.emptyBody")}</p>
       </div>
     );
   }
@@ -229,6 +266,25 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
     if (selected) await hydrateSwarmGroup(selected.groupId);
   };
 
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const tablist = event.currentTarget.closest('[role="tablist"]');
+    if (!tablist) return;
+    const tabs = Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]'));
+    const currentIndex = tabs.indexOf(event.currentTarget);
+    if (currentIndex < 0 || tabs.length === 0) return;
+    let nextIndex = -1;
+    if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabs.length - 1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const nextItem = DRAWER_TABS[nextIndex];
+    if (nextItem) setTab(nextItem);
+    tabs[nextIndex]?.focus();
+  };
+
   const liveTail = agentEvents.slice(-6).reverse();
 
   return (
@@ -236,7 +292,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
       className={`nook-office ${scene.live ? "is-live" : ""} ${paused || reduced ? "is-paused" : ""} ${selected ? "has-drawer" : ""}`}
       data-live={scene.live ? "true" : "false"}
     >
-      <div className="office-scene" role="region" aria-label="Nook Office — live subagents">
+      <div className="office-scene" role="region" aria-label={t("office.sceneAria")}>
         <div className="office-wall" aria-hidden="true">
           <div className="office-window-arch">
             <span className="office-moon" />
@@ -270,15 +326,15 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
         </div>
         <div className="office-floor" aria-hidden="true" />
         <div className="office-rug" aria-hidden="true" />
-        <div className="office-zone-label zone-desk" aria-hidden="true">Desks</div>
-        <div className="office-zone-label zone-lounge" aria-hidden="true">Lounge</div>
-        <div className="office-zone-label zone-board" aria-hidden="true">Board</div>
-        <div className="office-zone-label zone-bed" aria-hidden="true">Bedroom</div>
+        <div className="office-zone-label zone-desk" aria-hidden="true">{t("office.zone.desks")}</div>
+        <div className="office-zone-label zone-lounge" aria-hidden="true">{t("office.zone.lounge")}</div>
+        <div className="office-zone-label zone-board" aria-hidden="true">{t("office.zone.board")}</div>
+        <div className="office-zone-label zone-bed" aria-hidden="true">{t("office.zone.bedroom")}</div>
 
         <div className="office-board" aria-hidden="true">
           <div className="office-board-frame">
             <div className="office-board-canvas">
-              <span className="office-board-title">Decision board</span>
+              <span className="office-board-title">{t("office.decisionBoard")}</span>
               <span className="office-board-line line-a" />
               <span className="office-board-line line-b" />
               <span className="office-board-line line-c" />
@@ -375,6 +431,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
         </div>
         {scene.placements.map((item) => {
           const selectedNow = selected?.groupId === item.groupId && selected?.agentId === item.agentId;
+          const itemAction = actionLabel(item.action, t);
           return (
             <button
               key={item.key}
@@ -382,8 +439,13 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
               className={`office-nook zone-${item.zone} status-${item.status} ${item.awaitingDecision ? "is-awaiting" : ""} ${item.sleeping ? "is-sleeping" : ""} ${selectedNow ? "is-selected" : ""}`}
               style={{ left: `${item.x}%`, top: `${item.y}%` }}
               onClick={() => selectAgent(item)}
-              title={`${item.displayName} — ${item.action}`}
-              aria-label={`Open ${item.displayName} (${item.role}, ${statusLabel(item.agent)}) — ${item.action}`}
+              title={`${item.displayName} — ${itemAction}`}
+              aria-label={t("office.openAgentAria", {
+                name: item.displayName,
+                role: item.role,
+                status: statusLabel(item.agent, t),
+                action: itemAction,
+              })}
               data-agent-id={item.agentId}
               data-group-id={item.groupId}
               data-zone={item.zone}
@@ -408,14 +470,14 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
           <span className="office-blanket-fold" />
         </div>
         <div className="office-legend" aria-hidden="true">
-          <span><IconActivity size={12} /> {scene.runningCount} working</span>
-          {scene.awaitingCount > 0 && <span className="is-awaiting"><IconAlertTriangle size={12} /> {scene.awaitingCount} needs decision</span>}
-          <span>{scene.sleepingCount} asleep</span>
+          <span><IconActivity size={12} /> {t("office.legend.working", { count: scene.runningCount })}</span>
+          {scene.awaitingCount > 0 && <span className="is-awaiting"><IconAlertTriangle size={12} /> {t("office.legend.needsDecision", { count: scene.awaitingCount })}</span>}
+          <span>{t("office.legend.asleep", { count: scene.sleepingCount })}</span>
         </div>
       </div>
 
       {selected && selectedAgent && (
-        <aside className="office-drawer" aria-label={`${selectedAgent.displayName || selectedAgent.id} details`}>
+        <aside className="office-drawer" aria-label={t("office.detailsAria", { name: selectedAgent.displayName || selectedAgent.id })}>
           <div className="office-drawer-head">
             <div className="office-drawer-who">
               <div className="office-drawer-avatar" aria-hidden="true">
@@ -429,7 +491,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                 <div className="office-drawer-meta">
                   <span className="swarm-role-chip">{selectedAgent.role}</span>
                   <span className={`swarm-status-text status-${selectedAgent.awaitingDecision ? "running" : selectedAgent.status}`}>
-                    {statusLabel(selectedAgent)}
+                    {statusLabel(selectedAgent, t)}
                   </span>
                   {selectedGroup && <span className="office-drawer-group">{selectedGroup.title}</span>}
                 </div>
@@ -439,8 +501,8 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
               type="button"
               className="btn btn-ghost btn-small office-drawer-close"
               onClick={() => setSelected(null)}
-              aria-label="Close agent details"
-              title="Close"
+              aria-label={t("office.closeDetails")}
+              title={t("common.close")}
             >
               <IconChevronRight size={14} />
             </button>
@@ -452,35 +514,35 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => void extendSwarmAgent(selected.groupId, selected.agentId)}
-                  title="Add 5 minutes to the soft deadline"
+                  title={t("office.extendTitle")}
                   disabled={selectedAgent.status !== "running" && !selectedAgent.awaitingDecision}
                 >
-                  <IconClockPlus size={13} /> Extend +5m
+                  <IconClockPlus size={13} /> {t("office.extend")}
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => void recallSwarmAgent(selected.groupId, selected.agentId)}
-                  title="Stop the subagent and keep its partial result"
+                  title={t("office.recallTitle")}
                 >
-                  <IconArrowBackUp size={13} /> Recall
+                  <IconArrowBackUp size={13} /> {t("office.recall")}
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={() => setSteerOpen((value) => !value)}
                   disabled={selectedAgent.status !== "running"}
-                  title="Send guidance to the running subagent"
+                  title={t("office.steerTitle")}
                 >
-                  <IconSend size={13} /> Steer
+                  <IconSend size={13} /> {t("office.steer")}
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small office-cancel"
                   onClick={() => void cancelSwarmAgent(selected.groupId, selected.agentId)}
-                  title="Cancel the subagent"
+                  title={t("office.cancelTitle")}
                 >
-                  <IconPlayerStop size={13} /> Cancel
+                  <IconPlayerStop size={13} /> {t("common.cancel")}
                 </button>
               </>
             )}
@@ -489,9 +551,9 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={() => onOpenList(selected.groupId, selected.agentId)}
-                title="Focus in the List view"
+                title={t("office.listViewTitle")}
               >
-                List view
+                {t("office.listView")}
               </button>
             )}
           </div>
@@ -506,34 +568,48 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
               <input
                 type="text"
                 className="input office-steer-input"
-                placeholder="Steer the subagent…"
+                placeholder={t("office.steerPlaceholder")}
                 value={steerText}
                 onChange={(event) => setSteerText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && isComposingEvent(event)) event.preventDefault();
+                }}
                 autoFocus
-                aria-label="Steer message"
+                aria-label={t("office.steerAria")}
               />
               <button type="submit" className="btn btn-primary btn-small" disabled={!steerText.trim()}>
-                <IconSend size={13} /> Send
+                <IconSend size={13} /> {t("composer.send")}
               </button>
             </form>
           )}
-          <div className="office-drawer-tabs" role="tablist" aria-label="Agent detail tabs">
-            {(["brief", "chat", "report", "events"] as DrawerTab[]).map((item) => (
+          <div className="office-drawer-tabs" role="tablist" aria-label={t("office.tabsAria")}>
+            {DRAWER_TABS.map((item) => (
               <button
                 key={item}
                 type="button"
                 role="tab"
+                id={`office-tab-${item}`}
                 aria-selected={tab === item}
+                aria-controls={`office-tabpanel-${item}`}
+                tabIndex={tab === item ? 0 : -1}
+                data-tab={item}
                 className={`office-tab ${tab === item ? "is-active" : ""}`}
+                onKeyDown={onTabKeyDown}
                 onClick={() => setTab(item)}
               >
-                {item === "brief" ? "Brief" : item === "chat" ? "Chat" : item === "report" ? "Report" : "Events"}
+                {t(DRAWER_TAB_KEYS[item])}
               </button>
             ))}
           </div>
           <div className="office-drawer-body">
             {tab === "brief" && (
-              <div className="office-pane office-pane-brief">
+              <div
+                className="office-pane office-pane-brief"
+                role="tabpanel"
+                id="office-tabpanel-brief"
+                aria-labelledby="office-tab-brief"
+                tabIndex={0}
+              >
                 {selectedAgent.briefWarnings && selectedAgent.briefWarnings.length > 0 && (
                   <div className="swarm-agent-warnings">
                     {selectedAgent.briefWarnings.map((warning) => (
@@ -542,20 +618,26 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                   </div>
                 )}
                 <div className="office-brief-meta">
-                  <span>Model: {selectedAgent.model || "default"}</span>
-                  {selectedAgent.thinking && <span>Thinking: {selectedAgent.thinking}</span>}
-                  <span>Isolation: {selectedAgent.isolation}</span>
-                  <span>Tools: {selectedAgent.tools.join(", ") || "default"}</span>
-                  {selectedAgent.dependsOn.length > 0 && <span>Depends on: {selectedAgent.dependsOn.join(", ")}</span>}
-                  {selectedAgent.worktreePath && <span title={selectedAgent.worktreePath}>Worktree: {selectedAgent.worktreePath.split("/").slice(-2).join("/")}</span>}
+                  <span>{t("office.meta.model", { value: selectedAgent.model || t("office.meta.default") })}</span>
+                  {selectedAgent.thinking && <span>{t("office.meta.thinking", { value: selectedAgent.thinking })}</span>}
+                  <span>{t("office.meta.isolation", { value: selectedAgent.isolation })}</span>
+                  <span>{t("office.meta.tools", { value: selectedAgent.tools.join(", ") || t("office.meta.default") })}</span>
+                  {selectedAgent.dependsOn.length > 0 && <span>{t("office.meta.dependsOn", { value: selectedAgent.dependsOn.join(", ") })}</span>}
+                  {selectedAgent.worktreePath && <span title={selectedAgent.worktreePath}>{t("office.meta.worktree", { value: selectedAgent.worktreePath.split("/").slice(-2).join("/") })}</span>}
                 </div>
                 <pre className="office-brief-text">{selectedAgent.task}</pre>
               </div>
             )}
             {tab === "chat" && (
-              <div className="office-pane office-pane-chat">
+              <div
+                className="office-pane office-pane-chat"
+                role="tabpanel"
+                id="office-tabpanel-chat"
+                aria-labelledby="office-tab-chat"
+                tabIndex={0}
+              >
                 <div className="office-chat-toolbar">
-                  <span className="office-chat-caption">Full live transcript</span>
+                  <span className="office-chat-caption">{t("office.fullTranscript")}</span>
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
@@ -564,13 +646,13 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                       setTranscriptError(null);
                       setTranscriptNonce((value) => value + 1);
                     }}
-                    title="Reload transcript"
+                    title={t("office.reloadTranscriptTitle")}
                   >
-                    <IconRefresh size={13} /> Reload
+                    <IconRefresh size={13} /> {t("office.reload")}
                   </button>
                 </div>
                 {liveTail.length > 0 && (
-                  <div className="office-chat-live" aria-label="Live events">
+                  <div className="office-chat-live" aria-label={t("office.liveEventsAria")}>
                     {liveTail.map((event) => (
                       <div key={`${event.seq}-${event.timestamp}`} className="office-chat-live-line">
                         <span className="office-chat-live-seq">#{event.seq}</span>
@@ -581,7 +663,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                   </div>
                 )}
                 {transcriptLoading && (!transcript || transcript.length === 0) ? (
-                  <div className="office-chat-loading"><Spinner size={16} /> Loading transcript…</div>
+                  <div className="office-chat-loading"><Spinner size={16} /> {t("office.loadingTranscript")}</div>
                 ) : transcriptError && (!transcript || transcript.length === 0) ? (
                   <div className="office-chat-error">
                     <IconAlertTriangle size={13} /> {transcriptError}
@@ -593,16 +675,22 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                     ))}
                   </div>
                 ) : (
-                  <div className="office-chat-empty">No transcript entries yet — the subagent may still be starting up.</div>
+                  <div className="office-chat-empty">{t("office.noTranscript")}</div>
                 )}
               </div>
             )}
             {tab === "report" && (
-              <div className="office-pane office-pane-report">
+              <div
+                className="office-pane office-pane-report"
+                role="tabpanel"
+                id="office-tabpanel-report"
+                aria-labelledby="office-tab-report"
+                tabIndex={0}
+              >
                 <div className="office-report-toolbar">
-                  <span className="office-chat-caption">Final report</span>
+                  <span className="office-chat-caption">{t("office.finalReport")}</span>
                   <button type="button" className="btn btn-ghost btn-small" onClick={() => void loadFullOutput()}>
-                    <IconRefresh size={13} /> Load full output
+                    <IconRefresh size={13} /> {t("office.loadFullOutput")}
                   </button>
                 </div>
                 {selectedAgent.reportWarnings && selectedAgent.reportWarnings.length > 0 && (
@@ -616,13 +704,13 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                   <div className="swarm-report office-report">
                     {selectedAgent.finalReport.outcome && (
                       <div className="swarm-report-section">
-                        <div className="swarm-report-label">Outcome</div>
+                        <div className="swarm-report-label">{t("office.report.outcome")}</div>
                         <div className="swarm-report-text">{selectedAgent.finalReport.outcome}</div>
                       </div>
                     )}
                     {selectedAgent.finalReport.changes.length > 0 && (
                       <div className="swarm-report-section">
-                        <div className="swarm-report-label">Changes</div>
+                        <div className="swarm-report-label">{t("office.report.changes")}</div>
                         <ul className="swarm-report-list">
                           {selectedAgent.finalReport.changes.map((line, index) => <li key={index}>{line}</li>)}
                         </ul>
@@ -630,7 +718,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                     )}
                     {selectedAgent.finalReport.verification.length > 0 && (
                       <div className="swarm-report-section">
-                        <div className="swarm-report-label">Verification</div>
+                        <div className="swarm-report-label">{t("office.report.verification")}</div>
                         <ul className="swarm-report-list">
                           {selectedAgent.finalReport.verification.map((line, index) => <li key={index}>{line}</li>)}
                         </ul>
@@ -638,7 +726,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                     )}
                     {selectedAgent.finalReport.evidence.length > 0 && (
                       <div className="swarm-report-section">
-                        <div className="swarm-report-label">Evidence</div>
+                        <div className="swarm-report-label">{t("office.report.evidence")}</div>
                         <ul className="swarm-report-list">
                           {selectedAgent.finalReport.evidence.map((line, index) => <li key={index}>{line}</li>)}
                         </ul>
@@ -646,7 +734,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                     )}
                     {selectedAgent.finalReport.risks.length > 0 && (
                       <div className="swarm-report-section">
-                        <div className="swarm-report-label">Risks / blockers</div>
+                        <div className="swarm-report-label">{t("office.report.risks")}</div>
                         <ul className="swarm-report-list">
                           {selectedAgent.finalReport.risks.map((line, index) => <li key={index}>{line}</li>)}
                         </ul>
@@ -654,7 +742,7 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                     )}
                     {selectedAgent.finalReport.nextSteps.length > 0 && (
                       <div className="swarm-report-section">
-                        <div className="swarm-report-label">Recommended next steps</div>
+                        <div className="swarm-report-label">{t("office.report.nextSteps")}</div>
                         <ul className="swarm-report-list">
                           {selectedAgent.finalReport.nextSteps.map((line, index) => <li key={index}>{line}</li>)}
                         </ul>
@@ -663,15 +751,21 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                   </div>
                 ) : null}
                 <div className="office-report-output">
-                  <div className="swarm-report-label">Output</div>
-                  <pre className="office-brief-text">{(selectedAgent.output || selectedAgent.provisionalText || selectedAgent.lastText || "(no output yet)")}</pre>
+                  <div className="swarm-report-label">{t("office.report.output")}</div>
+                  <pre className="office-brief-text">{(selectedAgent.output || selectedAgent.provisionalText || selectedAgent.lastText || t("office.noOutput"))}</pre>
                 </div>
               </div>
             )}
             {tab === "events" && (
-              <div className="office-pane office-pane-events">
+              <div
+                className="office-pane office-pane-events"
+                role="tabpanel"
+                id="office-tabpanel-events"
+                aria-labelledby="office-tab-events"
+                tabIndex={0}
+              >
                 {agentEvents.length === 0 ? (
-                  <div className="office-chat-empty">No events recorded for this subagent yet.</div>
+                  <div className="office-chat-empty">{t("office.noEvents")}</div>
                 ) : (
                   <div className="office-event-list">
                     {[...agentEvents].reverse().map((event: SwarmTimelineEvent) => (
@@ -689,6 +783,15 @@ export function NookOffice({ groups, initialGroupId, initialAgentId, onOpenList 
                 )}
               </div>
             )}
+            {DRAWER_TABS.filter((item) => item !== tab).map((item) => (
+              <div
+                key={item}
+                id={`office-tabpanel-${item}`}
+                role="tabpanel"
+                aria-labelledby={`office-tab-${item}`}
+                hidden
+              />
+            ))}
           </div>
         </aside>
       )}

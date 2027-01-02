@@ -5,6 +5,7 @@ import { MessageItem } from "./MessageItem";
 import { EmptyState } from "./EmptyState";
 import { contentToText } from "../../lib/messages";
 import { liveTurnMessageKeys } from "../../lib/tool-collapse";
+import { useI18n } from "../../lib/i18n";
 import { ChatScrollContext } from "./chat-scroll-context";
 import type { RecallJump, UIMessage } from "../../types";
 
@@ -107,6 +108,7 @@ function findRecallTarget(
 }
 
 export function MessageList() {
+  const { t } = useI18n();
   const messages = useApp((s) => s.messages);
   const toolExec = useApp((s) => s.toolExec);
   const busy = useApp((s) => s.busy);
@@ -183,7 +185,7 @@ export function MessageList() {
     return map;
   }, [visible]);
 
-  const actionsDisabledReason = compacting ? "Compacting context — wait for it to finish" : null;
+  const actionsDisabledReason = compacting ? t("messageList.compactingReason") : null;
 
   useEffect(() => {
     const jump = recallJump;
@@ -195,12 +197,12 @@ export function MessageList() {
     handledRecallSeqRef.current = jump.seq;
     if (!target) {
       if (rpcStatus === "ready") {
-        pushToast("Could not locate that message on the active branch — it may have been compacted or rolled back", "info");
+        pushToast(t("messageList.recallNotFound"), "info");
       }
       return;
     }
     if (target.fallback) {
-      pushToast("Match is not on the active branch — showing the nearest message from that time", "info");
+      pushToast(t("messageList.recallFallback"), "info");
     }
     atBottomRef.current = false;
     setShowJump(true);
@@ -227,7 +229,7 @@ export function MessageList() {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => scrollAttempt(0));
     });
-  }, [recallJump, activeSessionPath, messages, rpcStatus, visible, visibleCount, pushToast]);
+  }, [recallJump, activeSessionPath, messages, rpcStatus, visible, visibleCount, pushToast, t]);
 
   useEffect(
     () => () => {
@@ -368,7 +370,7 @@ export function MessageList() {
               {hiddenCount > 0 && (
                 <button className="load-earlier" onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}>
                   <IconChevronUp size={15} />
-                  <span>Show {Math.min(PAGE_SIZE, hiddenCount)} earlier messages · {hiddenCount} hidden</span>
+                  <span>{t("messageList.showEarlier", { shown: Math.min(PAGE_SIZE, hiddenCount), hidden: hiddenCount })}</span>
                 </button>
               )}
               {shown.map((message) => (
@@ -394,9 +396,9 @@ export function MessageList() {
         </div>
       </div>
         {showJump && (
-          <button className="jump-bottom" onClick={() => scrollToBottom()} title="Scroll to latest">
+          <button className="jump-bottom" onClick={() => scrollToBottom()} title={t("messageList.scrollToLatest")}>
             <IconArrowDown size={16} />
-            <span>Latest</span>
+            <span>{t("messageList.latest")}</span>
           </button>
         )}
       </div>

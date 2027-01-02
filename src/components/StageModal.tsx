@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { IconCheck, IconEye, IconGitBranch, IconPlayerPlay, IconRefresh, IconTrash, IconX } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { isComposingEvent } from "../lib/keyboard";
 import { ModalShell } from "./ModalShell";
 import type { StageCompareResult, StageDiffResult, StageTake } from "../types";
 
@@ -165,7 +166,7 @@ export function StageModal() {
               aria-label="Take label"
               spellCheck={false}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !creating && !stageBusy) void create();
+                if (event.key === "Enter" && !isComposingEvent(event) && !creating && !stageBusy) void create();
               }}
             />
             <button className="btn btn-accent btn-small" onClick={() => void create()} disabled={stageBusy || loading || Boolean(error)}>

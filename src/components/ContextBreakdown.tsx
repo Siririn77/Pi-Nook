@@ -10,7 +10,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import { useI18n } from "../lib/i18n";
+import { getI18nMeta, useI18n } from "../lib/i18n";
 import { Spinner } from "./Spinner";
 import {
   CONTEXT_BUCKET_META,
@@ -37,10 +37,15 @@ function formatUpdatedAt(iso?: string): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
+  const options: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", second: "2-digit" };
   try {
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return new Intl.DateTimeFormat(getI18nMeta().locale || "en", options).format(date);
   } catch {
-    return "";
+    try {
+      return new Intl.DateTimeFormat("en", options).format(date);
+    } catch {
+      return "";
+    }
   }
 }
 

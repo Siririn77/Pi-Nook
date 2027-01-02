@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { IconCheck, IconRefresh, IconShieldLock } from "@tabler/icons-react";
 import type { BrowserSettings, ProviderTestResult, PublicSearchConfig } from "../types";
 import { HarnessSelect } from "./HarnessSelect";
+import { isComposingEvent } from "../lib/keyboard";
 
 function maskStatus(provider: { configured: boolean; source: string; keyMasked: string; needsKey: boolean; id: string }): string {
   if (provider.id === "duckduckgo") return "Keyless fallback";
@@ -216,7 +217,7 @@ export function BrowserSettingsSection() {
                       aria-label={`${provider.label} API key`}
                       onChange={(event) => setKeyInputs((prev) => ({ ...prev, [provider.id]: event.target.value }))}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter" && keyInputs[provider.id]) void saveProvider(provider.id);
+                        if (event.key === "Enter" && !isComposingEvent(event) && keyInputs[provider.id]) void saveProvider(provider.id);
                       }}
                     />
                     <button

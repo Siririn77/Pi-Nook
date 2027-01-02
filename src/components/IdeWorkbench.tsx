@@ -27,10 +27,12 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useI18n } from "../lib/i18n";
+import { isComposingEvent } from "../lib/keyboard";
 import { highlight as highlightIdeCode, languageLabelFor } from "../lib/ide-syntax";
 import type { UiIdePrefs } from "../lib/settings-registry";
 import type { IdeChangedPayload, IdeComment, IdeProposal, IdeProposalEvent, IdeTreeEntry } from "../types";
 import { LogoMark } from "./LogoMark";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 export interface IdeWorkbenchProps {
   workspaceRoot: string;
@@ -54,6 +56,11 @@ interface EditorTab {
   readOnly?: boolean;
   error?: string;
 }
+
+type PendingClose =
+  | { kind: "tab"; path: string; name: string }
+  | { kind: "ide"; count: number }
+  | { kind: "window"; count: number };
 
 interface DiffRow {
   type: "ctx" | "add" | "del" | "hunk";
@@ -312,6 +319,7 @@ export function IdeWorkbench({
   const [inlineStatus, setInlineStatus] = useState<string | null>(null);
   const [inlineSending, setInlineSending] = useState(false);
   const [openingWindow, setOpeningWindow] = useState(false);
+  const [pendingClose, setPendingClose] = useState<PendingClose | null>(null);
 
   // Workbench chrome state: activity rail, explorer (collapsible + resizable) and side tabs.
   const [explorerOpen, setExplorerOpen] = useState(true);
@@ -346,6 +354,12 @@ export function IdeWorkbench({
   const selectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
   const openingRef = useRef<Set<string>>(new Set());
   const autoSaveTimerRef = useRef<number | null>(null);
+  const autoSavePathRef = useRef<string | null>(null);
+  const savePromisesRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const saveTabRef = useRef<(targetPath?: string) => Promise<boolean>>(() => Promise.resolve(false));
+  const closeFocusRef = useRef<HTMLElement | null>(null);
+  const closingRef = useRef(false);
+  const allowUnloadRef = useRef(false);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
   const quickRestoreRef = useRef<HTMLElement | null>(null);
   const quickOpenOpenRef = useRef(false);
@@ -828,24 +842,41 @@ export function IdeWorkbench({
   }, []);
 
   const saveTab = useCallback(
-    async (targetPath?: string) => {
+    async (targetPath?: string): Promise<boolean> => {
       const path = targetPath || activePathRef.current;
-      if (!path) return;
+      if (!path) return false;
+      const inFlight = savePromisesRef.current.get(path);
+      if (inFlight) return inFlight;
       const tab = tabsRef.current.find((item) => item.path === path);
-      if (!tab || tab.readOnly || tab.loading || tab.saving) return;
-      if (tab.text === tab.savedText && tab.hash) return;
-      setSaveError(null);
-      setTabs((prev) => prev.map((item) => (item.path === path ? { ...item, saving: true } : item)));
-      try {
-        const content = tab.text;
-        const result = await window.piDesktop.ide.save({
-          workspaceRoot,
-          path,
-          content,
-          expectedHash: tab.hash,
-        });
-        setTabs((prev) =>
-          prev.map((item) =>
+      if (!tab || tab.readOnly || tab.loading) return false;
+      if (tab.text === tab.savedText && tab.hash) return true;
+      const task = (async (): Promise<boolean> => {
+        setSaveError(null);
+        setTabs((prev) => prev.map((item) => (item.path === path ? { ...item, saving: true } : item)));
+        try {
+          const content = tab.text;
+          const result = await window.piDesktop.ide.save({
+            workspaceRoot,
+            path,
+            content,
+            expectedHash: tab.hash,
+          });
+          setTabs((prev) =>
+            prev.map((item) =>
+              item.path === path
+                ? {
+                    ...item,
+                    savedText: content,
+                    hash: result.hash,
+                    mtime: result.mtime,
+                    saving: false,
+                  }
+                : item,
+            ),
+          );
+          // Keep the synchronous ref in step so close guards see the saved
+          // state immediately after an awaited save.
+          tabsRef.current = tabsRef.current.map((item) =>
             item.path === path
               ? {
                   ...item,
@@ -855,42 +886,81 @@ export function IdeWorkbench({
                   saving: false,
                 }
               : item,
-          ),
-        );
-        setStatus(t("ide.saved"));
-        setSavePulse((value) => value + 1);
-      } catch (error) {
-        const message = errorMessage(error);
-        setTabs((prev) => prev.map((item) => (item.path === path ? { ...item, saving: false } : item)));
-        setSaveError(/changed on disk|ECONFLICT/i.test(message) ? t("ide.conflict") : `${t("ide.saveFailed")}: ${message}`);
-      }
+          );
+          setStatus(t("ide.saved"));
+          setSavePulse((value) => value + 1);
+          return true;
+        } catch (error) {
+          const message = errorMessage(error);
+          setTabs((prev) => prev.map((item) => (item.path === path ? { ...item, saving: false } : item)));
+          setSaveError(/changed on disk|ECONFLICT/i.test(message) ? t("ide.conflict") : `${t("ide.saveFailed")}: ${message}`);
+          return false;
+        } finally {
+          savePromisesRef.current.delete(path);
+        }
+      })();
+      savePromisesRef.current.set(path, task);
+      return task;
     },
     [workspaceRoot, t],
   );
+  saveTabRef.current = saveTab;
+
+  const clearPendingAutoSave = useCallback((path?: string) => {
+    if (path !== undefined && autoSavePathRef.current !== path) return;
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    autoSavePathRef.current = null;
+  }, []);
+
+  const flushPendingAutoSave = useCallback(() => {
+    const path = autoSavePathRef.current;
+    clearPendingAutoSave();
+    if (path) void saveTabRef.current(path);
+  }, [clearPendingAutoSave]);
+
+  // Flush a pending debounced auto-save on unmount instead of dropping the edit.
+  useEffect(() => () => flushPendingAutoSave(), [flushPendingAutoSave]);
 
   // Auto-save (debounced) when enabled in Settings → Editor & IDE.
   useEffect(() => {
-    if (!uiPrefs.autoSave || !activeTab || activeTab.readOnly || activeTab.loading) return;
+    if (!uiPrefs.autoSave) {
+      flushPendingAutoSave();
+      return;
+    }
+    const pendingPath = autoSavePathRef.current;
+    if (pendingPath && (!activeTab || pendingPath !== activeTab.path)) flushPendingAutoSave();
+    else clearPendingAutoSave();
+    if (!activeTab || activeTab.readOnly || activeTab.loading) return;
     if (activeTab.text === activeTab.savedText) return;
-    if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
+    autoSavePathRef.current = activeTab.path;
     autoSaveTimerRef.current = window.setTimeout(() => {
       autoSaveTimerRef.current = null;
+      autoSavePathRef.current = null;
       void saveTab(activeTab.path);
     }, 900);
-    return () => {
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current);
-        autoSaveTimerRef.current = null;
-      }
-    };
-  }, [uiPrefs.autoSave, activeTab, saveTab]);
+  }, [uiPrefs.autoSave, activeTab, saveTab, clearPendingAutoSave, flushPendingAutoSave]);
 
-  const closeTab = (filePath: string) => {
+  const performCloseTab = (filePath: string) => {
     setTabs((prev) => prev.filter((tab) => tab.path !== filePath));
     if (activePathRef.current === filePath) {
       const remaining = tabsRef.current.filter((tab) => tab.path !== filePath);
       setActivePath(remaining.length ? remaining[remaining.length - 1].path : null);
     }
+  };
+
+  const closeTab = (filePath: string) => {
+    const tab = tabsRef.current.find((item) => item.path === filePath);
+    if (!tab) return;
+    if (tab.text === tab.savedText) {
+      performCloseTab(filePath);
+      return;
+    }
+    if (pendingClose) return;
+    closeFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPendingClose({ kind: "tab", path: filePath, name: tab.name });
   };
 
   const revealInExplorer = (folderPath: string) => {
@@ -959,6 +1029,7 @@ export function IdeWorkbench({
   };
 
   const onResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" && isComposingEvent(event)) return;
     const rtl = document.documentElement.dir === "rtl";
     let next: number | null = null;
     if (event.key === "ArrowRight") next = renderedSidebarWidth + (rtl ? -16 : 16);
@@ -1086,6 +1157,7 @@ export function IdeWorkbench({
   };
 
   const handleQuickDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" && isComposingEvent(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -1254,10 +1326,121 @@ export function IdeWorkbench({
     }
   };
 
-  const handleClose = () => {
-    if (onClose) onClose();
-    else if (detached) void window.piDesktop.window.close();
+  const saveDirtyTabs = async (): Promise<boolean> => {
+    const dirtyPathsToSave = tabsRef.current
+      .filter((tab) => tab.text !== tab.savedText && !tab.readOnly && !tab.loading)
+      .map((tab) => tab.path);
+    for (const path of dirtyPathsToSave) {
+      let ok = await saveTabRef.current(path);
+      if (!ok) return false;
+      const current = tabsRef.current.find((tab) => tab.path === path);
+      if (current && current.text !== current.savedText) {
+        ok = await saveTabRef.current(path);
+        if (!ok) return false;
+      }
+    }
+    return true;
   };
+
+  const performWindowClose = () => {
+    allowUnloadRef.current = true;
+    try {
+      const result = window.piDesktop?.window?.close?.();
+      if (result && typeof (result as Promise<unknown>).catch === "function") {
+        void (result as Promise<unknown>).catch(() => {});
+      }
+    } catch {
+      // window already gone
+    }
+  };
+
+  const performCloseIde = () => {
+    if (detached) {
+      performWindowClose();
+      return;
+    }
+    if (onClose) onClose();
+  };
+
+  const requestIdeClose = () => {
+    const dirtyTabs = tabsRef.current.filter((tab) => tab.text !== tab.savedText);
+    if (!dirtyTabs.length) {
+      if (detached) performWindowClose();
+      else if (onClose) onClose();
+      return;
+    }
+    if (pendingClose) return;
+    closeFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPendingClose({ kind: detached ? "window" : "ide", count: dirtyTabs.length });
+  };
+
+  const handleClose = () => {
+    if (!detached && !onClose) return;
+    requestIdeClose();
+  };
+
+  const cancelPendingClose = () => {
+    closeFocusRef.current = null;
+    setPendingClose(null);
+  };
+
+  const confirmPendingClose = async () => {
+    const pending = pendingClose;
+    if (!pending || closingRef.current) return;
+    closingRef.current = true;
+    try {
+      if (pending.kind === "tab") {
+        if (uiPrefs.autoSave) {
+          clearPendingAutoSave(pending.path);
+          let saved = await saveTabRef.current(pending.path);
+          if (saved) {
+            const current = tabsRef.current.find((tab) => tab.path === pending.path);
+            if (current && current.text !== current.savedText) {
+              saved = await saveTabRef.current(pending.path);
+            }
+          }
+          if (!saved) {
+            setPendingClose(null);
+            return;
+          }
+        } else {
+          clearPendingAutoSave(pending.path);
+        }
+        performCloseTab(pending.path);
+        setPendingClose(null);
+        return;
+      }
+      if (uiPrefs.autoSave) {
+        clearPendingAutoSave();
+        const saved = await saveDirtyTabs();
+        if (!saved) {
+          setPendingClose(null);
+          return;
+        }
+      } else {
+        clearPendingAutoSave();
+      }
+      setPendingClose(null);
+      if (pending.kind === "window") performWindowClose();
+      else performCloseIde();
+    } finally {
+      closingRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (allowUnloadRef.current) return;
+      const dirtyTabs = tabsRef.current.filter((tab) => tab.text !== tab.savedText);
+      if (!dirtyTabs.length) return;
+      flushPendingAutoSave();
+      event.preventDefault();
+      event.returnValue = "Unsaved changes";
+      setPendingClose((prev) => (prev?.kind === "window" ? prev : { kind: "window", count: dirtyTabs.length }));
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [flushPendingAutoSave]);
 
   const commentsPanel = (
     <section className="ide-panel-section ide-comments-section" aria-label={t("ide.comments")}>
@@ -1286,7 +1469,7 @@ export function IdeWorkbench({
               aria-label={t("ide.commentPlaceholder")}
               onChange={(event) => setCommentDraft(event.target.value)}
               onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !isComposingEvent(event)) {
                   event.preventDefault();
                   void addComment();
                 }
@@ -1513,6 +1696,25 @@ export function IdeWorkbench({
   const gutterDigits = Math.max(2, String(lineCount).length);
   const quickListId = "ide-quickopen-list";
   const quickOptionId = (index: number) => `ide-quickopen-option-${index}`;
+  const pendingTabName =
+    pendingClose?.kind === "tab"
+      ? tabs.find((tab) => tab.path === pendingClose.path)?.name || pendingClose.name
+      : "";
+  const pendingDirtyCount = pendingClose?.kind === "tab" ? 1 : pendingClose ? pendingClose.count : 0;
+  const pendingMessage = !pendingClose
+    ? ""
+    : pendingClose.kind === "tab"
+      ? uiPrefs.autoSave
+        ? `“${pendingTabName}” has unsaved changes. Save it before closing this tab?`
+        : `“${pendingTabName}” has unsaved changes. Closing this tab will discard them.`
+      : uiPrefs.autoSave
+        ? `${pendingDirtyCount} file${pendingDirtyCount === 1 ? "" : "s"} ${pendingDirtyCount === 1 ? "has" : "have"} unsaved changes. Save all before closing?`
+        : `${pendingDirtyCount} file${pendingDirtyCount === 1 ? "" : "s"} ${pendingDirtyCount === 1 ? "has" : "have"} unsaved changes. Closing will discard them.`;
+  const pendingConfirmLabel = !pendingClose
+    ? ""
+    : uiPrefs.autoSave
+      ? `${t("common.save")}${pendingClose.kind === "tab" ? "" : " all"} & ${t("common.close")}`
+      : "Discard & close";
 
   return (
     <div className={`ide-workbench ${detached ? "is-detached" : ""}`} data-ide-workspace={workspaceRoot}>
@@ -2185,7 +2387,7 @@ export function IdeWorkbench({
                     value={inlinePrompt}
                     onChange={(event) => setInlinePrompt(event.target.value)}
                     onKeyDown={(event) => {
-                      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                      if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !isComposingEvent(event)) {
                         event.preventDefault();
                         if (!inlineSending && inlinePrompt.trim()) void sendInlineAi("ask");
                       }
@@ -2442,6 +2644,18 @@ export function IdeWorkbench({
             </div>
           </div>
         </div>
+      ) : null}
+      {pendingClose ? (
+        <ConfirmDialog
+          title={t("ide.unsaved")}
+          message={pendingMessage}
+          confirmLabel={pendingConfirmLabel}
+          cancelLabel={t("common.cancel")}
+          danger={!uiPrefs.autoSave}
+          returnFocusTo={closeFocusRef.current}
+          onConfirm={() => void confirmPendingClose()}
+          onCancel={cancelPendingClose}
+        />
       ) : null}
     </div>
   );

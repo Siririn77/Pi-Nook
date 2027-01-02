@@ -2,6 +2,7 @@ import React from "react";
 import { useApp } from "../state/store";
 import { formatCost, formatNumber } from "../lib/format";
 import { effectiveContextBudget } from "../lib/context";
+import { useI18n } from "../lib/i18n";
 import { Spinner } from "./Spinner";
 
 function useContextRingState() {
@@ -27,6 +28,7 @@ function useContextRingState() {
 }
 
 export function ContextRing({ compact = false, compacting = false }: { compact?: boolean; compacting?: boolean }) {
+  const { t } = useI18n();
   const { stats, autoCompactionEnabled, budget, limit, tokens, rawPercent, percent, estimated, tone, tokensText } =
     useContextRingState();
   const radius = 9;
@@ -35,27 +37,39 @@ export function ContextRing({ compact = false, compacting = false }: { compact?:
   const parts: string[] = [];
   if (limit > 0) {
     const percentText = rawPercent != null ? `${rawPercent.toFixed(1)}%` : "—";
-    parts.push(`Context ${tokensText} / ${formatNumber(limit)} (${percentText} of limit)`);
-    if (tokens != null) parts.push(`${formatNumber(Math.max(0, limit - tokens))} tokens left before compaction`);
+    parts.push(t("contextRing.context", { tokens: tokensText, limit: formatNumber(limit), percent: percentText }));
+    if (tokens != null) {
+      parts.push(t("contextRing.tokensLeft", { tokens: formatNumber(Math.max(0, limit - tokens)) }));
+    }
     if (budget.window > 0) {
       const windowNote = budget.hasSettings
-        ? `Model window ${formatNumber(budget.window)} · reserve ${formatNumber(budget.reserveTokens)} · auto-compaction ${autoCompactionEnabled ? "on" : "off"}`
-        : `Model window ${formatNumber(budget.window)} · using full window (no compaction override)`;
+        ? t("contextRing.modelWindowAuto", {
+            window: formatNumber(budget.window),
+            reserve: formatNumber(budget.reserveTokens),
+            state: autoCompactionEnabled ? t("contextRing.on") : t("contextRing.off"),
+          })
+        : t("contextRing.modelWindowFull", { window: formatNumber(budget.window) });
       parts.push(windowNote);
     }
-    if (estimated) parts.push("Estimated — updates after the next model response");
-    else parts.push("Live provider usage");
+    if (estimated) parts.push(t("contextRing.estimatedNote"));
+    else parts.push(t("contextRing.liveUsage"));
   } else {
-    parts.push("Context usage unavailable");
+    parts.push(t("contextRing.unavailable"));
   }
-  if (stats?.cost != null) parts.push(`Cost ${formatCost(stats.cost)}`);
-  if (compacting) parts.push("Compacting context — new messages go to the queue");
+  if (stats?.cost != null) parts.push(t("contextRing.cost", { cost: formatCost(stats.cost) }));
+  if (compacting) parts.push(t("contextRing.compactingNote"));
   return (
     <div
       className={`context-ring ${compact ? "is-compact" : ""} ${estimated ? "is-estimated" : ""} ${compacting ? "is-compacting" : ""}`.trim()}
       title={parts.join("\n")}
       role="img"
-      aria-label={compacting ? "Compacting context" : rawPercent != null ? `Context ${rawPercent.toFixed(0)}%` : "Context usage unavailable"}
+      aria-label={
+        compacting
+          ? t("contextRing.compactingAria")
+          : rawPercent != null
+            ? t("contextRing.percentAria", { percent: rawPercent.toFixed(0) })
+            : t("contextRing.unavailable")
+      }
       aria-busy={compacting || undefined}
     >
       <svg width={compact ? 20 : 24} height={compact ? 20 : 24} viewBox="0 0 24 24">

@@ -1,4 +1,7 @@
-import React from "react";
+import React, { useId, useRef } from "react";
+import { createPortal } from "react-dom";
+import { useDialogFocus } from "./dialog-focus";
+import { useI18n } from "../lib/i18n";
 
 interface ConfirmDialogProps {
   title: string;
@@ -6,6 +9,7 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  returnFocusTo?: HTMLElement | null;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -13,26 +17,58 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({
   title,
   message,
-  confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
+  confirmLabel,
+  cancelLabel,
   danger = false,
+  returnFocusTo = null,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  return (
+  const { t } = useI18n();
+  const confirmText = confirmLabel || t("common.confirm");
+  const cancelText = cancelLabel || t("common.cancel");
+  const titleId = useId();
+  const descId = useId();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  useDialogFocus({
+    containerRef: cardRef,
+    onEscape: onCancel,
+    initialFocusRef: cancelRef,
+    restoreFocusTo: returnFocusTo,
+  });
+
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <div className="modal-overlay" onClick={onCancel}>
-      <div className="modal-card modal-small" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-title">{title}</div>
-        <div className="modal-message">{message}</div>
+      <div
+        ref={cardRef}
+        className="modal-card modal-small"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-title" id={titleId}>
+          {title}
+        </div>
+        <div className="modal-message" id={descId}>
+          {message}
+        </div>
         <div className="modal-actions">
-          <button className="btn btn-ghost" onClick={onCancel}>
-            {cancelLabel}
+          <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel}>
+            {cancelText}
           </button>
-          <button className={`btn ${danger ? "btn-danger" : "btn-primary"}`} onClick={onConfirm} autoFocus>
-            {confirmLabel}
+          <button type="button" className={`btn ${danger ? "btn-danger" : "btn-primary"}`} onClick={onConfirm}>
+            {confirmText}
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

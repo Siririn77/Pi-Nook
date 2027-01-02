@@ -17,6 +17,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
+import { useDialogFocus } from "./dialog-focus";
 import { useI18n } from "../lib/i18n";
 import {
   ROUTER_MAX_FALLBACKS,
@@ -251,7 +252,15 @@ export function ModelRouterSettings() {
   const [previewResult, setPreviewResult] = useState<RouterRouteResult | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [previewRunning, setPreviewRunning] = useState(false);
-  const confirmAcceptRef = useRef<HTMLButtonElement>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useDialogFocus({
+    active: Boolean(confirm),
+    containerRef: confirmDialogRef,
+    onEscape: () => setConfirm(null),
+    initialFocusRef: confirmCancelRef,
+  });
 
   useEffect(() => {
     void loadRouterConfig();
@@ -274,12 +283,6 @@ export function ModelRouterSettings() {
     setGuardDraft(draftFromGuard(config.guard));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routerConfig]);
-
-  useEffect(() => {
-    if (!confirm) return;
-    const timer = window.setTimeout(() => confirmAcceptRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, [confirm]);
 
   const catalog = useMemo<CatalogModel[]>(() => {
     const map = new Map<string, CatalogModel>();
@@ -1180,7 +1183,7 @@ export function ModelRouterSettings() {
                           ? `${rule.target?.provider || t("router.anyProvider")}/${rule.target?.modelId || t("router.anyModel")}`
                           : t("router.anyModel"),
                     })}
-                    {rule.target?.thinking ? ` · thinking ${rule.target.thinking}` : ""}
+                    {rule.target?.thinking ? t("router.thinkingSuffix", { level: rule.target.thinking }) : ""}
                   </span>
                   <span className="router-rule-fallback">
                     {rule.fallback && rule.fallback.length > 0
@@ -1407,7 +1410,7 @@ export function ModelRouterSettings() {
                   <span className="router-preview-label">{t("router.previewTarget")}</span>
                   <span className="router-preview-value router-preview-target">
                     {previewResult.target
-                      ? `${previewResult.target.provider}/${previewResult.target.modelId}${previewResult.target.thinking ? ` · thinking ${previewResult.target.thinking}` : ""}`
+                      ? `${previewResult.target.provider}/${previewResult.target.modelId}${previewResult.target.thinking ? t("router.thinkingSuffix", { level: previewResult.target.thinking }) : ""}`
                       : t("router.previewNoTarget")}
                   </span>
                 </div>
@@ -1478,37 +1481,35 @@ export function ModelRouterSettings() {
       </section>
 
       {confirm ? (
-        <div
-          className="router-confirm-overlay"
-          onClick={() => setConfirm(null)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              setConfirm(null);
-            }
-          }}
-        >
+        <div className="router-confirm-overlay" onClick={() => setConfirm(null)}>
           <div
+            ref={confirmDialogRef}
             className="router-confirm-dialog"
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="router-confirm-title"
+            aria-describedby="router-confirm-desc"
+            tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
           >
             <h4 id="router-confirm-title" className="router-confirm-title">
               {confirm.kind === "reset-usage" ? t("router.usageResetTitle") : t("router.ruleDeleteTitle")}
             </h4>
-            <p className="router-confirm-desc">
+            <p className="router-confirm-desc" id="router-confirm-desc">
               {confirm.kind === "reset-usage"
                 ? t("router.usageResetDesc")
                 : t("router.ruleDeleteDesc", { name: confirm.rule.name })}
             </p>
             <div className="router-confirm-actions">
-              <button type="button" className="btn btn-ghost btn-small router-confirm-cancel" onClick={() => setConfirm(null)}>
+              <button
+                ref={confirmCancelRef}
+                type="button"
+                className="btn btn-ghost btn-small router-confirm-cancel"
+                onClick={() => setConfirm(null)}
+              >
                 {t("router.cancel")}
               </button>
               <button
-                ref={confirmAcceptRef}
                 type="button"
                 className="btn btn-small btn-danger router-confirm-accept"
                 onClick={() => void acceptConfirm()}

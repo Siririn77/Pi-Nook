@@ -28,6 +28,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
+import { useDialogFocus } from "./dialog-focus";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import type {
@@ -37,6 +38,7 @@ import type {
   AccessSecretField,
   AccessVaultSaveInput,
 } from "../types";
+import { formatDateTimeFull } from "../lib/format";
 
 const PROTOCOLS: AccessProtocol[] = ["ssh", "sftp", "ftp", "ftps"];
 const DEFAULT_PORTS: Record<AccessProtocol, number> = { ssh: 22, sftp: 22, ftp: 21, ftps: 21 };
@@ -120,7 +122,7 @@ function formatTimestamp(ms: number, language: string): string {
   try {
     return new Intl.DateTimeFormat(language || undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
   } catch {
-    return date.toLocaleString();
+    return formatDateTimeFull(date.getTime());
   }
 }
 
@@ -155,12 +157,14 @@ export function AccessVaultSettings() {
   const [listError, setListError] = useState("");
   const [filter, setFilter] = useState("");
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!confirm) return;
-    const timer = window.setTimeout(() => cancelRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, [confirm]);
+  useDialogFocus({
+    active: Boolean(confirm),
+    containerRef: confirmDialogRef,
+    onEscape: () => setConfirm(null),
+    initialFocusRef: cancelRef,
+  });
 
   useEffect(() => {
     if (!available) setEditor(null);
@@ -880,20 +884,15 @@ export function AccessVaultSettings() {
       {confirm && confirmCopy ? (
         <div className="access-vault-confirm-backdrop" onClick={() => setConfirm(null)}>
           <div
+            ref={confirmDialogRef}
             className="access-vault-confirm-dialog"
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="access-vault-confirm-title"
             aria-describedby="access-vault-confirm-desc"
             data-confirm-kind={confirm.kind}
+            tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                event.preventDefault();
-                setConfirm(null);
-              }
-            }}
           >
             <div className="access-vault-confirm-head">
               <span className="access-vault-confirm-icon" aria-hidden="true">

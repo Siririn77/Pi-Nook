@@ -21,6 +21,7 @@ import {
   IconSearch,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { hasTaskNumberPrefix } from "../lib/todo";
 import { basenameOf, formatBytes, formatCost, formatNumber, formatTime, homeShorten } from "../lib/format";
 import { effectiveContextBudget } from "../lib/context";
@@ -38,6 +39,7 @@ import type {
 } from "../types";
 
 export function PlanPanel() {
+  const { t } = useI18n();
   const planState = useApp((s) => s.planState);
   const [copied, setCopied] = useState(false);
   const steps = planState.plan
@@ -49,8 +51,8 @@ export function PlanPanel() {
         <div className="rail-empty-icon">
           <IconMap size={26} />
         </div>
-        <div className="rail-empty-title">No plan yet</div>
-        <p>Switch to Plan mode in the composer and ask the agent to research and draft a plan.</p>
+        <div className="rail-empty-title">{t("panels.plan.emptyTitle")}</div>
+        <p>{t("panels.plan.emptyBody")}</p>
       </div>
     );
   }
@@ -59,17 +61,17 @@ export function PlanPanel() {
       <div className="plan-panel-head">
         <div>
           <div className="rail-eyebrow">
-            {planState.active ? <span className="badge badge-accent">Plan mode active</span> : <span className="badge">Saved plan</span>}
+            {planState.active ? <span className="badge badge-accent">{t("panels.plan.activeBadge")}</span> : <span className="badge">{t("panels.plan.savedBadge")}</span>}
           </div>
-          <h2 className="plan-panel-title">{planState.title || "Implementation plan"}</h2>
+          <h2 className="plan-panel-title">{planState.title || t("panels.plan.defaultTitle")}</h2>
           <div className="plan-panel-meta">
-            {steps > 0 && <span>{steps} step{steps === 1 ? "" : "s"}</span>}
-            {planState.updatedAt && <span>Updated {formatTime(planState.updatedAt)}</span>}
+            {steps > 0 && <span>{t("panels.plan.steps", { count: steps })}</span>}
+            {planState.updatedAt && <span>{t("context.updated", { time: formatTime(planState.updatedAt) })}</span>}
           </div>
         </div>
         <button
           className="icon-btn"
-          title="Copy plan"
+          title={t("panels.plan.copy")}
           onClick={() => {
             void navigator.clipboard?.writeText(planState.plan);
             setCopied(true);
@@ -84,7 +86,7 @@ export function PlanPanel() {
           <Markdown compact>{planState.plan}</Markdown>
         </div>
       ) : (
-        <div className="rail-empty-inline">Plan mode is on — the agent hasn't published a plan yet.</div>
+        <div className="rail-empty-inline">{t("panels.plan.pending")}</div>
       )}
     </div>
   );
@@ -98,6 +100,7 @@ function TodoStatusIcon({ status }: { status: TodoItem["status"] }) {
 }
 
 export function TodoPanel() {
+  const { t } = useI18n();
   const items = useApp((s) => s.todoItems);
   const done = items.filter((i) => i.status === "done").length;
   const percent = items.length ? Math.round((done / items.length) * 100) : 0;
@@ -107,8 +110,8 @@ export function TodoPanel() {
         <div className="rail-empty-icon">
           <IconClipboardList size={26} />
         </div>
-        <div className="rail-empty-title">No task list yet</div>
-        <p>For multi-step work the agent maintains a visible todo list with completion reports.</p>
+        <div className="rail-empty-title">{t("panels.todo.emptyTitle")}</div>
+        <p>{t("panels.todo.emptyBody")}</p>
       </div>
     );
   }
@@ -117,7 +120,7 @@ export function TodoPanel() {
       <div className="todo-panel-head">
         <div className="todo-progress-row">
           <span className="todo-progress-label">
-            {done}/{items.length} done
+            {t("panels.todo.doneCount", { done, total: items.length })}
           </span>
           <span className="todo-progress-percent">{percent}%</span>
         </div>
@@ -137,13 +140,13 @@ export function TodoPanel() {
                   {!hasTaskNumberPrefix(item.title) && <span className="todo-id">#{item.id}</span>}
                   {item.title}
                 </div>
-                <div className="todo-card-status">{item.status.replace("_", " ")}</div>
+                <div className="todo-card-status">{t(`panels.todo.status.${item.status}`) === `panels.todo.status.${item.status}` ? item.status.replace("_", " ") : t(`panels.todo.status.${item.status}`)}</div>
               </div>
             </div>
             {item.details && <div className="todo-card-details">{item.details}</div>}
             {item.report && (
               <div className={`todo-card-report ${item.status === "blocked" ? "is-blocked" : ""}`}>
-                <span className="todo-report-label">{item.status === "blocked" ? "Blocker" : "Report"}</span>
+                <span className="todo-report-label">{item.status === "blocked" ? t("panels.todo.blocker") : t("panels.todo.report")}</span>
                 {item.report}
               </div>
             )}
@@ -155,6 +158,7 @@ export function TodoPanel() {
 }
 
 export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: string; embedded?: boolean } = {}) {
+  const { t } = useI18n();
   const pushToast = useApp((s) => s.pushToast);
   const modal = useApp((s) => s.modal);
   const linkedFactId = initialFactId ?? (modal?.kind === "memory" && typeof modal.payload?.factId === "string" ? modal.payload.factId : null);
@@ -200,7 +204,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
       setDocs(info.docs || []);
       return info;
     } catch (error) {
-      pushToast(`Memory index failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("panels.memory.indexFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
       return null;
     }
   };
@@ -217,7 +221,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
         setSearchResults(null);
       }
     } catch (error) {
-      pushToast(`Memory list failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("panels.memory.listFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
     } finally {
       setListLoading(false);
     }
@@ -231,7 +235,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
       setDocContent(data.content || "");
       setDocSaved(data.content || "");
     } catch (error) {
-      pushToast(`Document read failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("panels.memory.docReadFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
     } finally {
       setDocLoading(false);
     }
@@ -253,14 +257,14 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
 
   const switchTab = (next: "facts" | "docs") => {
     if (next === tab) return;
-    if (tab === "facts" && factDirty && !window.confirm("Discard unsaved fact changes?")) return;
-    if (tab === "docs" && docDirty && !window.confirm(`Discard unsaved changes in ${docName}?`)) return;
+    if (tab === "facts" && factDirty && !window.confirm(t("panels.memory.discardFactChanges"))) return;
+    if (tab === "docs" && docDirty && !window.confirm(t("panels.memory.discardDocChanges", { name: docName }))) return;
     setTab(next);
   };
 
   const selectDoc = (name: string) => {
     if (name === docName) return;
-    if (docDirty && !window.confirm(`Discard unsaved changes in ${docName}?`)) return;
+    if (docDirty && !window.confirm(t("panels.memory.discardDocChanges", { name: docName }))) return;
     void loadDoc(name);
   };
 
@@ -272,9 +276,9 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
       setDocSaved(docContent);
       setDocs((prev) => prev.map((doc) => (doc.name === docName ? { ...doc, ...info } : doc)));
       await refreshIndex();
-      pushToast(`Saved ${docName}`, "info");
+      pushToast(t("panels.memory.savedDoc", { name: docName }), "info");
     } catch (error) {
-      pushToast(`Save failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("panels.memory.saveFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
     } finally {
       setDocSaving(false);
     }
@@ -285,7 +289,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
     try {
       const fact = await window.piDesktop.memory.facts.get(id);
       if (!fact) {
-        pushToast(`Fact not found: ${id}`, "error");
+        pushToast(t("panels.memory.factNotFound", { id }), "error");
         return;
       }
       setSelectedId(fact.id);
@@ -295,7 +299,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
       setEditBody(fact.body);
       setEditTags(fact.tags.join(", "));
     } catch (error) {
-      pushToast(`Fact read failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("panels.memory.factReadFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
     } finally {
       setFactLoading(false);
     }
@@ -303,7 +307,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
 
   const selectFact = (id: string) => {
     if (id === selectedId && !isDraft) return;
-    if (factDirty && !window.confirm("Discard unsaved fact changes?")) return;
+    if (factDirty && !window.confirm(t("panels.memory.discardFactChanges"))) return;
     void loadFact(id);
   };
 
@@ -315,7 +319,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
   }, [linkedFactId]);
 
   const startNewFact = () => {
-    if (factDirty && !window.confirm("Discard unsaved fact changes?")) return;
+    if (factDirty && !window.confirm(t("panels.memory.discardFactChanges"))) return;
     setSelectedId(null);
     setLoaded(null);
     setIsDraft(true);
@@ -337,7 +341,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
     if (factSaving) return;
     const title = editTitle.trim();
     if (!title) {
-      pushToast("Fact title is required", "warning");
+      pushToast(t("panels.memory.factTitleRequired"), "warning");
       return;
     }
     setFactSaving(true);
@@ -357,9 +361,9 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
       setEditTags(fact.tags.join(", "));
       await refreshIndex();
       await loadFacts(query);
-      pushToast(`Saved ${fact.id}`, "info");
+      pushToast(t("panels.memory.savedFact", { id: fact.id }), "info");
     } catch (error) {
-      pushToast(`Save failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("panels.memory.saveFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
     } finally {
       setFactSaving(false);
     }
@@ -371,11 +375,11 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
       return;
     }
     if (!selectedId) return;
-    if (!window.confirm(`Delete ${selectedId}?`)) return;
+    if (!window.confirm(t("panels.memory.deleteConfirm", { id: selectedId }))) return;
     setFactSaving(true);
     try {
       await window.piDesktop.memory.facts.delete(selectedId);
-      pushToast(`Deleted ${selectedId}`, "info");
+      pushToast(t("panels.memory.deletedFact", { id: selectedId }), "info");
       setSelectedId(null);
       setLoaded(null);
       setEditTitle("");
@@ -384,7 +388,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
       await refreshIndex();
       await loadFacts(query);
     } catch (error) {
-      pushToast(`Delete failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      pushToast(t("panels.memory.deleteFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
     } finally {
       setFactSaving(false);
     }
@@ -411,23 +415,23 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
           value={docName}
           onChange={selectDoc}
           disabled={docLoading}
-          ariaLabel="Protected document"
+          ariaLabel={t("panels.memory.protectedDocAria")}
           options={docs.map((doc) => ({
             value: doc.name,
-            label: `${doc.name}${doc.kind === "agents" ? " · instructions" : ""}${!doc.exists ? " (missing)" : ""}`,
+            label: `${doc.name}${doc.kind === "agents" ? t("panels.memory.instructionsTag") : ""}${!doc.exists ? t("panels.memory.missingTag") : ""}`,
           }))}
         />
-        <button className="icon-btn" title="Reload memory" onClick={() => void refreshIndex()}>
+        <button className="icon-btn" title={t("panels.memory.reload")} onClick={() => void refreshIndex()}>
           <IconRefresh size={15} />
         </button>
         <button
           className={`btn btn-primary btn-small ${docDirty ? "" : "is-muted"}`}
           onClick={() => void saveDoc()}
           disabled={!docDirty || docSaving}
-          title="Save document"
+          title={t("panels.memory.saveDoc")}
         >
           {docSaving ? <Spinner size={14} /> : <IconDeviceFloppy size={14} />}
-          <span>Save</span>
+          <span>{t("common.save")}</span>
         </button>
       </div>
       <div className="memory-meta">
@@ -437,24 +441,24 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
         {docs.find((doc) => doc.name === docName)?.exists ? (
           <span>{formatBytes(docs.find((doc) => doc.name === docName)?.size || 0)}</span>
         ) : (
-          <span>missing</span>
+          <span>{t("panels.memory.missing")}</span>
         )}
-        {docDirty && <span className="memory-dirty">unsaved changes</span>}
+        {docDirty && <span className="memory-dirty">{t("panels.memory.unsaved")}</span>}
       </div>
       {docName === "AGENTS.md" ? (
         <div className="memory-warning">
           <IconAlertTriangle size={14} />
-          <span>Instructions &amp; learning protocol for every session. Applies from the next request.</span>
+          <span>{t("panels.memory.agentsNote")}</span>
         </div>
       ) : docName === "soul.md" ? (
         <div className="memory-warning">
           <IconAlertTriangle size={14} />
-          <span>Core identity — edit gently. It cannot be deleted or emptied and is injected first into every prompt.</span>
+          <span>{t("panels.memory.soulNote")}</span>
         </div>
       ) : (
         <div className="memory-warning">
           <IconAlertTriangle size={14} />
-          <span>Protected user document — loaded in full into every prompt. Edit sparingly.</span>
+          <span>{t("panels.memory.userNote")}</span>
         </div>
       )}
       <textarea
@@ -463,10 +467,10 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
         onChange={(e) => setDocContent(e.target.value)}
         spellCheck={false}
         disabled={docLoading}
-        placeholder={docLoading ? "Loading…" : "Document is empty"}
+        placeholder={docLoading ? t("panels.memory.loading") : t("panels.memory.docEmpty")}
       />
       <div className="memory-hint">
-        Protected documents are loaded in full. All other durable knowledge lives as facts in SQLite and is indexed by ID — Title.
+        {t("panels.memory.protectedHint")}
       </div>
     </div>
   );
@@ -483,22 +487,22 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
             className="memory-search-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search facts…"
-            aria-label="Search memory facts"
+            placeholder={t("panels.memory.searchFacts")}
+            aria-label={t("panels.memory.searchFactsAria")}
           />
           {listLoading && <Spinner size={13} />}
         </div>
         <div className="memory-index-meta">
           {indexInfo ? (
             <>
-              <span>{indexInfo.factCount} facts</span>
-              <span>index {formatBytes(indexInfo.indexBytes)}</span>
+              <span>{t("panels.memory.factsCount", { count: indexInfo.factCount })}</span>
+              <span>{t("panels.memory.indexSize", { size: formatBytes(indexInfo.indexBytes) })}</span>
             </>
           ) : (
-            <span>loading…</span>
+            <span>{t("panels.memory.loadingLower")}</span>
           )}
         </div>
-        <div className="memory-fact-list" role="listbox" aria-label="Memory facts">
+        <div className="memory-fact-list" role="listbox" aria-label={t("panels.memory.factsAria")}>
           {factsList.map((item) => {
             const active = item.id === selectedId;
             const tags = item.tags.slice(0, 3).join(", ");
@@ -524,7 +528,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
           })}
           {listEmpty && (
             <div className="memory-empty compact">
-              <div>{query.trim() ? `No facts matched “${query.trim()}”` : "No facts yet"}</div>
+              <div>{query.trim() ? t("panels.memory.noFactsMatched", { query: query.trim() }) : t("panels.memory.noFacts")}</div>
             </div>
           )}
         </div>
@@ -535,9 +539,9 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
           </div>
         )}
         <div className="memory-side-footer">
-          <button className="btn btn-primary btn-small" onClick={startNewFact} title="Create a new fact">
+          <button className="btn btn-primary btn-small" onClick={startNewFact} title={t("panels.memory.newFactTitle")}>
             <IconPlus size={14} />
-            <span>New fact</span>
+            <span>{t("panels.memory.newFact")}</span>
           </button>
         </div>
       </div>
@@ -546,26 +550,26 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
           <>
             <div className="memory-meta">
               <span>
-                <IconDatabase size={13} /> {isDraft ? "new fact" : loaded?.id || selectedId}
+                <IconDatabase size={13} /> {isDraft ? t("panels.memory.newFactLower") : loaded?.id || selectedId}
               </span>
-              {loaded?.updatedAt ? <span>Updated {formatTime(loaded.updatedAt)}</span> : null}
-              {factDirty && <span className="memory-dirty">unsaved changes</span>}
+              {loaded?.updatedAt ? <span>{t("context.updated", { time: formatTime(loaded.updatedAt) })}</span> : null}
+              {factDirty && <span className="memory-dirty">{t("panels.memory.unsaved")}</span>}
             </div>
             <input
               className="memory-input memory-title-input"
               value={editTitle}
               maxLength={120}
               onChange={(e) => setEditTitle(e.target.value)}
-              placeholder="Fact title (≤120 characters)"
-              aria-label="Fact title"
+              placeholder={t("panels.memory.factTitlePlaceholder")}
+              aria-label={t("panels.memory.factTitleAria")}
               disabled={factLoading}
             />
             <input
               className="memory-input"
               value={editTags}
               onChange={(e) => setEditTags(e.target.value)}
-              placeholder="tags (comma separated, e.g. preferences, ui)"
-              aria-label="Fact tags"
+              placeholder={t("panels.memory.factTagsPlaceholder")}
+              aria-label={t("panels.memory.factTagsAria")}
               disabled={factLoading}
             />
             <textarea
@@ -573,7 +577,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
               value={editBody}
               onChange={(e) => setEditBody(e.target.value)}
               spellCheck={false}
-              placeholder="Fact body — full text loaded on demand by the memory tool"
+              placeholder={t("panels.memory.factBodyPlaceholder")}
               disabled={factLoading}
             />
             <div className="memory-fact-actions">
@@ -581,28 +585,28 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
                 className={`btn btn-primary btn-small ${factDirty ? "" : "is-muted"}`}
                 onClick={() => void saveFact()}
                 disabled={!factDirty || factSaving || !editTitle.trim()}
-                title="Save fact"
+                title={t("panels.memory.saveFact")}
               >
                 {factSaving ? <Spinner size={14} /> : <IconDeviceFloppy size={14} />}
-                <span>Save</span>
+                <span>{t("common.save")}</span>
               </button>
               <button
                 className="btn btn-small"
                 onClick={() => void deleteFact()}
                 disabled={factSaving}
-                title="Delete fact"
+                title={t("panels.memory.deleteFact")}
               >
                 <IconTrash size={14} />
-                <span>Delete</span>
+                <span>{t("panels.memory.delete")}</span>
               </button>
               {isDraft && (
                 <button className="btn btn-small" onClick={cancelDraft} disabled={factSaving}>
-                  Cancel
+                  {t("common.cancel")}
                 </button>
               )}
             </div>
             <div className="memory-hint">
-              Only ID — Title is injected into the prompt; the body is loaded on demand via the memory tool.
+              {t("panels.memory.onlyIdHint")}
             </div>
           </>
         ) : (
@@ -610,8 +614,8 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
             <div className="memory-empty-icon">
               <IconDatabase size={26} />
             </div>
-            <div className="memory-empty-title">Select a fact or create a new one</div>
-            <p>Facts live in SQLite/FTS5. The prompt receives only a compact ID — Title index; bodies load with memory get/search.</p>
+            <div className="memory-empty-title">{t("panels.memory.selectFact")}</div>
+            <p>{t("panels.memory.emptyCopy")}</p>
           </div>
         )}
       </div>
@@ -620,7 +624,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
 
   return (
     <div className={`memory-panel ${embedded ? "is-embedded" : ""}`}>
-      <div className="memory-tabs" role="tablist" aria-label="Memory sections">
+      <div className="memory-tabs" role="tablist" aria-label={t("panels.memory.sectionsAria")}>
         <button
           type="button"
           role="tab"
@@ -629,7 +633,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
           onClick={() => switchTab("facts")}
         >
           <IconDatabase size={14} />
-          <span>Facts</span>
+          <span>{t("panels.memory.factsTab")}</span>
           {indexInfo ? <span className="memory-tab-count">{indexInfo.factCount}</span> : null}
         </button>
         <button
@@ -640,12 +644,12 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
           onClick={() => switchTab("docs")}
         >
           <IconFileText size={14} />
-          <span>Docs</span>
+          <span>{t("panels.memory.docsTab")}</span>
         </button>
         <div className="memory-tab-spacer" />
         <button
           className="icon-btn"
-          title="Reload memory"
+          title={t("panels.memory.reload")}
           onClick={() => {
             void refreshIndex();
             void loadFacts(query);
@@ -661,6 +665,7 @@ export function MemoryPanel({ initialFactId, embedded }: { initialFactId?: strin
 }
 
 function CompactionSection() {
+  const { t } = useI18n();
   const model = useApp((s) => s.model);
   const stats = useApp((s) => s.stats);
   const rpcStatus = useApp((s) => s.rpcStatus);
@@ -689,15 +694,15 @@ function CompactionSection() {
   if (!compactionSettings) {
     return (
       <section className="context-section compaction-section">
-        <div className="context-section-title">Compaction</div>
+        <div className="context-section-title">{t("panels.compaction.title")}</div>
         <div className="context-empty">
-          {compactionLoading ? "Loading compaction settings…" : "Compaction settings are unavailable."}
+          {compactionLoading ? t("panels.compaction.loading") : t("panels.compaction.unavailable")}
         </div>
         {!compactionLoading && (
           <div className="compaction-actions">
-            <span className="compaction-status">Could not read Pi settings</span>
+            <span className="compaction-status">{t("panels.compaction.cannotRead")}</span>
             <button type="button" className="btn btn-ghost btn-small" onClick={() => void loadCompactionSettings()}>
-              <IconRefresh size={13} /> Retry
+              <IconRefresh size={13} /> {t("panels.compaction.retry")}
             </button>
           </div>
         )}
@@ -711,15 +716,15 @@ function CompactionSection() {
   const keepValid = Number.isSafeInteger(keepValue) && keepValue >= 0;
   let validationError = "";
   if (!window || window <= 2048) {
-    validationError = "Context window is too small to configure compaction.";
+    validationError = t("panels.compaction.windowTooSmall");
   } else if (!limitValid) {
-    validationError = "Context limit must be an integer greater than 1024 tokens.";
+    validationError = t("panels.compaction.limitInteger");
   } else if (limitValue > window - 1024) {
-    validationError = `Context limit must be at most ${formatNumber(window - 1024)} tokens (1024 reserve is required).`;
+    validationError = t("panels.compaction.limitMax", { limit: formatNumber(window - 1024) });
   } else if (!keepValid) {
-    validationError = "Keep recent must be a non-negative integer.";
+    validationError = t("panels.compaction.keepInteger");
   } else if (!(keepValue < limitValue - 1024)) {
-    validationError = `Keep recent must be less than ${formatNumber(Math.max(0, limitValue - 1024))} tokens.`;
+    validationError = t("panels.compaction.keepMax", { limit: formatNumber(Math.max(0, limitValue - 1024)) });
   }
 
   const dirty = limitValue !== compactionSettings.limit || keepValue !== compactionSettings.keepRecentTokens;
@@ -743,17 +748,17 @@ function CompactionSection() {
   return (
     <section className="context-section compaction-section">
       <div className="compaction-head">
-        <div className="context-section-title">Compaction</div>
+        <div className="context-section-title">{t("panels.compaction.title")}</div>
         <div className="compaction-auto">
-          <span className="compaction-auto-label">Auto-compaction</span>
-          <span className="compaction-auto-state">{autoCompactionEnabled ? "On" : "Off"}</span>
+          <span className="compaction-auto-label">{t("panels.compaction.auto")}</span>
+          <span className="compaction-auto-state">{autoCompactionEnabled ? t("panels.compaction.on") : t("panels.compaction.off")}</span>
           <button
             type="button"
             className={`toggle ${autoCompactionEnabled ? "is-on" : ""}`}
             onClick={() => void setAutoCompaction(!autoCompactionEnabled)}
-            aria-label="Auto-compaction"
+            aria-label={t("panels.compaction.auto")}
             aria-pressed={autoCompactionEnabled}
-            title={autoCompactionEnabled ? "Auto-compaction is on — click to turn it off" : "Auto-compaction is off — click to turn it on"}
+            title={autoCompactionEnabled ? t("panels.compaction.autoOnTitle") : t("panels.compaction.autoOffTitle")}
             disabled={rpcStatus !== "ready" || compactionSaving}
           >
             <span />
@@ -764,7 +769,7 @@ function CompactionSection() {
       {!autoCompactionEnabled && (
         <div className="compaction-warning">
           <IconAlertTriangle size={14} />
-          <span>Auto-compaction is off — context will grow until you compact manually.</span>
+          <span>{t("panels.compaction.offWarning")}</span>
         </div>
       )}
 
@@ -772,7 +777,7 @@ function CompactionSection() {
         <div
           className="compaction-bar"
           role="img"
-          aria-label={`Context ${tokens != null ? formatNumber(tokens) : "0"} of ${formatNumber(window)} window; compaction limit ${formatNumber(displayLimit)}`}
+          aria-label={t("panels.compaction.barAria", { tokens: tokens != null ? formatNumber(tokens) : "0", window: formatNumber(window), limit: formatNumber(displayLimit) })}
         >
           <div className={`compaction-bar-usage ${highUsage ? "is-high" : ""}`} style={{ width: `${usagePct}%` }} />
           <div className="compaction-bar-limit-zone" style={{ left: `${limitPct}%` }} />
@@ -784,21 +789,21 @@ function CompactionSection() {
             step={1}
             value={rangeValue}
             onChange={(e) => setLimitText(e.target.value)}
-            aria-label="Context compaction limit"
-            title={`Drag to set the compaction limit (${formatNumber(rangeValue)} tokens)`}
+            aria-label={t("panels.compaction.rangeAria")}
+            title={t("panels.compaction.rangeTitle", { tokens: formatNumber(rangeValue) })}
             disabled={Boolean(validationError && !limitValid) || compactionSaving}
           />
         </div>
         <div className="compaction-scale">
           <span>0</span>
-          <span>Limit {formatNumber(displayLimit)}</span>
-          <span>Window {formatNumber(window)}</span>
+          <span>{t("panels.compaction.limitLabel", { tokens: formatNumber(displayLimit) })}</span>
+          <span>{t("panels.compaction.windowLabel", { tokens: formatNumber(window) })}</span>
         </div>
       </div>
 
       <div className="compaction-fields">
         <label className="compaction-field">
-          <span className="compaction-field-label">Context limit</span>
+          <span className="compaction-field-label">{t("panels.compaction.contextLimit")}</span>
           <input
             className="text-input compaction-input"
             type="number"
@@ -806,12 +811,12 @@ function CompactionSection() {
             value={limitText}
             onChange={(e) => setLimitText(e.target.value)}
             disabled={compactionSaving || rpcStatus !== "ready"}
-            aria-label="Context limit in tokens"
+            aria-label={t("panels.compaction.contextLimitAria")}
           />
-          <span className="compaction-field-hint">Compacts when context exceeds this budget</span>
+          <span className="compaction-field-hint">{t("panels.compaction.contextLimitHint")}</span>
         </label>
         <label className="compaction-field">
-          <span className="compaction-field-label">Keep recent</span>
+          <span className="compaction-field-label">{t("panels.compaction.keepRecent")}</span>
           <input
             className="text-input compaction-input"
             type="number"
@@ -819,9 +824,9 @@ function CompactionSection() {
             value={keepText}
             onChange={(e) => setKeepText(e.target.value)}
             disabled={compactionSaving || rpcStatus !== "ready"}
-            aria-label="Recent tokens kept unsummarized"
+            aria-label={t("panels.compaction.keepRecentAria")}
           />
-          <span className="compaction-field-hint">Recent tokens kept out of the summary</span>
+          <span className="compaction-field-hint">{t("panels.compaction.keepRecentHint")}</span>
         </label>
       </div>
 
@@ -834,7 +839,7 @@ function CompactionSection() {
 
       <div className="compaction-actions">
         <span className="compaction-status">
-          {hasOverride ? "Saved for this model" : "Uses global defaults"}
+          {hasOverride ? t("panels.compaction.savedForModel") : t("panels.compaction.globalDefaults")}
         </span>
         <div className="compaction-buttons">
           <button
@@ -842,38 +847,39 @@ function CompactionSection() {
             className="btn btn-ghost btn-small"
             onClick={() => void updateCompactionSettings({ reset: true })}
             disabled={!hasOverride || compactionSaving || rpcStatus !== "ready"}
-            title="Remove the model override and use global compaction defaults"
+            title={t("panels.compaction.resetTitle")}
           >
-            Reset
+            {t("common.reset")}
           </button>
           <button
             type="button"
             className="btn btn-primary btn-small"
             onClick={() => void handleApply()}
             disabled={applyDisabled}
-            title={validationError || (dirty ? "Save and apply compaction settings" : "No changes to apply")}
+            title={validationError || (dirty ? t("panels.compaction.applyTitle") : t("panels.compaction.noChanges"))}
           >
             {compactionSaving ? <Spinner size={13} /> : <IconDeviceFloppy size={13} />}
-            Apply
+            {t("panels.compaction.apply")}
           </button>
         </div>
       </div>
 
       {compacting && (
-        <div className="compaction-pending-note">
-          Compaction is running — changes here will apply after it finishes and won’t affect this run.
-        </div>
+        <div className="compaction-pending-note">{t("panels.compaction.runningNote")}</div>
       )}
       <div className="compaction-note">
-        Limit = window − reserve ({formatNumber(compactionSettings.reserveTokens)} reserved).
-        Global defaults: reserve {formatNumber(compactionSettings.globals.reserveTokens)}, keep recent {" "}
-        {formatNumber(compactionSettings.globals.keepRecentTokens)}.
+        {t("panels.compaction.note", {
+          reserve: formatNumber(compactionSettings.reserveTokens),
+          globalReserve: formatNumber(compactionSettings.globals.reserveTokens),
+          globalKeep: formatNumber(compactionSettings.globals.keepRecentTokens),
+        })}
       </div>
     </section>
   );
 }
 
 export function ContextPanel() {
+  const { t } = useI18n();
   const appInfo = useApp((s) => s.appInfo);
   const cwd = useApp((s) => s.cwd);
   const model = useApp((s) => s.model);
@@ -924,26 +930,26 @@ export function ContextPanel() {
     <div className="context-panel">
       <ContextBreakdown />
       <section className="context-section">
-        <div className="context-section-title">Session</div>
+        <div className="context-section-title">{t("panels.context.session")}</div>
         <div className="context-row">
-          <span className="context-label">Title</span>
+          <span className="context-label">{t("panels.context.title")}</span>
           <span className="context-value">{sessionName || activeTitle}</span>
         </div>
         <div className="context-row">
-          <span className="context-label">Workspace</span>
+          <span className="context-label">{t("panels.context.workspace")}</span>
           <button className="context-value context-link" title={cwd} onClick={() => openPath(cwd)}>
             <IconFolder size={13} /> {homeShorten(cwd, home)}
           </button>
         </div>
         <div className="context-row">
-          <span className="context-label">Session</span>
+          <span className="context-label">{t("panels.context.session")}</span>
           <span className="context-value context-mono" title={activeSessionPath || ""}>
-            {activeSessionId || "new session"}
+            {activeSessionId || t("panels.context.newSession")}
           </span>
         </div>
         {activeSessionPath && (
           <div className="context-row">
-            <span className="context-label">File</span>
+            <span className="context-label">{t("panels.context.file")}</span>
             <button className="context-value context-link context-mono" title={activeSessionPath} onClick={() => openPath(activeSessionPath)}>
               {basenameOf(activeSessionPath)}
               <IconExternalLink size={12} />
@@ -953,37 +959,37 @@ export function ContextPanel() {
       </section>
 
       <section className="context-section">
-        <div className="context-section-title">Model</div>
+        <div className="context-section-title">{t("panels.context.model")}</div>
         <div className="context-row">
-          <span className="context-label">Model</span>
+          <span className="context-label">{t("panels.context.model")}</span>
           <span className="context-value context-mono">{model?.id || "—"}</span>
         </div>
         <div className="context-row">
-          <span className="context-label">Provider</span>
+          <span className="context-label">{t("panels.context.provider")}</span>
           <span className="context-value">{model?.provider || "—"}</span>
         </div>
         <div className="context-row">
-          <span className="context-label">Thinking</span>
+          <span className="context-label">{t("panels.context.thinking")}</span>
           <span className="context-value">
             <span className="badge badge-accent">{thinkingLevel}</span>
           </span>
         </div>
         {model?.contextWindow && (
           <div className="context-row">
-            <span className="context-label">Window</span>
-            <span className="context-value">{formatNumber(model.contextWindow)} tokens</span>
+            <span className="context-label">{t("panels.context.window")}</span>
+            <span className="context-value">{t("panels.context.windowTokens", { tokens: formatNumber(model.contextWindow) })}</span>
           </div>
         )}
       </section>
 
       <section className="context-section">
-        <div className="context-section-title">Context usage</div>
+        <div className="context-section-title">{t("panels.context.usage")}</div>
         <div className="context-usage">
           <div className="context-usage-head">
             <span>
               {usage || limit > 0
                 ? `${estimated ? "≈ " : ""}${tokens != null ? formatNumber(tokens) : "—"} / ${formatNumber(limit)}`
-                : "No usage yet"}
+                : t("panels.context.noUsage")}
             </span>
             <span>{rawPercent != null ? `${rawPercent.toFixed(1)}%` : "—"}</span>
           </div>
@@ -994,35 +1000,36 @@ export function ContextPanel() {
             />
           </div>
           <div className="context-usage-note">
-            {estimated ? "Estimated from messages · switches to provider usage after the next response" : "Live provider usage"}
-            {remaining != null ? ` · ${formatNumber(remaining)} tokens left before compaction` : ""}
+            {estimated ? t("panels.context.estimatedNote") : t("panels.context.liveUsage")}
+            {remaining != null ? t("panels.context.remaining", { tokens: formatNumber(remaining) }) : ""}
             {budget.hasSettings && budget.window > 0
-              ? ` · limit ${formatNumber(limit)} of ${formatNumber(budget.window)} model window${autoCompactionEnabled ? "" : " · auto-compaction off"}`
+              ? t("panels.context.limitOfWindow", { limit: formatNumber(limit), window: formatNumber(budget.window) }) +
+                (autoCompactionEnabled ? "" : t("panels.context.autoOffSuffix"))
               : ""}
           </div>
         </div>
         <div className="context-stats-grid">
           <div className="stat-card">
-            <span className="stat-label">Messages</span>
+            <span className="stat-label">{t("panels.context.messages")}</span>
             <span className="stat-value">{stats?.totalMessages ?? messages.length}</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">Tool calls</span>
+            <span className="stat-label">{t("panels.context.toolCalls")}</span>
             <span className="stat-value">{stats?.toolCalls ?? 0}</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">Tokens</span>
+            <span className="stat-label">{t("panels.context.tokens")}</span>
             <span className="stat-value">{formatNumber(stats?.tokens?.total ?? 0)}</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">Cost</span>
+            <span className="stat-label">{t("panels.context.cost")}</span>
             <span className="stat-value">{formatCost(stats?.cost)}</span>
           </div>
         </div>
         <div className="context-token-breakdown">
-          <span>in {formatNumber(stats?.tokens?.input ?? 0)}</span>
-          <span>out {formatNumber(stats?.tokens?.output ?? 0)}</span>
-          <span>cache {formatNumber(stats?.tokens?.cacheRead ?? 0)}</span>
+          <span>{t("panels.context.in", { tokens: formatNumber(stats?.tokens?.input ?? 0) })}</span>
+          <span>{t("panels.context.out", { tokens: formatNumber(stats?.tokens?.output ?? 0) })}</span>
+          <span>{t("panels.context.cache", { tokens: formatNumber(stats?.tokens?.cacheRead ?? 0) })}</span>
         </div>
       </section>
 
@@ -1030,10 +1037,10 @@ export function ContextPanel() {
 
       <section className="context-section">
         <div className="context-section-title">
-          Changed files {changedFiles.length > 0 && <span className="badge">{changedFiles.length}</span>}
+          {t("panels.context.changedFiles")} {changedFiles.length > 0 && <span className="badge">{changedFiles.length}</span>}
         </div>
         {changedFiles.length === 0 ? (
-          <div className="context-empty">No files edited in this conversation yet.</div>
+          <div className="context-empty">{t("panels.context.noChangedFiles")}</div>
         ) : (
           <div className="changed-files">
             {changedFiles.map((file) => (

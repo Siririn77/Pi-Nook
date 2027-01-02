@@ -409,15 +409,15 @@ export function ThemeStudio() {
   const handleExport = async () => {
     try {
       const api = window.piDesktop.themes;
-      const result = selectedTheme
-        ? await api.export({ ids: [selectedTheme.id] })
-        : await api.export();
+      const exportable = selectedTheme && selectedTheme.source !== "builtin" ? selectedTheme : null;
+      if (!exportable && customCount === 0) return;
+      const result = exportable ? await api.export({ ids: [exportable.id] }) : await api.export();
       if (!result?.json) return;
       const blob = new Blob([result.json], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = selectedTheme ? `${selectedTheme.id}.json` : "pi-nook-themes.json";
+      link.download = exportable ? `${exportable.id}.json` : "pi-nook-themes.json";
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -487,7 +487,7 @@ export function ThemeStudio() {
             >
               <IconUpload size={13} /> {importing ? t("studio.import") + "…" : t("studio.import")}
             </button>
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleExport()}>
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => void handleExport()} disabled={customCount === 0}>
               <IconDownload size={13} /> {t("studio.export")}
             </button>
             <input

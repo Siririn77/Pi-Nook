@@ -50,6 +50,7 @@ import { VoiceSettings } from "./VoiceSettings";
 import { UpdatesSettings } from "./UpdatesSettings";
 import { FocusSettingsSection } from "./FocusCoach";
 import { useI18n } from "../lib/i18n";
+import { isComposingEvent } from "../lib/keyboard";
 import { homeShorten } from "../lib/format";
 import {
   SETTINGS_CATEGORIES,
@@ -315,6 +316,7 @@ export function SettingsModal() {
   // Escape clears an active search first; a second Escape reaches ModalShell and closes Settings.
   useEffect(() => {
     const onKeyCapture = (event: KeyboardEvent) => {
+      if (isComposingEvent(event)) return;
       if (event.key !== "Escape") return;
       if (!queryRef.current.trim()) return;
       event.preventDefault();
@@ -449,6 +451,7 @@ export function SettingsModal() {
   };
 
   const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingEvent(event)) return;
     if (event.key === "Escape") {
       if (query) {
         event.preventDefault();
@@ -1633,7 +1636,16 @@ export function SettingsModal() {
                 ref={searchInputRef}
                 type="search"
                 className="settings-search-input"
+                role="combobox"
                 aria-label={t("settings.v3.searchAria")}
+                aria-expanded={Boolean(trimmedQuery)}
+                aria-controls={trimmedQuery ? "settings-search-results" : undefined}
+                aria-autocomplete="list"
+                aria-activedescendant={
+                  trimmedQuery && results.length > 0 && activeResult >= 0 && activeResult < results.length
+                    ? `settings-search-option-${activeResult}`
+                    : undefined
+                }
                 placeholder={t("settings.v3.searchPlaceholder")}
                 autoComplete="off"
                 spellCheck={false}
@@ -1672,6 +1684,7 @@ export function SettingsModal() {
                   return (
                     <button
                       key={`${result.category}:${result.sectionId || "category"}`}
+                      id={`settings-search-option-${index}`}
                       ref={(node) => {
                         resultRefs.current[index] = node;
                       }}

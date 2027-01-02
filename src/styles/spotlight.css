@@ -12,12 +12,12 @@
   justify-content: center;
   padding: max(40px, 9vh) 24px 24px;
   overflow: hidden;
-  z-index: 125;
+  z-index: 305;
   background: color-mix(in srgb, var(--stage-deep) 64%, transparent);
   backdrop-filter: blur(7px);
 }
 .quick-capture-overlay.modal-overlay {
-  z-index: 126;
+  z-index: 306;
   padding-block-start: max(48px, 12vh);
 }
 
@@ -693,11 +693,11 @@
 }
 .quick-capture-save {
   border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
-  background: linear-gradient(135deg, var(--accent), var(--cobalt));
-  color: var(--on-accent);
+  background: var(--primary-gradient);
+  color: var(--on-primary-gradient, var(--on-accent));
 }
 .quick-capture-save:hover:not(:disabled) {
-  filter: brightness(1.07);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 .quick-capture-save:disabled {
   opacity: 0.6;

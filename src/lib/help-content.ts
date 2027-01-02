@@ -356,6 +356,9 @@ export type HelpActionId =
   | "open-providers"
   | "open-help"
   | "open-command-deck"
+  | "open-swarm"
+  | "open-git"
+  | "open-profiles"
   | "open-shortcuts";
 
 export interface HelpRelatedLink {
@@ -498,7 +501,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     ],
     related: [
       { label: "Ask, Plan and Build modes", topicId: "modes" },
-      { label: "Open Swarm Mission Control", action: "open-command-deck" },
+      { label: "Open Swarm Mission Control", action: "open-swarm" },
     ],
   },
   {
@@ -696,7 +699,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     ],
     related: [
       { label: "IDE Mode and propose_edit", topicId: "ide" },
-      { label: "Open Git", action: "open-settings", category: "general" },
+      { label: "Open Git", action: "open-git" },
     ],
   },
   {
@@ -952,7 +955,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       "The active profile name appears in the app data attributes and RPC environment.",
     ],
     related: [
-      { label: "Open Agent profiles", action: "open-settings", category: "agent" },
+      { label: "Open Agent profiles", action: "open-profiles" },
       { label: "Themes and Theme Studio", topicId: "themes" },
     ],
   },

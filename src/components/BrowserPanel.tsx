@@ -31,6 +31,7 @@ import type {
   SearchResultItem,
 } from "../types";
 import { formatTime, homeShorten } from "../lib/format";
+import { isComposingEvent } from "../lib/keyboard";
 
 const WIDTH_KEY = "pi-nook-browser-width-v1";
 const MIN_WIDTH = 320;
@@ -71,6 +72,36 @@ function providerLabel(config: PublicSearchConfig | null, id: string): string {
   return found?.label || id;
 }
 
+// Renderer overlays that can sit above the browser placeholder even when they
+// are not part of the global modal/dialogs store (Sidebar rename/confirm,
+// ConfirmDialog, extension dialogs, reader/quick-capture, local confirms).
+const BLOCKING_OVERLAY_SELECTOR = [
+  ".modal-overlay",
+  ".popover-backdrop",
+  ".permission-overlay",
+  ".reader-overlay",
+  ".router-confirm-overlay",
+  ".plugin-confirm-overlay",
+  ".routine-confirm-overlay",
+  ".theme-preview-bar",
+  ".media-lightbox",
+  ".visual-overlay",
+  '[role="dialog"][aria-modal="true"]',
+  '[role="alertdialog"][aria-modal="true"]',
+].join(", ");
+
+function hasBlockingDomOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  for (const node of Array.from(document.querySelectorAll<HTMLElement>(BLOCKING_OVERLAY_SELECTOR))) {
+    if (node.getClientRects().length > 0) return true;
+  }
+  return false;
+}
+
+function isThemePreviewActive(): boolean {
+  return typeof document !== "undefined" && document.documentElement.dataset.themePreview === "true";
+}
+
 export function BrowserPanel() {
   const setBrowserOpen = useApp((s) => s.setBrowserOpen);
   const setModal = useApp((s) => s.setModal);
@@ -78,6 +109,9 @@ export function BrowserPanel() {
   const pushToast = useApp((s) => s.pushToast);
   const modal = useApp((s) => s.modal);
   const dialogs = useApp((s) => s.dialogs);
+  const ideOpen = useApp((s) => s.ideOpen);
+  const [domOverlayOpen, setDomOverlayOpen] = useState<boolean>(hasBlockingDomOverlay);
+  const [themePreviewOpen, setThemePreviewOpen] = useState<boolean>(isThemePreviewActive);
   const [state, setState] = useState<BrowserState | null>(null);
   const [width, setWidth] = useState(loadBrowserWidth);
   const widthRef = useRef(width);
@@ -108,7 +142,8 @@ export function BrowserPanel() {
     return state.tabs.find((tab) => tab.id === activeId) || state.tabs[0] || null;
   }, [state]);
   const settings = state?.settings || null;
-  const blockedByOverlay = Boolean(modal) || dialogs.length > 0;
+  const blockedByOverlay =
+    Boolean(modal) || dialogs.length > 0 || ideOpen || themePreviewOpen || domOverlayOpen;
   const hasPage = Boolean(activeTab && (activeTab.loading || (activeTab.url && activeTab.url !== "about:blank")));
 
   const refreshSearchConfig = useCallback(() => {
@@ -163,6 +198,44 @@ export function BrowserPanel() {
     },
     [],
   );
+
+  // Observe DOM overlays and theme preview so local dialogs (Sidebar /
+  // ConfirmDialog / extension dialogs) hide the native WebContentsView too.
+  // The observers live only while BrowserPanel is mounted; updates are
+  // coalesced to one rAF and state changes only when a boolean flips.
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    let frame = 0;
+    const sync = () => {
+      frame = 0;
+      const nextOverlay = hasBlockingDomOverlay();
+      const nextPreview = isThemePreviewActive();
+      setDomOverlayOpen((prev) => (prev === nextOverlay ? prev : nextOverlay));
+      setThemePreviewOpen((prev) => (prev === nextPreview ? prev : nextPreview));
+    };
+    const schedule = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(sync);
+    };
+    const bodyObserver = new MutationObserver(schedule);
+    bodyObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "hidden", "aria-hidden", "open", "data-permission-overlay"],
+    });
+    const rootObserver = new MutationObserver(schedule);
+    rootObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme-preview"],
+    });
+    sync();
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      bodyObserver.disconnect();
+      rootObserver.disconnect();
+    };
+  }, []);
 
   // Sync omnibox with the active tab URL.
   useEffect(() => {
@@ -542,6 +615,7 @@ export function BrowserPanel() {
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
+                if (isComposingEvent(event)) return;
                 event.preventDefault();
                 submitAddress();
               } else if (event.key === "Escape") {
@@ -695,6 +769,7 @@ export function BrowserPanel() {
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
+                if (isComposingEvent(event)) return;
                 event.preventDefault();
                 void runFind(findQuery, !event.shiftKey, true);
               } else if (event.key === "Escape") {

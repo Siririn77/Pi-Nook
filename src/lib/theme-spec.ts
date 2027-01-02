@@ -433,6 +433,62 @@ export function withAlpha(hex: string, alpha: number): string {
 }
 
 /* ------------------------------------------------------------------ */
+/* Derived contrast inks for colored surfaces                          */
+/* ------------------------------------------------------------------ */
+
+export const CONTRAST_DARK_INK = "#081020";
+export const CONTRAST_LIGHT_INK = "#ffffff";
+
+export interface ContrastInkChoice {
+  ink: string;
+  ratio: number;
+  passes: boolean;
+}
+
+/** Pick dark (#081020) or white (#ffffff) whichever maximizes minimum contrast across backgrounds. */
+export function bestContrastInk(backgrounds: string[] | string, required = 4.5): ContrastInkChoice {
+  const list = (Array.isArray(backgrounds) ? backgrounds : [backgrounds]).filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+  const targets = list.length > 0 ? list : ["#000000"];
+  const worstRatio = (ink: string): number => {
+    let worst = Infinity;
+    for (const bg of targets) worst = Math.min(worst, contrastRatio(ink, bg));
+    return worst;
+  };
+  const dark = worstRatio(CONTRAST_DARK_INK);
+  const light = worstRatio(CONTRAST_LIGHT_INK);
+  const ink = dark >= light ? CONTRAST_DARK_INK : CONTRAST_LIGHT_INK;
+  const ratio = Math.max(dark, light);
+  return { ink, ratio, passes: ratio + 1e-9 >= required };
+}
+
+/** Nudge a background color's OKLCH lightness until it meets required contrast with a fixed ink. */
+export function ensureContrastWithInk(color: string, ink: string, required = 4.5): string {
+  const normalized = assertHex(color);
+  const fixedInk = assertHex(ink);
+  if (contrastRatio(normalized, fixedInk) + 1e-9 >= required) return normalized;
+  const source = hexToOklch(normalized);
+  const targetL = relativeLuminance(fixedInk) < 0.5 ? 1 : 0;
+  const extreme = oklchToHex({ ...source, l: targetL });
+  if (contrastRatio(extreme, fixedInk) + 1e-9 < required) return extreme;
+  let failing = source.l;
+  let passing = targetL;
+  let best = extreme;
+  for (let i = 0; i < 28; i += 1) {
+    const mid = (failing + passing) / 2;
+    const candidate = oklchToHex({ ...source, l: mid });
+    if (contrastRatio(candidate, fixedInk) + 1e-9 >= required) {
+      passing = mid;
+      best = candidate;
+    } else {
+      failing = mid;
+    }
+  }
+  return best;
+}
+
+/* ------------------------------------------------------------------ */
 /* Contrast audit and auto-fix                                         */
 /* ------------------------------------------------------------------ */
 
@@ -629,8 +685,19 @@ function applyAccentIntensity(hex: string, intensity: ThemeAccentIntensity): str
   return oklchToHex({ ...o, c: o.c * factor });
 }
 
-function sameSpec(a: ThemeSpec, b: ThemeSpec): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+function sameColorSpec(a: ThemeSpec, b: ThemeSpec): boolean {
+  return (
+    a.seeds.background === b.seeds.background &&
+    a.seeds.surface === b.seeds.surface &&
+    a.seeds.accent === b.seeds.accent &&
+    a.seeds.accentAlt === b.seeds.accentAlt &&
+    a.seeds.nook.primary === b.seeds.nook.primary &&
+    a.seeds.nook.secondary === b.seeds.nook.secondary &&
+    a.seeds.nook.accent === b.seeds.nook.accent &&
+    a.seeds.nook.eyes === b.seeds.nook.eyes &&
+    a.style.surfaceTone === b.style.surfaceTone &&
+    a.style.accentIntensity === b.style.accentIntensity
+  );
 }
 
 /**
@@ -642,8 +709,10 @@ export function deriveThemeTokens(input: unknown, meta?: Partial<ThemeMeta> | nu
   const spec = normalizeThemeSpec(input);
   if (!spec) return null;
   const metaPatch = normalizeDerivedMeta(meta);
-  if (sameSpec(spec, NOCTURNE_THEME_SPEC)) {
+  if (sameColorSpec(spec, NOCTURNE_THEME_SPEC)) {
     const exact = cloneTokens(NOCTURNE_TOKEN_DEFAULTS);
+    exact.geometry = { ...radiusGeometry(spec.style.radius), density: "comfortable" };
+    exact.nook = cloneNook(spec.seeds.nook);
     exact.meta = { ...NOCTURNE_TOKEN_DEFAULTS.meta, ...metaPatch };
     return exact;
   }
@@ -1038,6 +1107,8 @@ export interface ThemePreviewPayload {
   timeoutMs: number;
   /** Monotonic revision for bridge-originated previews; stale revisions are ignored. */
   revision?: number;
+  /** Profile this preview belongs to; keep is rejected when the active profile changed. */
+  profileId?: string;
 }
 
 export interface ThemeAppliedPayload {

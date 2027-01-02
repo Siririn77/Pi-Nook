@@ -2,6 +2,13 @@ import React, { useEffect, useId, useRef } from "react";
 import { IconArrowLeft, IconX } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
+import { isComposingEvent } from "../lib/keyboard";
+import {
+  hasExternalModalDialog,
+  isTopDialogLayer,
+  queryFocusable,
+  useDialogLayer,
+} from "./dialog-focus";
 
 export function ModalShell({
   title,
@@ -21,33 +28,34 @@ export function ModalShell({
   const titleId = useId();
   const { t } = useI18n();
   const cardRef = useRef<HTMLDivElement>(null);
+  const layerTokenRef = useDialogLayer(true);
   const hasBack = useApp((s) => s.modalBack.length > 0);
   const backModal = useApp((s) => s.backModal);
 
   useEffect(() => {
     const card = cardRef.current;
     if (!card || card.contains(document.activeElement)) return;
-    const first = card.querySelector<HTMLElement>(
-      'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])',
-    );
+    if (hasExternalModalDialog(card)) return;
+    const first = queryFocusable(card)[0];
     (first || card).focus();
   }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isComposingEvent(e)) return;
+      const card = cardRef.current;
+      if (!card) return;
+      // A nested/top-layer dialog (inline alertdialog, body portal, extension dialog,
+      // permission prompt, lightbox) owns Tab/Escape while it is open.
+      if (!isTopDialogLayer(layerTokenRef.current) || hasExternalModalDialog(card)) return;
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
         return;
       }
       if (e.key !== "Tab") return;
-      const card = cardRef.current;
-      if (!card) return;
-      const nodes = Array.from(
-        card.querySelectorAll<HTMLElement>(
-          'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.getClientRects().length > 0);
+      const nodes = queryFocusable(card);
       if (!nodes.length) {
         e.preventDefault();
         card.focus();

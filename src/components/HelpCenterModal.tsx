@@ -252,6 +252,15 @@ export function HelpCenterModal() {
       case "open-command-deck":
         app.setModal({ kind: "command" });
         return;
+      case "open-swarm":
+        app.setModal({ kind: "swarm", payload: { view: "list" } });
+        return;
+      case "open-git":
+        app.setModal({ kind: "git" });
+        return;
+      case "open-profiles":
+        app.setModal({ kind: "profiles" });
+        return;
       case "open-shortcuts":
         setSelectedTopicId(null);
         setTab("shortcuts");

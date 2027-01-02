@@ -104,8 +104,10 @@ a {
 
 input:focus-visible,
 textarea:focus-visible,
-select:focus-visible {
-  outline: none;
+select:focus-visible,
+[contenteditable="true"]:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--cobalt));
+  outline-offset: 2px;
 }
 
 html[data-reduced-motion="true"] *,

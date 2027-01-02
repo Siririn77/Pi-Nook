@@ -356,7 +356,7 @@ try {
   ok(afterSsh.rows.length === 1 && sshRow.protocol === "ssh" && sshRow.auth === "password" && sshRow.hasPassword === "true" && sshRow.hasKey === "false" && sshRow.hasPassphrase === "false", "SSH row shows metadata + stored password flag only");
   ok(sshRow.targetDir === "ltr" && sshRow.target.includes("deploy") && sshRow.target.includes("@") && sshRow.target.includes("prod.example.com") && sshRow.target.includes("2222"), "Row target renders LTR user@host:port: " + sshRow.target);
   ok(sshRow.protocolBadge === "SSH" && sshRow.authBadge === "Password auth" && sshRow.badges.join(",") === "password" && sshRow.copyFields.join(",") === "password" && sshRow.notes === "Production web" && /Updated /.test(sshRow.text), "Row badges/copy/notes/timestamp render");
-  ok(/3 connections/.test(afterSsh.stats.join(" ")) === false && /1 connections/.test(afterSsh.stats.join(" ")) && /SSH\/SFTP: 1/.test(afterSsh.stats.join(" ")) && /FTP\/FTPS: 0/.test(afterSsh.stats.join(" ")), "Hero stats reflect 1 SSH connection: " + JSON.stringify(afterSsh.stats));
+  ok(/3 connections/.test(afterSsh.stats.join(" ")) === false && /1 connection\b/.test(afterSsh.stats.join(" ")) && /SSH\/SFTP: 1/.test(afterSsh.stats.join(" ")) && /FTP\/FTPS: 0/.test(afterSsh.stats.join(" ")), "Hero stats reflect 1 SSH connection: " + JSON.stringify(afterSsh.stats));
   ok(!(await app.evaluate(`Boolean(document.querySelector('.access-vault-password-input'))`)), "Editor closes and clears password input after save");
   ok(!(await app.evaluate(`document.body.innerText.includes(${JSON.stringify(SECRET_PW)})`)), "Password never appears in DOM after save");
   ok(await waitDisk(() => existsSync(metadataFile) && existsSync(secretsFile)), "Access vault files written");

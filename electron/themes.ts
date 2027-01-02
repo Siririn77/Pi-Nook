@@ -457,9 +457,13 @@ export function exportThemes(baseAgentDir: string, payload?: ThemeExportPayload)
   }
   let targets: ThemeRecord[];
   if (targetIds) {
+    const builtins = builtinIds();
     targets = targetIds.map((id) => {
       const found = all.find((theme) => theme.id === id);
       if (!found) throw new Error(`Unknown theme: ${id}`);
+      if (found.source === "builtin" || builtins.has(found.id)) {
+        throw new Error(`Built-in theme "${id}" cannot be exported; built-in themes are immutable`);
+      }
       return found;
     });
   } else {
@@ -665,6 +669,15 @@ export function importThemes(baseAgentDir: string, payloadUnknown: unknown, prof
 export interface ThemePreviewWaiter {
   resolve: (action: "keep" | "discard") => void;
   timer: ReturnType<typeof setTimeout>;
+  profileId?: string;
+}
+
+export interface ThemePreviewRespondResult {
+  ok: boolean;
+  previewId?: string;
+  action?: "keep" | "discard";
+  code?: "PROFILE_CHANGED";
+  activeProfileId?: string;
 }
 
 export class ThemePreviewBroker {
@@ -675,20 +688,22 @@ export class ThemePreviewBroker {
     theme: ThemeRecord,
     broadcast: (payload: ThemePreviewPayload) => void,
     timeoutMs = PREVIEW_TIMEOUT_DEFAULT,
+    profileId?: string,
   ): Promise<"keep" | "discard"> {
     const previewId = `preview-${Date.now().toString(36)}-${++this.sequence}`;
     const timeout = Math.max(PREVIEW_TIMEOUT_MIN, Math.min(PREVIEW_TIMEOUT_MAX, Math.floor(Number(timeoutMs) || PREVIEW_TIMEOUT_DEFAULT)));
+    const owner = typeof profileId === "string" && profileId.trim() ? profileId.trim() : undefined;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (!this.waiters.delete(previewId)) return;
         resolve("discard");
       }, timeout);
-      this.waiters.set(previewId, { resolve, timer });
-      broadcast({ previewId, theme: cloneRecord(theme), timeoutMs: timeout });
+      this.waiters.set(previewId, { resolve, timer, ...(owner ? { profileId: owner } : {}) });
+      broadcast({ previewId, theme: cloneRecord(theme), timeoutMs: timeout, ...(owner ? { profileId: owner } : {}) });
     });
   }
 
-  respond(payloadUnknown: unknown): { ok: boolean; previewId?: string; action?: "keep" | "discard" } {
+  respond(payloadUnknown: unknown, currentProfileId?: string): ThemePreviewRespondResult {
     if (!isPlainObject(payloadUnknown)) return { ok: false };
     const payload = payloadUnknown as Partial<ThemePreviewResponse>;
     const previewId = typeof payload.previewId === "string" ? payload.previewId : "";
@@ -696,6 +711,15 @@ export class ThemePreviewBroker {
     if (!previewId || !action) return { ok: false };
     const waiter = this.waiters.get(previewId);
     if (!waiter) return { ok: false, previewId, action };
+    if (action === "keep" && waiter.profileId && currentProfileId !== undefined) {
+      const current = typeof currentProfileId === "string" ? currentProfileId.trim() : "";
+      if (current !== waiter.profileId) {
+        clearTimeout(waiter.timer);
+        this.waiters.delete(previewId);
+        waiter.resolve("discard");
+        return { ok: false, previewId, action: "discard", code: "PROFILE_CHANGED", activeProfileId: current };
+      }
+    }
     clearTimeout(waiter.timer);
     this.waiters.delete(previewId);
     waiter.resolve(action);

@@ -61,7 +61,7 @@
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent), 0 0 18px color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .titlebar-elapsed {
-  border-left: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--muted);
 }
 .topbar-mode {
@@ -87,7 +87,7 @@
 }
 .assistant-model {
   color: var(--dim);
-  border-left-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-inline-start-color: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .assistant-thinking {
   color: var(--accent-strong);
@@ -111,7 +111,7 @@
   background: color-mix(in srgb, var(--danger) 5%, transparent);
 }
 .todo-inline-status {
-  border-left: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
 }
 kbd, .keycap {
   border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
@@ -154,8 +154,8 @@ kbd, .keycap {
 }
 .empty-ring-inner {
   border-color: color-mix(in srgb, var(--accent-alt) 14%, transparent);
-  border-left-color: transparent;
-  border-bottom-color: transparent;
+  border-inline-start-color: transparent;
+  border-block-end-color: transparent;
 }
 .empty-workspace {
   border-color: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -524,7 +524,7 @@ kbd, .keycap {
   background: var(--deep-input-bg);
 }
 .compaction-bar-limit-zone {
-  border-left: 1px solid var(--accent-strong);
+  border-inline-start: 1px solid var(--accent-strong);
   background: repeating-linear-gradient(
     135deg,
     color-mix(in srgb, var(--accent) 24%, transparent) 0 4px,
@@ -553,10 +553,13 @@ kbd, .keycap {
   color: var(--text);
 }
 .composer-chip.composer-chip-compact.is-compacting, .composer-chip.composer-chip-compact.is-compacting:disabled {
-  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  color: var(--accent-strong);
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--primary-gradient);
+  color: var(--on-primary-gradient, var(--on-accent));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent), 0 0 18px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.composer-chip.composer-chip-compact.is-compacting svg {
+  color: var(--on-primary-gradient, var(--on-accent));
 }
 .composer-context-menu {
   border: 1px solid var(--hairline-strong);
@@ -605,8 +608,8 @@ kbd, .keycap {
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 34%, transparent), color-mix(in srgb, var(--accent-alt) 24%, transparent), transparent);
 }
 .todo-strip-count {
-  border-left: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
-  border-left-color: var(--hairline-soft);
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  border-inline-start-color: var(--hairline-soft);
   color: var(--faint);
 }
 .todo-strip-open:hover, .todo-strip-open:focus-visible {
@@ -637,6 +640,7 @@ kbd, .keycap {
 .memory-input:focus {
   outline: none;
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring, var(--accent)) 22%, transparent);
 }
 .composer-edit-banner {
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
@@ -695,7 +699,7 @@ kbd, .keycap {
 .browser-panel {
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 3.5%, transparent), transparent 120px),
     linear-gradient(180deg, color-mix(in srgb, var(--stage) 97%, var(--muted)), var(--stage));
-  border-left: 1px solid var(--hairline);
+  border-inline-start: 1px solid var(--hairline);
   box-shadow: -18px 0 42px color-mix(in srgb, var(--stage-deep) 32%, transparent);
 }
 .browser-tabs-row {
@@ -795,7 +799,7 @@ kbd, .keycap {
   background: color-mix(in srgb, var(--stage) 35%, transparent);
 }
 .rewind-timeline {
-  border-right: 1px solid var(--hairline);
+  border-inline-end: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--surface) 55%, transparent);
 }
 .rewind-count {
@@ -1017,7 +1021,7 @@ kbd, .keycap {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .session-strip-current {
-  border-left: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--muted);
 }
 .session-strip-attention {
@@ -1050,7 +1054,7 @@ kbd, .keycap {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .flight-timeline {
-  border-right: 1px solid var(--hairline);
+  border-inline-end: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--surface) 55%, transparent);
 }
 .flight-count {
@@ -1279,4 +1283,90 @@ kbd, .keycap {
   .browser-panel {
     box-shadow: -24px 0 60px color-mix(in srgb, var(--stage-deep) 55%, transparent);
   }
+}
+
+/* ============ Theme style controls & semantic ink ============ */
+
+.composer-send-btn:not(:disabled) {
+  background: var(--primary-gradient);
+  color: var(--on-primary-gradient, var(--on-accent));
+}
+.composer-send-btn:not(:disabled) svg {
+  color: var(--on-primary-gradient, var(--on-accent));
+}
+.composer-send-btn:hover:not(:disabled) {
+  background: var(--primary-gradient);
+  color: var(--on-primary-gradient, var(--on-accent));
+  filter: none;
+}
+.composer-send-btn:hover:not(:disabled) svg {
+  color: var(--on-primary-gradient, var(--on-accent));
+}
+
+/* Glow: off/strong visibly change elevation/glow without touching subtle default. */
+.app[data-theme-glow="off"] .titlebar,
+.app[data-theme-glow="off"] .composer,
+.app[data-theme-glow="off"] .modal-card,
+.app[data-theme-glow="off"] .toast,
+.app[data-theme-glow="off"] .theme-preview-bar {
+  box-shadow: none;
+}
+.app[data-theme-glow="strong"] .main-pane {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent), var(--glow-cobalt), var(--glow-lavender);
+}
+.app[data-theme-glow="strong"] .titlebar {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent), 0 12px 34px color-mix(in srgb, black 18%, transparent), var(--glow-cobalt), var(--glow-lavender);
+}
+.app[data-theme-glow="strong"] .composer {
+  box-shadow: 0 8px 26px color-mix(in srgb, black 18%, transparent), var(--glow-cobalt), var(--glow-lavender);
+}
+.app[data-theme-glow="strong"] .modal-card,
+.app[data-theme-glow="strong"] .toast {
+  box-shadow: var(--shadow), var(--glow-cobalt), var(--glow-lavender);
+}
+
+/* Backdrop: solid/tinted/glass change computed surfaces without altering glass default. */
+.app[data-theme-backdrop="solid"] {
+  background: var(--stage);
+}
+.app[data-theme-backdrop="solid"] .titlebar,
+.app[data-theme-backdrop="solid"] .topbar,
+.app[data-theme-backdrop="solid"] .sidebar,
+.app[data-theme-backdrop="solid"] .composer,
+.app[data-theme-backdrop="solid"] .modal-card,
+.app[data-theme-backdrop="solid"] .toast {
+  backdrop-filter: none;
+}
+.app[data-theme-backdrop="solid"] .composer {
+  background: var(--panel);
+}
+.app[data-theme-backdrop="solid"] .modal-card {
+  background: var(--panel);
+}
+.app[data-theme-backdrop="solid"] .toast {
+  background: var(--panel);
+}
+.app[data-theme-backdrop="solid"] .titlebar-status {
+  background: var(--panel-soft);
+}
+.app[data-theme-backdrop="tinted"] {
+  background: color-mix(in srgb, var(--stage-deep) 86%, var(--accent));
+}
+.app[data-theme-backdrop="tinted"] .composer {
+  background: color-mix(in srgb, var(--glass) 88%, var(--accent));
+  backdrop-filter: blur(8px);
+}
+.app[data-theme-backdrop="tinted"] .modal-card {
+  background: color-mix(in srgb, var(--glass-strong) 90%, var(--accent));
+  backdrop-filter: blur(6px);
+}
+.app[data-theme-backdrop="tinted"] .toast {
+  background: color-mix(in srgb, var(--glass-strong) 92%, var(--accent));
+  backdrop-filter: blur(6px);
+}
+.app[data-theme-backdrop="tinted"] .modal-overlay {
+  backdrop-filter: blur(6px);
+}
+.app[data-theme-backdrop="glass"] .modal-overlay {
+  backdrop-filter: blur(3px);
 }

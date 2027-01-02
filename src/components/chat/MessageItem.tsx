@@ -17,6 +17,7 @@ import {
 import type { ToolExecution, UIMessage } from "../../types";
 import { contentImages, contentTextBlocks, contentToText } from "../../lib/messages";
 import { isImagePath, parsePromptAttachments } from "../../lib/attachments";
+import { isComposingEvent } from "../../lib/keyboard";
 import { MarkdownImage } from "../MarkdownImage";
 import { Markdown } from "./Markdown";
 import { PacedMarkdown } from "./PacedMarkdown";
@@ -419,6 +420,7 @@ function CompactionNotice({ message, highlighted = false }: { message: UIMessage
           onKeyDown={(event) => {
             if (!hasSummary) return;
             if (event.key === "Enter" || event.key === " ") {
+              if (isComposingEvent(event)) return;
               event.preventDefault();
               setOpen(true);
             }

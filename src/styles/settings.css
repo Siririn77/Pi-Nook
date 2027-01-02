@@ -1044,7 +1044,7 @@
 /* ============ Permission prompt overlay ============ */
 
 .permission-overlay {
-  z-index: 160;
+  z-index: 10100;
   padding: 20px;
 }
 .permission-card.modal-card {
@@ -1121,7 +1121,7 @@
   padding: 0 5px;
   border-radius: 999px;
   background: var(--amber);
-  color: var(--on-accent);
+  color: var(--on-warning, var(--on-accent));
   font-size: 0.66rem;
   font-weight: 700;
 }

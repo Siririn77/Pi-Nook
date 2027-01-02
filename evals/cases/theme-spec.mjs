@@ -153,6 +153,18 @@ try {
   const noopFix = mod.autoFixThemeContrast(mod.NOCTURNE_TOKEN_DEFAULTS);
   ok(noopFix.changed.length === 0 && same(noopFix.tokens, mod.NOCTURNE_TOKEN_DEFAULTS), "autoFix leaves Nocturne unchanged");
   void dimText;
+  // Derived contrast inks: both dark/white choices meet 4.5:1 on any background; gradient stops keep ink contrast.
+  const dangerInk = mod.bestContrastInk(mod.NOCTURNE_TOKEN_DEFAULTS.danger);
+  ok(dangerInk.ratio >= 4.5 && dangerInk.passes, "bestContrastInk finds 4.5:1 ink for danger");
+  const mixedStops = ["#b8c8ff", "#4a6fe0", "#c4a7ff"];
+  const mixedInk = mod.bestContrastInk(mixedStops);
+  ok(mixedStops.every((stop) => mod.contrastRatio(mixedInk.ink, mod.ensureContrastWithInk(stop, mixedInk.ink, 4.5)) >= 4.5), "ensureContrastWithInk keeps gradient stops readable with chosen ink");
+  const noColorChange = mod.deriveThemeTokens({
+    ...mod.NOCTURNE_THEME_SPEC,
+    style: { ...mod.NOCTURNE_THEME_SPEC.style, radius: "sharp", glow: "strong", backdrop: "solid" },
+  });
+  ok(noColorChange.text === mod.NOCTURNE_TOKEN_DEFAULTS.text && noColorChange.accent === mod.NOCTURNE_TOKEN_DEFAULTS.accent, "geometry-only spec keeps Nocturne colors");
+  ok(noColorChange.geometry.radiusSm !== mod.NOCTURNE_TOKEN_DEFAULTS.geometry.radiusSm, "geometry-only spec updates geometry");
 
   // 6. Derivation for arbitrary specs and built-ins.
   const oceanSpec = mod.normalizeThemeSpec({

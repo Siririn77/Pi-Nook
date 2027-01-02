@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   IconPlus,
   IconSearch,
@@ -26,10 +27,12 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
-import { basenameOf, formatTime, homeShorten } from "../lib/format";
+import { basenameOf, formatNumber, formatTime, homeShorten } from "../lib/format";
 import type { SessionInfo } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ProfileSwitcher } from "./ProfileSwitcher";
+import { useDialogFocus } from "./dialog-focus";
+import { isComposingEvent } from "../lib/keyboard";
 
 const PINNED_KEY = "pi-nook-pinned-sessions-v1";
 
@@ -44,7 +47,7 @@ function loadPinned(): string[] {
 }
 
 export function Sidebar() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const sessions = useApp((s) => s.sessions);
   const activeSessionPath = useApp((s) => s.activeSessionPath);
   const cwd = useApp((s) => s.cwd);
@@ -75,6 +78,19 @@ export function Sidebar() {
   const [pinned, setPinned] = useState<string[]>(() => loadPinned());
   const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
   const workingSet = useMemo(() => new Set(workingSessions), [workingSessions]);
+  const sessionMenuRef = useRef<HTMLDivElement | null>(null);
+  const sessionMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const workspaceMenuRef = useRef<HTMLDivElement | null>(null);
+  const workspaceTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const renameReturnRef = useRef<HTMLElement | null>(null);
+  const deleteReturnRef = useRef<HTMLElement | null>(null);
+  const renameCardRef = useRef<HTMLDivElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const sessionMenuReactId = useId();
+  const workspaceMenuReactId = useId();
+  const renameTitleId = useId();
+  const sessionMenuId = `session-menu-${sessionMenuReactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const workspaceMenuId = `workspace-menu-${workspaceMenuReactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const togglePinned = (path: string) => {
     setPinned((prev) => {
@@ -145,11 +161,124 @@ export function Sidebar() {
     const target = renaming.session;
     setRenaming(null);
     if (!value) return;
-    if (target.path !== activeSessionPath) {
-      await openSession(target);
-    }
-    await useApp.getState().renameSession(value);
+    await useApp.getState().renameSession(value, target.path);
   };
+
+  const closeSessionMenu = (restoreFocus: boolean) => {
+    setMenuFor(null);
+    if (restoreFocus) sessionMenuTriggerRef.current?.focus();
+  };
+
+  const closeWorkspaceMenu = (restoreFocus: boolean) => {
+    setWorkspaceMenu(false);
+    if (restoreFocus) workspaceTriggerRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!menuFor) return;
+    const menu = sessionMenuRef.current;
+    const items = () => Array.from(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') || []);
+    items()[0]?.focus();
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && (menu?.contains(target) || sessionMenuTriggerRef.current?.contains(target))) return;
+      setMenuFor(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      closeSessionMenu(true);
+    };
+    document.addEventListener("mousedown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [menuFor]);
+
+  const onSessionMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const menu = sessionMenuRef.current;
+    if (!menu) return;
+    const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'));
+    if (!items.length) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    let next = -1;
+    if (event.key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % items.length;
+    else if (event.key === "ArrowUp") next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    else if (event.key === "Tab") {
+      setMenuFor(null);
+      return;
+    }
+    if (next >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      items[next].focus();
+    }
+  };
+
+  useEffect(() => {
+    if (!workspaceMenu) return;
+    const menu = workspaceMenuRef.current;
+    if (!menu) return;
+    const current = menu.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+    const first = menu.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemradio"]');
+    (current || first)?.focus();
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && (menu.contains(target) || workspaceTriggerRef.current?.contains(target))) return;
+      setWorkspaceMenu(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      closeWorkspaceMenu(true);
+    };
+    document.addEventListener("mousedown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [workspaceMenu]);
+
+  const onWorkspaceMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const menu = workspaceMenuRef.current;
+    if (!menu) return;
+    const items = Array.from(
+      menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled])'),
+    );
+    if (!items.length) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    let next = -1;
+    if (event.key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % items.length;
+    else if (event.key === "ArrowUp") next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    else if (event.key === "Tab") {
+      setWorkspaceMenu(false);
+      return;
+    }
+    if (next >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      items[next].focus();
+    }
+  };
+
+  useDialogFocus({
+    active: Boolean(renaming),
+    containerRef: renameCardRef,
+    onEscape: () => setRenaming(null),
+    initialFocusRef: renameInputRef,
+    restoreFocusTo: renameReturnRef.current,
+  });
 
 
   const renderSessionItem = (session: SessionInfo) => {
@@ -162,7 +291,7 @@ export function Sidebar() {
           onClick={() => {
             if (!active) void openSession(session);
           }}
-          title={`${session.title}${working ? " — working" : ""}\n${session.cwd}`}
+          title={`${session.title}${working ? t("sidebar.workingSuffix") : ""}\n${session.cwd}`}
           aria-busy={working || undefined}
         >
           <span className="session-item-icon">
@@ -171,80 +300,108 @@ export function Sidebar() {
           <span className="session-item-main">
             <span className="session-item-title-line">
               <span className="session-item-title">{session.title}</span>
-              {working && <span className="session-working-tag">Working</span>}
+              {working && <span className="session-working-tag">{t("sidebar.working")}</span>}
               {pinnedSet.has(session.path) && <IconPin size={11} className="session-pin-mark" />}
             </span>
             <span className="session-item-sub">
               {formatTime(session.updatedAt)}
               <span className="dot-sep">·</span>
-              {session.messageCount.toLocaleString()} {session.messageCount === 1 ? "msg" : "msgs"}
-              {session.name ? <span className="session-named-tag">named</span> : null}
+              {tp("sidebar.msgCount", session.messageCount, { count: formatNumber(session.messageCount) })}
+              {session.name ? <span className="session-named-tag">{t("sidebar.named")}</span> : null}
             </span>
           </span>
         </button>
         <button
+          type="button"
           className="icon-btn session-menu-btn"
           onClick={(e) => {
             e.stopPropagation();
-            setMenuFor((cur) => (cur === session.path ? null : session.path));
+            if (menuFor === session.path) {
+              setMenuFor(null);
+              return;
+            }
+            sessionMenuTriggerRef.current = e.currentTarget;
+            setMenuFor(session.path);
           }}
-          aria-label="Chat actions"
+          aria-label={t("sidebar.chatActions")}
+          aria-haspopup="menu"
+          aria-expanded={menuFor === session.path}
+          aria-controls={menuFor === session.path ? sessionMenuId : undefined}
         >
-          <IconDots size={15} />
+          <IconDots size={15} aria-hidden="true" />
         </button>
         {menuFor === session.path && (
           <>
-            <div className="popover-backdrop" onClick={() => setMenuFor(null)} />
-            <div className="session-menu">
+            <div className="popover-backdrop" aria-hidden="true" onClick={() => setMenuFor(null)} />
+            <div
+              ref={sessionMenuRef}
+              id={sessionMenuId}
+              className="session-menu"
+              role="menu"
+              aria-label={t("sidebar.chatActions")}
+              onKeyDown={onSessionMenuKeyDown}
+            >
               <button
+                type="button"
+                role="menuitem"
                 className="menu-item"
                 onClick={() => {
                   setMenuFor(null);
                   togglePinned(session.path);
                 }}
               >
-                <IconPin size={14} /> {pinnedSet.has(session.path) ? "Unpin chat" : "Pin chat"}
+                <IconPin size={14} aria-hidden="true" /> {pinnedSet.has(session.path) ? t("sidebar.unpinChat") : t("sidebar.pinChat")}
               </button>
               <button
+                type="button"
+                role="menuitem"
                 className="menu-item"
                 onClick={() => {
+                  renameReturnRef.current = sessionMenuTriggerRef.current;
                   setMenuFor(null);
                   setRenaming({ session, value: session.name || session.title });
                 }}
               >
-                <IconPencil size={14} /> Rename
+                <IconPencil size={14} aria-hidden="true" /> {t("sidebar.rename")}
               </button>
               {active && (
                 <>
                   <button
+                    type="button"
+                    role="menuitem"
                     className="menu-item"
                     onClick={() => {
                       setMenuFor(null);
                       void cloneSession();
                     }}
                   >
-                    <IconGitBranch size={14} /> Clone session
+                    <IconGitBranch size={14} aria-hidden="true" /> {t("sidebar.cloneSession")}
                   </button>
                   <button
+                    type="button"
+                    role="menuitem"
                     className="menu-item"
                     onClick={() => {
                       setMenuFor(null);
                       void exportSessionHtml();
                     }}
                   >
-                    <IconDownload size={14} /> Export HTML
+                    <IconDownload size={14} aria-hidden="true" /> {t("sidebar.exportHtml")}
                   </button>
                 </>
               )}
-              <div className="popover-divider" />
+              <div className="popover-divider" role="separator" />
               <button
+                type="button"
+                role="menuitem"
                 className="menu-item menu-item-danger"
                 onClick={() => {
+                  deleteReturnRef.current = sessionMenuTriggerRef.current;
                   setMenuFor(null);
                   setPendingDelete(session);
                 }}
               >
-                <IconTrash size={14} /> Delete
+                <IconTrash size={14} aria-hidden="true" /> {t("sidebar.delete")}
               </button>
             </div>
           </>
@@ -285,7 +442,7 @@ export function Sidebar() {
     },
     {
       id: "automations",
-      label: "Automations",
+      label: t("sidebar.automations"),
       icon: <IconClock size={14} className="sidebar-quick-icon" />,
       onClick: () => setModal({ kind: "settings", payload: { category: "routines" } }),
     },
@@ -294,7 +451,7 @@ export function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
-        <div className="sidebar-quick-actions" role="group" aria-label="Quick actions">
+        <div className="sidebar-quick-actions" role="group" aria-label={t("sidebar.quickActions")}>
           {quickActions.map((action) => (
             <button
               key={action.id}
@@ -321,18 +478,18 @@ export function Sidebar() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && search.trim()) {
+              if (e.key === "Enter" && !isComposingEvent(e) && search.trim()) {
                 e.preventDefault();
                 setModal({ kind: "recall", payload: { query: search.trim(), workspace: cwd, onlyWorkspace: true } });
               }
             }}
             placeholder={t("app.searchChats")}
-            title="Filter chats — press Enter for global Recall search (Ctrl/Cmd+Shift+F)"
+            title={t("sidebar.searchTooltip")}
             spellCheck={false}
             aria-label={t("app.searchChats")}
           />
           {search && (
-            <button className="icon-btn search-clear" onClick={() => setSearch("")} aria-label="Clear search">
+            <button className="icon-btn search-clear" onClick={() => setSearch("")} aria-label={t("sidebar.clearSearch")}>
               <IconX size={13} />
             </button>
           )}
@@ -341,41 +498,59 @@ export function Sidebar() {
 
       <div className="sidebar-workspace-wrap">
         <button
+          ref={workspaceTriggerRef}
+          type="button"
           className="workspace-card workspace-scope-btn"
           onClick={() => setWorkspaceMenu((v) => !v)}
-          title={workspaceScope ? workspaceScope : "Showing chats from all workspaces"}
+          title={workspaceScope ? workspaceScope : t("sidebar.allWorkspacesTitle")}
+          aria-haspopup="menu"
+          aria-expanded={workspaceMenu}
+          aria-controls={workspaceMenu ? workspaceMenuId : undefined}
         >
           <span className="workspace-card-icon">
             <IconFolder size={14} />
           </span>
           <span className="workspace-card-text">
             <span className="workspace-card-name">{workspaceScope ? basenameOf(workspaceScope) : t("app.allChats")}</span>
-            <span className="workspace-card-path">{filtered.length} {filtered.length === 1 ? "chat" : "chats"}</span>
+            <span className="workspace-card-path">{tp("sidebar.chatsCount", filtered.length)}</span>
           </span>
           <IconChevronDown size={13} className={workspaceMenu ? "rotated" : ""} />
         </button>
         {workspaceMenu && (
           <>
-            <div className="popover-backdrop" onClick={() => setWorkspaceMenu(false)} />
-            <div className="workspace-popover">
-              <div className="popover-label">Filter by workspace</div>
+            <div className="popover-backdrop" aria-hidden="true" onClick={() => setWorkspaceMenu(false)} />
+            <div
+              ref={workspaceMenuRef}
+              id={workspaceMenuId}
+              className="workspace-popover"
+              role="menu"
+              aria-label={t("sidebar.filterByWorkspace")}
+              onKeyDown={onWorkspaceMenuKeyDown}
+            >
+              <div className="popover-label">{t("sidebar.filterByWorkspace")}</div>
               <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={workspaceScope === null}
                 className={`workspace-option ${workspaceScope === null ? "is-current" : ""}`}
                 onClick={() => {
                   setWorkspaceMenu(false);
                   setWorkspaceScope(null);
                 }}
-                title="Show chats from all workspaces"
+                title={t("sidebar.showAllWorkspaces")}
               >
-                <IconFolder size={14} />
+                <IconFolder size={14} aria-hidden="true" />
                 <span className="workspace-option-text">
                   <span>{t("app.allChats")}</span>
-                  <small>{sessions.length} total</small>
+                  <small>{t("sidebar.totalCount", { count: sessions.length })}</small>
                 </span>
               </button>
               {recentWorkspaces.map((workspace) => (
                 <button
                   key={workspace}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={workspace === (workspaceScope || cwd)}
                   className={`workspace-option ${workspace === (workspaceScope || cwd) ? "is-current" : ""}`}
                   onClick={() => {
                     setWorkspaceMenu(false);
@@ -383,15 +558,17 @@ export function Sidebar() {
                   }}
                   title={workspace}
                 >
-                  <IconFolder size={14} />
+                  <IconFolder size={14} aria-hidden="true" />
                   <span className="workspace-option-text">
                     <span>{basenameOf(workspace)}</span>
                     <small>{homeShorten(workspace)}</small>
                   </span>
                 </button>
               ))}
-              <div className="popover-divider" />
+              <div className="popover-divider" role="separator" />
               <button
+                type="button"
+                role="menuitem"
                 className="workspace-option"
                 onClick={() => {
                   setWorkspaceMenu(false);
@@ -399,8 +576,8 @@ export function Sidebar() {
                   void chooseWorkspace();
                 }}
               >
-                <IconFolderOpen size={14} />
-                <span>Open folder…</span>
+                <IconFolderOpen size={14} aria-hidden="true" />
+                <span>{t("sidebar.openFolder")}</span>
               </button>
             </div>
           </>
@@ -411,10 +588,10 @@ export function Sidebar() {
         {!filtered.length && (
           <div className="sidebar-empty">
             {search ? (
-              "No chats match your search."
+              t("sidebar.noSearchResults")
             ) : (
               <>
-                <span>No chats yet. Start a conversation.</span>
+                <span>{t("sidebar.noChats")}</span>
                 <button
                   className="btn btn-ghost btn-small sidebar-import-btn"
                   disabled={importingSessions}
@@ -423,7 +600,7 @@ export function Sidebar() {
                     void importPiSessions().finally(() => setImportingSessions(false));
                   }}
                 >
-                  <IconDownload size={14} /> {importingSessions ? "Importing…" : "Import sessions from Pi"}
+                  <IconDownload size={14} /> {importingSessions ? t("settings.v3.about.importing") : t("settings.v3.about.importFromPi")}
                 </button>
               </>
             )}
@@ -431,7 +608,7 @@ export function Sidebar() {
         )}
         {workspaceGroups.pinnedItems.length > 0 && (
           <section className="session-group is-pinned">
-            <div className="session-group-label">Pinned</div>
+            <div className="session-group-label">{t("sidebar.pinned")}</div>
             {workspaceGroups.pinnedItems.map(renderSessionItem)}
           </section>
         )}
@@ -491,39 +668,56 @@ export function Sidebar() {
         </button>
       </div>
 
-      {renaming && (
-        <div className="modal-overlay" onClick={() => setRenaming(null)}>
-          <div className="modal-card modal-small" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">Rename chat</div>
-            <input
-              className="text-input"
-              autoFocus
-              value={renaming.value}
-              onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void handleRenameSubmit();
-                if (e.key === "Escape") setRenaming(null);
-              }}
-              placeholder="Chat name"
-            />
-            <div className="modal-actions">
-              <button className="btn btn-ghost" onClick={() => setRenaming(null)}>
-                Cancel
-              </button>
-              <button className="btn btn-primary" onClick={() => void handleRenameSubmit()}>
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {renaming && typeof document !== "undefined"
+        ? createPortal(
+            <div className="modal-overlay" onClick={() => setRenaming(null)}>
+              <div
+                ref={renameCardRef}
+                className="modal-card modal-small"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={renameTitleId}
+                tabIndex={-1}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="modal-title" id={renameTitleId}>
+                  {t("modal.renameChat")}
+                </div>
+                <input
+                  ref={renameInputRef}
+                  className="text-input"
+                  value={renaming.value}
+                  onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isComposingEvent(e)) {
+                      e.preventDefault();
+                      void handleRenameSubmit();
+                    }
+                  }}
+                  placeholder={t("modal.chatName")}
+                  aria-label={t("modal.chatName")}
+                />
+                <div className="modal-actions">
+                  <button type="button" className="btn btn-ghost" onClick={() => setRenaming(null)}>
+                    {t("common.cancel")}
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={() => void handleRenameSubmit()}>
+                    {t("common.save")}
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {pendingDelete && (
         <ConfirmDialog
-          title="Delete chat"
-          message={`Move “${pendingDelete.title}” to trash? This cannot be undone from the app.`}
-          confirmLabel="Move to trash"
+          title={t("sidebar.deleteChat")}
+          message={t("sidebar.deleteConfirmMessage", { title: pendingDelete.title })}
+          confirmLabel={t("sidebar.moveToTrash")}
           danger
+          returnFocusTo={deleteReturnRef.current}
           onCancel={() => setPendingDelete(null)}
           onConfirm={() => {
             const target = pendingDelete;

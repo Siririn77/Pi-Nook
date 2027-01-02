@@ -20,6 +20,7 @@ import {
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import { HarnessSelect } from "./HarnessSelect";
+import { useDialogFocus } from "./dialog-focus";
 import type {
   InboxKind,
   Routine,
@@ -28,6 +29,7 @@ import type {
   RoutineRunStatus,
   RoutineTrigger,
 } from "../types";
+import { formatDateTimeFull } from "../lib/format";
 
 type TriggerType = "interval" | "daily" | "weekly";
 type ActionType = "prompt_session" | "inbox_note" | "notify";
@@ -124,7 +126,7 @@ function formatDateTime(iso: string | undefined, language: string): string {
   try {
     return new Intl.DateTimeFormat(language || undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
   } catch {
-    return date.toLocaleString();
+    return formatDateTimeFull(date.getTime());
   }
 }
 
@@ -173,8 +175,16 @@ export function RoutinesSettings() {
   const [historyRoutine, setHistoryRoutine] = useState("all");
   const [historyStatus, setHistoryStatus] = useState<"all" | RoutineRunStatus>("all");
   const [historyLoading, setHistoryLoading] = useState(false);
-  const confirmAcceptRef = useRef<HTMLButtonElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
   const editorNameRef = useRef<HTMLInputElement | null>(null);
+
+  useDialogFocus({
+    active: Boolean(confirm),
+    containerRef: confirmDialogRef,
+    onEscape: () => setConfirm(null),
+    initialFocusRef: confirmCancelRef,
+  });
 
   const historyQuery = useMemo(() => {
     const query: { routineId?: string; status?: RoutineRunStatus | "all"; limit: number } = { limit: 100 };
@@ -199,22 +209,6 @@ export function RoutinesSettings() {
     void refreshHistory({ limit: 100 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (!confirm) return;
-    const timer = window.setTimeout(() => confirmAcceptRef.current?.focus(), 0);
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setConfirm(null);
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [confirm]);
 
   const editorKey = editor ? editor.id || "new" : null;
 
@@ -976,17 +970,20 @@ export function RoutinesSettings() {
       {confirm ? (
         <div className="routine-confirm-overlay" onClick={() => setConfirm(null)}>
           <div
+            ref={confirmDialogRef}
             className="routine-confirm-dialog"
-            role="dialog"
+            role="alertdialog"
             aria-modal="true"
             aria-labelledby="routine-confirm-title"
+            aria-describedby="routine-confirm-body"
             data-confirm-kind={confirm.kind}
+            tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
           >
             <div className="routine-confirm-title" id="routine-confirm-title">
               {confirm.kind === "enable" ? t("routines.confirmEnableTitle") : t("routines.confirmDeleteTitle")}
             </div>
-            <div className="routine-confirm-body">
+            <div className="routine-confirm-body" id="routine-confirm-body">
               {confirm.kind === "enable"
                 ? t("routines.confirmEnableBody", {
                     name: confirm.routine.name,
@@ -1000,11 +997,15 @@ export function RoutinesSettings() {
               <span>{confirm.kind === "enable" ? t("routines.confirmEnableNote") : t("routines.confirmDeleteNote")}</span>
             </div>
             <div className="routine-confirm-actions">
-              <button type="button" className="btn btn-ghost routine-confirm-cancel" onClick={() => setConfirm(null)}>
+              <button
+                ref={confirmCancelRef}
+                type="button"
+                className="btn btn-ghost routine-confirm-cancel"
+                onClick={() => setConfirm(null)}
+              >
                 {t("routines.cancel")}
               </button>
               <button
-                ref={confirmAcceptRef}
                 type="button"
                 className={`btn ${confirm.kind === "delete" ? "btn-danger" : "btn-primary"} routine-confirm-accept`}
                 onClick={() => void handleAcceptConfirm()}

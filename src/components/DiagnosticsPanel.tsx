@@ -11,7 +11,7 @@ import {
   IconStethoscope,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import { homeShorten } from "../lib/format";
+import { formatClockTime, homeShorten } from "../lib/format";
 import { Spinner } from "./Spinner";
 
 function severityLabel(severity: number): string {
@@ -24,11 +24,7 @@ function severityClass(severity: number): string {
 
 function formatClock(timestamp: number): string {
   if (!timestamp) return "";
-  try {
-    return new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  } catch {
-    return "";
-  }
+  return formatClockTime(timestamp);
 }
 
 export function DiagnosticsPanel({ onOpenFile }: { onOpenFile?: (path: string) => void } = {}) {

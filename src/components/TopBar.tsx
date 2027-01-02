@@ -19,14 +19,14 @@ import {
   IconHelp,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import { basenameOf, homeShorten } from "../lib/format";
+import { basenameOf, formatNumber, homeShorten } from "../lib/format";
 import { ContextRing } from "./ContextRing";
 import { MoreMenu } from "./MoreMenu";
 import { FocusHud } from "./FocusCoach";
 import { useI18n } from "../lib/i18n";
 
 export function TopBar() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const cwd = useApp((s) => s.cwd);
   const inboxOpen = useApp((s) => s.inboxCounts.open);
   const sidebarOpen = useApp((s) => s.sidebarOpen);
@@ -59,10 +59,19 @@ export function TopBar() {
   const gitAdditions = Math.max(0, gitInfo?.insertions ?? gitInfo?.stats?.additions ?? 0);
   const gitDeletions = Math.max(0, gitInfo?.deletions ?? gitInfo?.stats?.deletions ?? 0);
   const gitHasLineTotals = Boolean(gitDirty && (gitAdditions > 0 || gitDeletions > 0));
-  const gitDiffText = gitHasLineTotals ? ` (+${gitAdditions} -${gitDeletions})` : "";
+  const gitDetail = gitInfo?.isRepo
+    ? gitDirty
+      ? t("topbar.gitChanged", {
+          files: tp("topbar.changedFiles", gitInfo.changedCount),
+          diff: gitHasLineTotals
+            ? t("topbar.gitDiff", { additions: formatNumber(gitAdditions), deletions: formatNumber(gitDeletions) })
+            : "",
+        })
+      : t("topbar.gitClean")
+    : "";
   const gitTitle = gitInfo?.isRepo
-    ? `Git · ${gitBranch}${gitDirty ? ` · ${gitInfo.changedCount} changed file${gitInfo.changedCount === 1 ? "" : "s"}${gitDiffText}` : " · working tree clean"} (Ctrl+5)`
-    : "Open git repository (Ctrl+5)";
+    ? t("topbar.gitTitle", { branch: gitBranch, detail: gitDetail })
+    : t("topbar.gitOpenRepo");
   const ideWindowAvailable = typeof window !== "undefined" && typeof window.piDesktop?.ide?.openWindow === "function";
   const ideOpenTitle = cwd ? t("ide.open") : `${t("ide.open")} · ${t("ide.noWorkspace")}`;
   const ideWindowTitle = cwd ? t("ide.detachedOpen") : `${t("ide.detachedOpen")} · ${t("ide.noWorkspace")}`;
@@ -90,8 +99,8 @@ export function TopBar() {
         <button
           className="icon-btn"
           onClick={() => setSidebarOpen(!sidebarOpen)}
-          title={sidebarOpen ? "Hide sidebar (Ctrl/Cmd+B)" : "Show sidebar (Ctrl/Cmd+B)"}
-          aria-label="Toggle sidebar"
+          title={sidebarOpen ? t("topbar.hideSidebar") : t("topbar.showSidebar")}
+          aria-label={t("topbar.toggleSidebar")}
         >
           {sidebarOpen ? <IconLayoutSidebarLeftCollapse size={18} /> : <IconLayoutSidebarLeftExpand size={18} />}
         </button>
@@ -103,14 +112,10 @@ export function TopBar() {
         {agentMode !== "build" && (
           <span
             className="topbar-mode"
-            title={
-              agentMode === "ask"
-                ? "Ask mode is active — answer and inspect, edit/write/shell are off the table"
-                : "Plan mode is active — plan first, edit/write are off the table"
-            }
+            title={agentMode === "ask" ? t("topbar.askModeTitle") : t("topbar.planModeTitle")}
           >
             {agentMode === "ask" ? <IconMessageCircleQuestion size={13} /> : <IconMap size={13} />}
-            <span>{agentMode === "ask" ? "Ask mode" : "Plan mode"}</span>
+            <span>{agentMode === "ask" ? t("topbar.askMode") : t("topbar.planMode")}</span>
           </span>
         )}
       </div>
@@ -120,10 +125,13 @@ export function TopBar() {
           <button
             className={`topbar-quiet topbar-diagnostics ${diagErrors > 0 ? "is-error" : "is-warning"}`}
             onClick={() => setModal({ kind: "diagnostics" })}
-            title={`LSP diagnostics · ${diagErrors} error${diagErrors === 1 ? "" : "s"} · ${diagWarnings} warning${diagWarnings === 1 ? "" : "s"}`}
+            title={t("topbar.diagnosticsTitle", {
+              errors: tp("topbar.errorCount", diagErrors),
+              warnings: tp("topbar.warningCount", diagWarnings),
+            })}
           >
             <IconStethoscope size={14} />
-            <span>Diagnostics</span>
+            <span>{t("topbar.diagnostics")}</span>
             <span className="topbar-diagnostics-count">{diagErrors > 0 ? diagErrors : diagWarnings}</span>
           </button>
         )}
@@ -131,10 +139,13 @@ export function TopBar() {
           <button
             className="topbar-quiet topbar-swarm"
             onClick={() => setModal({ kind: "swarm" })}
-            title={`Swarm · ${swampRunningGroups.length} running group${swampRunningGroups.length === 1 ? "" : "s"} · ${swarmActiveAgents} active agent${swarmActiveAgents === 1 ? "" : "s"} (F6)`}
+            title={t("topbar.swarmTitle", {
+              groups: tp("topbar.runningGroups", swampRunningGroups.length),
+              agents: tp("topbar.activeAgents", swarmActiveAgents),
+            })}
           >
             <IconSitemap size={14} />
-            <span>Swarm</span>
+            <span>{t("topbar.swarm")}</span>
             <span className="topbar-swarm-count">{swarmActiveAgents}</span>
           </button>
         )}
@@ -150,8 +161,14 @@ export function TopBar() {
               <span
                 className="topbar-git-stats"
                 role="group"
-                aria-label={`Total diff: ${gitAdditions} additions, ${gitDeletions} deletions`}
-                title={`+${gitAdditions} additions, -${gitDeletions} deletions`}
+                aria-label={t("topbar.gitDiffAria", {
+                  additions: tp("topbar.additions", gitAdditions),
+                  deletions: tp("topbar.deletions", gitDeletions),
+                })}
+                title={t("topbar.gitDiffTitle", {
+                  additions: tp("topbar.additions", gitAdditions),
+                  deletions: tp("topbar.deletions", gitDeletions),
+                })}
               >
                 <span className="topbar-git-add">+{gitAdditions}</span>
                 <span className="topbar-git-del">-{gitDeletions}</span>
@@ -163,8 +180,8 @@ export function TopBar() {
         <button
           className={`icon-btn topbar-browser ${browserOpen ? "is-active" : ""}`}
           onClick={() => toggleBrowser()}
-          title={`${browserOpen ? "Hide" : "Open"} browser (Ctrl/Cmd+Shift+B)`}
-          aria-label="Toggle browser"
+          title={browserOpen ? t("topbar.hideBrowser") : t("topbar.openBrowser")}
+          aria-label={t("topbar.toggleBrowser")}
           aria-pressed={browserOpen}
         >
           <IconWorld size={17} />
@@ -172,19 +189,19 @@ export function TopBar() {
         <button
           className="icon-btn topbar-recall"
           onClick={() => setModal({ kind: "recall" })}
-          title="Search all chats (Ctrl/Cmd+Shift+F)"
-          aria-label="Search all chats"
+          title={t("topbar.searchAllChatsHint")}
+          aria-label={t("topbar.searchAllChats")}
         >
           <IconHistory size={17} />
         </button>
         <button
           className={`topbar-quiet topbar-terminal ${terminalOpen ? "is-active" : ""}`}
           onClick={() => toggleTerminal()}
-          title={`${terminalOpen ? "Hide" : "Open"} terminal (Ctrl+\`)`}
+          title={terminalOpen ? t("topbar.hideTerminal") : t("topbar.openTerminal")}
           aria-pressed={terminalOpen}
         >
           <IconTerminal2 size={14} />
-          <span>Terminal</span>
+          <span>{t("topbar.terminal")}</span>
         </button>
         <button
           className={`icon-btn topbar-ide-open ${ideOpen ? "is-active" : ""}`}
@@ -243,7 +260,7 @@ export function TopBar() {
         >
           <IconHelp size={17} />
         </button>
-        <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title="Open context (Ctrl+4)">
+        <button className="context-ring-btn" onClick={() => setModal({ kind: "context" })} title={t("topbar.openContext")}>
           <ContextRing />
         </button>
         <FocusHud />

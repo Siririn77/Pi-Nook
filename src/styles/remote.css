@@ -465,6 +465,7 @@
   outline: none;
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: color-mix(in srgb, var(--deep-input-bg) 74%, var(--stage));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring, var(--accent)) 24%, transparent);
 }
 .remote-input:disabled {
   opacity: 0.5;

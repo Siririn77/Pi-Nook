@@ -1,4 +1,5 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, watch, type FSWatcher } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { shell } from "electron";
 import { resolveSessionRoot } from "./pi-binary.ts";
@@ -424,6 +425,58 @@ export async function deleteSession(agentDir: string, sessionPath: string): Prom
     unlinkSync(target);
   }
   cache.delete(target);
+}
+
+export function renameSession(agentDir: string, sessionPath: string, name: string): SessionInfo {
+  const trimmed = String(name ?? "").replace(/[\r\n]+/g, " ").trim();
+  if (!trimmed) throw new Error("Session name cannot be empty");
+  const root = getSessionRoot(agentDir);
+  if (!existsSync(root)) throw new Error("Session directory not found");
+  const realRoot = realpathSync(path.resolve(root));
+  const candidate = path.resolve(String(sessionPath || ""));
+  if (!existsSync(candidate)) throw new Error("Session file not found");
+  const realFile = realpathSync(candidate);
+  if (path.extname(realFile) !== ".jsonl") throw new Error("Not a session file");
+  if (realFile !== realRoot && !realFile.startsWith(`${realRoot}${path.sep}`)) {
+    throw new Error("Refusing to rename a file outside the session directory");
+  }
+  const stat = statSync(realFile);
+  if (!stat.isFile()) throw new Error("Not a session file");
+  let raw = "";
+  try {
+    raw = readFileSync(realFile, "utf8");
+  } catch {
+    throw new Error("Session file is not readable");
+  }
+  let parentId: string | null = null;
+  const lines = raw.split("\n");
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index].trim();
+    if (!line) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (entry && typeof entry === "object" && typeof entry.id === "string" && entry.id) {
+        parentId = entry.id;
+      }
+    } catch {
+      // ignore malformed trailing line and keep looking for the leaf id
+    }
+    if (parentId) break;
+  }
+  const entry = {
+    type: "session_info",
+    id: randomUUID(),
+    parentId,
+    timestamp: new Date().toISOString(),
+    name: trimmed,
+  };
+  const prefix = raw.length > 0 && !raw.endsWith("\n") ? "\n" : "";
+  appendFileSync(realFile, `${prefix}${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
+  const updatedStat = statSync(realFile);
+  const parsed = parseFull(realFile, updatedStat);
+  cache.set(realFile, parsed);
+  cache.delete(candidate);
+  return parsed.info;
 }
 
 export function watchSessions(agentDir: string, onChange: () => void): () => void {

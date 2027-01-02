@@ -159,7 +159,18 @@ export async function typeIntoComposer(cdp, text) {
 }
 
 export async function waitReady(cdp, timeout = 20000) {
-  await waitFor(() => cdp.evaluate(`(document.querySelector('.titlebar-status')?.textContent || '').includes('Ready')`), timeout);
+  await waitFor(
+    () =>
+      cdp.evaluate(`(() => {
+        const el = document.querySelector('.titlebar-status');
+        if (!el) return false;
+        if (el.hasAttribute('data-rpc-status')) {
+          return el.getAttribute('data-rpc-status') === 'ready' && el.getAttribute('data-busy') !== 'true';
+        }
+        return (el.textContent || '').includes('Ready');
+      })()`),
+    timeout,
+  );
 }
 
 export async function sendPrompt(cdp, mock, text, options = {}) {

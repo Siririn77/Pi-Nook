@@ -209,6 +209,7 @@
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-strong);
+  color: var(--on-accent-soft, var(--on-accent));
 }
 .btn-ghost {
   background: transparent;
@@ -222,7 +223,7 @@
 }
 .btn-danger {
   background: var(--rose);
-  color: var(--on-accent);
+  color: var(--on-danger, var(--on-accent));
   font-weight: 600;
 }
 .btn-danger:hover:not(:disabled) {
@@ -337,10 +338,9 @@
   display: flex;
   flex-direction: column;
   background: var(--panel-soft);
-  border-right: 1px solid var(--hairline);
+  border-inline-end: 1px solid var(--hairline);
   min-height: 0;
   position: relative;
-  z-index: 20;
 }
 
 .sidebar-top {
@@ -1216,8 +1216,8 @@
   font-size: 0.66rem;
   color: var(--faint);
   letter-spacing: 0.01em;
-  padding-left: 7px;
-  border-left: 1px solid var(--hairline);
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--hairline);
 }
 .assistant-thinking {
   text-transform: uppercase;
@@ -1472,12 +1472,12 @@
 }
 .markdown h3 {
   font-size: 1.06em;
-  padding-left: 11px;
+  padding-inline-start: 11px;
 }
 .markdown h3::before {
   content: "";
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0.18em;
   bottom: 0.18em;
   width: 3px;
@@ -1494,11 +1494,11 @@
 .markdown ul,
 .markdown ol {
   margin: 0 0 0.95em;
-  padding-left: 1.45em;
+  padding-inline-start: 1.45em;
 }
 .markdown li {
   margin: 0.28em 0;
-  padding-left: 0.1em;
+  padding-inline-start: 0.1em;
   text-wrap: pretty;
 }
 .markdown li > p {
@@ -1531,13 +1531,14 @@
 }
 .markdown li.task-list-item {
   list-style: none;
-  margin-left: -1.25em;
+  margin-inline-start: -1.25em;
 }
 .markdown input[type="checkbox"] {
   accent-color: var(--cobalt);
   width: 13px;
   height: 13px;
-  margin: 0 0.45em 0 0;
+  margin-block: 0;
+  margin-inline: 0 0.45em;
   vertical-align: -2px;
 }
 .markdown strong {
@@ -1560,18 +1561,23 @@
   text-decoration-color: var(--cobalt);
 }
 .markdown blockquote {
+  --md-quote-angle: 90deg;
   position: relative;
   margin: 0 0 1em;
-  padding: 9px 14px 9px 16px;
-  border-left: 0;
-  border-radius: 0 12px 12px 0;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 3.5%, transparent) 62%, transparent);
+  padding-block: 9px;
+  padding-inline: 16px 14px;
+  border-inline-start: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 12px;
+  border-end-start-radius: 0;
+  border-end-end-radius: 12px;
+  background: linear-gradient(var(--md-quote-angle), color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent) 3.5%, transparent) 62%, transparent);
   color: var(--muted);
 }
 .markdown blockquote::before {
   content: "";
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   bottom: 0;
   width: 2px;
@@ -2311,12 +2317,13 @@
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: var(--cobalt);
-  color: var(--on-accent);
+  background: var(--primary-gradient);
+  color: var(--on-primary-gradient, var(--on-accent));
   transition: background 140ms var(--ease), transform 120ms var(--ease);
 }
 .composer-send-btn:hover:not(:disabled) {
-  background: var(--accent-strong);
+  background: var(--primary-gradient);
+  color: var(--on-primary-gradient, var(--on-accent));
 }
 .composer-send-btn:active:not(:disabled) {
   transform: scale(0.96);
@@ -2375,7 +2382,7 @@
 }
 .attachment-remove:hover {
   background: var(--rose);
-  color: var(--on-accent);
+  color: var(--on-danger, var(--on-accent));
 }
 
 .slash-popover {
@@ -2438,7 +2445,7 @@
   display: flex;
   flex-direction: column;
   background: var(--panel-soft);
-  border-left: 1px solid var(--hairline);
+  border-inline-start: 1px solid var(--hairline);
   z-index: 20;
 }
 .right-rail-head {
@@ -2897,7 +2904,7 @@
 .modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: 300;
   display: grid;
   place-items: center;
   padding: 28px;
@@ -2906,7 +2913,7 @@
   animation: overlay-in 150ms var(--ease);
 }
 .modal-overlay-top {
-  z-index: 140;
+  z-index: 310;
 }
 @keyframes overlay-in {
   from {
@@ -3486,7 +3493,7 @@
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 200;
+  z-index: 340;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -3627,7 +3634,7 @@
 /* Sidebar */
 .sidebar {
   background: linear-gradient(180deg, color-mix(in srgb, var(--stage) 40%, var(--panel-raised)) 0%, color-mix(in srgb, var(--stage) 68%, var(--hover)) 46%, color-mix(in srgb, var(--surface) 26%, var(--deep-input-bg)) 100%);
-  border-right-color: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-inline-end-color: color-mix(in srgb, var(--accent) 13%, transparent);
   box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.25);
 }
 .sidebar-top {
@@ -3827,7 +3834,7 @@
   letter-spacing: -0.038em;
   line-height: 1.08;
   margin-bottom: 10px;
-  background: linear-gradient(105deg, #ffffff 0%, var(--text) 36%, color-mix(in srgb, var(--accent) 42%, var(--text)) 64%, color-mix(in srgb, var(--accent-alt) 63%, var(--text)) 100%);
+  background: linear-gradient(105deg, color-mix(in srgb, var(--text) 82%, var(--accent-soft)) 0%, var(--text) 36%, color-mix(in srgb, var(--accent) 42%, var(--text)) 64%, color-mix(in srgb, var(--accent-alt) 63%, var(--text)) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -4105,9 +4112,9 @@
 .composer-chip-compact.is-compacting:disabled {
   opacity: 1;
   cursor: progress;
-  color: var(--on-accent);
+  color: var(--on-primary-gradient, var(--on-accent));
   border-color: var(--accent-strong);
-  background: linear-gradient(135deg, var(--accent-strong) 0%, var(--cobalt) 52%, var(--lavender) 100%);
+  background: var(--primary-gradient);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--text) 38%, transparent),
     0 0 22px color-mix(in srgb, var(--accent) 50%, transparent),
@@ -4116,7 +4123,7 @@
   font-weight: 600;
 }
 .composer-chip-compact.is-compacting svg {
-  color: var(--on-accent);
+  color: var(--on-primary-gradient, var(--on-accent));
   opacity: 1;
 }
 .composer-hint-right.is-compacting {
@@ -4192,7 +4199,7 @@
 /* Right rail */
 .right-rail {
   background: linear-gradient(180deg, color-mix(in srgb, var(--stage) 40%, var(--panel-raised)) 0%, color-mix(in srgb, var(--stage) 68%, var(--hover)) 48%, color-mix(in srgb, var(--surface) 26%, var(--deep-input-bg)) 100%);
-  border-left-color: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-inline-start-color: color-mix(in srgb, var(--accent) 13%, transparent);
   box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.22);
 }
 .right-rail-head {
@@ -6032,7 +6039,7 @@
 .media-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 180;
+  z-index: 330;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -6154,7 +6161,7 @@
 
 .harness-select-menu {
   position: fixed;
-  z-index: 220;
+  z-index: 360;
   width: max-content;
   max-width: min(380px, calc(100vw - 16px));
   max-height: min(340px, calc(100vh - 16px));
@@ -6994,7 +7001,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .theme-preview-btn {
   appearance: none;
@@ -7019,6 +7026,7 @@
 .theme-preview-keep:hover {
   background: var(--accent-strong);
   border-color: var(--accent-strong);
+  color: var(--on-accent-soft, var(--on-accent));
 }
 .theme-preview-btn:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -7423,7 +7431,8 @@
   font-size: 0.68rem;
 }
 .theme-studio-hex-input:focus {
-  outline: none;
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 1px;
   border-color: var(--accent);
 }
 .theme-studio-style-row {
@@ -7533,7 +7542,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .theme-studio-save:disabled {
   opacity: 0.5;
@@ -7549,10 +7558,10 @@
     width: auto;
     flex: 0 0 auto;
     max-height: 190px;
-    border-right: 0;
-    border-bottom: 1px solid var(--hairline);
-    padding-right: 0;
-    padding-bottom: 8px;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--hairline);
+    padding-inline-end: 0;
+    padding-block-end: 8px;
   }
   .theme-studio-list {
     flex-direction: row;

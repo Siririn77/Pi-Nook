@@ -35,6 +35,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
+import { isComposingEvent } from "../lib/keyboard";
 import { ModalShell } from "./ModalShell";
 import { LogoMark } from "./LogoMark";
 import { cleanLabel, homeShorten } from "../lib/format";
@@ -68,6 +69,7 @@ import { WhatsNewModal } from "./WhatsNewModal";
 import { HelpCenterModal } from "./HelpCenterModal";
 
 function ModelPicker() {
+  const { t } = useI18n();
   const models = useApp((s) => s.availableModels);
   const current = useApp((s) => s.model);
   const setModel = useApp((s) => s.setModel);
@@ -88,21 +90,21 @@ function ModelPicker() {
   }, [filtered]);
 
   return (
-    <ModalShell title="Model" subtitle={`${models.length} available`} size="medium" onClose={() => setModal(null)}>
+    <ModalShell title={t("composer.model")} subtitle={t("modal.modelAvailable", { count: models.length })} size="medium" onClose={() => setModal(null)}>
       <div className="modal-search">
         <IconSearch size={15} />
-        <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search models…" spellCheck={false} />
+        <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("modal.searchModels")} spellCheck={false} />
       </div>
       <div className="modal-scroll model-list">
         {!models.length && (
           <div className="modal-empty model-empty-connect">
-            <div>No models configured yet.</div>
+            <div>{t("modal.noModels")}</div>
             <button className="btn btn-accent btn-small" onClick={() => setModal({ kind: "providers" })}>
-              <IconSettings size={14} /> Connect a provider
+              <IconSettings size={14} /> {t("onboarding.providers.connect")}
             </button>
           </div>
         )}
-        {Boolean(models.length) && !grouped.length && <div className="modal-empty">No models match your search.</div>}
+        {Boolean(models.length) && !grouped.length && <div className="modal-empty">{t("modal.noModelsMatch")}</div>}
         {grouped.map(([provider, list]) => (
           <div key={provider} className="model-group">
             <div className="model-group-label">{provider}</div>
@@ -122,7 +124,7 @@ function ModelPicker() {
                     {model.name && model.name !== model.id && <span className="model-option-name">{model.name}</span>}
                   </span>
                   <span className="model-option-meta">
-                    {model.reasoning && <span className="badge">reasoning</span>}
+                    {model.reasoning && <span className="badge">{t("modal.reasoningBadge")}</span>}
                     {active && <IconCheck size={16} className="model-check" />}
                   </span>
                 </button>
@@ -133,30 +135,31 @@ function ModelPicker() {
       </div>
       <div className="model-picker-footer">
         <button className="btn btn-ghost btn-small" onClick={() => setModal({ kind: "providers" })}>
-          <IconSettings size={14} /> Providers & Models
+          <IconSettings size={14} /> {t("settings.v3.section.integrations.providers")}
         </button>
       </div>
     </ModalShell>
   );
 }
 
-const THINKING_HINTS: Record<string, string> = {
-  off: "No reasoning tokens",
-  minimal: "Shortest reasoning",
-  low: "Light reasoning",
-  medium: "Balanced reasoning",
-  high: "Deep reasoning",
-  xhigh: "Extra deep reasoning",
-  max: "Maximum reasoning depth",
+const THINKING_HINT_KEYS: Record<string, string> = {
+  off: "modal.thinkingHint.off",
+  minimal: "modal.thinkingHint.minimal",
+  low: "modal.thinkingHint.low",
+  medium: "modal.thinkingHint.medium",
+  high: "modal.thinkingHint.high",
+  xhigh: "modal.thinkingHint.xhigh",
+  max: "modal.thinkingHint.max",
 };
 
 function ThinkingPicker() {
+  const { t } = useI18n();
   const levels = useApp((s) => s.availableThinking);
   const current = useApp((s) => s.thinkingLevel);
   const setThinkingLevel = useApp((s) => s.setThinkingLevel);
   const setModal = useApp((s) => s.setModal);
   return (
-    <ModalShell title="Reasoning" subtitle="How hard the model thinks before answering" size="small" onClose={() => setModal(null)}>
+    <ModalShell title={t("modal.reasoningTitle")} subtitle={t("modal.reasoningSubtitle")} size="small" onClose={() => setModal(null)}>
       <div className="thinking-list">
         {levels.map((level) => {
           const active = level === current;
@@ -171,7 +174,9 @@ function ThinkingPicker() {
             >
               <span className="thinking-option-main">
                 <span className="thinking-option-name">{level}</span>
-                <span className="thinking-option-hint">{THINKING_HINTS[level] || "Reasoning level"}</span>
+                <span className="thinking-option-hint">
+                  {THINKING_HINT_KEYS[level] ? t(THINKING_HINT_KEYS[level]) : t("modal.reasoningLevel")}
+                </span>
               </span>
               {active && <IconCheck size={16} />}
             </button>
@@ -183,6 +188,7 @@ function ThinkingPicker() {
 }
 
 function RenameModal() {
+  const { t } = useI18n();
   const sessionName = useApp((s) => s.sessionName);
   const activeTitle = useApp((s) => s.activeTitle);
   const renameSession = useApp((s) => s.renameSession);
@@ -193,23 +199,23 @@ function RenameModal() {
     setModal(null);
   };
   return (
-    <ModalShell title="Rename chat" size="small" onClose={() => setModal(null)}>
+    <ModalShell title={t("modal.renameChat")} size="small" onClose={() => setModal(null)}>
       <input
         className="text-input"
         autoFocus
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") void submit();
+          if (e.key === "Enter" && !isComposingEvent(e)) void submit();
         }}
-        placeholder="Chat name"
+        placeholder={t("modal.chatName")}
       />
       <div className="modal-actions">
         <button className="btn btn-ghost" onClick={() => setModal(null)}>
-          Cancel
+          {t("common.cancel")}
         </button>
         <button className="btn btn-primary" onClick={() => void submit()}>
-          Save
+          {t("common.save")}
         </button>
       </div>
     </ModalShell>
@@ -217,6 +223,7 @@ function RenameModal() {
 }
 
 function ForkPicker() {
+  const { t } = useI18n();
   const setModal = useApp((s) => s.setModal);
   const forkSession = useApp((s) => s.forkSession);
   const [messages, setMessages] = useState<{ entryId: string; text: string }[]>([]);
@@ -243,11 +250,11 @@ function ForkPicker() {
   }, []);
 
   return (
-    <ModalShell title="Fork from a prompt" subtitle="Create a new session from an earlier user message" size="medium" onClose={() => setModal(null)}>
+    <ModalShell title={t("modal.forkTitle")} subtitle={t("modal.forkSubtitle")} size="medium" onClose={() => setModal(null)}>
       <div className="modal-scroll fork-list">
-        {loading && <div className="modal-empty">Loading prompts…</div>}
+        {loading && <div className="modal-empty">{t("modal.forkLoading")}</div>}
         {error && <div className="modal-empty modal-error">{error}</div>}
-        {!loading && !error && messages.length === 0 && <div className="modal-empty">No user prompts to fork yet.</div>}
+        {!loading && !error && messages.length === 0 && <div className="modal-empty">{t("modal.forkEmpty")}</div>}
         {messages.map((item, idx) => (
           <button
             key={item.entryId}
@@ -267,9 +274,10 @@ function ForkPicker() {
 }
 
 function ShortcutsModal() {
+  const { t } = useI18n();
   const setModal = useApp((s) => s.setModal);
   return (
-    <ModalShell title="Keyboard shortcuts" size="medium" onClose={() => setModal(null)}>
+    <ModalShell title={t("help.shortcutsTitle")} size="medium" onClose={() => setModal(null)}>
       <div className="shortcuts-grid">
         {SHORTCUT_ROWS.map(([keys, action]) => (
           <div key={keys} className="shortcut-row">
@@ -283,40 +291,38 @@ function ShortcutsModal() {
 }
 
 function AboutModal() {
+  const { t } = useI18n();
   const info = useApp((s) => s.appInfo);
   const setModal = useApp((s) => s.setModal);
   const runtimeLabel =
     info?.piRuntime === "embedded"
-      ? `Embedded Pi Agent ${info.piVersion || ""}`
+      ? `${t("settings.v3.runtime.embedded")} ${info.piVersion || ""}`
       : info?.piRuntime === "external"
-        ? "External pi binary"
-        : "Missing";
+        ? t("settings.v3.runtime.external")
+        : t("settings.v3.runtime.missing");
   return (
-    <ModalShell title="About" size="small" onClose={() => setModal(null)}>
+    <ModalShell title={t("modal.aboutTitle")} size="small" onClose={() => setModal(null)}>
       <div className="about-card">
         <LogoMark size={58} />
         <div className="about-name">Pi Nook</div>
-        <div className="about-tagline">Nocturne — a quiet desktop harness built on Pi.</div>
+        <div className="about-tagline">{t("modal.aboutTagline")}</div>
         <div className="about-grid">
-          <span>App version</span>
+          <span>{t("modal.appVersion")}</span>
           <code>{info?.version || "0.2.0"}</code>
-          <span>Runtime</span>
+          <span>{t("settings.v3.about.runtime")}</span>
           <code title={info?.piEntry || info?.piBinary}>{runtimeLabel}</code>
           <span>Electron</span>
           <code>{info?.electron || "—"}</code>
           <span>Node</span>
           <code>{info?.piNodeVersion || info?.node || "—"}</code>
-          <span>Agent dir</span>
+          <span>{t("modal.agentDir")}</span>
           <code title={info?.agentDir}>{homeShorten(info?.agentDir || "", info?.homeDir)}</code>
         </div>
         <div className="about-credit">
           <div className="about-credit-title">
-            <span className="built-on-mark">π</span> Built on Pi
+            <span className="built-on-mark">π</span> {t("modal.builtOnPi")}
           </div>
-          <p>
-            Pi Nook embeds Pi Agent — an open-source coding agent harness by Mario Zechner and contributors —
-            and talks to it over the official RPC protocol.
-          </p>
+          <p>{t("modal.aboutBuiltOnPi")}</p>
           <div className="about-links">
             <button className="about-link" onClick={() => void window.piDesktop.openExternal("https://pi.dev")}>
               pi.dev <IconExternalLink size={12} />
@@ -335,7 +341,7 @@ function AboutModal() {
 }
 
 function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const setModal = useApp((s) => s.setModal);
   const planState = useApp((s) => s.planState);
   const todoItems = useApp((s) => s.todoItems);
@@ -345,16 +351,22 @@ function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) 
   const todoDone = todoItems.filter((i) => i.status === "done").length;
   const meta = {
     plan: {
-      title: "Plan",
-      subtitle: planState.active ? `Plan mode active${steps ? ` · ${steps} step${steps === 1 ? "" : "s"}` : ""}` : planState.plan ? "Saved plan" : "No plan yet",
+      title: t("composer.plan"),
+      subtitle: planState.active
+        ? `${t("panels.plan.activeBadge")}${steps ? ` · ${tp("panels.plan.steps", steps)}` : ""}`
+        : planState.plan
+          ? t("panels.plan.savedBadge")
+          : t("panels.plan.emptyTitle"),
       size: "large" as const,
     },
     todo: {
-      title: "Todo",
-      subtitle: todoItems.length ? `${todoDone}/${todoItems.length} done` : "No task list yet",
+      title: t("modal.todoTitle"),
+      subtitle: todoItems.length
+        ? t("panels.todo.doneCount", { done: todoDone, total: todoItems.length })
+        : t("panels.todo.emptyTitle"),
       size: "large" as const,
     },
-    memory: { title: "Memory", subtitle: "Pi Nook agent memory", size: "large" as const },
+    memory: { title: t("app.memory"), subtitle: t("modal.memorySubtitle"), size: "large" as const },
     context: { title: t("context.modalTitle"), subtitle: t("context.modalSubtitle"), size: "large" as const },
   }[kind];
   return (
@@ -370,6 +382,7 @@ function PanelModal({ kind }: { kind: "plan" | "todo" | "memory" | "context" }) 
 }
 
 function SwarmModal() {
+  const { t, tp } = useI18n();
   const setModal = useApp((s) => s.setModal);
   const modal = useApp((s) => s.modal);
   const payload = modal?.kind === "swarm" ? modal.payload || {} : {};
@@ -381,12 +394,12 @@ function SwarmModal() {
   );
   const subtitle =
     runningGroups.length > 0
-      ? `${runningGroups.length} running group${runningGroups.length === 1 ? "" : "s"} · ${activeAgents} active agent${activeAgents === 1 ? "" : "s"}`
+      ? `${tp("topbar.runningGroups", runningGroups.length)} · ${tp("topbar.activeAgents", activeAgents)}`
       : groups.length > 0
-        ? `${groups.length} group${groups.length === 1 ? "" : "s"} · idle`
-        : "Subagents, roles, isolation and budgets";
+        ? tp("modal.groupsIdle", groups.length)
+        : t("modal.swarmSubtitle");
   return (
-    <ModalShell title="Swarm" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+    <ModalShell title={t("topbar.swarm")} subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
       <div className="swarm-modal-body">
         <SwarmPanel
           initialView={payload.view === "board" || payload.view === "office" || payload.view === "list" ? payload.view : undefined}
@@ -399,20 +412,21 @@ function SwarmModal() {
 }
 
 function GitModal() {
+  const { t, tp } = useI18n();
   const info = useApp((s) => s.gitInfo);
   const error = useApp((s) => s.gitError);
   const loading = useApp((s) => s.gitLoading);
   const setModal = useApp((s) => s.setModal);
-  let subtitle = "Repository status, changed files and history";
-  if (loading && !info) subtitle = "Reading repository…";
+  let subtitle = t("modal.gitSubtitle");
+  if (loading && !info) subtitle = t("modal.gitReading");
   else if (info?.isRepo) {
-    const changes = info.changedCount === 0 ? "working tree clean" : `${info.changedCount} changed file${info.changedCount === 1 ? "" : "s"}`;
-    subtitle = `${info.detached ? "detached HEAD" : info.branch}${info.head ? ` · ${info.head}` : ""} · ${changes}`;
+    const changes = info.changedCount === 0 ? t("modal.gitClean") : tp("topbar.changedFiles", info.changedCount);
+    subtitle = `${info.detached ? t("modal.gitDetached") : info.branch}${info.head ? ` · ${info.head}` : ""} · ${changes}`;
   } else if (error || info?.error) {
-    subtitle = info?.available === false ? "git is not available" : "Not a git repository";
+    subtitle = info?.available === false ? t("modal.gitUnavailable") : t("modal.gitNotRepo");
   }
   return (
-    <ModalShell title="Git" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+    <ModalShell title={t("modal.gitTitle")} subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
       <div className="git-modal-body">
         <GitPanel />
       </div>
@@ -421,6 +435,7 @@ function GitModal() {
 }
 
 function McpModal() {
+  const { t, tp } = useI18n();
   const state = useApp((s) => s.mcpState);
   const loading = useApp((s) => s.mcpLoading);
   const setModal = useApp((s) => s.setModal);
@@ -428,11 +443,11 @@ function McpModal() {
   const connected = servers.filter((server) => server.status === "connected").length;
   const subtitle = !state
     ? loading
-      ? "Checking MCP servers…"
-      : "MCP servers, trust and tools"
-    : `${servers.length} server${servers.length === 1 ? "" : "s"} · ${connected} connected${state.hasProjectConfig ? (state.projectTrusted ? " · project trusted" : " · project needs trust") : ""}`;
+      ? t("modal.mcpChecking")
+      : t("modal.mcpSubtitle")
+    : `${tp("modal.mcpServers", servers.length)} · ${t("modal.mcpConnected", { count: connected })}${state.hasProjectConfig ? ` · ${state.projectTrusted ? t("modal.mcpProjectTrusted") : t("modal.mcpProjectNeedsTrust")}` : ""}`;
   return (
-    <ModalShell title="MCP servers" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+    <ModalShell title={t("launchpad.mcp")} subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
       <div className="mcp-modal-body">
         <McpPanel />
       </div>
@@ -441,13 +456,15 @@ function McpModal() {
 }
 
 function DiagnosticsModal() {
+  const { t, tp } = useI18n();
   const state = useApp((s) => s.lspState);
   const setModal = useApp((s) => s.setModal);
+  const availableServers = state ? state.servers.filter((s) => s.availability === "available").length : 0;
   const subtitle = !state
-    ? "LSP diagnostics"
-    : `${state.errors} error${state.errors === 1 ? "" : "s"} · ${state.warnings} warning${state.warnings === 1 ? "" : "s"} · ${state.servers.filter((s) => s.availability === "available").length} server${state.servers.filter((s) => s.availability === "available").length === 1 ? "" : "s"} available`;
+    ? t("settings.v3.extensions.lspDiagnostics")
+    : `${tp("topbar.errorCount", state.errors)} · ${tp("topbar.warningCount", state.warnings)} · ${tp("modal.serversAvailable", availableServers)}`;
   return (
-    <ModalShell title="Diagnostics" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+    <ModalShell title={t("topbar.diagnostics")} subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
       <div className="diagnostics-modal-body">
         <DiagnosticsPanel />
       </div>
@@ -456,15 +473,16 @@ function DiagnosticsModal() {
 }
 
 function SkillsModal() {
+  const { t, tp } = useI18n();
   const state = useApp((s) => s.skillsState);
   const setModal = useApp((s) => s.setModal);
   const skills = state?.skills || [];
   const active = skills.filter((skill) => skill.enabled && skill.status === "ok").length;
   const subtitle = !state
-    ? "Agent Skills"
-    : `${skills.length} skill${skills.length === 1 ? "" : "s"} · ${active} active`;
+    ? t("modal.agentSkills")
+    : `${tp("plugins.skillCount", skills.length)} · ${t("modal.activeCount", { count: active })}`;
   return (
-    <ModalShell title="Skills" subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
+    <ModalShell title={t("launchpad.skills")} subtitle={subtitle} size="xlarge" onClose={() => setModal(null)}>
       <div className="skills-modal-body">
         <SkillsPanel />
       </div>

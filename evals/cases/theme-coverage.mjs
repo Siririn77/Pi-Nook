@@ -56,6 +56,8 @@ try {
   const helpCss = readFileSync("src/styles/help.css", "utf8");
   const voiceCss = readFileSync("src/styles/voice.css", "utf8");
   const baseCss = readFileSync("src/styles/base.css", "utf8");
+  const rtlCss = readFileSync("src/styles/rtl.css", "utf8");
+  const spotlightCss = readFileSync("src/styles/spotlight.css", "utf8");
   const mainTsx = readFileSync("src/main.tsx", "utf8");
 
   // 1. Import order: coverage layer loads last, after signature.css and rtl.css.
@@ -76,7 +78,7 @@ try {
   const idxVoice = mainTsx.indexOf('import "./styles/voice.css";');
   const idxCoverage = mainTsx.indexOf('import "./styles/theme-coverage.css";');
   ok(idxSignature >= 0 && idxRtl >= 0 && idxCoverage >= 0, "main.tsx imports signature.css, rtl.css and theme-coverage.css");
-  ok(idxPlugins > idxRtl && idxPlugins < idxCoverage, "plugins.css is imported after rtl.css and before theme-coverage.css");
+  ok(idxPlugins < idxRtl && idxRtl < idxCoverage, "plugins.css is imported before rtl.css, and rtl.css before theme-coverage.css");
   ok(idxSettingsV3 > idxPlugins && idxSettingsV3 > idxContextBreakdown && idxSettingsV3 < idxCoverage, "settings-v3.css is imported after context-breakdown.css and before theme-coverage.css");
   ok(idxCoverage > idxSignature && idxCoverage > idxRtl, "theme-coverage.css is imported after signature.css and rtl.css");
   ok(idxRemote > idxSettingsV3 && idxRemote < idxCoverage, "remote.css is imported after settings-v3.css and before theme-coverage.css");
@@ -146,6 +148,10 @@ try {
     "--error",
     "--warning",
     "--on-accent",
+    "--on-danger",
+    "--on-warning",
+    "--on-accent-soft",
+    "--on-primary-gradient",
     "--accent-rgb",
     "--accent-alt-rgb",
     "--cobalt-rgb",
@@ -232,6 +238,20 @@ try {
   }
   ok(!/#[0-9a-fA-F]{3,8}\b/.test(tokensCss) === false || tokensCss.includes("--stage: #08152e"), "tokens.css still owns the Nocturne defaults");
   ok(tokensCss.includes("--shadow-soft:") && tokensCss.includes("--modal-bg:"), "tokens.css keeps Nocturne shadow/modal defaults");
+  ok(tokensCss.includes("--on-danger:") && tokensCss.includes("--on-primary-gradient:"), "tokens.css defines derived contrast ink defaults");
+  // Theme style controls and RTL overrides are wired to real consumers.
+  for (const marker of ['data-theme-glow="off"', 'data-theme-glow="strong"', 'data-theme-backdrop="solid"', 'data-theme-backdrop="tinted"', 'data-theme-backdrop="glass"']) {
+    ok(coverageCss.includes(marker), `theme-coverage.css consumes ${marker}`);
+  }
+  ok(rtlCss.includes('[dir="rtl"] .sidebar') && rtlCss.includes('[dir="rtl"] .right-rail') && rtlCss.includes('[dir="rtl"] .markdown blockquote'), "rtl.css mirrors sidebar, right rail and markdown");
+  ok(spotlightCss.includes("background: var(--primary-gradient)") && /--on-primary-gradient/.test(spotlightCss), "quick capture CTA uses contrast-adjusted primary gradient");
+  const zIndex = (css, selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(escaped + "\\s*\\{[^}]*z-index:\\s*(\\d+)"));
+    return match ? Number(match[1]) : 0;
+  };
+  const permissionZ = zIndex(settingsCss, ".permission-overlay");
+  ok(permissionZ > 10050 && permissionZ > zIndex(appCss, ".toasts") && permissionZ > zIndex(accessibilityCss, ".reader-overlay") && permissionZ > zIndex(appCss, ".media-lightbox"), "permission prompt stacks above all app overlays");
 
   // 5. Rewritten source stylesheets have no hardcoded numeric palette colors left (black/white overlays allowed).
   for (const [label, css] of [

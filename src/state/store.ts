@@ -686,7 +686,7 @@ export interface AppState {
   setThinkingLevel: (level: string) => Promise<void>;
   togglePlanMode: () => Promise<void>;
   setAgentMode: (mode: AgentMode) => Promise<void>;
-  renameSession: (name: string) => Promise<void>;
+  renameSession: (name: string, sessionPath?: string | null) => Promise<void>;
   deleteSession: (sessionPath: string) => Promise<void>;
   cloneSession: () => Promise<void>;
   forkSession: (entryId: string) => Promise<void>;
@@ -2199,13 +2199,25 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  renameSession: async (name) => {
-    if (compactionBlocked(get)) return;
+  renameSession: async (name, sessionPath) => {
     const trimmed = name.trim();
     if (!trimmed) return;
+    const current = get();
+    const targetPath = sessionPath || current.activeSessionPath || null;
+    const isActive = !targetPath || targetPath === current.activeSessionPath;
+    if (isActive) {
+      if (compactionBlocked(get)) return;
+      try {
+        await rpcCommand({ type: "set_session_name", name: trimmed });
+        set({ sessionName: trimmed, activeTitle: trimmed });
+        await get().refreshSessions();
+      } catch (error) {
+        get().pushToast(`Rename failed: ${error instanceof Error ? error.message : String(error)}`, "error");
+      }
+      return;
+    }
     try {
-      await rpcCommand({ type: "set_session_name", name: trimmed });
-      set({ sessionName: trimmed, activeTitle: trimmed });
+      await window.piDesktop.sessions.rename(targetPath, trimmed);
       await get().refreshSessions();
     } catch (error) {
       get().pushToast(`Rename failed: ${error instanceof Error ? error.message : String(error)}`, "error");

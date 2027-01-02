@@ -1,6 +1,8 @@
-import React, { useEffect } from "react";
+import React, { useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { IconX } from "@tabler/icons-react";
+import { useDialogFocus } from "./dialog-focus";
+import { useI18n } from "../lib/i18n";
 
 export function MediaLightbox({
   open,
@@ -15,25 +17,28 @@ export function MediaLightbox({
   children: React.ReactNode;
   className?: string;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, onClose]);
+  const { t } = useI18n();
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useDialogFocus({
+    active: open,
+    containerRef: dialogRef,
+    onEscape: onClose,
+    initialFocusRef: closeRef,
+  });
 
   if (!open) return null;
   return createPortal(
     <div
+      ref={dialogRef}
       className="media-lightbox"
       role="dialog"
       aria-modal="true"
-      aria-label={title || "Media preview"}
+      aria-labelledby={title ? titleId : undefined}
+      aria-label={title ? undefined : t("mediaLightbox.aria")}
+      tabIndex={-1}
       data-media-lightbox="1"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -41,9 +46,18 @@ export function MediaLightbox({
     >
       <div className={`media-lightbox-card ${className}`.trim()} onMouseDown={(event) => event.stopPropagation()}>
         <div className="media-lightbox-head">
-          <span className="media-lightbox-title">{title || "Preview"}</span>
-          <button type="button" className="media-lightbox-close" onClick={onClose} title="Close preview" aria-label="Close preview">
-            <IconX size={16} />
+          <span className="media-lightbox-title" id={titleId}>
+            {title || t("mediaLightbox.preview")}
+          </span>
+          <button
+            ref={closeRef}
+            type="button"
+            className="media-lightbox-close"
+            onClick={onClose}
+            title={t("mediaLightbox.close")}
+            aria-label={t("mediaLightbox.close")}
+          >
+            <IconX size={16} aria-hidden="true" />
           </button>
         </div>
         <div className="media-lightbox-body">{children}</div>

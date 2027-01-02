@@ -9,6 +9,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
+import { isComposingEvent } from "../lib/keyboard";
 import type { InboxKind } from "../types";
 
 const KINDS: Array<{ id: InboxKind; labelKey: string; icon: React.ReactNode }> = [
@@ -138,6 +139,7 @@ export function QuickCapture() {
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (isComposingEvent(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();

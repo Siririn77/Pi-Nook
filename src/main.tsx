@@ -10,7 +10,6 @@ import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/signature.css";
 import "./styles/settings.css";
-import "./styles/rtl.css";
 import "./styles/plugins.css";
 import "./styles/context-breakdown.css";
 import "./styles/ide.css";
@@ -27,6 +26,7 @@ import "./styles/accessibility.css";
 import "./styles/help.css";
 import "./styles/voice.css";
 import "./styles/updater.css";
+import "./styles/rtl.css";
 import "./styles/theme-coverage.css";
 
 window.piDesktop.rpc.onRecord((record) => useApp.getState().handleRpcRecord(record));

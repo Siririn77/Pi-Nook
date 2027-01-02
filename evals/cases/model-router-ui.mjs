@@ -475,17 +475,18 @@ try {
   const resetDialog = await app.evaluate(`(() => {
     const dialog = document.querySelector('.router-confirm-dialog');
     const accept = dialog?.querySelector('.router-confirm-accept');
+    const cancel = dialog?.querySelector('.router-confirm-cancel');
     return {
       role: dialog?.getAttribute('role') || '',
       title: dialog?.querySelector('.router-confirm-title')?.textContent?.trim() || '',
       desc: dialog?.querySelector('.router-confirm-desc')?.textContent?.trim() || '',
       acceptText: accept?.textContent?.trim() || '',
       acceptClass: accept?.className || '',
-      focused: document.activeElement === accept,
+      focusedCancel: document.activeElement === cancel,
     };
   })()`);
   ok(resetDialog.role === "alertdialog" && resetDialog.title === "Reset usage ledger" && resetDialog.desc.includes("cannot be undone") && resetDialog.desc.includes("Router rules and budgets stay unchanged"), "reset usage confirm dialog explains irreversibility and preservation: " + JSON.stringify(resetDialog));
-  ok(resetDialog.acceptText === "Reset usage" && /btn-danger/.test(resetDialog.acceptClass) && resetDialog.focused === true, "reset confirm uses danger button and receives focus");
+  ok(resetDialog.acceptText === "Reset usage" && /btn-danger/.test(resetDialog.acceptClass) && resetDialog.focusedCancel === true, "reset confirm uses danger button and focuses cancel");
   await clickSel(".router-confirm-cancel");
   await waitFor(() => app.evaluate(`!document.querySelector('.router-confirm-dialog')`), 2000);
   ok(diskUsage().entries.length >= 2, "cancel reset keeps usage entries");

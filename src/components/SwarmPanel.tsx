@@ -28,7 +28,8 @@ import {
   IconTerminal2,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
-import { basenameOf, formatCost, formatDuration, formatNumber, formatTime } from "../lib/format";
+import { basenameOf, formatClockTime, formatCost, formatDuration, formatNumber, formatTime } from "../lib/format";
+import { isComposingEvent } from "../lib/keyboard";
 import type { SwarmAgentState, SwarmGroupState, WorktreeDiffResult } from "../types";
 import { Spinner } from "./Spinner";
 import { HarnessSelect } from "./HarnessSelect";
@@ -403,7 +404,7 @@ function SwarmAgentRow({
                     value={steerText}
                     onChange={(event) => setSteerText(event.target.value)}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") {
+                      if (event.key === "Enter" && !isComposingEvent(event)) {
                         event.preventDefault();
                         void handleSteer();
                       } else if (event.key === "Escape") {
@@ -486,7 +487,7 @@ function SwarmAgentRow({
                 <span className="swarm-detail-label">Soft deadline</span>
                 <span className="swarm-detail-value">
                   {formatDuration(agent.timeoutMs)}
-                  {agent.deadlineAt && running ? ` · until ${new Date(agent.deadlineAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : ""}
+                  {agent.deadlineAt && running ? ` · until ${formatClockTime(agent.deadlineAt)}` : ""}
                   {agent.extensionCount ? ` · extended ${agent.extensionCount}×` : ""}
                   {agent.awaitingDecision ? " · awaiting decision" : ""}
                 </span>

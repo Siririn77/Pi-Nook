@@ -28,7 +28,7 @@ import type {
   FlightEventSummary,
   FlightTimelineResult,
 } from "../types";
-import { formatTime } from "../lib/format";
+import { formatDateTimeFull, formatTime } from "../lib/format";
 
 const FILTERS: Array<{ id: string; label: string }> = [
   { id: "all", label: "All" },
@@ -60,11 +60,7 @@ function eventIcon(event: FlightEventSummary) {
 
 function formatFullDate(ts: number): string {
   if (!ts) return "—";
-  try {
-    return new Date(ts).toLocaleString();
-  } catch {
-    return "—";
-  }
+  return formatDateTimeFull(ts) || "—";
 }
 
 export function FlightRecorderModal() {

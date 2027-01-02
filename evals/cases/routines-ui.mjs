@@ -375,6 +375,7 @@ try {
   const enableDialog = await app.evaluate(`(() => {
     const dialog = document.querySelector('.routine-confirm-dialog');
     const accept = dialog?.querySelector('.routine-confirm-accept');
+    const cancel = dialog?.querySelector('.routine-confirm-cancel');
     return {
       role: dialog?.getAttribute('role'),
       modal: dialog?.getAttribute('aria-modal'),
@@ -382,20 +383,20 @@ try {
       body: dialog?.querySelector('.routine-confirm-body')?.textContent?.trim(),
       warning: dialog?.querySelector('.routine-confirm-warning')?.textContent?.trim(),
       acceptText: accept?.textContent?.trim(),
-      cancelText: dialog?.querySelector('.routine-confirm-cancel')?.textContent?.trim(),
-      focusedAccept: document.activeElement === accept,
+      cancelText: cancel?.textContent?.trim(),
+      focusedCancel: document.activeElement === cancel,
       action: accept?.className,
     };
   })()`);
   ok(
-    enableDialog.role === "dialog" &&
+    enableDialog.role === "alertdialog" &&
       enableDialog.modal === "true" &&
       enableDialog.title === "Enable routine?" &&
       enableDialog.acceptText === "Enable routine" &&
       enableDialog.cancelText === "Cancel" &&
-      enableDialog.focusedAccept === true &&
+      enableDialog.focusedCancel === true &&
       /danger|btn-primary/.test(enableDialog.action || ""),
-    "enable confirmation dialog is an accessible modal with accept focused: " + JSON.stringify(enableDialog),
+    "enable confirmation dialog is an accessible alertdialog with cancel focused: " + JSON.stringify(enableDialog),
   );
   ok(
     enableDialog.body.includes("Morning review") &&
@@ -538,13 +539,14 @@ try {
   const delDialog = await app.evaluate(`(() => {
     const dialog = document.querySelector('.routine-confirm-dialog');
     const accept = dialog?.querySelector('.routine-confirm-accept');
+    const cancel = dialog?.querySelector('.routine-confirm-cancel');
     return {
       title: dialog?.querySelector('.routine-confirm-title')?.textContent?.trim(),
       body: dialog?.querySelector('.routine-confirm-body')?.textContent?.trim(),
       warning: dialog?.querySelector('.routine-confirm-warning')?.textContent?.trim(),
       acceptText: accept?.textContent?.trim(),
       acceptClass: accept?.className,
-      focused: document.activeElement === accept,
+      focusedCancel: document.activeElement === cancel,
     };
   })()`);
   ok(
@@ -553,8 +555,8 @@ try {
       delDialog.warning === "This cannot be undone." &&
       delDialog.acceptText === "Delete routine" &&
       /btn-danger/.test(delDialog.acceptClass || "") &&
-      delDialog.focused === true,
-    "delete confirmation dialog warns irreversibility: " + JSON.stringify(delDialog),
+      delDialog.focusedCancel === true,
+    "delete confirmation dialog warns irreversibility and focuses cancel: " + JSON.stringify(delDialog),
   );
   await clickSel(".routine-confirm-cancel");
   await waitFor(() => app.evaluate(`!document.querySelector('.routine-confirm-dialog')`), 2000);

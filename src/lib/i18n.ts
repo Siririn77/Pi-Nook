@@ -90,20 +90,45 @@ export function interpolate(template: string, params?: Record<string, unknown>):
   });
 }
 
+function lookupTemplateEntry(key: string, chain: string[]): { template: string; index: number } | undefined {
+  for (let index = 0; index < chain.length; index += 1) {
+    const strings = activeStringsFor(chain[index]);
+    if (strings && typeof strings[key] === "string") return { template: strings[key], index };
+  }
+  if (BASE_STRINGS[key] !== undefined) return { template: BASE_STRINGS[key], index: chain.length };
+  return undefined;
+}
+
+function lookupTemplate(key: string, chain: string[]): string | undefined {
+  return lookupTemplateEntry(key, chain)?.template;
+}
+
+function pluralCategory(count: number, id: string): string {
+  const locale = resolveActiveMeta(id).locale || "en";
+  try {
+    return new Intl.PluralRules(locale).select(count);
+  } catch {
+    return count === 1 ? "one" : "other";
+  }
+}
+
 export function translate(key: string, params?: Record<string, unknown>, languageId?: string): string {
   const id = languageId || activeId;
   const chain = chainFor(id);
-  let template: string | undefined;
-  for (const link of chain) {
-    const strings = activeStringsFor(link);
-    if (strings && typeof strings[key] === "string") {
-      template = strings[key];
-      break;
+  const baseEntry = lookupTemplateEntry(key, chain);
+  const count = params && typeof params.count === "number" && Number.isFinite(params.count) ? params.count : null;
+  if (count !== null) {
+    const category = pluralCategory(count, id);
+    const variantEntry =
+      lookupTemplateEntry(`${key}.${category}`, chain) || lookupTemplateEntry(`${key}.other`, chain);
+    // A custom pack that overrides the base key (but not plural variants)
+    // keeps its override; built-in packs resolve variants at the same chain level.
+    if (variantEntry && (!baseEntry || baseEntry.index >= variantEntry.index)) {
+      return interpolate(variantEntry.template, params);
     }
   }
-  if (template === undefined) template = BASE_STRINGS[key];
-  if (template === undefined) return key;
-  return interpolate(template, params);
+  if (!baseEntry) return key;
+  return interpolate(baseEntry.template, params);
 }
 
 export function t(key: TranslationKey | string, params?: Record<string, unknown>): string {
@@ -112,17 +137,12 @@ export function t(key: TranslationKey | string, params?: Record<string, unknown>
 
 export function tPlural(baseKey: string, count: number, params?: Record<string, unknown>, languageId?: string): string {
   const id = languageId || activeId;
-  const locale = resolveActiveMeta(id).locale || "en";
-  let category = "other";
-  try {
-    category = new Intl.PluralRules(locale).select(count);
-  } catch {
-    category = count === 1 ? "one" : "other";
-  }
+  const chain = chainFor(id);
   const merged = { count, ...(params || {}) };
-  const candidates = [`${baseKey}.${category}`, `${baseKey}.other`, baseKey];
+  const candidates = [`${baseKey}.${pluralCategory(count, id)}`, `${baseKey}.other`, baseKey];
   for (const candidate of candidates) {
-    if (translate(candidate, merged, id) !== candidate) return translate(candidate, merged, id);
+    const template = lookupTemplate(candidate, chain);
+    if (template !== undefined) return interpolate(template, merged);
   }
   return String(count);
 }
@@ -247,7 +267,10 @@ export function formatDate(value: number | Date, options?: Intl.DateTimeFormatOp
 export function useI18n(): {
   t: typeof t;
   tp: typeof tPlural;
+  /** BCP 47 locale tag of the active pack (`meta.locale`), safe for Intl APIs. */
   language: string;
+  /** Active pack id (built-in id or custom `locale-*` id). */
+  languageId: string;
   meta: I18nSnapshot;
   languages: AvailableLocale[];
   dir: LocaleDir;
@@ -257,7 +280,8 @@ export function useI18n(): {
   return {
     t,
     tp: tPlural,
-    language: meta.id,
+    language: meta.locale,
+    languageId: meta.id,
     meta,
     languages: getAvailableLocales(),
     dir: meta.dir,

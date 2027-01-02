@@ -30,6 +30,7 @@ import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
 import type { AgentMode, PermissionMode, PromptAttachment, PromptImageAttachment } from "../types";
 import { formatBytes } from "../lib/format";
+import { isComposingEvent } from "../lib/keyboard";
 import { bytesToBase64 } from "../lib/wav";
 import { startMicrophoneCapture, type VoiceCaptureSession } from "../lib/voice-capture";
 import { promptHistoryFromMessages } from "../lib/prompt-history";
@@ -103,18 +104,25 @@ function mergeAttachments(prev: ComposerAttachment[], additions: ComposerAttachm
   return combined.map((item) => (item.kind === "image" ? item : budgeted[fileIndex++]));
 }
 
-function queuedLabel(item: {
-  text: string;
-  images?: { type: "image"; data: string; mimeType: string }[];
-  files?: PromptAttachment[];
-}): string {
+function queuedLabel(
+  item: {
+    text: string;
+    images?: { type: "image"; data: string; mimeType: string }[];
+    files?: PromptAttachment[];
+  },
+  t: (key: string, params?: Record<string, unknown>) => string,
+): string {
   if (item.text) return item.text;
   const parts: string[] = [];
   if (item.images && item.images.length > 0) {
-    parts.push(item.images.length === 1 ? "Image attachment" : `${item.images.length} images`);
+    parts.push(
+      item.images.length === 1
+        ? t("composer.imageAttachment")
+        : t("composer.imagesCount", { count: item.images.length }),
+    );
   }
   if (item.files && item.files.length > 0) parts.push(...item.files.map((file) => file.name));
-  return parts.join(", ") || "Attachment";
+  return parts.join(", ") || t("composer.attachment");
 }
 
 function attachmentMatchesMention(att: ComposerAttachment, token: string): boolean {
@@ -150,57 +158,10 @@ function insertMentionToken(
 
 type AgentChoice = "sole" | "swarm";
 
-const MODE_META: Record<AgentMode, { label: string; description: string; hint: string }> = {
-  ask: {
-    label: "Ask",
-    description: "Ask questions and inspect — read-only, no edits or shell",
-    hint: "answer and inspect; edit/write and the plan tool are off the table",
-  },
-  plan: {
-    label: "Plan",
-    description: "Research and publish a plan first — read-only, no edits or shell",
-    hint: "plan first; edit/write are off the table",
-  },
-  build: {
-    label: "Build",
-    description: "Full access — edit, write, run and verify",
-    hint: "full access to edit, write and run tools",
-  },
-};
-
 const MODE_ICONS: Record<AgentMode, React.ReactNode> = {
   ask: <IconMessageCircleQuestion size={14} />,
   plan: <IconMap size={14} />,
   build: <IconHammer size={14} />,
-};
-
-const MODE_OPTIONS: ChipSelectOption<AgentMode>[] = [
-  { value: "ask", label: "Ask", description: MODE_META.ask.description, icon: <IconMessageCircleQuestion size={15} /> },
-  { value: "plan", label: "Plan", description: MODE_META.plan.description, icon: <IconMap size={15} /> },
-  { value: "build", label: "Build", description: MODE_META.build.description, icon: <IconHammer size={15} /> },
-];
-
-const AGENT_OPTIONS: ChipSelectOption<AgentChoice>[] = [
-  { value: "sole", label: "Sole Agent", description: "One agent handles everything — delegation is off", icon: <IconUser size={15} /> },
-  { value: "swarm", label: "Swarm", description: "Build: mandatory delegation; Ask/Plan: optional read-only research", icon: <IconSitemap size={15} /> },
-];
-
-const PERMISSION_MODE_META: Record<PermissionMode, { label: string; description: string; hint: string }> = {
-  "always-ask": {
-    label: "Always ask",
-    description: "Prompt before every tool call unless a rule explicitly allows it",
-    hint: "prompt before every tool call not explicitly allowed by a rule",
-  },
-  smart: {
-    label: "Smart ask",
-    description: "Read-only tools run automatically; writes, shell and network ask first",
-    hint: "read-only tools run automatically; writes, shell and network ask first",
-  },
-  "never-ask": {
-    label: "Never ask",
-    description: "Run all tools without approval prompts — explicit deny rules, path guards and sandbox still apply",
-    hint: "run all tools without approval prompts; explicit deny rules, path guards and sandbox still apply",
-  },
 };
 
 const PERMISSION_MODE_ICONS: Record<PermissionMode, React.ReactNode> = {
@@ -208,12 +169,6 @@ const PERMISSION_MODE_ICONS: Record<PermissionMode, React.ReactNode> = {
   smart: <IconShieldCheck size={14} />,
   "never-ask": <IconShieldOff size={14} />,
 };
-
-const PERMISSION_OPTIONS: ChipSelectOption<PermissionMode>[] = [
-  { value: "always-ask", label: "Always ask", description: PERMISSION_MODE_META["always-ask"].description, icon: <IconShieldQuestion size={15} /> },
-  { value: "smart", label: "Smart ask", description: PERMISSION_MODE_META.smart.description, icon: <IconShieldCheck size={15} /> },
-  { value: "never-ask", label: "Never ask", description: PERMISSION_MODE_META["never-ask"].description, icon: <IconShieldOff size={15} /> },
-];
 
 export function Composer() {
   const { t } = useI18n();
@@ -404,7 +359,7 @@ export function Composer() {
       return mergeAttachments(prev, [image]);
     });
     if (rejected) {
-      useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+      useApp.getState().pushToast(t("composer.attachmentsMax", { max: MAX_ATTACHMENTS }), "warning");
     } else if (visualAttach.caption && visualAttach.caption.trim()) {
       const caption = visualAttach.caption.trim();
       setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n${caption}` : caption));
@@ -713,14 +668,14 @@ export function Composer() {
     if (list.length === 0) return;
     const available = MAX_ATTACHMENTS - attachments.length;
     if (available <= 0) {
-      useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+      useApp.getState().pushToast(t("composer.attachmentsMax", { max: MAX_ATTACHMENTS }), "warning");
       return;
     }
     const next: ComposerAttachment[] = [];
     const errors: string[] = [];
     for (const file of list) {
       if (next.length >= available) {
-        useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+        useApp.getState().pushToast(t("composer.attachmentsMax", { max: MAX_ATTACHMENTS }), "warning");
         break;
       }
       const result = await readBrowserFileAsAttachment(file);
@@ -732,7 +687,7 @@ export function Composer() {
       else if (result.file) next.push(result.file);
     }
     for (const error of errors.slice(0, 3)) useApp.getState().pushToast(error, "error");
-    if (errors.length > 3) useApp.getState().pushToast(`${errors.length - 3} more file(s) could not be attached`, "warning");
+    if (errors.length > 3) useApp.getState().pushToast(t("composer.moreFilesFailed", { count: errors.length - 3 }), "warning");
     if (next.length > 0) {
       setAttachments((prev) => mergeAttachments(prev, next));
     }
@@ -744,7 +699,7 @@ export function Composer() {
     const token = formatMentionText(filePath);
     const alreadyAttached = attachments.some((att) => attachmentMatchesMention(att, filePath));
     if (!alreadyAttached && attachments.length >= MAX_ATTACHMENTS) {
-      useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+      useApp.getState().pushToast(t("composer.attachmentsMax", { max: MAX_ATTACHMENTS }), "warning");
       return;
     }
     const { nextText, caret } = insertMentionToken(text, context, token);
@@ -769,7 +724,7 @@ export function Composer() {
       if (resolved.image) added = resolved.image;
       else if (resolved.file) added = resolved.file;
       if (!added) {
-        if (resolved.error) useApp.getState().pushToast(`Could not attach @${filePath}: ${resolved.error}`, "warning");
+        if (resolved.error) useApp.getState().pushToast(t("composer.couldNotAttach", { path: filePath, error: resolved.error }), "warning");
         return;
       }
       const item = added;
@@ -788,7 +743,7 @@ export function Composer() {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      useApp.getState().pushToast(`Could not attach @${filePath}: ${message}`, "warning");
+      useApp.getState().pushToast(t("composer.couldNotAttach", { path: filePath, error: message }), "warning");
     }
   };
 
@@ -799,7 +754,7 @@ export function Composer() {
     if (list.length === 0) return;
     const available = MAX_ATTACHMENTS - attachments.length;
     if (available <= 0) {
-      useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+      useApp.getState().pushToast(t("composer.attachmentsMax", { max: MAX_ATTACHMENTS }), "warning");
       return;
     }
     const added: PromptImageAttachment[] = [];
@@ -807,7 +762,7 @@ export function Composer() {
     const errors: string[] = [];
     for (const file of list) {
       if (added.length >= available) {
-        useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments`, "warning");
+        useApp.getState().pushToast(t("composer.attachmentsMax", { max: MAX_ATTACHMENTS }), "warning");
         break;
       }
       const result = await readBrowserFileAsAttachment(file);
@@ -821,7 +776,7 @@ export function Composer() {
       }
     }
     for (const error of errors.slice(0, 3)) useApp.getState().pushToast(error, "error");
-    if (errors.length > 3) useApp.getState().pushToast(`${errors.length - 3} more image(s) could not be attached`, "warning");
+    if (errors.length > 3) useApp.getState().pushToast(t("composer.moreImagesFailed", { count: errors.length - 3 }), "warning");
     if (added.length === 0) return;
     setAttachments((prev) => mergeAttachments(prev, added));
     if (context) {
@@ -1039,7 +994,7 @@ export function Composer() {
           files.some((file) => attachmentMatchesMention(file, token));
         if (already) continue;
         if (total >= MAX_ATTACHMENTS) {
-          useApp.getState().pushToast(`Up to ${MAX_ATTACHMENTS} attachments — @${token} left as a link`, "warning");
+          useApp.getState().pushToast(t("composer.attachmentsMaxLink", { max: MAX_ATTACHMENTS, token }), "warning");
           break;
         }
         try {
@@ -1056,7 +1011,7 @@ export function Composer() {
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          useApp.getState().pushToast(`Could not attach @${token}: ${message}`, "warning");
+          useApp.getState().pushToast(t("composer.couldNotAttach", { path: token, error: message }), "warning");
         }
       }
 
@@ -1103,17 +1058,54 @@ export function Composer() {
   const permissionsAvailable =
     typeof window !== "undefined" && Boolean(window.piDesktop?.permissions?.get && window.piDesktop?.permissions?.set);
   const permissionMode: PermissionMode = permissionsSnapshot?.config?.mode ?? (permissionsAvailable ? "smart" : "always-ask");
-  const permissionMeta = PERMISSION_MODE_META[permissionMode];
+  const modeMeta: Record<AgentMode, { label: string; description: string; hint: string }> = {
+    ask: { label: t("composer.ask"), description: t("composer.mode.askDesc"), hint: t("composer.mode.askHint") },
+    plan: { label: t("composer.plan"), description: t("composer.mode.planDesc"), hint: t("composer.mode.planHint") },
+    build: { label: t("composer.build"), description: t("composer.mode.buildDesc"), hint: t("composer.mode.buildHint") },
+  };
+  const modeOptions: ChipSelectOption<AgentMode>[] = [
+    { value: "ask", label: modeMeta.ask.label, description: modeMeta.ask.description, icon: <IconMessageCircleQuestion size={15} /> },
+    { value: "plan", label: modeMeta.plan.label, description: modeMeta.plan.description, icon: <IconMap size={15} /> },
+    { value: "build", label: modeMeta.build.label, description: modeMeta.build.description, icon: <IconHammer size={15} /> },
+  ];
+  const agentOptions: ChipSelectOption<AgentChoice>[] = [
+    { value: "sole", label: t("composer.soleAgent"), description: t("composer.soleDesc"), icon: <IconUser size={15} /> },
+    { value: "swarm", label: t("composer.swarm"), description: t("composer.swarmDesc"), icon: <IconSitemap size={15} /> },
+  ];
+  const permissionModeMeta: Record<PermissionMode, { label: string; description: string; hint: string }> = {
+    "always-ask": {
+      label: t("settings.v3.agent.alwaysAsk"),
+      description: t("composer.permission.alwaysAskDesc"),
+      hint: t("composer.permission.alwaysAskHint"),
+    },
+    smart: {
+      label: t("settings.v3.agent.smartAsk"),
+      description: t("composer.permission.smartDesc"),
+      hint: t("composer.permission.smartHint"),
+    },
+    "never-ask": {
+      label: t("settings.v3.agent.neverAsk"),
+      description: t("composer.permission.neverAskDesc"),
+      hint: t("composer.permission.neverAskHint"),
+    },
+  };
+  const permissionOptions: ChipSelectOption<PermissionMode>[] = [
+    { value: "always-ask", label: permissionModeMeta["always-ask"].label, description: permissionModeMeta["always-ask"].description, icon: <IconShieldQuestion size={15} /> },
+    { value: "smart", label: permissionModeMeta.smart.label, description: permissionModeMeta.smart.description, icon: <IconShieldCheck size={15} /> },
+    { value: "never-ask", label: permissionModeMeta["never-ask"].label, description: permissionModeMeta["never-ask"].description, icon: <IconShieldOff size={15} /> },
+  ];
+  const permissionMeta = permissionModeMeta[permissionMode];
+  const modeSuffix = `${mode !== "build" ? t("composer.editsOff") : ""}${compacting ? t("composer.appliesAfterCompaction") : ""}`;
   const thinkingLabel = thinkingLevel ? `${thinkingLevel.charAt(0).toUpperCase()}${thinkingLevel.slice(1)}` : thinkingLevel;
   const sendLabel = composerBusySending
-    ? "Sending"
+    ? t("composer.sending")
     : compacting
-      ? "Queue"
+      ? t("composer.queue")
       : busy
         ? queueMode === "steer"
-          ? "Steer"
-          : "Queue"
-        : "Send";
+          ? t("composer.steer")
+          : t("composer.queue")
+        : t("composer.send");
 
   return (
     <div className="composer-wrap">
@@ -1122,17 +1114,17 @@ export function Composer() {
         <div className="queue-bar">
           {queuedPrompts.length > 0 && (
             <div className="queue-group queue-group-queued">
-              <span className="queue-label">Queued</span>
+              <span className="queue-label">{t("composer.queued")}</span>
               {queuedPrompts.map((item, idx) => (
-                <span key={idx} className="queue-chip" title={queuedLabel(item)}>
-                  {queuedLabel(item)}
+                <span key={idx} className="queue-chip" title={queuedLabel(item, t)}>
+                  {queuedLabel(item, t)}
                 </span>
               ))}
             </div>
           )}
           {queues.steering.length > 0 && (
             <div className="queue-group">
-              <span className="queue-label">Steering</span>
+              <span className="queue-label">{t("composer.steering")}</span>
               {queues.steering.map((item, idx) => (
                 <span key={idx} className="queue-chip" title={item}>
                   {item}
@@ -1142,7 +1134,7 @@ export function Composer() {
           )}
           {queues.followUp.length > 0 && (
             <div className="queue-group">
-              <span className="queue-label">Follow-up</span>
+              <span className="queue-label">{t("composer.followUp")}</span>
               {queues.followUp.map((item, idx) => (
                 <span key={idx} className="queue-chip" title={item}>
                   {item}
@@ -1173,23 +1165,23 @@ export function Composer() {
           <div className="composer-edit-banner" role="status">
             <span className="composer-edit-label">
               <IconPencil size={13} />
-              <span>Editing message</span>
+              <span>{t("composer.editingMessage")}</span>
             </span>
             <button
               type="button"
               className="composer-edit-cancel"
               onClick={cancelEdit}
-              title="Cancel edit (Esc)"
-              aria-label="Cancel edit"
+              title={t("composer.cancelEditTitle")}
+              aria-label={t("composer.cancelEdit")}
             >
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         )}
 
         {slashMatches.length > 0 && (
           <div className="slash-popover">
-            <div className="slash-popover-head">Commands</div>
+            <div className="slash-popover-head">{t("composer.commands")}</div>
             {slashMatches.map((cmd) => (
               <button
                 key={cmd.name}
@@ -1222,10 +1214,10 @@ export function Composer() {
         />
 
         {mention && (
-          <div className="mention-popover" role="listbox" aria-label="Workspace files">
+          <div className="mention-popover" role="listbox" aria-label={t("composer.workspaceFiles")}>
             <div className="mention-popover-head">
-              <span>Mention a file or image</span>
-              <span className="mention-popover-hint">Links stay in your message</span>
+              <span>{t("composer.mentionHead")}</span>
+              <span className="mention-popover-hint">{t("composer.mentionHint")}</span>
             </div>
             <button
               type="button"
@@ -1235,19 +1227,19 @@ export function Composer() {
                 imagePickContextRef.current = { ...mention };
                 imageInputRef.current?.click();
               }}
-              title="Choose an image from your computer — it will be attached and linked in your message"
+              title={t("composer.chooseImageTitle")}
             >
               <IconPhotoPlus size={15} />
               <span className="mention-choose-image-main">
-                <span className="mention-choose-image-title">Choose image…</span>
-                <span className="mention-choose-image-sub">From your computer</span>
+                <span className="mention-choose-image-title">{t("composer.chooseImage")}</span>
+                <span className="mention-choose-image-sub">{t("composer.chooseImageSub")}</span>
               </span>
-              <span className="mention-item-kind">attach</span>
+              <span className="mention-item-kind">{t("composer.attachKind")}</span>
             </button>
             {filesLoading && workspaceFiles.length === 0 ? (
-              <div className="mention-empty">Loading files…</div>
+              <div className="mention-empty">{t("composer.loadingFiles")}</div>
             ) : mentionMatches.length === 0 ? (
-              <div className="mention-empty">No matching workspace files</div>
+              <div className="mention-empty">{t("composer.noMatchingFiles")}</div>
             ) : (
               mentionMatches.map((file, idx) => {
                 const slash = file.lastIndexOf("/");
@@ -1271,12 +1263,12 @@ export function Composer() {
                       {dir && <span className="mention-item-dir">{dir}</span>}
                       <span className="mention-item-name">{base}</span>
                     </span>
-                    <span className="mention-item-kind">{isImage ? "image" : "file"}</span>
+                    <span className="mention-item-kind">{isImage ? t("composer.imageLabel") : t("composer.fileLabel")}</span>
                   </button>
                 );
               })
             )}
-            <div className="mention-popover-foot">Enter attach &amp; link · Esc close</div>
+            <div className="mention-popover-foot">{t("composer.mentionFoot")}</div>
           </div>
         )}
 
@@ -1284,13 +1276,13 @@ export function Composer() {
           <div className="composer-attachments">
             {attachments.map((att) =>
               att.kind === "image" ? (
-                <div key={att.id} className="attachment-chip" title={`${att.name} · image`}>
+                <div key={att.id} className="attachment-chip" title={t("composer.attachmentTitleImage", { name: att.name })}>
                   <img src={att.preview} alt={att.name} />
                   <button
                     type="button"
                     className="attachment-remove"
                     onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
-                    aria-label={`Remove ${att.name}`}
+                    aria-label={t("composer.removeAttachment", { name: att.name })}
                     disabled={disabled}
                   >
                     <IconX size={11} />
@@ -1300,16 +1292,20 @@ export function Composer() {
                 <div
                   key={att.id}
                   className="attachment-chip attachment-chip-file"
-                  title={`${att.name} · ${att.kind === "text" ? "text" : "file"} · ${formatBytes(att.size)}`}
+                  title={t("composer.attachmentTitleFile", {
+                    name: att.name,
+                    kind: att.kind === "text" ? t("composer.textLabel") : t("composer.fileLabel"),
+                    size: formatBytes(att.size),
+                  })}
                 >
                   <IconFileText size={15} />
                   <span className="attachment-file-name">{att.name}</span>
-                  {att.truncated && <span className="attachment-file-tag">truncated</span>}
+                  {att.truncated && <span className="attachment-file-tag">{t("composer.truncated")}</span>}
                   <button
                     type="button"
                     className="attachment-remove"
                     onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
-                    aria-label={`Remove ${att.name}`}
+                    aria-label={t("composer.removeAttachment", { name: att.name })}
                     disabled={disabled}
                   >
                     <IconX size={11} />
@@ -1435,7 +1431,7 @@ export function Composer() {
                 }
                 return;
               }
-              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !isComposingEvent(e)) {
                 e.preventDefault();
                 if (mentionMatches.length > 0) void chooseMention(mentionMatches[activeMentionIndex]);
                 else setMention(null);
@@ -1454,7 +1450,7 @@ export function Composer() {
             }
             if (
               !pendingEdit &&
-              !e.nativeEvent.isComposing &&
+              !isComposingEvent(e) &&
               !e.shiftKey &&
               !e.altKey &&
               !e.ctrlKey &&
@@ -1519,7 +1515,7 @@ export function Composer() {
                 return;
               }
             }
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !isComposingEvent(e)) {
               e.preventDefault();
               void handleSend();
             }
@@ -1531,10 +1527,10 @@ export function Composer() {
             <div className="composer-chip-group composer-run-left">
               <ChipSelect<AgentMode>
                 value={mode}
-                options={MODE_OPTIONS}
+                options={modeOptions}
                 onSelect={(next) => void setAgentMode(next)}
                 icon={MODE_ICONS[mode]}
-                label={MODE_META[mode].label}
+                label={modeMeta[mode].label}
                 indicator={
                   mode !== "build" ? (
                     <span className="composer-chip-lock" aria-hidden="true">
@@ -1542,43 +1538,43 @@ export function Composer() {
                     </span>
                   ) : undefined
                 }
-                title={`Mode · ${MODE_META[mode].label}: ${MODE_META[mode].hint}${mode !== "build" ? " · Edits off" : ""}${compacting ? " · applies after compaction" : ""}`}
-                ariaLabel={`Mode: ${MODE_META[mode].label}${mode !== "build" ? " · Edits off" : ""}`}
+                title={t("composer.modeTitle", { label: modeMeta[mode].label, hint: modeMeta[mode].hint, suffix: modeSuffix })}
+                ariaLabel={t("composer.modeAria", { label: modeMeta[mode].label, suffix: mode !== "build" ? t("composer.editsOff") : "" })}
                 buttonClassName={`composer-chip composer-chip-mode ${mode === "plan" ? "is-active" : ""}`}
-                menuLabel="Mode"
+                menuLabel={t("composer.modeMenuLabel")}
                 disabled={disabled}
               />
               <ChipSelect<AgentChoice>
                 value={swarmModeActive ? "swarm" : "sole"}
-                options={AGENT_OPTIONS}
+                options={agentOptions}
                 onSelect={(next) => void setSwarmMode(next === "swarm")}
                 icon={swarmModeActive ? <IconSitemap size={14} /> : <IconUser size={14} />}
-                label={swarmModeActive ? "Swarm" : "Sole"}
+                label={swarmModeActive ? t("composer.swarm") : t("composer.sole")}
                 title={
-                  (swarmModeActive
-                    ? "Agent · Swarm: in Build mode delegation is mandatory (you orchestrate, subagents do the heavy lifting); in Ask/Plan only optional read-only research delegation (researcher/reviewer, readonly isolation) is allowed. Sole disables delegation. Click to switch."
-                    : "Agent · Sole Agent: one agent handles everything; delegation is off. Click to switch.") +
-                  (compacting ? " Applies after compaction." : "")
+                  (swarmModeActive ? t("composer.agentSwarmTitle") : t("composer.agentSoleTitle")) +
+                  (compacting ? t("composer.appliesAfterCompactionSentence") : "")
                 }
-                ariaLabel={`Agent: ${swarmModeActive ? "Swarm" : "Sole Agent"}`}
+                ariaLabel={t("composer.agentAria", {
+                  label: swarmModeActive ? t("composer.swarm") : t("composer.soleAgent"),
+                })}
                 buttonClassName={`composer-chip composer-chip-agent ${swarmModeActive ? "is-active" : ""}`}
-                menuLabel="Agent"
+                menuLabel={t("composer.agentMenuLabel")}
                 disabled={disabled}
               />
               <ChipSelect<PermissionMode>
                 value={permissionMode}
-                options={PERMISSION_OPTIONS}
+                options={permissionOptions}
                 onSelect={(next) => setPermissionMode(next)}
                 icon={PERMISSION_MODE_ICONS[permissionMode]}
                 label={permissionMeta.label}
                 title={
                   permissionsAvailable
-                    ? `Permissions · ${permissionMeta.label}: ${permissionMeta.hint}`
-                    : "Permissions backend is unavailable in this build."
+                    ? t("composer.permissionsChipTitle", { label: permissionMeta.label, hint: permissionMeta.hint })
+                    : t("composer.permissionsUnavailable")
                 }
-                ariaLabel={`Permissions: ${permissionMeta.label}`}
+                ariaLabel={t("composer.permissionsAria", { label: permissionMeta.label })}
                 buttonClassName={`composer-chip composer-chip-permissions ${permissionMode === "never-ask" ? "is-warn" : ""}`}
-                menuLabel="Permissions"
+                menuLabel={t("composer.permissions")}
                 disabled={disabled || !permissionsAvailable}
               />
             </div>
@@ -1587,19 +1583,19 @@ export function Composer() {
                 type="button"
                 className="composer-chip composer-chip-model"
                 onClick={() => setModal({ kind: "model" })}
-                title={model ? `Switch model · ${model.provider}/${model.id}${compacting ? " · applies after compaction" : ""}` : "Switch model"}
+                title={model ? t("composer.switchModelTitle", { model: `${model.provider}/${model.id}` }) + (compacting ? t("composer.appliesAfterCompaction") : "") : t("composer.switchModel")}
                 disabled={disabled}
               >
                 <IconCpu size={14} />
-                <span className="composer-chip-value">{model?.id || "No model"}</span>
+                <span className="composer-chip-value">{model?.id || t("composer.noModel")}</span>
                 <IconChevronDown size={12} />
               </button>
               <button
                 type="button"
                 className="composer-chip composer-chip-thinking"
                 onClick={() => setModal({ kind: "thinking" })}
-                title={`Reasoning level: ${thinkingLabel}${compacting ? " · applies after compaction" : ""}`}
-                aria-label={`Reasoning level: ${thinkingLabel}`}
+                title={t("composer.reasoningLevel", { level: thinkingLabel }) + (compacting ? t("composer.appliesAfterCompaction") : "")}
+                aria-label={t("composer.reasoningLevel", { level: thinkingLabel })}
                 disabled={disabled}
               >
                 <IconBolt size={14} />
@@ -1610,8 +1606,8 @@ export function Composer() {
                 type="button"
                 className="composer-chip composer-chip-view-plan composer-chip-icon-only is-ghost"
                 onClick={() => setModal({ kind: "plan" })}
-                title="View plan (F4 / Ctrl+1)"
-                aria-label="View plan"
+                title={t("composer.viewPlanTitle")}
+                aria-label={t("composer.viewPlan")}
                 disabled={disabled}
               >
                 <IconEye size={15} />
@@ -1636,7 +1632,7 @@ export function Composer() {
                 type="button"
                 className="composer-icon-btn composer-attach-btn"
                 onClick={() => fileInputRef.current?.click()}
-                title={t("composer.attach") + " — paperclip, @, drag & drop or paste (max 8)"}
+                title={t("composer.attachTitle")}
                 aria-label={t("composer.attach")}
                 disabled={disabled}
               >
@@ -1671,8 +1667,8 @@ export function Composer() {
               type="button"
               className={`composer-chip composer-chip-context ${compacting ? "is-compacting" : ""}`}
               onClick={() => setModal({ kind: "context" })}
-              title="Context usage · open context (Ctrl+4)"
-              aria-label={compacting ? "Compacting context" : "Context usage"}
+              title={t("composer.contextOpen")}
+              aria-label={compacting ? t("contextRing.compactingAria") : t("composer.contextUsage")}
               aria-busy={compacting || undefined}
               disabled={disabled}
             >
@@ -1686,12 +1682,12 @@ export function Composer() {
                 onClick={() => void compactSession()}
                 title={
                   compacting
-                    ? "Compacting context — new messages go to the queue"
+                    ? t("contextRing.compactingNote")
                     : busy
-                      ? "Compact context — stop the current run first"
-                      : "Compact context — summarize older messages to free context"
+                      ? t("composer.compactContextBusy")
+                      : t("composer.compactContextTitle")
                 }
-                aria-label={compacting ? "Compacting context" : "Compact context"}
+                aria-label={compacting ? t("contextRing.compactingAria") : t("composer.compactContext")}
                 aria-busy={compacting || undefined}
                 disabled={disabled || compacting || busy}
               >
@@ -1701,16 +1697,16 @@ export function Composer() {
                 type="button"
                 className="composer-chip composer-chip-icon-only composer-chip-reload"
                 onClick={() => void reloadApp()}
-                title="Reload app"
-                aria-label="Reload app"
+                title={t("app.reload")}
+                aria-label={t("app.reload")}
               >
                 <IconRefresh size={15} />
               </button>
               <MoreMenu
                 placement="up"
                 buttonClassName="composer-chip composer-chip-icon composer-chip-icon-only"
-                buttonTitle={compacting ? "Compacting context…" : "More actions"}
-                ariaLabel="More actions"
+                buttonTitle={compacting ? t("composer.compactingEllipsis") : t("composer.moreActions")}
+                ariaLabel={t("composer.moreActions")}
                 disabled={disabled}
               />
               {busy && (
@@ -1718,10 +1714,10 @@ export function Composer() {
                   type="button"
                   className="composer-mode-toggle"
                   onClick={() => setQueueMode(queueMode === "steer" ? "followUp" : "steer")}
-                  title="Toggle how the next message is queued"
+                  title={t("composer.queueToggleTitle")}
                   disabled={disabled}
                 >
-                  {queueMode === "steer" ? "Steer" : "Follow-up"}
+                  {queueMode === "steer" ? t("composer.steer") : t("composer.followUp")}
                 </button>
               )}
               {(busy || compacting) && (
@@ -1729,8 +1725,8 @@ export function Composer() {
                   type="button"
                   className="composer-stop-btn"
                   onClick={() => void stopAgent()}
-                  title={compacting && !busy ? "Stop compaction (Esc)" : `${t("composer.stop")} (Esc)`}
-                  aria-label={compacting && !busy ? "Stop compaction" : t("composer.stop")}
+                  title={compacting && !busy ? t("composer.stopCompactionTitle") : `${t("composer.stop")} (Esc)`}
+                  aria-label={compacting && !busy ? t("composer.stopCompaction") : t("composer.stop")}
                 >
                   <IconPlayerStop size={15} />
                 </button>
@@ -1740,7 +1736,7 @@ export function Composer() {
                 className="composer-send-btn"
                 onClick={() => void handleSend()}
                 disabled={disabled || composerBusySending || (!text.trim() && attachments.length === 0)}
-                title={compacting ? "Queue message" : busy ? (queueMode === "steer" ? "Steer run" : "Queue follow-up") : "Send (Enter)"}
+                title={compacting ? t("composer.queueMessageTitle") : busy ? (queueMode === "steer" ? t("composer.steerRunTitle") : t("composer.queueFollowUpTitle")) : t("composer.sendTitle")}
                 aria-label={sendLabel}
               >
                 {composerBusySending ? <Spinner size={16} /> : <IconArrowUp size={16} />}

@@ -27,9 +27,10 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { HarnessSelect, type HarnessSelectOption } from "./HarnessSelect";
+import { useDialogFocus } from "./dialog-focus";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
-import { formatBytes } from "../lib/format";
+import { formatBytes, formatDateTimeFull } from "../lib/format";
 import { BACKUP_IMPORT_NON_SECRET_SECTIONS, backupPreviewMatchesInputs, isAbsoluteBackupPath, selectBackupImportSections } from "../lib/backup-import";
 import type {
   BackupExportOptions,
@@ -105,7 +106,7 @@ function formatTimestamp(ms: number, language: string): string {
   try {
     return new Intl.DateTimeFormat(language || undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
   } catch {
-    return date.toLocaleString();
+    return formatDateTimeFull(date.getTime());
   }
 }
 
@@ -115,7 +116,7 @@ function formatIso(iso: string, language: string): string {
   try {
     return new Intl.DateTimeFormat(language || undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
   } catch {
-    return date.toLocaleString();
+    return formatDateTimeFull(date.getTime());
   }
 }
 
@@ -159,6 +160,14 @@ export function SecretsVaultSettings() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [listError, setListError] = useState("");
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogFocus({
+    active: Boolean(confirm),
+    containerRef: confirmDialogRef,
+    onEscape: () => setConfirm(null),
+    initialFocusRef: cancelRef,
+  });
 
   const [exportPath, setExportPath] = useState("");
   const [exportPassphrase, setExportPassphrase] = useState("");
@@ -178,12 +187,6 @@ export function SecretsVaultSettings() {
   const [importError, setImportError] = useState("");
   const [importSummary, setImportSummary] = useState("");
   const previewMatches = backupPreviewMatchesInputs(backupPreviewInput, importPath, importPassphrase);
-
-  useEffect(() => {
-    if (!confirm) return;
-    const timer = window.setTimeout(() => cancelRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, [confirm]);
 
   useEffect(() => {
     if (!vaultAvailable) setIncludeSecrets(false);
@@ -209,11 +212,11 @@ export function SecretsVaultSettings() {
         case "VAULT_ERROR":
           return t("vault.errorGeneric", { error: result?.error || code });
         case "ENOENT":
-          return t("vault.errorGeneric", { error: "Secret not found" });
+          return t("vault.errorGeneric", { error: t("vault.error.secretNotFound") });
         case "EFULL":
-          return t("vault.errorGeneric", { error: "Vault is full (max 200 secrets)" });
+          return t("vault.errorGeneric", { error: t("vault.error.full") });
         case "ESECRET":
-          return t("vault.errorGeneric", { error: "Secret descriptions must not contain credentials" });
+          return t("vault.errorGeneric", { error: t("vault.error.descriptionCredentials") });
         default:
           return result?.error ? t("vault.errorGeneric", { error: result.error }) : t(fallbackKey);
       }
@@ -1093,6 +1096,7 @@ export function SecretsVaultSettings() {
       {confirm && confirmCopy ? (
         <div className="vault-confirm-backdrop" onClick={() => setConfirm(null)}>
           <div
+            ref={confirmDialogRef}
             className="vault-confirm-dialog"
             role="alertdialog"
             aria-modal="true"
@@ -1102,14 +1106,8 @@ export function SecretsVaultSettings() {
             data-confirm-path={
               confirm.kind === "import" ? confirm.options.filePath : confirm.kind === "overwrite" ? confirm.options.targetPath : undefined
             }
+            tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                event.preventDefault();
-                setConfirm(null);
-              }
-            }}
           >
             <div className="vault-confirm-head">
               <span className="vault-confirm-icon" aria-hidden="true">

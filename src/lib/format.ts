@@ -1,11 +1,69 @@
+import { getI18nMeta } from "./i18n";
+
+/** Active BCP 47 locale tag for Intl formatting; safe outside the DOM. */
+function activeLocale(): string {
+  try {
+    return getI18nMeta().locale || "en";
+  } catch {
+    return "en";
+  }
+}
+
+function formatDateTime(date: Date, options: Intl.DateTimeFormatOptions): string {
+  const locale = activeLocale();
+  try {
+    return new Intl.DateTimeFormat(locale, options).format(date);
+  } catch {
+    try {
+      return new Intl.DateTimeFormat("en", options).format(date);
+    } catch {
+      return date.toISOString();
+    }
+  }
+}
+
+function formatNumberWithOptions(value: number, options?: Intl.NumberFormatOptions): string {
+  const locale = activeLocale();
+  try {
+    return new Intl.NumberFormat(locale, options).format(value);
+  } catch {
+    try {
+      return new Intl.NumberFormat("en", options).format(value);
+    } catch {
+      return String(value);
+    }
+  }
+}
+
 export function formatTime(iso: string | number): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const now = new Date();
   const sameDay = date.toDateString() === now.toDateString();
-  if (sameDay) return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return formatDateTime(date, { hour: "2-digit", minute: "2-digit" });
   const sameYear = date.getFullYear() === now.getFullYear();
-  return date.toLocaleDateString([], sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
+  return formatDateTime(date, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
+}
+
+/** Locale-aware clock with seconds (for timelines and diagnostics). */
+export function formatClockTime(iso: string | number): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return formatDateTime(date, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+/** Locale-aware full date + time (for audit trails and metadata). */
+export function formatDateTimeFull(iso: string | number): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return formatDateTime(date, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 export function dayGroup(iso: string): "Today" | "Yesterday" | "Earlier" {
@@ -50,9 +108,13 @@ export function formatDuration(ms?: number): string {
 
 export function formatNumber(n: number): string {
   if (!Number.isFinite(n)) return "—";
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 10_000) return `${(n / 1000).toFixed(1)}k`;
-  return n.toLocaleString();
+  if (n >= 1_000_000) {
+    return `${formatNumberWithOptions(n / 1_000_000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}M`;
+  }
+  if (n >= 10_000) {
+    return `${formatNumberWithOptions(n / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}k`;
+  }
+  return formatNumberWithOptions(n);
 }
 
 export function formatCost(n?: number): string {

@@ -4,6 +4,7 @@ import type { PermissionsConfig, ToolCatalogEntry, ToolDecision } from "../../ty
 import type { ConfigUpdater } from "../PermissionsSettings";
 import { TOOL_DECISIONS } from "./model";
 import { HarnessSelect } from "../HarnessSelect";
+import { isComposingEvent } from "../../lib/keyboard";
 
 type DecisionValue = "inherit" | ToolDecision;
 
@@ -218,7 +219,7 @@ export function ToolRulesSection({
             setCustomError("");
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !isComposingEvent(event)) {
               event.preventDefault();
               addCustom();
             }

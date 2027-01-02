@@ -11,6 +11,7 @@ import {
   resolveProfileNookTheme,
   sameNookTheme,
 } from "../lib/nook-theme";
+import { isComposingEvent } from "../lib/keyboard";
 import { NookFigure } from "./NookFigure";
 
 export interface NookThemeEditorProps {
@@ -280,7 +281,7 @@ export function NookThemeEditor({ profile, busy = false, disabled = false, onClo
           disabled={locked}
           onChange={(event) => setPresetName(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !isComposingEvent(event)) {
               event.preventDefault();
               void savePreset();
             }
@@ -316,6 +317,7 @@ export function NookThemeEditor({ profile, busy = false, disabled = false, onClo
               <input
                 type="text"
                 className={`nook-color-hex ${invalid ? "is-invalid" : ""}`.trim()}
+                dir="ltr"
                 aria-label={`${field.label} hex color`}
                 aria-invalid={invalid || undefined}
                 aria-describedby={invalid ? errorId : undefined}

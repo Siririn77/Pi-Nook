@@ -23,6 +23,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
+import { isComposingEvent } from "../lib/keyboard";
 import { Spinner } from "./Spinner";
 import type {
   VisualBrowserElement,
@@ -1158,6 +1159,7 @@ export function VisualCapture() {
                       onKeyDown={(event) => {
                         event.stopPropagation();
                         if (event.key === "Enter") {
+                          if (isComposingEvent(event)) return;
                           event.preventDefault();
                           addTextLabel();
                         } else if (event.key === "Escape") {

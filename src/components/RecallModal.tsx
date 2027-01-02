@@ -14,7 +14,8 @@ import {
 import { useApp } from "../state/store";
 import { HarnessSelect } from "./HarnessSelect";
 import type { MemorySearchResult, RecallProgress, RecallSearchResult, RecallStats } from "../types";
-import { formatTime, homeShorten } from "../lib/format";
+import { formatNumber, formatTime, homeShorten } from "../lib/format";
+import { isComposingEvent } from "../lib/keyboard";
 
 const HIGHLIGHT_OPEN = "⟦";
 const HIGHLIGHT_CLOSE = "⟧";
@@ -385,7 +386,7 @@ export function RecallModal() {
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setSelected((index) => Math.max(0, index - 1));
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" && !isComposingEvent(event)) {
       event.preventDefault();
       const item = flatItems[selected];
       if (item) activateFlat(item.index);
@@ -464,7 +465,7 @@ export function RecallModal() {
   };
 
   const indexedText = stats
-    ? `${stats.sessions} chat${stats.sessions === 1 ? "" : "s"} · ${stats.messages.toLocaleString()} indexed message${stats.messages === 1 ? "" : "s"}`
+    ? `${stats.sessions} chat${stats.sessions === 1 ? "" : "s"} · ${formatNumber(stats.messages)} indexed message${stats.messages === 1 ? "" : "s"}`
     : "Loading index…";
   const progressText =
     progress && progress.phase !== "done"

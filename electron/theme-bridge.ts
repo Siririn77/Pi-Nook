@@ -410,8 +410,24 @@ export class ThemeBridge {
             this.broadcast("themes:preview", { ...payload, revision: previewRevision });
           },
           timeoutMs,
+          activeId,
         );
         const action = await actionPromise;
+        const currentProfileId = activeProfileId(baseAgentDir);
+        if (currentProfileId !== activeId) {
+          sendJson(res, 409, {
+            ok: false,
+            code: "PROFILE_CHANGED",
+            error: `Active profile changed to "${currentProfileId}"; preview for "${activeId}" was discarded`,
+            activeProfileId: currentProfileId,
+            action: "discard",
+            applied: false,
+            previewRevision,
+            themeId: existing ? theme.id : undefined,
+            name: theme.name,
+          });
+          return;
+        }
         if (action !== "keep") {
           sendJson(res, 200, {
             ok: true,

@@ -22,7 +22,9 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
+import { isComposingEvent } from "../lib/keyboard";
 import { HarnessSelect } from "./HarnessSelect";
+import { useDialogFocus } from "./dialog-focus";
 import {
   REMOTE_PLATFORM_IDS,
   REMOTE_PLATFORM_LABELS,
@@ -35,6 +37,7 @@ import {
   type RemoteWecomMode,
 } from "../lib/remote-spec";
 import type { SettingsSectionDef } from "../lib/settings-registry";
+import { formatDateTimeFull } from "../lib/format";
 
 export interface RemoteAccessSettingsProps {
   active: boolean;
@@ -187,7 +190,7 @@ function formatTimestamp(value: string | number | undefined, language: string, w
   try {
     return date.toLocaleString(language || undefined, options);
   } catch {
-    return date.toLocaleString();
+    return formatDateTimeFull(date.getTime());
   }
 }
 
@@ -305,7 +308,15 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
   const [auditStatus, setAuditStatus] = useState<"all" | "ok" | "failed">("all");
   const [auditError, setAuditError] = useState("");
   const syncedSigs = useRef<Record<string, string>>({});
-  const confirmAcceptRef = useRef<HTMLButtonElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useDialogFocus({
+    active: Boolean(confirmState),
+    containerRef: confirmDialogRef,
+    onEscape: () => setConfirmState(null),
+    initialFocusRef: confirmCancelRef,
+  });
 
   const platformLabel = useCallback((platform: RemotePlatform) => REMOTE_PLATFORM_LABELS[platform] || platform, []);
 
@@ -352,23 +363,6 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
     const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, [pairing]);
-
-  useEffect(() => {
-    if (!confirmState) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setConfirmState(null);
-      }
-    };
-    document.addEventListener("keydown", onKey, true);
-    const timer = window.setTimeout(() => confirmAcceptRef.current?.focus(), 30);
-    return () => {
-      document.removeEventListener("keydown", onKey, true);
-      window.clearTimeout(timer);
-    };
-  }, [confirmState]);
 
   const refreshAudit = useCallback(async () => {
     setAuditError("");
@@ -723,12 +717,14 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
             }}
           >
             <div
+              ref={confirmDialogRef}
               className="remote-confirm-dialog"
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="remote-confirm-title"
               aria-describedby="remote-confirm-desc"
               data-confirm-kind={confirmState.kind}
+              tabIndex={-1}
             >
               <div className="remote-confirm-icon" aria-hidden="true">
                 <IconAlertTriangle size={18} />
@@ -749,6 +745,7 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
               </div>
               <div className="remote-confirm-actions">
                 <button
+                  ref={confirmCancelRef}
                   type="button"
                   className="btn btn-ghost btn-small remote-confirm-cancel"
                   onClick={() => setConfirmState(null)}
@@ -756,7 +753,6 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
                   {t("remote.cancel")}
                 </button>
                 <button
-                  ref={confirmAcceptRef}
                   type="button"
                   className="btn btn-danger btn-small remote-confirm-accept"
                   onClick={() => void acceptConfirm()}
@@ -947,7 +943,7 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
                 if (rootError) setRootError("");
               }}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
+                if (event.key === "Enter" && !isComposingEvent(event)) {
                   event.preventDefault();
                   void addRoot();
                 }
@@ -1319,7 +1315,7 @@ export function RemoteAccessSettings({ active, sections }: RemoteAccessSettingsP
                                     setSecretDrafts((previous) => ({ ...previous, [secretId]: event.target.value }))
                                   }
                                   onKeyDown={(event) => {
-                                    if (event.key === "Enter") {
+                                    if (event.key === "Enter" && !isComposingEvent(event)) {
                                       event.preventDefault();
                                       void saveAdapterSecret(platform, secretDef.key);
                                     }

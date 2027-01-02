@@ -34,6 +34,7 @@
   border-color: color-mix(in srgb, var(--accent) 48%, transparent);
   background: color-mix(in srgb, var(--stage) 88%, transparent);
   color: var(--cobalt);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .settings-search-icon {
   flex: 0 0 auto;
@@ -42,7 +43,6 @@
   flex: 1 1 auto;
   min-width: 0;
   border: 0;
-  outline: none;
   background: transparent;
   color: var(--text);
   font-size: 0.76rem;
@@ -390,13 +390,32 @@
 
 html[data-contrast="high"],
 .app[data-contrast="high"] {
-  --dim: color-mix(in srgb, var(--text) 88%, var(--dim));
-  --faint: color-mix(in srgb, var(--text) 74%, var(--faint));
-  --hairline: color-mix(in srgb, var(--text) 34%, transparent);
-  --hairline-soft: color-mix(in srgb, var(--text) 24%, transparent);
-  --hairline-strong: color-mix(in srgb, var(--text) 46%, transparent);
-  --border: color-mix(in srgb, var(--text) 38%, transparent);
-  --border-strong: color-mix(in srgb, var(--text) 52%, transparent);
+  --dim: color-mix(in srgb, var(--text) 88%, var(--muted)) !important;
+  --faint: color-mix(in srgb, var(--text) 74%, var(--muted)) !important;
+  --text-dim: var(--dim) !important;
+  --text-faint: var(--faint) !important;
+  --hairline: color-mix(in srgb, var(--text) 34%, transparent) !important;
+  --hairline-soft: color-mix(in srgb, var(--text) 24%, transparent) !important;
+  --hairline-strong: color-mix(in srgb, var(--text) 46%, transparent) !important;
+  --border: color-mix(in srgb, var(--text) 38%, transparent) !important;
+  --border-strong: color-mix(in srgb, var(--text) 52%, transparent) !important;
+}
+html[data-contrast="high"] :focus-visible,
+.app[data-contrast="high"] :focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+html[data-contrast="high"] input:focus-visible,
+html[data-contrast="high"] textarea:focus-visible,
+html[data-contrast="high"] select:focus-visible,
+html[data-contrast="high"] [contenteditable="true"]:focus-visible,
+.app[data-contrast="high"] input:focus-visible,
+.app[data-contrast="high"] textarea:focus-visible,
+.app[data-contrast="high"] select:focus-visible,
+.app[data-contrast="high"] [contenteditable="true"]:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 /* ============ Focus mode (UiPrefs.focusMode) ============ */

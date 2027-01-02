@@ -82,14 +82,18 @@ export function TitleBar() {
 
   const statusLabel =
     rpcStatus === "error" || rpcStatus === "exited"
-      ? "Disconnected"
+      ? t("titlebar.status.disconnected")
       : busy
-        ? "Working"
+        ? t("titlebar.status.working")
         : rpcStatus === "starting"
-          ? "Starting"
-          : "Ready";
+          ? t("titlebar.status.starting")
+          : t("titlebar.status.ready");
 
-  const busyDetail = compacting ? "Compacting context" : runningTool ? `Running ${runningTool}` : "Thinking";
+  const busyDetail = compacting
+    ? t("titlebar.status.compacting")
+    : runningTool
+      ? t("titlebar.status.running", { tool: runningTool })
+      : t("titlebar.status.thinking");
   const statusTitle = busy ? `${busyDetail} · ${formatElapsed(elapsed)}` : statusLabel;
 
   // ---- Updater state (header version + latest-status indicator) ----
@@ -306,7 +310,7 @@ export function TitleBar() {
         <span className="titlebar-name">Pi Nook</span>
         <span
           className="titlebar-version"
-          title={`Version ${rawCurrentVersion}`}
+          title={t("titlebar.version", { version: rawCurrentVersion })}
           dir="ltr"
           data-titlebar-update-version
         >
@@ -393,6 +397,8 @@ export function TitleBar() {
       <div className="titlebar-meta">
         <span
           className={`titlebar-status ${busy ? "is-busy" : ""} ${rpcStatus === "error" || rpcStatus === "exited" ? "is-error" : ""}`}
+          data-rpc-status={rpcStatus}
+          data-busy={busy || compacting ? "true" : "false"}
           title={statusTitle}
         >
           <IconCircleFilled size={7} className="status-dot" />
@@ -401,16 +407,36 @@ export function TitleBar() {
         </span>
       </div>
       <div className="window-controls">
-        <button className="window-btn" onClick={() => void reloadApp()} aria-label="Reload app" title="Reload app (F5 / Ctrl+Shift+R)">
+        <button
+          className="window-btn"
+          onClick={() => void reloadApp()}
+          aria-label={t("titlebar.reloadApp")}
+          title={t("titlebar.reloadAppHint")}
+        >
           <IconRefresh size={14} />
         </button>
-        <button className="window-btn" onClick={() => void window.piDesktop.window.minimize()} aria-label="Minimize" title="Minimize">
+        <button
+          className="window-btn"
+          onClick={() => void window.piDesktop.window.minimize()}
+          aria-label={t("titlebar.minimize")}
+          title={t("titlebar.minimize")}
+        >
           <IconMinus size={15} />
         </button>
-        <button className="window-btn" onClick={() => void window.piDesktop.window.maximize()} aria-label="Maximize" title="Maximize">
+        <button
+          className="window-btn"
+          onClick={() => void window.piDesktop.window.maximize()}
+          aria-label={t("titlebar.maximize")}
+          title={t("titlebar.maximize")}
+        >
           <IconArrowsMaximize size={13} />
         </button>
-        <button className="window-btn window-btn-close" onClick={() => void window.piDesktop.window.close()} aria-label="Close" title="Close">
+        <button
+          className="window-btn window-btn-close"
+          onClick={() => void window.piDesktop.window.close()}
+          aria-label={t("titlebar.close")}
+          title={t("titlebar.close")}
+        >
           <IconX size={15} />
         </button>
       </div>
