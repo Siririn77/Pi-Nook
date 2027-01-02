@@ -169,6 +169,14 @@ Get-FileHash .\Pi-Nook-1.0.0-x64.exe -Algorithm SHA256
 
 Builds are unsigned unless signing secrets are configured; OS warnings are expected. See [Release ops](docs/release-ops.md) for signing, notarization and the release checklist.
 
+**Unsigned builds — what to expect.** Release builds carry no code-signing certificate yet, so the OS asks for confirmation once:
+
+- **macOS:** open the `.dmg`, drag **Pi Nook** to Applications, then try to launch. If macOS blocks it, open **System Settings → Privacy & Security → Open Anyway** (macOS 15+), or **right-click → Open** on older versions, or clear the quarantine flag once: `xattr -dr com.apple.quarantine "/Applications/Pi Nook.app"`.
+- **Windows:** SmartScreen shows "Windows protected your PC" — click **More info → Run anyway**.
+- **Linux:** `chmod +x Pi-Nook-*.AppImage` and run it (the AppImage flags are in the note below).
+
+Every artifact is listed in `SHA256SUMS.txt` — check the hash before running if you want independent integrity verification.
+
 **Or build from source** (Node.js 22.19+ and npm):
 
 ```bash
@@ -434,6 +442,10 @@ Yes. The `nook` CLI and optional `nook-mcp` stdio bridge talk to the loopback AP
 **Current status (v1.0.0 «Glee», 2027-01-02):** the eval manifest holds **135 cases** — **85 unit, 1 runtime, 49 UI** (every `evals/cases/*.mjs` registered, no duplicates or missing files). Release identity: `package.json`/`package-lock.json` `1.0.0`; `APP_CODENAME = "Glee"` in `src/lib/help-content.ts`; title bar keeps `v1.0.0` plus a `Glee` badge and `Version 1.0.0 · Glee` tooltip; Settings → About/footer show `v1.0.0 · Glee`; What's New has `Pi Nook 1.0.0 — Glee` with five highlights (file cards, native inline audio, attached-file @-mentions, calmer startup without OS-global shortcuts, 1.0 polish) alongside 0.5.0/0.4.0; 12 built-in locales are at exact **2733-key** parity (v1.0.0 added 12 keys; the strict write-only vault follow-up removed 12 clipboard keys). Verified for 1.0.0: `npx tsc --noEmit` pass; `npm run build` pass; `git diff --check` clean; full unit suite **84/84** (`evals/reports/2027-01-02T09-13-13-295Z.json`) including `help-content` **706** checks, `i18n` **167** checks/2733 keys, `release-tooling` **133** checks, `design-tokens` **628** checks, `ui-consistency` **792** checks, `rich-media-lib`, `attachments-lib`, `files`, `permissions`, `help-backend`; runtime **1/1** (`swarm-runtime`; `evals/reports/2027-01-02T09-14-47-488Z.json`); full UI suite **49/49** (`evals/reports/2027-01-02T09-03-50-437Z.json`), including the changed release surfaces `onboarding-help-ui`, `updater-ui`, `i18n-ui`, `rich-media`, `attachments`, `spotlight-ui`, `settings-ui`; strict `perf:smoke` exit 0 (`TaskDuration` 449.26 ms ≤ 1500, `ScriptDuration` 127.15 ms ≤ 800, `LayoutCount` 156 ≤ 180, `failedChecks: []`); `npm run release:gate` exit 0 with `PACKAGED_E2E_OK` (packaged AppImage `nook --version` → `1.0.0`, MCP initialize ok); `dist:linux` produced `Pi-Nook-1.0.0-x86_64.AppImage` (137,234,189 bytes, sha256 `9d3c10037154bf82edbdf7b40e790da4587ea31fe49abac75b3bb58b1e6e4fb6`) and `Pi-Nook-1.0.0-amd64.deb` (111,383,136 bytes, sha256 `5412b1cebb538422a443fa59a88946a81b2961c0e14013df33dfef8bb88e461a`); `PI_NOOK_SMOKE_CLEAN=1 npm run smoke:rpc` exit 0; `node bin/nook.mjs --version` → `1.0.0`; `node scripts/release-notes.mjs 1.0.0` extracts the v1.0.0 changelog. Follow-up strict write-only vault hardening (Unreleased) removed copy IPC/preload/store/UI/backend from Secrets & Env Vault and SSH/FTP Access Vault, removed 12 clipboard locale keys (2733 → 2733 keys ×12), and refreshed the vault screenshots and evals. Known environment limits: real desktop capture, TinyASR/whisper.cpp and microphone flows still require a visible desktop with local binaries/models installed (see [docs/testing.md](docs/testing.md)); live in-place upstream/downgrade installs need a published GitHub Release (drafts return `E_NO_RELEASE`) and packaged apps on each OS. Reports land in `evals/reports/` (git-ignored).
 
 Known environment limits: embedded-browser screenshots are verified headlessly via native rect `capturePage` + CDP fallback (headless `browser` passes; full UI 49/49); real desktop capture, TinyASR/whisper.cpp and microphone flows still require a visible desktop with local binaries/models installed (see [docs/testing.md](docs/testing.md)). Evals CI (`.github/workflows/evals.yml`) runs typecheck, build, unit evals, runtime evals, RPC smoke and perf smoke on Ubuntu (`xvfb-run` where needed), plus an independent `ui-smoke` job (`browser`, `onboarding-help-ui`, `visual-capture-ui`, `settings-ui`), with least-privilege permissions, concurrency cancellation, step timeouts, failure annotations and artifact uploads.
+
+## Code signing policy
+
+Windows installers are being submitted to the free [SignPath Foundation](https://signpath.org/) code signing program for open source; macOS and Linux artifacts stay unsigned. See [docs/code-signing-policy.md](docs/code-signing-policy.md) for what is signed, the build and signing process, team roles and the privacy statement.
 
 ## Contributing
 
