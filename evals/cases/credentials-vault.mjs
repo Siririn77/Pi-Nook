@@ -47,12 +47,11 @@ function makeMockBox(state = { available: true }) {
     },
     encrypt(plain) {
       if (!this.available()) throw new Error("unavailable");
-      return "mock:" + Buffer.from("v1:" + plain, "utf8").toString("base64");
+      return Buffer.from("v1:" + plain, "utf8").toString("base64");
     },
     decrypt(cipher) {
       if (!this.available()) throw new Error("unavailable");
-      if (!String(cipher).startsWith("mock:")) throw new Error("bad ciphertext");
-      const text = Buffer.from(String(cipher).slice(5), "base64").toString("utf8");
+      const text = Buffer.from(String(cipher), "base64").toString("utf8");
       if (!text.startsWith("v1:")) throw new Error("bad payload");
       return text.slice(3);
     },
@@ -140,7 +139,7 @@ async function main() {
   const secretsText = readFileSync(secretsPath, "utf8");
   ok(!indexText.includes(SENTINEL), "index.json has no plaintext secret");
   ok(!secretsText.includes(SENTINEL) && !secretsText.includes(Buffer.from(SENTINEL).toString("base64")), "secrets.enc is ciphertext, not plaintext/base64");
-  ok(secretsText.trim().startsWith("mock:"), "secrets.enc holds one box ciphertext");
+  ok(/^[A-Za-z0-9+/]+={0,2}$/.test(secretsText.trim()), "secrets.enc holds one base64 box ciphertext");
   ok(JSON.parse(indexText).version === 1 && Array.isArray(JSON.parse(indexText).credentials), "index.json shape");
 
   // 4. Validation.
@@ -234,6 +233,131 @@ async function main() {
   ok(corruptVault.list().length === 0, "corrupt index falls back to empty list");
   expectThrow(() => corruptVault.use("env:X", (s) => s), "VAULT_ERROR", "corrupt vault fails closed on read");
   expectThrow(() => corruptVault.add({ kind: "env", label: "X", secret: "x" }), "VAULT_ERROR", "corrupt secrets.enc blocks writes (no silent overwrite)");
+
+  // 11. Migration of all six legacy sources (idempotent, fail-closed, cleaned sources).
+  await build({
+    entryPoints: ["electron/secrets-vault.ts", "electron/access-vault.ts", "electron/remote-vault.ts", "electron/credential-migration.ts"],
+    outdir: path.join(tmp, "mig-build"),
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    outExtension: { ".js": ".mjs" },
+  });
+  const SV = await import(pathToFileURL(path.join(tmp, "mig-build", "secrets-vault.mjs")).href);
+  const AV = await import(pathToFileURL(path.join(tmp, "mig-build", "access-vault.mjs")).href);
+  const RV = await import(pathToFileURL(path.join(tmp, "mig-build", "remote-vault.mjs")).href);
+  const MIG = await import(pathToFileURL(path.join(tmp, "mig-build", "credential-migration.mjs")).href);
+
+  const migRoot = path.join(tmp, "mig", "pi-nook");
+  const migAgent = path.join(migRoot, "agent");
+  mkdirSync(migAgent, { recursive: true });
+  const legacyBox = makeMockBox();
+  const oldSecrets = new SV.SecretsVault({ configRoot: migRoot, box: legacyBox });
+  oldSecrets.setSecret({ name: "OPENAI_API_KEY", value: "env-key-1", env: true, description: "OpenAI env" });
+  oldSecrets.setSecret({ name: "BUILD_TOKEN", value: "tok-2", category: "token" });
+  const oldAccess = new AV.AccessVault({ configRoot: migRoot, box: legacyBox });
+  const conn = oldAccess.saveConnection({
+    protocol: "ssh",
+    label: "Prod box",
+    host: "prod.example.com",
+    port: 22,
+    username: "deploy",
+    authMethod: "password",
+    password: "ssh-pass-1",
+  });
+  const oldRemote = new RV.RemoteVault({ baseAgentDir: migAgent, box: legacyBox });
+  oldRemote.setSecret("relay1", "remote-token-1");
+  writeFileSync(
+    path.join(migAgent, "auth.json"),
+    JSON.stringify({
+      openai: { type: "api_key", key: "sk-auth-1" },
+      "github-copilot": { type: "oauth", access: "oauth-access-1", refresh: "oauth-refresh-1", expires: 123 },
+    }),
+  );
+  writeFileSync(
+    path.join(migAgent, "web-search.json"),
+    JSON.stringify({ order: ["brave"], providers: { brave: { apiKey: "brave-key-1", baseUrl: "https://api.search.brave.com" } } }),
+  );
+  writeFileSync(
+    path.join(migAgent, "mcp.json"),
+    JSON.stringify({
+      mcpServers: {
+        docs: { url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer mcp-token-1", "X-Trace": "plain" } },
+        local: { command: "node", args: ["s.js"] },
+      },
+    }),
+  );
+
+  const prevConfigDir = process.env.PI_NOOK_CONFIG_DIR;
+  process.env.PI_NOOK_CONFIG_DIR = migRoot;
+  let migration;
+  let migration2;
+  try {
+    const migVault = new CredentialVault({ configRoot: migRoot, box: makeMockBox(), now: () => clock });
+    migration = MIG.migrateLegacyVaults({ configRoot: migRoot, agentDir: migAgent, vault: migVault, box: legacyBox, now: () => clock });
+    ok(migration.ok === true, "migration ok: " + (migration.error || ""));
+    ok(migration.imported === 8, "migration imported all eight credentials (got " + migration.imported + ")");
+    ok(migration.skipped === 0, "fresh migration skips nothing");
+    ok(migration.sources.includes("secrets-vault") && migration.sources.includes("access-vault") && migration.sources.includes("remote-secrets"), "legacy vault sources recorded");
+    ok(migration.sources.includes("auth.json") && migration.sources.includes("web-search.json") && migration.sources.includes("mcp.json"), "config file sources recorded");
+
+    ok(migVault.has("env:OPENAI_API_KEY") && migVault.getMeta("env:OPENAI_API_KEY").env === true, "old env secret migrated as env:<NAME> with env flag");
+    ok(migVault.use("env:OPENAI_API_KEY", (s) => s) === "env-key-1", "old env secret value preserved");
+    ok(migVault.has("env:BUILD_TOKEN") && migVault.getMeta("env:BUILD_TOKEN").env === undefined, "non-env secret migrates without env flag");
+    ok(migVault.use("env:BUILD_TOKEN", (s) => s) === "tok-2", "non-env secret value preserved");
+    ok(migVault.has(conn.id) && migVault.getMeta(conn.id).kind === "ssh", "access connection migrated with its conn id");
+    const connSecret = JSON.parse(migVault.use(conn.id, (s) => s));
+    ok(connSecret.password === "ssh-pass-1" && connSecret.privateKey === undefined, "access secret bundle holds only present fields");
+    ok(migVault.getMeta(conn.id).meta.host === "prod.example.com" && migVault.getMeta(conn.id).meta.port === 22, "access meta keeps host/port");
+    ok(migVault.has("remote:relay1") && migVault.getMeta("remote:relay1").kind === "remote_token", "remote token migrated");
+    ok(migVault.use("remote:relay1", (s) => s) === "remote-token-1", "remote token value preserved");
+    ok(migVault.use("provider:openai", (s) => s) === "sk-auth-1" && migVault.getMeta("provider:openai").kind === "provider_key", "auth.json api key migrated");
+    ok(migVault.getMeta("provider:github-copilot").kind === "oauth" && JSON.parse(migVault.use("provider:github-copilot", (s) => s)).access === "oauth-access-1", "auth.json oauth entry migrated as JSON secret");
+    ok(migVault.use("search:brave", (s) => s) === "brave-key-1" && migVault.getMeta("search:brave").kind === "search_key", "web-search key migrated");
+    ok(migVault.getMeta("search:brave").meta.baseUrl === "https://api.search.brave.com", "search meta keeps non-secret baseUrl");
+    const mcpBundle = JSON.parse(migVault.use("mcp:docs", (s) => s));
+    ok(mcpBundle.headers.Authorization === "Bearer mcp-token-1" && mcpBundle.headers["X-Trace"] === undefined, "mcp secret bundle holds only secret headers");
+    ok(migVault.list().length === 8, "vault holds exactly the eight migrated credentials");
+
+    const wsAfter = JSON.parse(readFileSync(path.join(migAgent, "web-search.json"), "utf8"));
+    ok(wsAfter.providers.brave.apiKey === undefined && wsAfter.providers.brave.baseUrl === "https://api.search.brave.com", "web-search.json no longer carries the key");
+    const mcpAfter = JSON.parse(readFileSync(path.join(migAgent, "mcp.json"), "utf8"));
+    ok(mcpAfter.mcpServers.docs.headers.Authorization === undefined && mcpAfter.mcpServers.docs.headers["X-Trace"] === "plain", "mcp.json secret header removed, plain header kept");
+    ok(mcpAfter.mcpServers.docs.authVaultRef === "mcp:docs" && mcpAfter.mcpServers.local.authVaultRef === undefined, "mcp.json points at the vault");
+    ok(mcpAfter.mcpServers.local.headers === undefined, "non-auth mcp server untouched");
+
+    const vaultDir = path.join(migRoot, "vault");
+    ok(!existsSync(path.join(vaultDir, "secrets.json")) && existsSync(path.join(vaultDir, "secrets.json.legacy.bak")), "old secrets.json renamed to .legacy.bak");
+    ok(!existsSync(path.join(vaultDir, "metadata.json")) && existsSync(path.join(vaultDir, "metadata.json.legacy.bak")), "old metadata.json renamed to .legacy.bak");
+    ok(existsSync(path.join(migRoot, "access-vault", "secrets.json.legacy.bak")), "access-vault renamed");
+    ok(existsSync(path.join(migRoot, "remote", "secrets.json.legacy.bak")), "remote secrets renamed");
+    const marker = JSON.parse(readFileSync(path.join(vaultDir, "migration.json"), "utf8"));
+    ok(marker.version === MIG.MIGRATION_MARKER_VERSION && marker.doneAt === clock && marker.imported === 8, "migration marker written");
+
+    const plain = MIG.plaintextCredentialSources({ agentDir: migAgent, vault: migVault });
+    ok(plain.auth.length === 0 && plain.webSearch.length === 0 && plain.mcp.length === 0, "no unmigrated plaintext credential remains");
+
+    migration2 = MIG.migrateLegacyVaults({ configRoot: migRoot, agentDir: migAgent, vault: migVault, box: legacyBox, now: () => clock + 1 });
+    ok(migration2.ok === true && migration2.imported === 0, "second migration is a no-op");
+    ok(migration2.skipped === 2, "second migration skips the two auth.json credentials already in the vault");
+    ok(migVault.list().length === 8, "second migration does not duplicate entries");
+    ok(readFileSync(path.join(vaultDir, "secrets.json.legacy.bak"), "utf8").length > 0, "legacy backup is preserved");
+  } finally {
+    if (prevConfigDir === undefined) delete process.env.PI_NOOK_CONFIG_DIR;
+    else process.env.PI_NOOK_CONFIG_DIR = prevConfigDir;
+  }
+
+  // 12. Fail-closed migration: an unreadable/unavailable legacy vault returns ok:false and keeps files.
+  const brokenRoot = path.join(tmp, "broken", "pi-nook");
+  const brokenAgent = path.join(brokenRoot, "agent");
+  mkdirSync(brokenAgent, { recursive: true });
+  writeFileSync(path.join(brokenAgent, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "sk-keep" } }));
+  writeFileSync(path.join(brokenAgent, "web-search.json"), JSON.stringify({ providers: { brave: { apiKey: "brave-keep" } } }));
+  const brokenVault = new CredentialVault({ configRoot: brokenRoot, box: makeMockBox({ available: false }) });
+  const broken = MIG.migrateLegacyVaults({ configRoot: brokenRoot, agentDir: brokenAgent, vault: brokenVault, box: makeMockBox({ available: false }) });
+  ok(broken.ok === false && typeof broken.error === "string", "unavailable vault fails migration closed");
+  ok(JSON.parse(readFileSync(path.join(brokenAgent, "web-search.json"), "utf8")).providers.brave.apiKey === "brave-keep", "failed migration leaves web-search.json untouched");
+  ok(broken.imported === 0, "failed migration imports nothing");
 
   console.log(`CREDENTIALS_VAULT_OK ${JSON.stringify({ checks })}`);
 }
