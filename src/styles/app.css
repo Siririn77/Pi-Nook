@@ -69,6 +69,19 @@
   white-space: nowrap;
 }
 
+.titlebar-codename {
+  font-family: var(--font-mono);
+  font-size: 0.57rem;
+  line-height: 1.2;
+  letter-spacing: 0.03em;
+  color: var(--accent);
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  white-space: nowrap;
+}
+
 .titlebar-drag {
   flex: 1;
   min-width: 0;

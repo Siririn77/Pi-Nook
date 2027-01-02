@@ -49,6 +49,7 @@ import { UpdatesSettings } from "./UpdatesSettings";
 import { FocusSettingsSection } from "./FocusCoach";
 import { EmptyState, SearchInput, Toggle } from "./ui";
 import { useI18n } from "../lib/i18n";
+import { APP_CODENAME } from "../lib/help-content";
 import { isComposingEvent } from "../lib/keyboard";
 import { homeShorten } from "../lib/format";
 import {
@@ -1514,7 +1515,9 @@ export function SettingsModal() {
                   <div className="settings-label">{t("settings.v3.about.applicationVersion")}</div>
                   <div className="settings-desc">{t("settings.v3.about.appDesc")}</div>
                 </div>
-                <span className="settings-value-pill">{appInfo?.version ? `v${appInfo.version}` : t("settings.v3.about.unknown")}</span>
+                <span className="settings-value-pill settings-version-pill" data-app-codename={APP_CODENAME} title={`Pi Nook ${appInfo?.version || ""} — ${APP_CODENAME}`}>
+                  {appInfo?.version ? `v${appInfo.version} · ${APP_CODENAME}` : t("settings.v3.about.unknown")}
+                </span>
               </div>
               <div className="settings-row">
                 <div>
@@ -1716,7 +1719,7 @@ export function SettingsModal() {
               })}
             </div>
           )}
-          <div className="settings-nav-foot">Nocturne · {appInfo?.version ? `v${appInfo.version}` : "Pi Nook"}</div>
+          <div className="settings-nav-foot">Nocturne · {appInfo?.version ? `v${appInfo.version} · ${APP_CODENAME}` : "Pi Nook"}</div>
         </nav>
 
         <div className="settings-panes">

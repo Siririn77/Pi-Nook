@@ -3,7 +3,7 @@
  * General → Updates: metadata-only launch check, available/up-to-date/error
  * states, explicit Update → download/progress/cancel/ready → open-release
  * fallback, disabled/loading semantics, 1024×600 + 1440×920 fit, RTL version
- * direction, token-only CSS and 2733-key locale parity.
+ * direction, token-only CSS and 2745-key locale parity.
  */
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, readdirSync } from "node:fs";
@@ -31,7 +31,7 @@ const logs = [];
 let mock;
 let app;
 
-const UPDATE_VERSION = "0.6.0";
+const UPDATE_VERSION = "1.1.0";
 const ASSET_NAME = `Pi-Nook-${UPDATE_VERSION}-x64.deb`;
 const ASSET_BYTES = Buffer.alloc(96 * 1024, 7);
 const ASSET_SHA = createHash("sha256").update(ASSET_BYTES).digest("hex");
@@ -97,7 +97,7 @@ const updaterServer = createServer(async (req, res) => {
         res.end(JSON.stringify({ message: "fixture failure" }));
         return;
       }
-      const version = updaterMock.mode === "up_to_date" ? "0.5.0" : UPDATE_VERSION;
+      const version = updaterMock.mode === "up_to_date" ? "1.0.0" : UPDATE_VERSION;
       const body = JSON.stringify(releasePayload(version));
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
       res.end(body);
@@ -194,6 +194,8 @@ const headerSnapshot = () =>
       exists: Boolean(root),
       updateStatus: root?.dataset.updateStatus || '',
       versionText: versionEl?.textContent?.trim() || '',
+      versionTitle: versionEl?.getAttribute('title') || '',
+      codename: document.querySelector('.titlebar-codename')?.textContent?.trim() || '',
       versionDirAttr: versionEl?.getAttribute('dir') || '',
       versionDirection: versionEl ? getComputedStyle(versionEl).direction : '',
       statusText: statusEl?.textContent?.trim() || '',
@@ -423,7 +425,7 @@ try {
     "updates.headerRetry",
     "updates.headerRelease",
   ];
-  ok(enKeys.length === 2733, "en.ts has 2733 keys (" + enKeys.length + ")");
+  ok(enKeys.length === 2745, "en.ts has 2745 keys (" + enKeys.length + ")");
   ok(requiredKeys.every((key) => enKeys.includes(key)), "en.ts contains all updates.* keys");
   for (const file of localeFiles) {
     const keys = localeKeys(file);
@@ -487,7 +489,8 @@ try {
     8000,
   );
   const checking = await headerSnapshot();
-  ok(checking.exists && checking.versionText === "v0.5.0", "header shows installed version while checking: " + checking.versionText);
+  ok(checking.exists && checking.versionText === "v1.0.0", "header shows installed version while checking: " + checking.versionText);
+  ok(checking.versionTitle === "Version 1.0.0 · Glee" && checking.codename === "Glee", "header version tooltip and Glee codename badge are visible: " + JSON.stringify({ title: checking.versionTitle, codename: checking.codename }));
   ok(checking.versionDirAttr === "ltr" && checking.versionDirection === "ltr", "version text is explicitly LTR");
   ok(checking.updateStatus === "checking" && checking.statusText === "Checking…", "header shows checking status: " + checking.statusText);
   ok(checking.statusRole === "status" && checking.statusLive === "polite", "header update status is aria-live polite");
@@ -497,7 +500,7 @@ try {
   ok(checking.readyVisible && checking.windowButtons === 4, "header keeps Ready status and window controls");
   ok(checking.titlebarOverflow <= 1 && checking.docOverflow <= 1 && checking.fits, "checking header fits 1440×920");
 
-  // Release the auto-check → update available (v0.6.0).
+  // Release the auto-check → update available (v1.1.0).
   updaterMock.mode = "available";
   await waitFor(() => updaterMock.holdReached, 4000).catch(() => {});
   updaterMock.releaseHold?.();
@@ -506,9 +509,9 @@ try {
     6000,
   );
   const available = await headerSnapshot();
-  ok(available.versionText === "v0.5.0", "header keeps installed version when an update is available");
-  ok(available.updateStatus === "available" && available.statusText === "v0.6.0 available", "header shows latest available version: " + available.statusText);
-  ok(available.statusTitle === "Version v0.6.0 is available.", "available status title carries full localized sentence");
+  ok(available.versionText === "v1.0.0", "header keeps installed version when an update is available");
+  ok(available.updateStatus === "available" && available.statusText === "v1.1.0 available", "header shows latest available version: " + available.statusText);
+  ok(available.statusTitle === "Version v1.1.0 is available.", "available status title carries full localized sentence");
   ok(available.statusRole === "status" && available.statusLive === "polite" && available.statusBusy === "false", "available status remains polite and not busy");
   ok(
     available.action && available.action.text === "Update" && available.action.ariaLabel === "Download update" && !available.action.disabled,
@@ -523,7 +526,7 @@ try {
   await metrics(1024, 600);
   await sleep(280);
   const compactHeader = await headerSnapshot();
-  ok(compactHeader.versionText === "v0.5.0" && compactHeader.statusText === "v0.6.0 available", "1024: version and update status stay visible");
+  ok(compactHeader.versionText === "v1.0.0" && compactHeader.statusText === "v1.1.0 available", "1024: version and update status stay visible");
   ok(compactHeader.action && compactHeader.action.text === "Update", "1024: Update button stays visible");
   ok(
     compactHeader.titlebarOverflow <= 1 &&
@@ -560,7 +563,7 @@ try {
     6000,
   );
   const afterCancel = await headerSnapshot();
-  ok(afterCancel.statusText === "v0.6.0 available" && afterCancel.action?.text === "Update", "Cancel returns to update-available with Update button");
+  ok(afterCancel.statusText === "v1.1.0 available" && afterCancel.action?.text === "Update", "Cancel returns to update-available with Update button");
   ok(afterCancel.action?.disabled === false, "Update button is re-enabled after cancel");
 
   // 2d. Complete download → ready (manual fallback in dev build) → open release page.
@@ -622,7 +625,7 @@ try {
     6000,
   );
   const errorHeader = await headerSnapshot();
-  ok(errorHeader.versionText === "v0.5.0", "version stays visible on update check failure");
+  ok(errorHeader.versionText === "v1.0.0", "version stays visible on update check failure");
   ok(errorHeader.updateStatus === "error" && errorHeader.statusText === "Update check failed", "draft/offline error shows check-failed status: " + errorHeader.statusText);
   ok(
     errorHeader.statusTitle.includes("No published release yet") &&
@@ -643,7 +646,7 @@ try {
     };
   })()`);
   ok(errorSettings.errorRow.includes("No published release yet"), "Settings surfaces the draft-release error");
-  ok(errorSettings.statusText === "Update failed." && errorSettings.currentVersion === "v0.5.0", "Settings keeps version and error status");
+  ok(errorSettings.statusText === "Update failed." && errorSettings.currentVersion === "v1.0.0", "Settings keeps version and error status");
   await closeSettings();
 
   updaterMock.mode = "up_to_date";
@@ -653,7 +656,7 @@ try {
     6000,
   );
   const latest = await headerSnapshot();
-  ok(latest.versionText === "v0.5.0" && latest.statusText === "Up to date", "up-to-date header keeps version and subtle latest status");
+  ok(latest.versionText === "v1.0.0" && latest.statusText === "Up to date", "up-to-date header keeps version and subtle latest status");
   ok(latest.statusTitle === "You're on the latest version.", "up-to-date status has descriptive title");
   ok(latest.action === null, "no Update/Retry button when up to date");
   ok(latest.check && !latest.check.disabled && latest.check.ariaLabel === "Check for updates", "up-to-date state offers an enabled Check for updates button");
@@ -668,7 +671,7 @@ try {
     6000,
   );
   const rechecked = await headerSnapshot();
-  ok(rechecked.action?.text === "Update" && rechecked.statusText === "v0.6.0 available", "header check button re-checks and restores Update button");
+  ok(rechecked.action?.text === "Update" && rechecked.statusText === "v1.1.0 available", "header check button re-checks and restores Update button");
 
   // 2f. RTL at 1024×600: version/progress stay LTR, header still fits.
   await metrics(1024, 600);
@@ -676,7 +679,7 @@ try {
   await sleep(260);
   const rtl = await headerSnapshot();
   ok(rtl.versionDirection === "ltr" && rtl.versionDirAttr === "ltr", "RTL: version text stays LTR");
-  ok(rtl.versionText === "v0.5.0" && rtl.statusText === "v0.6.0 available" && rtl.action?.text === "Update", "RTL: header version, status and Update button stay visible");
+  ok(rtl.versionText === "v1.0.0" && rtl.statusText === "v1.1.0 available" && rtl.action?.text === "Update", "RTL: header version, status and Update button stay visible");
   ok(rtl.titlebarOverflow <= 1 && rtl.docOverflow <= 0 && rtl.fits, "RTL: header fits 1024×600 without overflow");
   await app.screenshot(artifactPath("header-update-rtl-1024.png"));
   await app.evaluate(`document.documentElement.dir = 'ltr'`);

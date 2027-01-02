@@ -12,6 +12,7 @@ import {
 } from "@tabler/icons-react";
 import { useI18n } from "../lib/i18n";
 import { isRetryableDownloadError, isUpdateInProgress, type UpdateStatus } from "../lib/updater-spec";
+import { APP_CODENAME } from "../lib/help-content";
 import { useApp } from "../state/store";
 import { LogoMark } from "./LogoMark";
 import { cleanLabel } from "../lib/format";
@@ -310,11 +311,14 @@ export function TitleBar() {
         <span className="titlebar-name">Pi Nook</span>
         <span
           className="titlebar-version"
-          title={t("titlebar.version", { version: rawCurrentVersion })}
+          title={`${t("titlebar.version", { version: rawCurrentVersion })} · ${APP_CODENAME}`}
           dir="ltr"
           data-titlebar-update-version
         >
           {currentVersion}
+        </span>
+        <span className="titlebar-codename" title={`Pi Nook ${currentVersion} — ${APP_CODENAME}`} dir="ltr">
+          {APP_CODENAME}
         </span>
         <div
           className={`titlebar-update${updateDisplayStatus === "error" || updateDisplayStatus === "unavailable" ? " is-error" : ""}`}

@@ -542,8 +542,8 @@ export const CORE_SPOTLIGHT_ACTIONS: SpotlightActionDef[] = [
   {
     id: "whats-new",
     title: "What's new",
-    subtitle: "Highlights from v0.5.0 and v0.4.0",
-    keywords: ["whats new", "what's new", "release", "changelog", "updates", "highlights", "v0.5.0"],
+    subtitle: "Highlights from v1.0.0, v0.5.0 and v0.4.0",
+    keywords: ["whats new", "what's new", "release", "changelog", "updates", "highlights", "v1.0.0", "v0.5.0"],
     action: { type: "open-whats-new" },
     dataKind: "action",
   },

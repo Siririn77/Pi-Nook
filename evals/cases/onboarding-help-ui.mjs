@@ -1,10 +1,10 @@
 /**
- * onboarding-help-ui — v0.5.0 step 24 Help Center, Onboarding wizard and
- * versioned What's New.
+ * onboarding-help-ui — Help Center, Onboarding wizard and versioned What's New
+ * (v0.5.0 step 24, updated for v1.0.0 «Glee»).
  *
  * Covers: headless default launch never auto-opens; force onboarding auto-open
  * + six-step keyboard flow + Provider Hub CTA + persistence; force What's New
- * auto-open + v0.5.0/v0.4.0 highlights + Try Spotlight + seen persistence;
+ * auto-open + v1.0.0/v0.5.0/v0.4.0 highlights + Try Spotlight + seen persistence;
  * Help Center search/categories/article/Esc-back/focus restore/shortcuts tab
  * filtering/quick actions (replay, What's new, Doctor, Settings deep-link);
  * entry points via TopBar, More menu, Settings, Spotlight and Ctrl/Cmd+Shift+H;
@@ -223,7 +223,7 @@ try {
   ok(!headless.onboarding && !headless.whatsNew && !headless.modal, "fresh headless launch does not auto-open onboarding or What's New: " + JSON.stringify(headless));
   ok(headless.state && Object.keys(headless.state).length === 0, "fresh profile has empty help state");
   ok(headless.autoOpen && headless.autoOpen.kind === null && headless.autoOpen.reason === "headless-eval", "help:state:get reports headless-eval gate: " + JSON.stringify(headless.autoOpen));
-  ok(headless.latestOnboardingVersion === "0.5.0" && headless.latestWhatsNewVersion === "0.5.0", "help IPC returns latest versions");
+  ok(headless.latestOnboardingVersion === "1.0.0" && headless.latestWhatsNewVersion === "1.0.0", "help IPC returns latest versions");
   await stopCurrent();
 
   // 2. Force onboarding overrides the headless gate; full six-step flow.
@@ -337,19 +337,19 @@ try {
 
   await click(".onboarding-finish");
   await waitNoModal();
-  ok(await waitDisk(() => helpPrefs().onboardingCompletedVersion === "0.5.0"), "finishing onboarding persists onboardingCompletedVersion 0.5.0 in prefs.json");
+  ok(await waitDisk(() => helpPrefs().onboardingCompletedVersion === "1.0.0"), "finishing onboarding persists onboardingCompletedVersion 1.0.0 in prefs.json");
   const savedAfterOnboarding = readJson(prefsFile);
   ok(/^\d{4}-\d{2}-\d{2}T/.test(String(savedAfterOnboarding.help?.onboardingCompletedAt || "")), "finishing onboarding persists an ISO timestamp: " + savedAfterOnboarding.help?.onboardingCompletedAt);
   ok(savedAfterOnboarding.help?.whatsNewSeenVersion === undefined, "onboarding completion does not mark What's New seen yet");
   await stopCurrent();
 
-  // 3. Force What's New auto-open overrides headless; both releases + Try Spotlight.
+  // 3. Force What's New auto-open overrides headless; latest + previous releases + Try Spotlight.
   await launch({ PI_NOOK_WHATS_NEW: "force" }, "force-whats-new");
   await waitFor(() => evaluate(`Boolean(document.querySelector('.whats-new-modal'))`), 8000);
   await sleep(220);
   const wn0 = await evaluate(`(async () => {
     const info = await window.piDesktop.help.get();
-    const rel = document.querySelector('.whats-new-release[data-version="0.5.0"]');
+    const rel = document.querySelector('.whats-new-release[data-version="1.0.0"]');
     const card = document.querySelector('.whats-new-modal').getBoundingClientRect();
     return {
       autoOpen: info.autoOpen,
@@ -365,33 +365,40 @@ try {
     };
   })()`);
   ok(wn0.autoOpen && wn0.autoOpen.kind === "whats-new" && wn0.autoOpen.reason === "env-force-whats-new", "force What's New overrides headless gate: " + JSON.stringify(wn0.autoOpen));
-  ok(wn0.title === "What's New" && wn0.versions.length === 1 && wn0.versions[0] === "0.5.0", "What's New opens showing v0.5.0 latest only");
-  ok(wn0.highlights.length === 8 && ["spotlight", "routines", "focus", "visual", "router", "vault", "reading", "help"].every((id) => wn0.highlights.includes(id)), "v0.5.0 shows all eight highlight cards: " + wn0.highlights.join(","));
-  ok(wn0.titles.some((t) => /Spotlight, Quick Capture and Inbox/i.test(t)) && wn0.titles.some((t) => /Focus Coach/i.test(t)) && wn0.titles.some((t) => /Help Center and Onboarding/i.test(t)), "v0.5.0 highlight titles cover Spotlight, Focus and Help");
-  ok(wn0.latestPill === "Latest" && !wn0.olderVisible && /Show v0\.4\.0 highlights/i.test(wn0.toggle || ""), "older release collapsed behind toggle");
+  ok(wn0.title === "What's New" && wn0.versions.length === 1 && wn0.versions[0] === "1.0.0", "What's New opens showing v1.0.0 latest only");
+  ok(wn0.highlights.length === 5 && ["files", "audio", "mentions", "startup", "polish"].every((id) => wn0.highlights.includes(id)), "v1.0.0 shows all five highlight cards: " + wn0.highlights.join(","));
+  ok(wn0.titles.some((t) => /Agent file cards/i.test(t)) && wn0.titles.some((t) => /Native inline audio player/i.test(t)) && wn0.titles.some((t) => /@-mention attached files/i.test(t)), "v1.0.0 highlight titles cover file cards, audio and mentions");
+  ok(wn0.latestPill === "Latest" && !wn0.olderVisible && /Show previous releases/i.test(wn0.toggle || ""), "previous releases collapsed behind toggle");
   ok(wn0.actions.some((a) => a.includes("Try Spotlight")) && wn0.actions.some((a) => a.includes("Replay onboarding")) && wn0.actions.some((a) => a.includes("Open Help")) && wn0.actions.some((a) => a === "Close"), "What's New actions include Spotlight, replay, Help and Close");
 
   await click(".whats-new-toggle");
   await waitFor(() => evaluate(`Boolean(document.querySelector('.whats-new-release[data-version="0.4.0"]'))`), 3000);
   const wn1 = await evaluate(`(() => {
-    const rel = document.querySelector('.whats-new-release[data-version="0.4.0"]');
+    const rel050 = document.querySelector('.whats-new-release[data-version="0.5.0"]');
+    const rel040 = document.querySelector('.whats-new-release[data-version="0.4.0"]');
     return {
-      highlights: [...(rel?.querySelectorAll('.whats-new-card') || [])].map((el) => el.dataset.highlightId),
-      titles: [...(rel?.querySelectorAll('.whats-new-card-title') || [])].map((el) => el.textContent.trim()),
+      versions: [...document.querySelectorAll('.whats-new-release')].map((el) => el.dataset.version),
+      highlights050: [...(rel050?.querySelectorAll('.whats-new-card') || [])].map((el) => el.dataset.highlightId),
+      titles050: [...(rel050?.querySelectorAll('.whats-new-card-title') || [])].map((el) => el.textContent.trim()),
+      highlights: [...(rel040?.querySelectorAll('.whats-new-card') || [])].map((el) => el.dataset.highlightId),
+      titles: [...(rel040?.querySelectorAll('.whats-new-card-title') || [])].map((el) => el.textContent.trim()),
       toggle: document.querySelector('.whats-new-toggle')?.textContent?.replace(/\\s+/g, ' ').trim(),
       expanded: document.querySelector('.whats-new-toggle')?.getAttribute('aria-expanded'),
     };
   })()`);
+  ok(wn1.versions.join(",") === "1.0.0,0.5.0,0.4.0", "previous releases show v0.5.0 and v0.4.0 in order: " + wn1.versions.join(","));
+  ok(wn1.highlights050.length === 8 && ["spotlight", "routines", "focus", "visual", "router", "vault", "reading", "help"].every((id) => wn1.highlights050.includes(id)), "v0.5.0 shows all eight highlight cards: " + wn1.highlights050.join(","));
+  ok(wn1.titles050.some((t) => /Spotlight, Quick Capture and Inbox/i.test(t)) && wn1.titles050.some((t) => /Focus Coach/i.test(t)) && wn1.titles050.some((t) => /Help Center and Onboarding/i.test(t)), "v0.5.0 highlight titles cover Spotlight, Focus and Help");
   ok(wn1.highlights.length === 8 && ["settings", "themes", "locales", "plugins", "context", "remote", "git", "ide"].every((id) => wn1.highlights.includes(id)), "v0.4.0 shows all eight highlight cards: " + wn1.highlights.join(","));
   ok(wn1.titles.some((t) => /Settings 3\.0/.test(t)) && wn1.titles.some((t) => /12 locales and RTL/.test(t)) && wn1.titles.some((t) => /IDE Mode and propose_edit/.test(t)), "v0.4.0 highlight titles cover Settings, locales and IDE");
-  ok(wn1.expanded === "true" && /Hide v0\.4\.0 highlights/i.test(wn1.toggle || ""), "older release toggle expands and flips label");
+  ok(wn1.expanded === "true" && /Hide previous releases/i.test(wn1.toggle || ""), "previous releases toggle expands and flips label");
   await shot("whats-new-1440.png");
 
   await click(".whats-new-try-spotlight");
   await waitFor(() => evaluate(`Boolean(document.querySelector('.deck-input'))`), 4000);
   ok(await evaluate(`!document.querySelector('.whats-new-modal')`), "Try Spotlight closes What's New and opens Spotlight");
-  ok(await waitDisk(() => helpPrefs().whatsNewSeenVersion === "0.5.0"), "closing/acting on What's New persists whatsNewSeenVersion 0.5.0");
-  ok(helpPrefs().onboardingCompletedVersion === "0.5.0", "What's New persistence preserves onboarding completion");
+  ok(await waitDisk(() => helpPrefs().whatsNewSeenVersion === "1.0.0"), "closing/acting on What's New persists whatsNewSeenVersion 1.0.0");
+  ok(helpPrefs().onboardingCompletedVersion === "1.0.0", "What's New persistence preserves onboarding completion");
   await key("Escape", "Escape", 27);
   await waitNoModal();
   await stopCurrent();
@@ -411,7 +418,7 @@ try {
   })()`);
   ok(!settled.onboarding && !settled.whatsNew && !settled.modal, "default headless launch stays modal-free with completed/seen state");
   ok(settled.autoOpen && settled.autoOpen.kind === null && settled.autoOpen.reason === "headless-eval", "headless gate still reported when up-to-date");
-  ok(settled.state.onboardingCompletedVersion === "0.5.0" && settled.state.whatsNewSeenVersion === "0.5.0", "persisted help state rehydrates after relaunch");
+  ok(settled.state.onboardingCompletedVersion === "1.0.0" && settled.state.whatsNewSeenVersion === "1.0.0", "persisted help state rehydrates after relaunch");
 
   // 5. Help Center: toolbar, quick actions, categories, topic list + screenshot.
   await openHelp();
@@ -564,7 +571,7 @@ try {
   await openHelp();
   await click('.help-quick-action[data-quick-id="whats-new"]');
   await waitFor(() => evaluate(`Boolean(document.querySelector('.whats-new-modal'))`), 4000);
-  ok(await evaluate(`Boolean(document.querySelector('.whats-new-release[data-version="0.5.0"]'))`), "Help quick action opens What's New");
+  ok(await evaluate(`Boolean(document.querySelector('.whats-new-release[data-version="1.0.0"]'))`), "Help quick action opens What's New");
   await click(".whats-new-close-btn");
   await waitNoModal();
 

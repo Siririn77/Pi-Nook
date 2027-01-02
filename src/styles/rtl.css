@@ -103,6 +103,7 @@
 
 /* Header version + progress stay LTR in RTL. */
 [dir="rtl"] .titlebar-version,
+[dir="rtl"] .titlebar-codename,
 [dir="rtl"] .titlebar-update-progress {
   direction: ltr;
   text-align: left;

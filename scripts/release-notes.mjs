@@ -3,8 +3,8 @@
  * Print the CHANGELOG.md section for a release version as Markdown.
  *
  * Usage:
- *   node scripts/release-notes.mjs 0.5.0
- *   node scripts/release-notes.mjs v0.5.0
+ *   node scripts/release-notes.mjs 1.0.0
+ *   node scripts/release-notes.mjs v1.0.0
  *   node scripts/release-notes.mjs            # uses package.json version
  *
  * No dependencies. Always writes Markdown to stdout and exits 0; when the

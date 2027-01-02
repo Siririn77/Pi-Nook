@@ -17,9 +17,10 @@ import { KEYMAP } from "./keymap";
 // Versions
 // ---------------------------------------------------------------------------
 
-export const LATEST_APP_VERSION = "0.5.0";
-export const LATEST_ONBOARDING_VERSION = "0.5.0";
-export const LATEST_WHATS_NEW_VERSION = "0.5.0";
+export const LATEST_APP_VERSION = "1.0.0";
+export const LATEST_ONBOARDING_VERSION = "1.0.0";
+export const LATEST_WHATS_NEW_VERSION = "1.0.0";
+export const APP_CODENAME = "Glee";
 
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,20})?$/;
 const MAX_VERSION_LENGTH = 32;
@@ -171,6 +172,44 @@ export interface WhatsNewRelease {
 }
 
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
+  {
+    version: "1.0.0",
+    date: "2027-01-02",
+    nameKey: "whatsNew.release.1_0_0.title",
+    subtitleKey: "whatsNew.release.1_0_0.subtitle",
+    highlights: [
+      {
+        id: "files",
+        icon: "paperclip",
+        titleKey: "whatsNew.h.files.title",
+        bodyKey: "whatsNew.h.files.body",
+      },
+      {
+        id: "audio",
+        icon: "volume",
+        titleKey: "whatsNew.h.audio.title",
+        bodyKey: "whatsNew.h.audio.body",
+      },
+      {
+        id: "mentions",
+        icon: "at",
+        titleKey: "whatsNew.h.mentions.title",
+        bodyKey: "whatsNew.h.mentions.body",
+      },
+      {
+        id: "startup",
+        icon: "moon",
+        titleKey: "whatsNew.h.startup.title",
+        bodyKey: "whatsNew.h.startup.body",
+      },
+      {
+        id: "polish",
+        icon: "sparkles",
+        titleKey: "whatsNew.h.polish.title",
+        bodyKey: "whatsNew.h.polish.body",
+      },
+    ],
+  },
   {
     version: "0.5.0",
     date: "2027-01-01",

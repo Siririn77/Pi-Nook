@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   IconAdjustments,
+  IconAt,
   IconBell,
   IconBook,
   IconCamera,
@@ -12,7 +13,9 @@ import {
   IconHelp,
   IconKey,
   IconLanguage,
+  IconMoon,
   IconPalette,
+  IconPaperclip,
   IconPuzzle,
   IconRadio,
   IconRoute,
@@ -21,6 +24,7 @@ import {
   IconSparkles,
   IconTarget,
   IconChevronDown,
+  IconVolume,
 } from "@tabler/icons-react";
 import { useApp } from "../state/store";
 import { useI18n } from "../lib/i18n";
@@ -33,6 +37,10 @@ import {
 } from "../lib/help-content";
 
 const HIGHLIGHT_ICONS: Record<string, React.ReactNode> = {
+  paperclip: <IconPaperclip size={17} />,
+  volume: <IconVolume size={17} />,
+  at: <IconAt size={17} />,
+  moon: <IconMoon size={17} />,
   search: <IconSearch size={17} />,
   clock: <IconClock size={17} />,
   target: <IconTarget size={17} />,

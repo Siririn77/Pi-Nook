@@ -66,7 +66,8 @@ try {
   const source = readFileSync("src/lib/help-content.ts", "utf8");
   ok(!/from\s+["'](?:react|electron|node:|fs|path|os|http|https)["']/.test(source), "help-content has no React/Electron/Node/network imports");
   ok(/from\s+["']\.\/keymap["']/.test(source), "help-content derives shortcuts from the live keymap");
-  ok(help.LATEST_APP_VERSION === "0.5.0" && help.LATEST_ONBOARDING_VERSION === "0.5.0" && help.LATEST_WHATS_NEW_VERSION === "0.5.0", "latest version constants are 0.5.0");
+  ok(help.LATEST_APP_VERSION === "1.0.0" && help.LATEST_ONBOARDING_VERSION === "1.0.0" && help.LATEST_WHATS_NEW_VERSION === "1.0.0", "latest version constants are 1.0.0");
+  ok(help.APP_CODENAME === "Glee", "app codename is Glee");
 
   // 2. Version validation, comparison and seen checks.
   ok(help.isValidHelpVersion("0.5.0") && help.isValidHelpVersion("1.2.3-beta.1") && help.isValidHelpVersion("0.4.0+local"), "valid semantic versions accepted");
@@ -79,7 +80,7 @@ try {
   }
   ok(help.compareVersions("0.4.0", "0.5.0") < 0 && help.compareVersions("0.5.0", "0.5.0") === 0 && help.compareVersions("0.5.1", "0.5.0") > 0, "semantic version comparison");
   ok(help.isVersionOlder("0.4.0", "0.5.0") && !help.isVersionOlder("0.5.0", "0.5.0") && !help.isVersionOlder("0.6.0", "0.5.0"), "isVersionOlder contract");
-  ok(help.hasSeenWhatsNew("0.5.0") && !help.hasSeenWhatsNew("0.4.0") && !help.hasSeenWhatsNew(undefined) && !help.hasSeenWhatsNew(null), "hasSeenWhatsNew requires current or newer version");
+  ok(help.hasSeenWhatsNew("1.0.0") && help.hasSeenWhatsNew("1.2.0") && !help.hasSeenWhatsNew("0.5.0") && !help.hasSeenWhatsNew("0.4.0") && !help.hasSeenWhatsNew(undefined) && !help.hasSeenWhatsNew(null), "hasSeenWhatsNew requires current or newer version");
 
   // 3. Onboarding steps contract.
   const steps = help.getOnboardingSteps();
@@ -101,13 +102,14 @@ try {
   ok(!help.getOnboardingSteps()[0].pointKeys.includes("mutated"), "getOnboardingSteps returns defensive copies");
 
   // 4. Versioned What's New contract.
-  ok(help.latestWhatsNewVersion() === "0.5.0", "latestWhatsNewVersion is 0.5.0");
+  ok(help.latestWhatsNewVersion() === "1.0.0", "latestWhatsNewVersion is 1.0.0");
   const latest = help.getLatestWhatsNew();
-  ok(latest.version === "0.5.0" && /^v?\d{4}-\d{2}-\d{2}$/.test(latest.date), "latest What's New is 0.5.0 with an ISO date");
+  ok(latest.version === "1.0.0" && /^v?\d{4}-\d{2}-\d{2}$/.test(latest.date), "latest What's New is 1.0.0 with an ISO date");
   const previous = help.getPreviousWhatsNewReleases();
-  ok(previous.length === 1 && previous[0].version === "0.4.0", "previous What's New includes 0.4.0 only");
+  eq(previous.map((entry) => entry.version), ["0.5.0", "0.4.0"], "previous What's New includes 0.5.0 and 0.4.0");
   const releases = [latest, ...previous];
   const expectedHighlights = {
+    "1.0.0": ["files", "audio", "mentions", "startup", "polish"],
     "0.5.0": ["spotlight", "routines", "focus", "visual", "router", "vault", "reading", "help"],
     "0.4.0": ["settings", "themes", "locales", "plugins", "context", "remote", "git", "ide"],
   };
@@ -120,7 +122,8 @@ try {
       ok(!item.shortcut || /Ctrl\/Cmd/.test(item.shortcut), `${release.version}/${item.id} shortcut is a renderer shortcut`);
     }
   }
-  ok(latest.highlights.some((item) => item.id === "help" && item.shortcut === "Ctrl/Cmd + Shift + H"), "v0.5.0 highlights Help Center shortcut");
+  ok(help.getWhatsNew("0.5.0")?.highlights.some((item) => item.id === "help" && item.shortcut === "Ctrl/Cmd + Shift + H"), "v0.5.0 highlights Help Center shortcut");
+  ok(help.getWhatsNew("1.0.0")?.highlights.some((item) => item.id === "audio" && /audio/i.test(en[item.bodyKey])), "v1.0.0 highlights the inline audio player");
   ok(help.getWhatsNew("0.4.0")?.version === "0.4.0" && help.getWhatsNew("9.9.9") === null, "getWhatsNew resolves known versions and rejects unknown ones");
   latest.highlights[0].titleKey = "mutated";
   ok(help.getLatestWhatsNew().highlights[0].titleKey !== "mutated", "Whats New getters return defensive copies");
@@ -283,9 +286,9 @@ try {
   eq(help.normalizeHelpState([]), {}, "normalizeHelpState array -> {}");
   eq(help.normalizeHelpState("nope"), {}, "normalizeHelpState string -> {}");
   const validState = {
-    onboardingCompletedVersion: "0.5.0",
+    onboardingCompletedVersion: "1.0.0",
     onboardingCompletedAt: "2027-01-01T10:00:00.000Z",
-    whatsNewSeenVersion: "0.5.0",
+    whatsNewSeenVersion: "1.0.0",
   };
   eq(help.normalizeHelpState(validState), validState, "normalizeHelpState keeps valid fields");
   eq(
@@ -308,12 +311,12 @@ try {
   eq(help.parseHelpStatePatch({ onboardingCompletedVersion: "0.5.0", whatsNewSeenVersion: null }), { onboardingCompletedVersion: "0.5.0", whatsNewSeenVersion: null }, "patch parses versions and null clears");
 
   const merged = help.applyHelpStatePatch(
-    { onboardingCompletedVersion: "0.5.0", onboardingCompletedAt: "2027-01-01T10:00:00.000Z" },
-    { whatsNewSeenVersion: "0.5.0" },
+    { onboardingCompletedVersion: "1.0.0", onboardingCompletedAt: "2027-01-01T10:00:00.000Z" },
+    { whatsNewSeenVersion: "1.0.0" },
   );
   eq(merged, { ...validState }, "applyHelpStatePatch preserves untouched fields");
   eq(help.applyHelpStatePatch(validState, { whatsNewSeenVersion: null }), {
-    onboardingCompletedVersion: "0.5.0",
+    onboardingCompletedVersion: "1.0.0",
     onboardingCompletedAt: "2027-01-01T10:00:00.000Z",
   }, "null removes a single field");
   eq(help.applyHelpStatePatch(validState, {
@@ -331,7 +334,7 @@ try {
   eq(help.resolveHelpAutoOpen({ help: fresh, env: {} }), { kind: "onboarding", reason: "first-run" }, "first run auto-opens onboarding");
   eq(help.resolveHelpAutoOpen({ help: validState, env: {} }), { kind: null, reason: "up-to-date" }, "completed+seen state stays closed");
   eq(help.resolveHelpAutoOpen({ help: { onboardingCompletedVersion: "0.5.0" }, env: {} }), { kind: "whats-new", reason: "unseen-release" }, "completed onboarding with unseen release auto-opens What's New");
-  eq(help.resolveHelpAutoOpen({ help: { onboardingCompletedVersion: "0.5.0", whatsNewSeenVersion: "0.4.0" }, env: {} }), { kind: "whats-new", reason: "unseen-release" }, "older seen version auto-opens What's New");
+  eq(help.resolveHelpAutoOpen({ help: { onboardingCompletedVersion: "1.0.0", whatsNewSeenVersion: "0.5.0" }, env: {} }), { kind: "whats-new", reason: "unseen-release" }, "older seen version auto-opens What's New");
   eq(help.resolveHelpAutoOpen({ help: null, env: {} }), { kind: "onboarding", reason: "first-run" }, "null help state treats as first run");
   eq(help.resolveHelpAutoOpen({ help: { onboardingCompletedVersion: "bad" }, env: {} }), { kind: "onboarding", reason: "first-run" }, "malformed stored state normalizes to first run");
   eq(help.resolveHelpAutoOpen({ help: fresh, headless: true, env: {} }), { kind: null, reason: "headless-eval" }, "headless flag suppresses normal auto-open");
@@ -343,7 +346,7 @@ try {
   eq(help.resolveHelpAutoOpen({ help: validState, env: { PI_NOOK_ONBOARDING: "yes" } }), { kind: null, reason: "up-to-date" }, "non-force onboarding env ignored");
   eq(help.resolveHelpAutoOpen({ help: validState, env: { PI_NOOK_WHATS_NEW: "0" } }), { kind: null, reason: "up-to-date" }, "non-force whats new env ignored");
   eq(help.resolveHelpAutoOpen({ help: validState, env: { PI_NOOK_EVAL_HEADLESS: "0" } }), { kind: null, reason: "up-to-date" }, "headless=0 is not headless");
-  eq(help.resolveHelpAutoOpen({ help: { onboardingCompletedVersion: "0.5.0", whatsNewSeenVersion: "0.6.0" }, env: {} }), { kind: null, reason: "up-to-date" }, "newer seen version stays closed");
+  eq(help.resolveHelpAutoOpen({ help: { onboardingCompletedVersion: "1.0.0", whatsNewSeenVersion: "1.1.0" }, env: {} }), { kind: null, reason: "up-to-date" }, "newer seen version stays closed");
   ok(help.isHelpHeadlessEval({ PI_NOOK_EVAL_HEADLESS: "1" }) && !help.isHelpHeadlessEval({ PI_NOOK_EVAL_HEADLESS: "0" }) && !help.isHelpHeadlessEval({}), "isHelpHeadlessEval checks exact flag");
   ok(help.shouldAutoOpenOnboarding({ help: fresh, env: {} }) && !help.shouldAutoOpenOnboarding({ help: validState, env: {} }), "shouldAutoOpenOnboarding helper");
   ok(help.shouldAutoOpenWhatsNew({ help: { onboardingCompletedVersion: "0.5.0" }, env: {} }) && !help.shouldAutoOpenWhatsNew({ help: fresh, env: {} }), "shouldAutoOpenWhatsNew helper");
