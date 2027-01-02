@@ -9,6 +9,7 @@
  */
 
 import { readFileSync, realpathSync, statSync, type BigIntStats } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { hasActiveContextSnapshot, buildContextSnapshot, recordContextSnapshot } from "./ui/context-snapshot.ts";
@@ -25,11 +26,13 @@ interface LocalDoc {
 	content: string;
 	truncated: boolean;
 	signature: string;
+	digest: string;
 }
 
 interface DocCacheEntry {
 	label: string;
 	signature: string;
+	digest: string;
 	content: string;
 	truncated: boolean;
 }
@@ -67,15 +70,19 @@ function readDocWithStat(file: string, label: string, stat: BigIntStats): LocalD
 	const resolved = path.resolve(file);
 	const signature = statSignature(stat);
 	const cached = docCache.get(resolved);
-	if (cached && cached.label === label && cached.signature === signature) {
-		return { label, path: resolved, content: cached.content, truncated: cached.truncated, signature };
-	}
-	let content: string;
+	// Same-size rewrites inside one filesystem timestamp tick keep the stat
+	// signature, so the cache is validated by the content digest as well.
+	let raw: string;
 	try {
-		content = readFileSync(file, "utf8");
+		raw = readFileSync(file, "utf8");
 	} catch {
 		return null;
 	}
+	const digest = createHash("sha1").update(raw).digest("hex");
+	if (cached && cached.label === label && cached.signature === signature && cached.digest === digest) {
+		return { label, path: resolved, content: cached.content, truncated: cached.truncated, signature, digest };
+	}
+	let content = raw;
 	let truncated = false;
 	const limit = label === "AGENTS" ? MAX_AGENTS_CHARS : MAX_MAP_CHARS;
 	if (content.length > limit) {
@@ -84,8 +91,8 @@ function readDocWithStat(file: string, label: string, stat: BigIntStats): LocalD
 	}
 	const finalContent = content.trimEnd();
 	if (docCache.size >= MAX_DOC_CACHE) docCache.clear();
-	docCache.set(resolved, { label, signature, content: finalContent, truncated });
-	return { label, path: resolved, content: finalContent, truncated, signature };
+	docCache.set(resolved, { label, signature, digest, content: finalContent, truncated });
+	return { label, path: resolved, content: finalContent, truncated, signature, digest };
 }
 
 function readDoc(file: string, label: string): LocalDoc | null {
@@ -155,7 +162,7 @@ const PROJECT_DOCS_TOMBSTONE = buildProjectDocsTombstone();
 
 function projectDocsSection(docs: LocalDoc[], cwd: string): string {
 	const key = `${cwd}\n${docs
-		.map((doc) => `${doc.label}\t${doc.path}\t${doc.signature}\t${doc.truncated ? "1" : "0"}`)
+		.map((doc) => `${doc.label}	${doc.path}	${doc.signature}	${doc.digest}	${doc.truncated ? "1" : "0"}`)
 		.join("\n")}`;
 	const cached = sectionCache.get(key);
 	if (cached !== undefined) return cached;

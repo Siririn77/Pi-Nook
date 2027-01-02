@@ -101,7 +101,7 @@ const MAX_TIMELINE_LIMIT = 100;
 const MAX_SUMMARY_BYTES = 420;
 const MAX_DETAIL_CHARS = 32_000;
 const MAX_ARGS_CHARS = 16_000;
-const SAMPLE_BYTES = 64;
+const SAMPLE_BYTES = 4096;
 const MAX_SESSION_CACHE_ENTRIES = 8;
 const MAX_SESSION_CACHE_BYTES = 64 * 1024 * 1024;
 const MAX_BUILT_CACHE_ENTRIES = 8;
@@ -460,7 +460,7 @@ function parseIncremental(targetPath: string, stat: ReturnType<typeof statSync>,
   const stampChanged = mtimeMs !== cached.mtimeMs || ctimeMs !== cached.ctimeMs;
   if (size < cached.offset) return parseFull(targetPath, stat);
   if (size === cached.offset) {
-    if (stampChanged) return parseFull(targetPath, stat);
+    if (stampChanged || !matchesCachedRegion(targetPath, cached)) return parseFull(targetPath, stat);
     cached.mtimeMs = mtimeMs;
     cached.ctimeMs = ctimeMs;
     cached.size = size;
@@ -546,8 +546,16 @@ function loadSessionCache(targetPath: string): SessionCache {
     return created;
   }
   if (cache.size === size && sessionStampMatches(cache.mtimeMs, cache.ctimeMs, mtimeMs, ctimeMs)) {
-    touchSessionCache(targetPath, cache);
-    return cache;
+    if (matchesCachedRegion(targetPath, cache)) {
+      touchSessionCache(targetPath, cache);
+      return cache;
+    }
+    // Same-size rewrite inside one filesystem timestamp tick: the stamps match
+    // but the bytes changed, so rebuild from scratch and drop the built-events cache.
+    const rebuilt = parseFull(targetPath, stat);
+    builtEventsCache.delete(targetPath);
+    touchSessionCache(targetPath, rebuilt);
+    return rebuilt;
   }
   const next = parseIncremental(targetPath, stat, cache);
   touchSessionCache(targetPath, next);
